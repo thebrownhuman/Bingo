@@ -60,6 +60,7 @@
     [readyCount]="readyCount()"
     [totalPlayers]="state()!.players.length"
     [initialLayout]="state()?.yourLayout ?? null"
+    [busy]="busy()"
     (ready)="submitReady($event)"
   />
   } @else {

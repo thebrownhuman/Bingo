@@ -30,7 +30,7 @@
     <kendo-card-body style="display: flex; flex-direction: column; gap: 12px; padding: 14px;">
       <div class="headline-md" style="text-align: center;">Arrange your board</div>
       <div style="display: flex; gap: 12px;">
-        <button kendoButton themeColor="primary" [rounded]="'large'" size="large" style="flex: 1;" (click)="confirmReady()">Ready</button>
+        <button kendoButton themeColor="primary" [rounded]="'large'" size="large" style="flex: 1;" [disabled]="busy" (click)="confirmReady()">Ready</button>
         <button
           kendoButton
           [fillMode]="'outline'"

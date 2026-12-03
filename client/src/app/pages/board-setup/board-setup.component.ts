@@ -29,6 +29,8 @@ export class BoardSetupComponent implements OnInit {
   @Input() totalPlayers = 0;
   /** Restores a previously-submitted board (e.g. after going back from "ready") instead of starting blank. */
   @Input() initialLayout: (number | null)[] | null = null;
+  /** True while the ready request is in flight — the Ready button stays disabled so it can't be double-submitted. */
+  @Input() busy = false;
   @Output() ready = new EventEmitter<(number | null)[]>();
 
   cells = signal<number[]>(randomFullLayout());
@@ -84,6 +86,7 @@ export class BoardSetupComponent implements OnInit {
   }
 
   confirmReady(): void {
+    if (this.busy) return;
     this.ready.emit(this.cells());
   }
 
