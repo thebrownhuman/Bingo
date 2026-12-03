@@ -32,6 +32,8 @@ export function configureTiming(overrides: Partial<Timing>): void {
 
 const disconnectTimers = new Map<string, NodeJS.Timeout>(); // key: `${roomCode}:${userId}`
 const turnTimers = new Map<string, NodeJS.Timeout>(); // key: roomCode
+/** Epoch ms when the current turn's timer fires, so clients can show a countdown. key: roomCode */
+const turnDeadlines = new Map<string, number>();
 
 /** Registered once by the socket layer so internal timers can push a fresh broadcast without every caller having to thread a callback through. */
 let stateChangeListener: ((party: PartyState) => void) | null = null;
@@ -431,6 +433,7 @@ export const gameEngine = {
       currentTurnUserId: party.status === 'in_progress' ? party.turnOrder[party.currentTurnIndex] : null,
       calledNumbers: party.calledNumbers,
       winnerUserIds: party.winnerUserIds,
+      turnEndsAt: party.status === 'in_progress' ? (turnDeadlines.get(party.roomCode) ?? null) : null,
       yourLayout: you ? you.layout : emptyLayout(),
     };
   },
@@ -552,6 +555,7 @@ export const gameEngine = {
     const expectedUserId = party.turnOrder[party.currentTurnIndex];
     const timer = setTimeout(() => {
       turnTimers.delete(roomCode);
+      turnDeadlines.delete(roomCode);
       const currentParty = partyStore.get(roomCode);
       if (!currentParty || currentParty.status !== 'in_progress') return;
       const currentTurnUserId = currentParty.turnOrder[currentParty.currentTurnIndex];
@@ -564,9 +568,11 @@ export const gameEngine = {
       stateChangeListener?.(currentParty);
     }, timing.turnTimeoutMs);
     turnTimers.set(roomCode, timer);
+    turnDeadlines.set(roomCode, Date.now() + timing.turnTimeoutMs);
   },
 
   clearTurnTimer(roomCode: string): void {
+    turnDeadlines.delete(roomCode);
     const t = turnTimers.get(roomCode);
     if (t) {
       clearTimeout(t);

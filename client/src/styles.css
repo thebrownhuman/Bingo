@@ -162,6 +162,11 @@ input {
   gap: 0.75rem;
 }
 
+/* Leaves room below the last card so the fixed round buttons (mute/theme) never cover it. */
+.screen.has-fab {
+  padding-bottom: 76px;
+}
+
 .card {
   background: var(--surface-container-lowest);
   border-radius: var(--radius-lg);

@@ -635,3 +635,33 @@ describe('configurable timing', () => {
     expect(party.players.has('b')).toBe(false);
   });
 });
+
+describe('turnEndsAt in public state', () => {
+  it('is null during setup', () => {
+    const party = setupParty(['a', 'b']);
+    expect(gameEngine.toPublicState(party, 'a').turnEndsAt).toBeNull();
+  });
+
+  it('is set to now + turn timeout when a turn starts and moves on each call', () => {
+    vi.setSystemTime(1_000_000);
+    const party = startedParty(['a', 'b']);
+    expect(gameEngine.toPublicState(party, 'a').turnEndsAt).toBe(1_000_000 + TURN_TIMEOUT_MS);
+    vi.advanceTimersByTime(4_000);
+    callAsCurrent(party, 1);
+    expect(gameEngine.toPublicState(party, 'b').turnEndsAt).toBe(1_004_000 + TURN_TIMEOUT_MS);
+  });
+
+  it('is reset for the next turn after a timeout auto-call', () => {
+    vi.setSystemTime(2_000_000);
+    const party = startedParty(['a', 'b']);
+    vi.advanceTimersByTime(TURN_TIMEOUT_MS);
+    expect(gameEngine.toPublicState(party, 'a').turnEndsAt).toBe(2_000_000 + 2 * TURN_TIMEOUT_MS);
+  });
+
+  it('is null once the game is finished', () => {
+    const party = startedParty(['a', 'b'], { a: IDENTITY, b: LOSER });
+    for (let n = 1; n <= 21; n++) callAsCurrent(party, n);
+    expect(party.status).toBe('finished');
+    expect(gameEngine.toPublicState(party, 'a').turnEndsAt).toBeNull();
+  });
+});
