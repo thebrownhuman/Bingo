@@ -1,0 +1,29 @@
+<section class="called" aria-label="Called numbers">
+  <div class="head">
+    <h2 class="title" aria-hidden="true">Called numbers</h2>
+    <span class="count"><strong>{{ count() }}</strong> / {{ total() }}</span>
+  </div>
+
+  <div class="body">
+    <div class="latest-wrap" aria-hidden="true">
+      @for (n of latestList(); track n) {
+        <span class="latest">{{ n }}</span>
+      } @empty {
+        <span class="latest is-empty">–</span>
+      }
+      <span class="latest-label">Latest</span>
+    </div>
+
+    @if (history().length) {
+      <ol class="history" aria-label="Earlier numbers, newest first">
+        @for (n of history(); track n) {
+          <li class="chip">{{ n }}</li>
+        }
+      </ol>
+    } @else {
+      <p class="empty">{{ count() ? 'First number called!' : 'No numbers called yet.' }}</p>
+    }
+  </div>
+
+  <p class="sr-only" aria-live="polite" aria-atomic="true">{{ announcement() }}</p>
+</section>
