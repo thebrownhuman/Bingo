@@ -4,6 +4,9 @@ import { randomUUID } from 'crypto';
 import { requireAdmin, AuthedRequest } from '../auth/auth.middleware';
 import { userStore } from '../db/userStore';
 import { User } from '../types';
+import { isValidUsername, USERNAME_RULE_MESSAGE } from '../db/username';
+
+const DISPLAY_NAME_MAX = 40;
 
 export const adminRouter = Router();
 
@@ -25,15 +28,25 @@ adminRouter.post('/users', requireAdmin, (req, res) => {
     res.status(400).json({ error: { message: 'Password must be at least 6 characters.' } });
     return;
   }
-  if (userStore.byUsername(username)) {
+  const cleanUsername = String(username).trim();
+  const cleanDisplayName = String(displayName).trim();
+  if (!isValidUsername(cleanUsername)) {
+    res.status(400).json({ error: { message: USERNAME_RULE_MESSAGE } });
+    return;
+  }
+  if (cleanDisplayName.length < 1 || cleanDisplayName.length > DISPLAY_NAME_MAX) {
+    res.status(400).json({ error: { message: `Display name must be 1-${DISPLAY_NAME_MAX} characters.` } });
+    return;
+  }
+  if (userStore.byUsername(cleanUsername)) {
     res.status(409).json({ error: { message: 'That username is already taken.' } });
     return;
   }
   const user: User = {
     id: randomUUID(),
-    username: String(username).trim(),
+    username: cleanUsername,
     passwordHash: bcrypt.hashSync(String(password), 10),
-    displayName: String(displayName).trim(),
+    displayName: cleanDisplayName,
     role: 'player',
     games: [],
   };

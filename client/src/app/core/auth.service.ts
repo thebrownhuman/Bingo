@@ -5,35 +5,36 @@ import { AuthUser } from './models';
 import { serverUrl } from './server.config';
 
 const STORAGE_KEY = 'bingo-party-auth';
-const REMEMBER_KEY = 'bingo-party-remember';
+/** Older builds stored the plaintext password here for "remember me" — wiped on startup. */
+const LEGACY_REMEMBER_KEY = 'bingo-party-remember';
 
 interface StoredAuth {
   token: string;
   user: AuthUser;
 }
 
-interface RememberedCredentials {
-  username: string;
-  password: string;
-}
-
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   readonly current = signal<StoredAuth | null>(this.readStorage());
 
-  constructor(private http: HttpClient) {}
+  constructor(private http: HttpClient) {
+    localStorage.removeItem(LEGACY_REMEMBER_KEY);
+  }
 
+  /** The session token, or null once it has expired (the server would reject it anyway). */
   get token(): string | null {
-    return this.current()?.token ?? null;
+    const token = this.current()?.token ?? null;
+    return token && !isExpired(token) ? token : null;
   }
 
   get user(): AuthUser | null {
     return this.current()?.user ?? null;
   }
 
-  async login(username: string, password: string): Promise<void> {
+  /** `remember` asks the server for a long-lived (30-day) token instead of the default 12h one. */
+  async login(username: string, password: string, remember = false): Promise<void> {
     const result = await firstValueFrom(
-      this.http.post<StoredAuth>(`${serverUrl()}/api/auth/login`, { username, password })
+      this.http.post<StoredAuth>(`${serverUrl()}/api/auth/login`, { username, password, remember })
     );
     this.current.set(result);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(result));
@@ -49,38 +50,35 @@ export class AuthService {
     await firstValueFrom(
       this.http.post(`${serverUrl()}/api/auth/change-password`, { currentPassword, newPassword }, { headers })
     );
-    // Keep "remember me" auto-login working after the password changes.
-    const remembered = this.getRememberedCredentials();
-    if (remembered && remembered.username === this.user?.username) {
-      this.rememberCredentials(remembered.username, newPassword);
-    }
-  }
-
-  rememberCredentials(username: string, password: string): void {
-    localStorage.setItem(REMEMBER_KEY, JSON.stringify({ username, password }));
-  }
-
-  forgetCredentials(): void {
-    localStorage.removeItem(REMEMBER_KEY);
-  }
-
-  getRememberedCredentials(): RememberedCredentials | null {
-    const raw = localStorage.getItem(REMEMBER_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as RememberedCredentials;
-    } catch {
-      return null;
-    }
   }
 
   private readStorage(): StoredAuth | null {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     try {
-      return JSON.parse(raw) as StoredAuth;
+      const stored = JSON.parse(raw) as StoredAuth;
+      if (!stored?.token || isExpired(stored.token)) {
+        localStorage.removeItem(STORAGE_KEY);
+        return null;
+      }
+      return stored;
     } catch {
       return null;
     }
+  }
+}
+
+/**
+ * Reads the JWT's `exp` claim (no signature check — that's the server's job)
+ * so an expired session goes to the login screen instead of failing later.
+ */
+function isExpired(token: string): boolean {
+  try {
+    const payload = token.split('.')[1];
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+    const exp = (JSON.parse(json) as { exp?: number }).exp;
+    return typeof exp === 'number' && exp * 1000 <= Date.now();
+  } catch {
+    return true;
   }
 }

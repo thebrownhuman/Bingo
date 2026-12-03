@@ -6,6 +6,7 @@ import { DialogModule } from '@progress/kendo-angular-dialog';
 import { ThemeService } from './core/theme.service';
 import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
+import { SoundService } from './core/sound.service';
 
 @Component({
   selector: 'app-root',
@@ -16,16 +17,20 @@ import { AuthService } from './core/auth.service';
 })
 export class AppComponent {
   theme = inject(ThemeService);
+  sound = inject(SoundService);
   socket = inject(SocketService);
   private auth = inject(AuthService);
   private router = inject(Router);
 
   /** The theme toggle only makes sense on the home screen — hide it once you're in a party/room. */
   isLobbyRoute = signal(this.router.url.startsWith('/lobby'));
+  /** Sounds only play in a room, so the mute toggle shows there as well as beside the theme toggle in the lobby. */
+  isRoomRoute = signal(this.router.url.startsWith('/room'));
 
   constructor() {
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => {
       this.isLobbyRoute.set(this.router.url.startsWith('/lobby'));
+      this.isRoomRoute.set(this.router.url.startsWith('/room'));
     });
 
     // If we're still a live participant in a party that hasn't finished —

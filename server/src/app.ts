@@ -1,0 +1,67 @@
+import express from 'express';
+import cors from 'cors';
+import { createServer, Server as HttpServer } from 'http';
+import { Server } from 'socket.io';
+import { authRouter } from './auth/auth.routes';
+import { adminRouter } from './admin/admin.routes';
+import { playersRouter } from './players/players.routes';
+import { registerSocketHandlers, SocketOptions } from './socket/socket';
+
+/** Matches the reverse proxy's route so requests behind /bingo (LAN nginx container and the public Cloudflare deploy alike) reach this same endpoint. */
+export const SOCKET_IO_PATH = '/bingo/socket.io';
+
+export interface BingoServer {
+  httpServer: HttpServer;
+  io: Server;
+  /** Stops background work (presence watchdog) and closes every connection plus the HTTP server. */
+  close(): Promise<void>;
+}
+
+export function createApp() {
+  const app = express();
+  // Trust exactly one proxy hop: the client container's nginx, the only thing
+  // that can reach this server (no host port is published in docker-compose).
+  // With that, req.ip is the right-most X-Forwarded-For entry, or nginx's peer
+  // address when the header is absent. nginx doesn't set X-Forwarded-For itself,
+  // so on the public deploy the right-most entry is the one Cloudflare appends
+  // (the real visitor IP). On the LAN a client could send its own
+  // X-Forwarded-For and pick its rate-limit bucket — acceptable for a party
+  // game, and still capped per username+IP. Don't raise this number without
+  // also changing nginx, or clients could spoof arbitrary IPs.
+  app.set('trust proxy', 1);
+  app.use(cors());
+  app.use(express.json());
+  app.use('/api/auth', authRouter);
+  app.use('/api/admin', adminRouter);
+  app.use('/api/players', playersRouter);
+  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  return app;
+}
+
+/** Builds the HTTP + Socket.IO server without listening, so tests can boot it on an ephemeral port. */
+export function createBingoServer(options: SocketOptions = {}): BingoServer {
+  const httpServer = createServer(createApp());
+  const io = new Server(httpServer, { cors: { origin: '*' }, path: SOCKET_IO_PATH });
+  const stopSocketHandlers = registerSocketHandlers(io, options);
+  return {
+    httpServer,
+    io,
+    close: () =>
+      new Promise<void>((resolve) => {
+        stopSocketHandlers();
+        io.close(() => resolve());
+      }),
+  };
+}
+
+/** Listens on `port` (0 = any free port) on 0.0.0.0, so other devices on the same LAN can reach it. Resolves with the bound port. */
+export function startServer(port: number, options: SocketOptions = {}): Promise<BingoServer & { port: number }> {
+  const server = createBingoServer(options);
+  return new Promise((resolve) => {
+    server.httpServer.listen(port, '0.0.0.0', () => {
+      const address = server.httpServer.address();
+      const boundPort = typeof address === 'object' && address ? address.port : port;
+      resolve({ ...server, port: boundPort });
+    });
+  });
+}

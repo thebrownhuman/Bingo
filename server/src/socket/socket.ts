@@ -1,12 +1,18 @@
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
-import { gameEngine, GameError, HEARTBEAT_TIMEOUT_MS, MAX_PLAYERS } from '../game/game.engine';
+import { gameEngine, MAX_PLAYERS, timing } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
+import { whenActiveSession } from '../session/session.guard';
 import { PartyState } from '../types';
 
-/** How often to scan every party for players whose heartbeat has gone stale. Kept well under HEARTBEAT_TIMEOUT_MS so "away" shows up within about a second of actually going stale. */
+/** How often to scan every party for players whose heartbeat has gone stale. Kept well under the heartbeat timeout so "away" shows up within about a second of actually going stale. */
 const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
+
+export interface SocketOptions {
+  /** Defaults to PRESENCE_WATCHDOG_INTERVAL_MS; tests run it faster alongside shortened timeouts. */
+  presenceWatchdogIntervalMs?: number;
+}
 
 interface AuthedSocket extends Socket {
   user?: TokenPayload;
@@ -39,10 +45,7 @@ function broadcastState(io: Server, party: PartyState) {
  * qualify).
  */
 function notifyIfResumable(socket: AuthedSocket, userId: string): void {
-  const activeParty = partyStore.all().find((party) => {
-    const player = party.players.get(userId);
-    return !!player && !player.quit && party.status !== 'finished';
-  });
+  const activeParty = gameEngine.findLiveParty(userId);
   if (activeParty) {
     socket.emit('party:resume', { roomCode: activeParty.roomCode });
   }
@@ -66,29 +69,32 @@ function socketsForUserInRoom(io: Server, room: string, userId: string): AuthedS
  * gets marked away (and eventually kicked, same as a real disconnect) even
  * though no socket-level event ever told us they left.
  */
-function startPresenceWatchdog(io: Server) {
-  setInterval(() => {
+function startPresenceWatchdog(io: Server, intervalMs: number): NodeJS.Timeout {
+  return setInterval(() => {
     for (const party of partyStore.all()) {
       if (party.status === 'finished') continue;
       for (const player of party.players.values()) {
         if (player.quit || !player.connected) continue;
-        if (Date.now() - player.lastSeenAt <= HEARTBEAT_TIMEOUT_MS) continue;
+        if (Date.now() - player.lastSeenAt <= timing.heartbeatTimeoutMs) continue;
 
         gameEngine.handleDisconnect(party.roomCode, player.userId, (resolvedParty) => broadcastState(io, resolvedParty));
-        if (player.userId === party.adminUserId) {
-          gameEngine.handleOwnerDisconnect(party.roomCode, () => {
-            io.to(roomOf(party.roomCode)).emit('party:closed');
-          });
-        }
         broadcastState(io, party);
       }
     }
-  }, PRESENCE_WATCHDOG_INTERVAL_MS);
+  }, intervalMs);
 }
 
-export function registerSocketHandlers(io: Server) {
-  startPresenceWatchdog(io);
+/** Wires every socket event. Returns a function that stops the background presence watchdog. */
+export function registerSocketHandlers(io: Server, options: SocketOptions = {}): () => void {
+  const watchdog = startPresenceWatchdog(io, options.presenceWatchdogIntervalMs ?? PRESENCE_WATCHDOG_INTERVAL_MS);
   gameEngine.onStateChange((party) => broadcastState(io, party));
+  // Only reachable once nobody is left to take over as host, but a player
+  // still inside their disconnect grace may be listening.
+  gameEngine.onPartyClosed((roomCode) => {
+    const room = roomOf(roomCode);
+    io.to(room).emit('party:closed');
+    io.in(room).socketsLeave(room);
+  });
 
   io.use((socket: AuthedSocket, next) => {
     const token = socket.handshake.auth?.token as string | undefined;
@@ -115,6 +121,11 @@ export function registerSocketHandlers(io: Server) {
       notifyIfResumable(socket, user.userId);
     }
 
+    // Every party/board/game action only runs on the account's active socket,
+    // so a connection still sitting on a session:conflict can't play.
+    const onActiveSession = (event: string, handler: (payload: any, ack?: any) => void) =>
+      socket.on(event, whenActiveSession(user.userId, socket.id, handler));
+
     socket.on('session:force_login', () => {
       const currentSocketId = sessionRegistry.activeSocketId(user.userId);
       const otherSocket = currentSocketId ? io.sockets.sockets.get(currentSocketId) : undefined;
@@ -127,7 +138,7 @@ export function registerSocketHandlers(io: Server) {
       notifyIfResumable(socket, user.userId);
     });
 
-    socket.on('party:create', (payload: { maxPlayers?: number }, ack) => {
+    onActiveSession('party:create', (payload: { maxPlayers?: number }, ack) => {
       try {
         const party = gameEngine.createParty(user.userId, user.displayName, user.role, payload?.maxPlayers ?? MAX_PLAYERS);
         socket.join(roomOf(party.roomCode));
@@ -138,7 +149,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('party:join', (payload: { roomCode: string }, ack) => {
+    onActiveSession('party:join', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role);
         socket.join(roomOf(party.roomCode));
@@ -149,7 +160,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('board:set', (payload: { roomCode: string; layout: (number | null)[] }, ack) => {
+    onActiveSession('board:set', (payload: { roomCode: string; layout: (number | null)[] }, ack) => {
       try {
         const party = gameEngine.setLayout(payload.roomCode, user.userId, payload.layout);
         ack?.({ ok: true });
@@ -159,7 +170,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('board:randomize', (payload: { roomCode: string }, ack) => {
+    onActiveSession('board:randomize', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.randomizeLayout(payload.roomCode, user.userId);
         ack?.({ ok: true, layout: party.players.get(user.userId)?.layout });
@@ -169,7 +180,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('board:ready', (payload: { roomCode: string }, ack) => {
+    onActiveSession('board:ready', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.setReady(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -179,7 +190,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('board:unready', (payload: { roomCode: string }, ack) => {
+    onActiveSession('board:unready', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.unsetReady(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -189,7 +200,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('game:start', (payload: { roomCode: string }, ack) => {
+    onActiveSession('game:start', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.startGame(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -199,12 +210,36 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('presence:ping', (payload: { roomCode: string }) => {
-      const party = gameEngine.heartbeat(payload.roomCode, user.userId);
-      if (party) broadcastState(io, party);
+    /**
+     * Sent every couple of seconds from any screen while logged in, so
+     * presence belongs to the account, not the game-room page. Without a room
+     * code it refreshes the user's live party. A socket that isn't in that
+     * party's room yet (page reloaded onto the lobby) is put back in, so it
+     * keeps receiving state and its own disconnect is noticed.
+     */
+    onActiveSession('presence:ping', (payload?: { roomCode?: string }) => {
+      const changed = gameEngine.heartbeat(payload?.roomCode, user.userId);
+      if (changed) broadcastState(io, changed);
+
+      const live = gameEngine.findLiveParty(user.userId);
+      if (live && !socket.rooms.has(roomOf(live.roomCode))) {
+        socket.join(roomOf(live.roomCode));
+        socket.emit('state', gameEngine.toPublicState(live, user.userId));
+      }
     });
 
-    socket.on('game:call', (payload: { roomCode: string; number: number }, ack) => {
+    onActiveSession('party:leave', (payload: { roomCode: string }, ack) => {
+      try {
+        const party = gameEngine.leaveParty(payload.roomCode, user.userId);
+        socket.leave(roomOf(party.roomCode));
+        ack?.({ ok: true });
+        if (partyStore.get(party.roomCode)) broadcastState(io, party);
+      } catch (err) {
+        ack?.({ ok: false, error: (err as Error).message });
+      }
+    });
+
+    onActiveSession('game:call', (payload: { roomCode: string; number: number }, ack) => {
       try {
         const party = gameEngine.callNumber(payload.roomCode, user.userId, payload.number);
         ack?.({ ok: true });
@@ -214,7 +249,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('game:restart', (payload: { roomCode: string }, ack) => {
+    onActiveSession('game:restart', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.restartGame(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -224,7 +259,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('game:quit', (payload: { roomCode: string }, ack) => {
+    onActiveSession('game:quit', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.quitGame(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -234,7 +269,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('party:kick', (payload: { roomCode: string; targetUserId: string }, ack) => {
+    onActiveSession('party:kick', (payload: { roomCode: string; targetUserId: string }, ack) => {
       try {
         const party = gameEngine.kickPlayer(payload.roomCode, user.userId, payload.targetUserId);
         ack?.({ ok: true });
@@ -254,7 +289,10 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('disconnect', () => {
+    // "disconnecting", not "disconnect": socket.io has already emptied
+    // socket.rooms by the time "disconnect" fires, so a dropped socket would
+    // never start its grace timer and only the heartbeat watchdog caught it.
+    socket.on('disconnecting', () => {
       sessionRegistry.releaseIfCurrent(user.userId, socket.id);
       for (const room of socket.rooms) {
         if (!room.startsWith('party:')) continue;
@@ -263,13 +301,9 @@ export function registerSocketHandlers(io: Server) {
         if (!party || !party.players.has(user.userId)) continue;
         gameEngine.handleDisconnect(roomCode, user.userId, (resolvedParty) => broadcastState(io, resolvedParty));
         broadcastState(io, party);
-
-        if (user.userId === party.adminUserId) {
-          gameEngine.handleOwnerDisconnect(roomCode, () => {
-            io.to(roomOf(roomCode)).emit('party:closed');
-          });
-        }
       }
     });
   });
+
+  return () => clearInterval(watchdog);
 }

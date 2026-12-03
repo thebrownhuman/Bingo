@@ -1,6 +1,6 @@
 import { PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
 import { partyStore } from '../party/party.store';
-import { countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
+import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import { userStore } from '../db/userStore';
 
 export const DISCONNECT_GRACE_MS = 30_000;
@@ -11,17 +11,44 @@ export const TURN_TIMEOUT_MS = 30_000;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 7;
 
+export interface Timing {
+  disconnectGraceMs: number;
+  heartbeatTimeoutMs: number;
+  turnTimeoutMs: number;
+}
+
+export const DEFAULT_TIMING: Readonly<Timing> = {
+  disconnectGraceMs: DISCONNECT_GRACE_MS,
+  heartbeatTimeoutMs: HEARTBEAT_TIMEOUT_MS,
+  turnTimeoutMs: TURN_TIMEOUT_MS,
+};
+
+/** The timeouts actually in use. Defaults to the constants above; tests shorten them via `configureTiming`. */
+export const timing: Timing = { ...DEFAULT_TIMING };
+
+export function configureTiming(overrides: Partial<Timing>): void {
+  Object.assign(timing, overrides);
+}
+
 const disconnectTimers = new Map<string, NodeJS.Timeout>(); // key: `${roomCode}:${userId}`
-const ownerDisconnectTimers = new Map<string, NodeJS.Timeout>(); // key: roomCode
 const turnTimers = new Map<string, NodeJS.Timeout>(); // key: roomCode
+/** Epoch ms when the current turn's timer fires, so clients can show a countdown. key: roomCode */
+const turnDeadlines = new Map<string, number>();
 
 /** Registered once by the socket layer so internal timers can push a fresh broadcast without every caller having to thread a callback through. */
 let stateChangeListener: ((party: PartyState) => void) | null = null;
+/** Registered once by the socket layer to tell anyone still in the room that it's gone. */
+let partyClosedListener: ((roomCode: string) => void) | null = null;
 
 export class GameError extends Error {}
 
 function timerKey(roomCode: string, userId: string) {
   return `${roomCode}:${userId}`;
+}
+
+/** An integer within the board's 1-25 range (rejects strings, fractions, NaN). */
+function isBoardNumber(n: unknown): n is number {
+  return Number.isInteger(n) && (n as number) >= NUMBERS_MIN && (n as number) <= NUMBERS_MAX;
 }
 
 function emptyLayout(): (number | null)[] {
@@ -35,7 +62,10 @@ export const gameEngine = {
     adminRole: Role,
     maxPlayers: number = MAX_PLAYERS
   ): PartyState {
-    const clamped = Math.min(Math.max(maxPlayers, MIN_PLAYERS), MAX_PLAYERS);
+    // Anyone can host (Among Us style) — whoever creates the room is its host.
+    this.assertNotInOtherParty(adminUserId);
+    const requested = Number.isInteger(maxPlayers) ? maxPlayers : MAX_PLAYERS;
+    const clamped = Math.min(Math.max(requested, MIN_PLAYERS), MAX_PLAYERS);
     const party = partyStore.create(adminUserId, clamped);
     this.joinParty(party.roomCode, adminUserId, adminDisplayName, adminRole);
     return party;
@@ -44,6 +74,7 @@ export const gameEngine = {
   joinParty(roomCode: string, userId: string, displayName: string, role: Role): PartyState {
     const party = partyStore.get(roomCode);
     if (!party) throw new GameError('Room not found.');
+    this.assertNotInOtherParty(userId, party.roomCode);
     if (party.status !== 'setup' && !party.players.has(userId)) {
       throw new GameError('This game has already started.');
     }
@@ -52,8 +83,7 @@ export const gameEngine = {
       existing.connected = true;
       existing.disconnectedAt = null;
       existing.lastSeenAt = Date.now();
-      this.clearDisconnectTimer(roomCode, userId);
-      if (userId === party.adminUserId) this.clearOwnerDisconnectTimer(roomCode);
+      this.clearDisconnectTimer(party.roomCode, userId);
       return party;
     }
     if (party.players.size >= party.maxPlayers) {
@@ -79,9 +109,13 @@ export const gameEngine = {
     const party = this.requireParty(roomCode);
     const player = this.requirePlayer(party, userId);
     if (party.status !== 'setup') throw new GameError('Board is locked once the game has started.');
-    const filled = layout.filter((n) => n !== null);
-    const unique = new Set(filled);
-    if (filled.length !== 25 || unique.size !== 25) {
+    if (player.ready) throw new GameError('Un-ready before changing your board.');
+    const valid =
+      Array.isArray(layout) &&
+      layout.length === 25 &&
+      layout.every((n) => isBoardNumber(n)) &&
+      new Set(layout).size === 25;
+    if (!valid) {
       throw new GameError('Board must contain each number 1-25 exactly once.');
     }
     player.layout = layout;
@@ -100,6 +134,7 @@ export const gameEngine = {
   setReady(roomCode: string, userId: string): PartyState {
     const party = this.requireParty(roomCode);
     const player = this.requirePlayer(party, userId);
+    if (party.status !== 'setup') throw new GameError('The game has already started.');
     const filled = player.layout.filter((n) => n !== null);
     if (filled.length !== 25) throw new GameError('Fill every cell before marking ready.');
     player.ready = true;
@@ -141,6 +176,15 @@ export const gameEngine = {
     party.currentTurnIndex = 0;
     party.calledNumbers = [];
     party.winnerUserIds = [];
+    // Anyone who quit, was kicked, or isn't connected would otherwise linger
+    // as an unready ghost and block Start forever. The host always stays.
+    for (const player of [...party.players.values()]) {
+      if (player.userId === party.adminUserId) continue;
+      if (player.quit || !player.connected) {
+        this.clearDisconnectTimer(roomCode, player.userId);
+        party.players.delete(player.userId);
+      }
+    }
     for (const player of party.players.values()) {
       player.layout = emptyLayout();
       player.ready = false;
@@ -156,7 +200,7 @@ export const gameEngine = {
     if (party.status !== 'in_progress') throw new GameError('Game is not in progress.');
     const currentTurnUserId = party.turnOrder[party.currentTurnIndex];
     if (currentTurnUserId !== callerUserId) throw new GameError('Not your turn.');
-    if (number < 1 || number > 25) throw new GameError('Number out of range.');
+    if (!isBoardNumber(number)) throw new GameError('Number out of range.');
     if (party.calledNumbers.includes(number)) throw new GameError('That number was already called.');
 
     this.resolveCall(party, number);
@@ -207,6 +251,53 @@ export const gameEngine = {
     throw new GameError('There is nobody to remove right now.');
   },
 
+  /**
+   * Leaves a party that isn't mid-game (setup, or a finished game's results
+   * screen). Nothing is recorded — no game was played. If the host leaves,
+   * the next player takes over as host; if nobody is left, the party closes.
+   * Leaving a game in progress is `quitGame`, which counts as a loss.
+   */
+  leaveParty(roomCode: string, userId: string): PartyState {
+    const party = this.requireParty(roomCode);
+    this.requirePlayer(party, userId);
+    if (party.status === 'in_progress') throw new GameError('Use Quit to leave a game in progress.');
+
+    this.clearDisconnectTimer(party.roomCode, userId);
+    party.players.delete(userId);
+    if (party.adminUserId === userId) {
+      this.handOffHost(party);
+    } else if (party.players.size === 0) {
+      this.closeParty(party);
+    }
+    return party;
+  },
+
+  /**
+   * Among Us style: the room outlives its host. Hands the host role to the
+   * earliest-joined player still in the game (Map insertion order),
+   * preferring one who's connected. A finished game only hands off to a
+   * connected player, since nobody else can press "Play again". With no one
+   * to take over, the party is closed.
+   */
+  handOffHost(party: PartyState): void {
+    const leavingHostId = party.adminUserId;
+    const candidates = [...party.players.values()].filter((p) => p.userId !== leavingHostId && !p.quit);
+    const nextHost = candidates.find((p) => p.connected) ?? (party.status === 'finished' ? undefined : candidates[0]);
+    if (nextHost) {
+      party.adminUserId = nextHost.userId;
+      return;
+    }
+    this.closeParty(party);
+  },
+
+  /** Removes the party and every timer tied to it, then tells the socket layer. */
+  closeParty(party: PartyState): void {
+    this.clearTurnTimer(party.roomCode);
+    for (const userId of party.players.keys()) this.clearDisconnectTimer(party.roomCode, userId);
+    partyStore.remove(party.roomCode);
+    partyClosedListener?.(party.roomCode);
+  },
+
   /** Shared by a player quitting themselves and the host kicking someone out of a game in progress. */
   forceQuit(party: PartyState, userId: string): void {
     const player = this.requirePlayer(party, userId);
@@ -244,6 +335,8 @@ export const gameEngine = {
       // Turn order/index may have shifted — give whoever's up now a fresh window.
       this.scheduleTurnTimer(party);
     }
+
+    if (userId === party.adminUserId) this.handOffHost(party);
   },
 
   /**
@@ -290,6 +383,25 @@ export const gameEngine = {
     party.currentTurnIndex = (party.currentTurnIndex + 1) % party.turnOrder.length;
   },
 
+  /**
+   * The party this user is currently a live participant in: still in
+   * `players`, not quit, and the party hasn't finished.
+   */
+  findLiveParty(userId: string): PartyState | undefined {
+    return partyStore.all().find((party) => {
+      const player = party.players.get(userId);
+      return !!player && !player.quit && party.status !== 'finished';
+    });
+  },
+
+  /** A user may only be live in one party at a time; rejoining that same room is fine. */
+  assertNotInOtherParty(userId: string, roomCode?: string): void {
+    const live = this.findLiveParty(userId);
+    if (live && live.roomCode !== roomCode?.toUpperCase()) {
+      throw new GameError(`You're already in room ${live.roomCode}.`);
+    }
+  },
+
   requireParty(roomCode: string): PartyState {
     const party = partyStore.get(roomCode);
     if (!party) throw new GameError('Room not found.');
@@ -321,6 +433,7 @@ export const gameEngine = {
       currentTurnUserId: party.status === 'in_progress' ? party.turnOrder[party.currentTurnIndex] : null,
       calledNumbers: party.calledNumbers,
       winnerUserIds: party.winnerUserIds,
+      turnEndsAt: party.status === 'in_progress' ? (turnDeadlines.get(party.roomCode) ?? null) : null,
       yourLayout: you ? you.layout : emptyLayout(),
     };
   },
@@ -345,6 +458,8 @@ export const gameEngine = {
    *    waiting on them), then they're kicked out the same way `quitGame`
    *    would kick them — recorded as a loss, removed from the turn order,
    *    everyone else keeps playing.
+   * If they were the host, the host role moves on (see `handOffHost`) —
+   * that's also what happens when the host drops off a finished game.
    * `onResolved` lets the socket layer broadcast the result.
    */
   handleDisconnect(roomCode: string, userId: string, onResolved: (party: PartyState) => void): void {
@@ -366,36 +481,36 @@ export const gameEngine = {
 
       if (currentParty.status === 'setup') {
         currentParty.players.delete(userId);
-        onResolved(currentParty);
-        return;
-      }
-
-      if (currentParty.status !== 'in_progress') return;
-
-      const currentTurnUserId = currentParty.turnOrder[currentParty.currentTurnIndex];
-      if (currentTurnUserId === userId) {
-        const autoNumber = pickRandomRemaining(currentParty.calledNumbers);
-        if (autoNumber !== null) {
-          this.resolveCall(currentParty, autoNumber);
+      } else if (currentParty.status === 'in_progress') {
+        const currentTurnUserId = currentParty.turnOrder[currentParty.currentTurnIndex];
+        if (currentTurnUserId === userId) {
+          const autoNumber = pickRandomRemaining(currentParty.calledNumbers);
+          if (autoNumber !== null) {
+            this.resolveCall(currentParty, autoNumber);
+          }
+        }
+        if (currentParty.status === 'in_progress' && !currentParty.players.get(userId)?.quit) {
+          this.forceQuit(currentParty, userId);
         }
       }
-      if (currentParty.status === 'in_progress' && !currentParty.players.get(userId)?.quit) {
-        this.forceQuit(currentParty, userId);
-      }
-      onResolved(currentParty);
-    }, DISCONNECT_GRACE_MS);
+
+      if (currentParty.adminUserId === userId) this.handOffHost(currentParty);
+      if (partyStore.get(roomCode)) onResolved(currentParty);
+    }, timing.disconnectGraceMs);
     disconnectTimers.set(key, timer);
   },
 
   /**
-   * Called on every client heartbeat ping. Refreshes the player's last-seen
+   * Called on every client heartbeat ping. Without a room code (the client
+   * pings from any screen, not just the game room) it applies to the user's
+   * live party, if any. Refreshes the player's last-seen
    * timestamp and, if a stale heartbeat had already marked them disconnected,
    * reverses that the moment pings resume — same as a fresh socket
    * reconnect. Returns the party if state actually changed (so the caller
    * knows to broadcast), or null if there was nothing to update.
    */
-  heartbeat(roomCode: string, userId: string): PartyState | null {
-    const party = partyStore.get(roomCode);
+  heartbeat(roomCode: string | null | undefined, userId: string): PartyState | null {
+    const party = roomCode ? partyStore.get(roomCode) : this.findLiveParty(userId);
     if (!party) return null;
     const player = party.players.get(userId);
     if (!player) return null;
@@ -403,8 +518,7 @@ export const gameEngine = {
     if (!player.connected) {
       player.connected = true;
       player.disconnectedAt = null;
-      this.clearDisconnectTimer(roomCode, userId);
-      if (userId === party.adminUserId) this.clearOwnerDisconnectTimer(roomCode);
+      this.clearDisconnectTimer(party.roomCode, userId);
       return party;
     }
     return null;
@@ -417,6 +531,11 @@ export const gameEngine = {
    */
   onStateChange(listener: (party: PartyState) => void): void {
     stateChangeListener = listener;
+  },
+
+  /** Registered once by the socket layer; called with the room code whenever a party is closed. */
+  onPartyClosed(listener: (roomCode: string) => void): void {
+    partyClosedListener = listener;
   },
 
   /**
@@ -436,6 +555,7 @@ export const gameEngine = {
     const expectedUserId = party.turnOrder[party.currentTurnIndex];
     const timer = setTimeout(() => {
       turnTimers.delete(roomCode);
+      turnDeadlines.delete(roomCode);
       const currentParty = partyStore.get(roomCode);
       if (!currentParty || currentParty.status !== 'in_progress') return;
       const currentTurnUserId = currentParty.turnOrder[currentParty.currentTurnIndex];
@@ -446,45 +566,17 @@ export const gameEngine = {
         this.resolveCall(currentParty, autoNumber); // reschedules the next turn's timer itself
       }
       stateChangeListener?.(currentParty);
-    }, TURN_TIMEOUT_MS);
+    }, timing.turnTimeoutMs);
     turnTimers.set(roomCode, timer);
+    turnDeadlines.set(roomCode, Date.now() + timing.turnTimeoutMs);
   },
 
   clearTurnTimer(roomCode: string): void {
+    turnDeadlines.delete(roomCode);
     const t = turnTimers.get(roomCode);
     if (t) {
       clearTimeout(t);
       turnTimers.delete(roomCode);
     }
-  },
-
-  clearOwnerDisconnectTimer(roomCode: string): void {
-    const t = ownerDisconnectTimers.get(roomCode);
-    if (t) {
-      clearTimeout(t);
-      ownerDisconnectTimers.delete(roomCode);
-    }
-  },
-
-  /**
-   * The party only lives as long as its owner (admin) sticks around. Other
-   * players can come and go — including bailing out to the home screen —
-   * without the room disappearing. But if the admin disconnects and doesn't
-   * reconnect within the grace period, tear the whole party down so it
-   * doesn't linger in memory forever.
-   */
-  handleOwnerDisconnect(roomCode: string, onClosed: () => void): void {
-    this.clearOwnerDisconnectTimer(roomCode);
-    const timer = setTimeout(() => {
-      ownerDisconnectTimers.delete(roomCode);
-      const party = partyStore.get(roomCode);
-      if (!party) return;
-      const admin = party.players.get(party.adminUserId);
-      if (admin?.connected) return; // reconnected before the timer fired
-      this.clearTurnTimer(roomCode);
-      partyStore.remove(roomCode);
-      onClosed();
-    }, DISCONNECT_GRACE_MS);
-    ownerDisconnectTimers.set(roomCode, timer);
   },
 };

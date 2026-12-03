@@ -74,4 +74,6 @@ export interface PublicPartyState {
   currentTurnUserId: string | null;
   calledNumbers: number[];
   winnerUserIds: string[];
+  /** Epoch ms when the current turn auto-resolves; null when no turn timer is running. */
+  turnEndsAt: number | null;
 }
