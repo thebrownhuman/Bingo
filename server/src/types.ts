@@ -54,6 +54,8 @@ export interface PartyState {
   /** Every player who completed 5 lines on the same call is a co-winner. */
   winnerUserIds: string[];
   createdAt: number;
+  /** Epoch ms when the game last finished (null otherwise); idle finished parties are swept after a TTL. */
+  finishedAt: number | null;
 }
 
 export interface PublicPlayer {
@@ -76,4 +78,6 @@ export interface PublicPartyState {
   winnerUserIds: string[];
   /** Epoch ms when the current turn auto-resolves; null when no turn timer is running. */
   turnEndsAt: number | null;
+  /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` for clock skew. */
+  serverNow: number;
 }

@@ -1,21 +1,33 @@
 # Bingo Party
 
-Local-LAN, real-time multiplayer Bingo. See `.planning/specs/bingo-party.md` and
-`.planning/specs/architecture.md` for the full design. `stitch_bingo_party_mobile_app/`
-holds the Stitch design export the visual language (colors, type, spacing) was pulled from.
+Real-time multiplayer Bingo for a room full of phones — played on the LAN or over the
+internet at `https://<your-domain>/bingo/`. Angular 18 + Kendo UI client (`client/`),
+Node/Express/Socket.IO server (`server/`), one JSON file per user in a Docker volume.
+See `.planning/specs/` for the design. `stitch_bingo_party_mobile_app/` holds the Stitch
+design export the visual language was pulled from.
 
-## Run it
+## How it plays
 
-**Backend** (Node + Express + Socket.IO):
+- **Anyone can host** (Among Us style): any signed-in player creates a room and shares
+  its room code; others join with the code. If the host leaves, hosting migrates to
+  another player in the room. Admin accounts manage users; hosting needs no admin role.
+- **Accounts** are created by an admin in the admin panel (there is no public sign-up).
+- **Remember me** on the login page asks the server for a **30-day session token**
+  instead of the default 12-hour one. No password is ever stored on the device; older
+  builds that saved the password in `localStorage` have it wiped on startup.
+
+## Local development
+
+**Backend** (Node 22+):
 
 ```bash
 cd server
 npm install
-npm run seed   # creates admin/admin123 + player1-4/player123 — edit src/db/seed.ts to change accounts
+npm run seed   # DEV ONLY — creates well-known demo accounts, see below
 npm run dev    # http://localhost:3000
 ```
 
-**Frontend** (Angular):
+**Frontend**:
 
 ```bash
 cd client
@@ -23,29 +35,144 @@ npm install
 npm start      # http://localhost:4200
 ```
 
-Open `http://localhost:4200` on the host machine, and `http://<host-lan-ip>:4200` on
-any other device on the same WiFi (the client auto-derives the API/socket URL from
-whatever hostname loaded the page — see `client/src/app/core/server.config.ts`).
-You may need to allow the port through Windows Firewall for other devices to connect.
+> **`npm run seed` is for local development only.** It creates accounts with
+> publicly known passwords (listed in `server/src/db/seed.ts`). Never run it against
+> a production data volume, and never expose a seeded instance to the internet.
 
-## Seeded accounts
+Tests: `cd server && npm test` (Vitest). CI (`.github/workflows/ci.yml`) runs the
+server typecheck + tests and the client production build on every push and PR.
 
-| Username | Password | Role |
-|---|---|---|
-| admin | admin123 | admin (plays too, per spec) |
-| player1-4 | player123 | player |
+## Docker deploy
 
-## What's implemented
+The stack is `docker-compose.yml`: the `client` image (nginx) listens on host port
+**4011** and proxies `/bingo/api` and `/bingo/socket.io` to the `server` container,
+which has no published port. Player data lives in the `bingo-data` named volume.
 
-Full game loop from the spec: private board arrangement (tap-to-place + swap, or one-tap
-Randomize), Ready gating, admin-started round-robin turns, global number-call marking
-across every player's independently-shuffled board, live lines-completed tracking, and
-win detection (5 lines). Disconnect handling (30s grace + auto-call) is implemented
-server-side in `server/src/game/game.engine.ts` but has no dedicated UI indicator yet.
+### 1. Secrets
 
-The UI is built entirely on **Kendo UI for Angular** (a real Telerik license is
-activated locally via `~/.telerik/telerik-license.txt` — see `client/telerik-license.txt`,
-gitignored): Card, Avatar, Chip/ChipList, Button, TextBox + FloatingLabel, ProgressBar,
+```bash
+cp .env.example .env
+# generate a JWT secret (32+ random bytes) and paste it into .env:
+openssl rand -base64 48
+# or: node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
+```
+
+`JWT_SECRET` is required — compose refuses to start without it, and the server refuses
+the built-in dev secret in production. Changing it logs everyone out.
+
+#### Kendo UI license
+
+Put the Telerik license key in `telerik-license.txt` at the repo root (gitignored, never
+commit it). Compose passes it to the client build as a **BuildKit secret**
+(`build.secrets: telerik_license`), so it is mounted only during `kendo-ui-license
+activate` and never stored in an image layer. Without the file the build fails at the
+compose level; with an empty file it builds but every visitor sees Kendo's license banner.
+
+For CI, add the key as the GitHub Actions secret **`TELERIK_LICENSE`**
+(Settings → Secrets and variables → Actions). Without it the client job still builds,
+unlicensed, with a warning.
+
+### 2. Build and run
+
+```bash
+docker compose build
+docker compose up -d
+docker compose ps        # both services should become "healthy"
+```
+
+Open `http://<host-lan-ip>:4011/bingo/` on the LAN. Both containers have healthchecks
+(server: `/api/health`, client: nginx `/healthz`), logs rotate (`json-file`, 3 × 10 MB),
+and the server runs as the unprivileged `node` user under `tini`.
+
+#### First admin account
+
+There is no sign-up, so the first admin has to be created out of band. Run the seed
+**locally** (dev checkout), sign in as the seeded super-admin, **change its password
+immediately and delete the demo player accounts**, then copy the resulting
+`server/data/players/*.json` into the volume:
+
+```bash
+docker compose cp server/data/players/. server:/app/data/players/
+docker compose exec -u root server chown -R node:node /app/data
+```
+
+### 3. Upgrading an existing volume (one-time chown)
+
+Images before this change ran the server as **root**, so files already in `bingo-data`
+are owned by root and the server (now `node`, uid 1000) cannot write them — logins work
+but password changes / new users fail with `EACCES`. Fix once after upgrading:
+
+```bash
+docker compose run --rm --no-deps -u root server chown -R node:node /app/data
+docker compose up -d
+```
+
+A fresh volume needs nothing: it is initialised from the image with `node` ownership.
+
+### 4. Backups
+
+`scripts/backup-data.sh [dir] [keep]` tars the `bingo-data` volume to
+`bingo-data-YYYYmmdd-HHMMSS.tar.gz` (default `./backups`, keeps the newest 14) using a
+read-only mount, so the game can keep running. Windows: `scripts/backup-data.ps1`.
+
+```cron
+# daily at 03:30, keep two weeks
+30 3 * * * cd /opt/bingo && ./scripts/backup-data.sh /var/backups/bingo 14 >> /var/log/bingo-backup.log 2>&1
+```
+
+The restore steps are in the script header. Copy backups off the host too.
+
+### 5. Behind Cloudflare
+
+The public site sits behind Cloudflare. nginx (`client/nginx/`) is configured for that:
+
+- **Real client IP.** `set_real_ip_from` lists Cloudflare's published edge ranges
+  (`client/nginx/cloudflare-realip.conf`, refresh with `scripts/update-cloudflare-ips.sh`)
+  and `real_ip_header CF-Connecting-IP`. nginx then **overwrites** `X-Forwarded-For`
+  with that single address before proxying, and the server trusts exactly one proxy hop
+  (`trust proxy 1`). A client can no longer pick its own rate-limit bucket by sending a
+  fake `X-Forwarded-For`.
+- **LAN clients** that connect straight to `:4011` are not in the Cloudflare ranges, so
+  they are keyed by their real TCP peer address (and their `CF-Connecting-IP` is ignored).
+  If Docker's port publishing NATs every LAN client to one gateway address (Docker
+  Desktop does), they share one rate-limit bucket — fine for a party.
+- If you reach the origin through **cloudflared** (Tunnel) instead of a proxied DNS
+  record, requests come from the tunnel's address, not Cloudflare's ranges: add that
+  address (e.g. the cloudflared container's network) as another `set_real_ip_from`.
+- **Lock down the origin.** The IP logic is only sound if the internet cannot hit port
+  4011 directly (bypassing Cloudflare). Keep 4011 closed on the router/firewall to
+  everything except the LAN (or use a Tunnel), and check from outside that
+  `http://<public-ip>:4011/` does not answer.
+- **Rate limit.** `/bingo/api/auth/` is limited to 10 requests/minute per IP (burst 5)
+  in nginx, on top of the server's own login limiter.
+- **Headers.** `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options: DENY`,
+  a Content-Security-Policy (with `frame-ancestors 'none'`), and `server_tokens off`.
+  **HSTS is left to Cloudflare** (SSL/TLS → Edge Certificates), since the origin also
+  serves plain HTTP on the LAN.
+
+#### Content-Security-Policy and the inline theme script
+
+`src/index.html` has an inline script that applies the saved theme before Angular boots,
+and Angular's build adds `onload="this.media='all'"` handlers to stylesheet links. Both
+are allowed by **sha256 hash**, not `'unsafe-inline'`. The hashes are computed from the
+**built** `index.html` by `client/scripts/csp-hashes.mjs` during the Docker build, which
+writes the nginx `csp.conf` snippet — so editing the inline script needs no manual step.
+To see or recompute them by hand:
+
+```bash
+cd client
+npx ng build
+node scripts/csp-hashes.mjs dist/client/browser/index.html
+```
+
+If the browser console reports a CSP violation, rebuild the client image; if a new
+external origin is needed (fonts, images), add it to the policy in that script.
+
+## Implementation notes
+
+The UI is built entirely on **Kendo UI for Angular** (a commercial Telerik license is
+activated at build time from the gitignored `telerik-license.txt` at the repo root — see
+[Kendo license](#kendo-ui-license)): Card, Avatar, Chip/ChipList, Button, TextBox + FloatingLabel, ProgressBar,
 Loader, Dialog (game-over modal), and NotificationService (toasts on turn-change,
 number-called, and errors). Brand colors/radius/font are applied via a Sass variable
 override in `client/src/theme.scss` (Kendo's own `!default` variables — `$primary`,
@@ -76,32 +203,13 @@ otherwise conflict. Non-Kendo chrome (our own `--surface`/`--on-surface`/etc. to
 `styles.css`) flips via a `:root[data-theme='dark']` block, toggled on `<html>` at the
 same time.
 
-### Remember me
-
-Login page has a "Remember me on this device" checkbox. When checked, username and
-password are saved to `localStorage` (`bingo-party-remember`) and auto-fill the form on
-return visits (`client/src/app/core/auth.service.ts` — `rememberCredentials` /
-`getRememberedCredentials` / `forgetCredentials`). This is separate from the session
-token (`bingo-party-auth`), which is always persisted regardless of this checkbox so a
-logged-in session survives a refresh either way.
-
-**Security note:** this stores the raw password in plaintext in `localStorage`,
-which is fine for this app's threat model (local-only LAN party game, casual
-pre-seeded low-stakes accounts, opt-in checkbox) but would not be an acceptable
-pattern for anything internet-facing or handling real credentials.
-
 ## Deviations from the original architecture doc (worth knowing)
 
 - **User storage is a JSON file** (`server/src/db/userStore.ts`), not SQLite — avoids
-  native module build tooling on Windows. Fine at this scale (a handful of pre-seeded
+  native module build tooling on Windows. Fine at this scale (a handful of
   accounts); swap in SQLite later if that ever matters.
 - **Board arrangement uses tap-to-select-then-place**, not native drag-and-drop (tap a
   number, tap a cell to place it; tap two filled cells to swap; double-tap to return to
   tray). Kendo's Sortable component doesn't cleanly model a fixed 25-slot grid with
   holes, so this was kept as a reliable custom interaction instead of forcing it.
 
-## Known gaps for a next pass
-
-- No visible "player disconnected" indicator in the UI (state exists, just not rendered).
-- Admin can't see anyone's board layout by design — the admin panel only shows lines-completed counts, which is correct per spec but worth a design pass.
-- No reconnect-into-existing-session UX on the client (server supports it — same userId rejoining re-attaches — but a refreshed browser currently has to navigate back to the room URL manually).

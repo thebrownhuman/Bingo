@@ -81,17 +81,17 @@ describe('create / join', () => {
   });
 
   it('rejects unknown room', () => {
-    expect(() => gameEngine.joinParty('ZZZZ', 'b', 'B', 'player')).toThrow('Room not found.');
+    expect(() => gameEngine.joinParty('ZZZZ', 'b', 'B', 'player')).toThrow('Room not found or not joinable.');
   });
 
   it('rejects joining a full room', () => {
     const party = setupParty(['a', 'b'], 2);
-    expect(() => gameEngine.joinParty(party.roomCode, 'c', 'C', 'player')).toThrow('This room is full.');
+    expect(() => gameEngine.joinParty(party.roomCode, 'c', 'C', 'player')).toThrow('Room not found or not joinable.');
   });
 
   it('rejects new players once started but lets existing ones rejoin', () => {
     const party = startedParty(['a', 'b']);
-    expect(() => gameEngine.joinParty(party.roomCode, 'c', 'C', 'player')).toThrow('This game has already started.');
+    expect(() => gameEngine.joinParty(party.roomCode, 'c', 'C', 'player')).toThrow('Room not found or not joinable.');
     party.players.get('b')!.connected = false;
     gameEngine.joinParty(party.roomCode, 'b', 'B', 'player');
     expect(party.players.get('b')!.connected).toBe(true);

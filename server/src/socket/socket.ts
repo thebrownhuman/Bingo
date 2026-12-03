@@ -1,10 +1,11 @@
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
-import { gameEngine, MAX_PLAYERS, timing } from '../game/game.engine';
+import { gameEngine, JOIN_ERROR, MAX_PLAYERS, RemovalReason, timing } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
-import { whenActiveSession } from '../session/session.guard';
+import { AckFn, safeHandler, whenActiveSession } from '../session/session.guard';
 import { PartyState } from '../types';
+import { RATE_LIMIT_ERROR, newEventBucket, tryTakeJoin } from './rateLimiter';
 
 /** How often to scan every party for players whose heartbeat has gone stale. Kept well under the heartbeat timeout so "away" shows up within about a second of actually going stale. */
 const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
@@ -16,10 +17,33 @@ export interface SocketOptions {
 
 interface AuthedSocket extends Socket {
   user?: TokenPayload;
+  /** Stable per-browser id from the handshake; a reconnect from the same browser takes over its own session silently. */
+  deviceId?: string;
+}
+
+/** Payload shape of `party:removed`, shared with the client. */
+export interface PartyRemovedEvent {
+  roomCode: string;
+  reason: RemovalReason;
+}
+
+const MAX_DEVICE_ID_LENGTH = 128;
+
+function parseDeviceId(raw: unknown): string | undefined {
+  return typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_DEVICE_ID_LENGTH ? raw : undefined;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 function roomOf(roomCode: string) {
-  return `party:${roomCode.toUpperCase()}`;
+  return `party:${String(roomCode).toUpperCase()}`;
+}
+
+/** Room codes of every party room this socket is currently in. */
+function partyRoomsOf(socket: Socket): string[] {
+  return [...socket.rooms].filter((room) => room.startsWith('party:')).map((room) => room.slice('party:'.length));
 }
 
 function broadcastState(io: Server, party: PartyState) {
@@ -71,17 +95,43 @@ function socketsForUserInRoom(io: Server, room: string, userId: string): AuthedS
  */
 function startPresenceWatchdog(io: Server, intervalMs: number): NodeJS.Timeout {
   return setInterval(() => {
-    for (const party of partyStore.all()) {
-      if (party.status === 'finished') continue;
-      for (const player of party.players.values()) {
-        if (player.quit || !player.connected) continue;
-        if (Date.now() - player.lastSeenAt <= timing.heartbeatTimeoutMs) continue;
+    try {
+      // Idle finished parties are closed here too, so abandoned results
+      // screens don't pile up in memory.
+      gameEngine.sweepFinishedParties();
+      for (const party of partyStore.all()) {
+        if (party.status === 'finished') continue;
+        for (const player of party.players.values()) {
+          if (player.quit || !player.connected) continue;
+          if (Date.now() - player.lastSeenAt <= timing.heartbeatTimeoutMs) continue;
 
-        gameEngine.handleDisconnect(party.roomCode, player.userId, (resolvedParty) => broadcastState(io, resolvedParty));
-        broadcastState(io, party);
+          gameEngine.handleDisconnect(party.roomCode, player.userId, (resolvedParty) => broadcastState(io, resolvedParty));
+          broadcastState(io, party);
+        }
       }
+    } catch (err) {
+      console.error('[socket] presence watchdog failed:', err);
     }
   }, intervalMs);
+}
+
+/** Tells a removed player's sockets why, and stops them receiving that room's traffic. */
+function removeFromRoom(io: Server, roomCode: string, userId: string, reason: RemovalReason): void {
+  const room = roomOf(roomCode);
+  const event: PartyRemovedEvent = { roomCode: roomCode.toUpperCase(), reason };
+  for (const socket of socketsForUserInRoom(io, room, userId)) {
+    socket.emit('party:removed', event);
+    socket.leave(room);
+  }
+}
+
+/** Every socket of this account, other than `exceptSocketId`, oldest first. */
+function socketsOfUser(io: Server, userId: string, exceptSocketId: string): AuthedSocket[] {
+  const matches: AuthedSocket[] = [];
+  for (const socket of io.sockets.sockets.values() as Iterable<AuthedSocket>) {
+    if (socket.id !== exceptSocketId && socket.user?.userId === userId && socket.connected) matches.push(socket);
+  }
+  return matches;
 }
 
 /** Wires every socket event. Returns a function that stops the background presence watchdog. */
@@ -92,9 +142,12 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   // still inside their disconnect grace may be listening.
   gameEngine.onPartyClosed((roomCode) => {
     const room = roomOf(roomCode);
+    const event: PartyRemovedEvent = { roomCode: roomCode.toUpperCase(), reason: 'closed' };
     io.to(room).emit('party:closed');
+    io.to(room).emit('party:removed', event);
     io.in(room).socketsLeave(room);
   });
+  gameEngine.onPlayerRemoved((roomCode, userId, reason) => removeFromRoom(io, roomCode, userId, reason));
 
   io.use((socket: AuthedSocket, next) => {
     const token = socket.handshake.auth?.token as string | undefined;
@@ -102,111 +155,198 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     const payload = authService.verify(token);
     if (!payload) return next(new Error('Invalid or expired token.'));
     socket.user = payload;
+    socket.deviceId = parseDeviceId(socket.handshake.auth?.deviceId);
     next();
   });
 
   io.on('connection', (socket: AuthedSocket) => {
     const user = socket.user!;
+    const events = newEventBucket();
+
+    /** Claims the account's session for this socket and tells it so. */
+    const becomeActive = (target: AuthedSocket) => {
+      sessionRegistry.claim(user.userId, target.id);
+      target.emit('session:ready');
+      notifyIfResumable(target, user.userId);
+    };
 
     // Session takeover: if this account is already connected from another
     // tab/device, don't silently displace it — ask the new connection to
-    // confirm before kicking the old one.
+    // confirm before kicking the old one. The same browser coming back
+    // (matching deviceId, e.g. a reload whose old socket hasn't dropped yet)
+    // takes over without asking.
     const existingSocketId = sessionRegistry.activeSocketId(user.userId);
-    const existingSocket = existingSocketId ? io.sockets.sockets.get(existingSocketId) : undefined;
+    const existingSocket = existingSocketId ? (io.sockets.sockets.get(existingSocketId) as AuthedSocket | undefined) : undefined;
     if (existingSocket && existingSocket.id !== socket.id) {
-      socket.emit('session:conflict');
+      if (socket.deviceId && existingSocket.deviceId === socket.deviceId) {
+        becomeActive(socket);
+        existingSocket.disconnect(true);
+      } else {
+        socket.emit('session:conflict');
+      }
     } else {
-      sessionRegistry.claim(user.userId, socket.id);
-      socket.emit('session:ready');
-      notifyIfResumable(socket, user.userId);
+      becomeActive(socket);
     }
 
+    /** Per-connection token bucket shared by every event this socket sends. */
+    const withinRateLimit = (ack: AckFn): boolean => {
+      if (events.tryTake()) return true;
+      ack({ ok: false, error: RATE_LIMIT_ERROR });
+      return false;
+    };
+
     // Every party/board/game action only runs on the account's active socket,
-    // so a connection still sitting on a session:conflict can't play.
-    const onActiveSession = (event: string, handler: (payload: any, ack?: any) => void) =>
-      socket.on(event, whenActiveSession(user.userId, socket.id, handler));
+    // so a connection still sitting on a session:conflict can't play. The
+    // wrapper also sanitises the payload and ack and catches anything thrown.
+    const onActiveSession = (event: string, handler: (payload: any, ack: AckFn) => void) =>
+      socket.on(
+        event,
+        whenActiveSession(
+          user.userId,
+          socket.id,
+          (payload, ack) => {
+            if (!withinRateLimit(ack)) return;
+            handler(payload, ack);
+          },
+          event
+        )
+      );
 
-    socket.on('session:force_login', () => {
-      const currentSocketId = sessionRegistry.activeSocketId(user.userId);
-      const otherSocket = currentSocketId ? io.sockets.sockets.get(currentSocketId) : undefined;
-      if (otherSocket && otherSocket.id !== socket.id) {
-        otherSocket.emit('session:kicked');
-        otherSocket.disconnect(true);
+    /**
+     * Pulls this socket out of every party room except `keepRoomCode`, and
+     * refreshes whoever is still in those parties. Used after creating or
+     * joining a room, so a socket never keeps listening to a finished party
+     * (or one it quit) after moving on.
+     */
+    const leaveOtherPartyRooms = (keepRoomCode: string) => {
+      for (const roomCode of partyRoomsOf(socket)) {
+        if (roomCode === keepRoomCode.toUpperCase()) continue;
+        socket.leave(roomOf(roomCode));
+        const other = partyStore.get(roomCode);
+        if (other) broadcastState(io, other);
       }
-      sessionRegistry.claim(user.userId, socket.id);
-      socket.emit('session:ready');
-      notifyIfResumable(socket, user.userId);
-    });
+    };
 
-    onActiveSession('party:create', (payload: { maxPlayers?: number }, ack) => {
+    /**
+     * Leaves the socket.io rooms of finished parties before the engine leaves
+     * them, so the user doesn't hear `party:closed` for a room they're walking
+     * away from. Returns a function that undoes it if the create/join fails.
+     */
+    const detachFromFinishedParties = (exceptRoomCode?: string): (() => void) => {
+      const detached: string[] = [];
+      for (const roomCode of partyRoomsOf(socket)) {
+        if (roomCode === exceptRoomCode?.toUpperCase()) continue;
+        const party = partyStore.get(roomCode);
+        if (party?.status === 'finished' && party.players.has(user.userId)) {
+          socket.leave(roomOf(roomCode));
+          detached.push(roomCode);
+        }
+      }
+      return () => {
+        for (const roomCode of detached) {
+          if (partyStore.get(roomCode)?.players.has(user.userId)) socket.join(roomOf(roomCode));
+        }
+      };
+    };
+
+    socket.on(
+      'session:force_login',
+      safeHandler('session:force_login', (_payload, ack) => {
+        if (!withinRateLimit(ack)) return;
+        const currentSocketId = sessionRegistry.activeSocketId(user.userId);
+        const otherSocket = currentSocketId ? io.sockets.sockets.get(currentSocketId) : undefined;
+        if (otherSocket && otherSocket.id !== socket.id) {
+          otherSocket.emit('session:kicked');
+          otherSocket.disconnect(true);
+        }
+        becomeActive(socket);
+      })
+    );
+
+    onActiveSession('party:create', (payload: { maxPlayers?: unknown }, ack) => {
+      const reattach = detachFromFinishedParties();
       try {
-        const party = gameEngine.createParty(user.userId, user.displayName, user.role, payload?.maxPlayers ?? MAX_PLAYERS);
+        const maxPlayers = typeof payload.maxPlayers === 'number' ? payload.maxPlayers : MAX_PLAYERS;
+        const party = gameEngine.createParty(user.userId, user.displayName, user.role, maxPlayers);
+        leaveOtherPartyRooms(party.roomCode);
         socket.join(roomOf(party.roomCode));
-        ack?.({ ok: true, roomCode: party.roomCode });
+        ack({ ok: true, roomCode: party.roomCode });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        reattach();
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
-    onActiveSession('party:join', (payload: { roomCode: string }, ack) => {
+    onActiveSession('party:join', (payload: { roomCode?: unknown }, ack) => {
+      if (!tryTakeJoin(user.userId)) {
+        ack({ ok: false, error: RATE_LIMIT_ERROR });
+        return;
+      }
+      if (typeof payload.roomCode !== 'string' || !partyStore.get(payload.roomCode)) {
+        ack({ ok: false, error: JOIN_ERROR });
+        return;
+      }
+      const reattach = detachFromFinishedParties(payload.roomCode);
       try {
         const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role);
+        leaveOtherPartyRooms(party.roomCode);
         socket.join(roomOf(party.roomCode));
-        ack?.({ ok: true, roomCode: party.roomCode });
+        ack({ ok: true, roomCode: party.roomCode });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        reattach();
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('board:set', (payload: { roomCode: string; layout: (number | null)[] }, ack) => {
       try {
         const party = gameEngine.setLayout(payload.roomCode, user.userId, payload.layout);
-        ack?.({ ok: true });
+        ack({ ok: true });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('board:randomize', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.randomizeLayout(payload.roomCode, user.userId);
-        ack?.({ ok: true, layout: party.players.get(user.userId)?.layout });
+        ack({ ok: true, layout: party.players.get(user.userId)?.layout });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('board:ready', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.setReady(payload.roomCode, user.userId);
-        ack?.({ ok: true });
+        ack({ ok: true });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('board:unready', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.unsetReady(payload.roomCode, user.userId);
-        ack?.({ ok: true });
+        ack({ ok: true });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('game:start', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.startGame(payload.roomCode, user.userId);
-        ack?.({ ok: true });
+        ack({ ok: true });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
@@ -217,8 +357,9 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * party's room yet (page reloaded onto the lobby) is put back in, so it
      * keeps receiving state and its own disconnect is noticed.
      */
-    onActiveSession('presence:ping', (payload?: { roomCode?: string }) => {
-      const changed = gameEngine.heartbeat(payload?.roomCode, user.userId);
+    onActiveSession('presence:ping', (payload: { roomCode?: unknown }) => {
+      const roomCode = typeof payload.roomCode === 'string' ? payload.roomCode : undefined;
+      const changed = gameEngine.heartbeat(roomCode, user.userId);
       if (changed) broadcastState(io, changed);
 
       const live = gameEngine.findLiveParty(user.userId);
@@ -228,81 +369,94 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       }
     });
 
-    onActiveSession('party:leave', (payload: { roomCode: string }, ack) => {
+    onActiveSession('party:leave', (payload: { roomCode?: unknown }, ack) => {
+      const party = partyStore.get(payload.roomCode);
+      const room = party ? roomOf(party.roomCode) : undefined;
+      const wasInRoom = room ? socket.rooms.has(room) : false;
+      // Leave the socket.io room first: if this was the last player the
+      // engine closes the party, and the leaver shouldn't hear party:closed.
+      if (room) socket.leave(room);
       try {
-        const party = gameEngine.leaveParty(payload.roomCode, user.userId);
-        socket.leave(roomOf(party.roomCode));
-        ack?.({ ok: true });
-        if (partyStore.get(party.roomCode)) broadcastState(io, party);
+        const left = gameEngine.leaveParty(payload.roomCode as string, user.userId);
+        ack({ ok: true });
+        if (partyStore.get(left.roomCode)) broadcastState(io, left);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        if (room && wasInRoom) socket.join(room);
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('game:call', (payload: { roomCode: string; number: number }, ack) => {
       try {
         const party = gameEngine.callNumber(payload.roomCode, user.userId, payload.number);
-        ack?.({ ok: true });
+        ack({ ok: true });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('game:restart', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.restartGame(payload.roomCode, user.userId);
-        ack?.({ ok: true });
+        ack({ ok: true });
         broadcastState(io, party);
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('game:quit', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.quitGame(payload.roomCode, user.userId);
-        ack?.({ ok: true });
+        ack({ ok: true });
         broadcastState(io, party);
+        // Still in the room (quit players keep watching the game they left)
+        // until they create or join another party, which leaves it.
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     onActiveSession('party:kick', (payload: { roomCode: string; targetUserId: string }, ack) => {
       try {
+        // The engine's onPlayerRemoved hook sends the kicked player
+        // `party:removed` and pulls them out of the room; `party:kicked` is
+        // kept for clients that predate that event.
+        const room = partyStore.get(payload.roomCode) ? roomOf(payload.roomCode) : undefined;
+        const kickedSockets = room ? socketsForUserInRoom(io, room, String(payload.targetUserId)) : [];
         const party = gameEngine.kickPlayer(payload.roomCode, user.userId, payload.targetUserId);
-        ack?.({ ok: true });
+        ack({ ok: true });
+        for (const kickedSocket of kickedSockets) kickedSocket.emit('party:kicked');
         broadcastState(io, party);
-
-        // The kicked player might not be in party.players any more (setup
-        // kicks remove them outright), so they wouldn't get anything from
-        // broadcastState above — tell them directly and pull them out of
-        // the socket.io room so they stop receiving this room's traffic.
-        const room = roomOf(payload.roomCode);
-        for (const kickedSocket of socketsForUserInRoom(io, room, payload.targetUserId)) {
-          kickedSocket.emit('party:kicked');
-          kickedSocket.leave(room);
-        }
       } catch (err) {
-        ack?.({ ok: false, error: (err as Error).message });
+        ack({ ok: false, error: errorMessage(err) });
       }
     });
 
     // "disconnecting", not "disconnect": socket.io has already emptied
     // socket.rooms by the time "disconnect" fires, so a dropped socket would
     // never start its grace timer and only the heartbeat watchdog caught it.
-    socket.on('disconnecting', () => {
-      sessionRegistry.releaseIfCurrent(user.userId, socket.id);
-      for (const room of socket.rooms) {
-        if (!room.startsWith('party:')) continue;
-        const roomCode = room.replace('party:', '');
-        const party = partyStore.get(roomCode);
-        if (!party || !party.players.has(user.userId)) continue;
-        gameEngine.handleDisconnect(roomCode, user.userId, (resolvedParty) => broadcastState(io, resolvedParty));
-        broadcastState(io, party);
-      }
-    });
+    socket.on(
+      'disconnecting',
+      safeHandler('disconnecting', () => {
+        const wasActive = sessionRegistry.activeSocketId(user.userId) === socket.id;
+        sessionRegistry.releaseIfCurrent(user.userId, socket.id);
+        for (const roomCode of partyRoomsOf(socket)) {
+          const party = partyStore.get(roomCode);
+          if (!party || !party.players.has(user.userId)) continue;
+          gameEngine.handleDisconnect(roomCode, user.userId, (resolvedParty) => broadcastState(io, resolvedParty));
+          broadcastState(io, party);
+        }
+        // A tab that was told session:conflict can take over now that the
+        // active one is gone: the newest waiting socket becomes active.
+        if (wasActive) {
+          const waiting = socketsOfUser(io, user.userId, socket.id);
+          const next = waiting[waiting.length - 1];
+          if (next) becomeActive(next);
+        }
+      })
+    );
   });
 
   return () => clearInterval(watchdog);

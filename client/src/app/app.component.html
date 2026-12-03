@@ -1,3 +1,4 @@
+<app-connection-banner />
 @if (isLobbyRoute()) {
 <button
   kendoButton
@@ -77,26 +78,12 @@
 </kendo-dialog>
 }
 
-@if (socket.partyClosed()) {
-<kendo-dialog [width]="340">
-  <div style="display: flex; flex-direction: column; gap: 14px; padding: 4px 0; text-align: center;">
-    <div class="headline-md">Party closed</div>
-    <p style="font-size: 14px; color: var(--on-surface-variant); margin: 0;">
-      The party host disconnected, so this room has been closed.
-    </p>
-    <button kendoButton themeColor="primary" (click)="acknowledgePartyClosed()">OK</button>
-  </div>
-</kendo-dialog>
-}
-
-@if (socket.kicked()) {
+@if (socket.removed(); as removal) {
 <kendo-dialog [width]="340">
   <div style="display: flex; flex-direction: column; gap: 14px; padding: 4px 0; text-align: center;">
     <div class="headline-md">Removed from party</div>
-    <p style="font-size: 14px; color: var(--on-surface-variant); margin: 0;">
-      The host removed you from this party.
-    </p>
-    <button kendoButton themeColor="primary" (click)="acknowledgeKickedFromParty()">OK</button>
+    <p style="font-size: 14px; color: var(--on-surface-variant); margin: 0;">{{ removal.message }}</p>
+    <button kendoButton themeColor="primary" (click)="acknowledgeRemoved()">OK</button>
   </div>
 </kendo-dialog>
 }

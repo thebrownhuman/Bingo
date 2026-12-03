@@ -11,6 +11,10 @@ import { resolveJwtSecret } from '../auth/auth.service';
 import { DEFAULT_TIMING, configureTiming, gameEngine } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { userStore } from '../db/userStore';
+import { RATE_LIMIT_ERROR, configureRateLimits, resetJoinBuckets } from './rateLimiter';
+
+/** Integration clients ping every 50ms, far above the real client's 2s, so the default limits are lifted here and lowered per test. */
+const TEST_RATE_LIMITS = { eventBurst: 10_000, eventsPerSec: 10_000, joinBurst: 10_000, joinsPerMin: 10_000 };
 
 /**
  * Boots the real HTTP + Socket.IO server in-process on an ephemeral port and
@@ -40,13 +44,17 @@ type State = {
   calledNumbers: number[];
   winnerUserIds: string[];
   yourLayout: (number | null)[];
+  turnEndsAt: number | null;
+  serverNow: number;
 };
+type Removed = { roomCode: string; reason: string };
 
 interface TestClient {
   userId: string;
   socket: ClientSocket;
   states: State[];
   events: string[];
+  removed: Removed[];
   latest(): State | undefined;
   emit(event: string, payload?: unknown): Promise<Ack>;
   startPinging(): void;
@@ -81,10 +89,10 @@ async function waitUntil(check: () => boolean, label: string, timeoutMs = 2_000)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Connects as `userId` and resolves once the server says whether this is the active session. */
-async function connect(userId: string, { ping = true } = {}): Promise<TestClient> {
+async function connect(userId: string, { ping = true, deviceId }: { ping?: boolean; deviceId?: string } = {}): Promise<TestClient> {
   const socket = connectClient(url, {
     path: SOCKET_IO_PATH,
-    auth: { token: tokenFor(userId) },
+    auth: deviceId ? { token: tokenFor(userId), deviceId } : { token: tokenFor(userId) },
     transports: ['websocket'],
     forceNew: true,
     reconnection: false,
@@ -95,6 +103,7 @@ async function connect(userId: string, { ping = true } = {}): Promise<TestClient
     socket,
     states: [],
     events: [],
+    removed: [],
     latest: () => client.states[client.states.length - 1],
     emit: (event, payload = {}) => new Promise((resolve) => socket.emit(event, payload, (ack: Ack) => resolve(ack))),
     startPinging() {
@@ -112,9 +121,10 @@ async function connect(userId: string, { ping = true } = {}): Promise<TestClient
     },
   };
   socket.on('state', (state: State) => client.states.push(state));
-  for (const event of ['session:ready', 'session:conflict', 'party:closed', 'party:kicked', 'party:resume']) {
+  for (const event of ['session:ready', 'session:conflict', 'session:kicked', 'party:closed', 'party:kicked', 'party:resume', 'disconnect']) {
     socket.on(event, () => client.events.push(event));
   }
+  socket.on('party:removed', (payload: Removed) => client.removed.push(payload));
   clients.push(client);
   await waitUntil(() => client.events.includes('session:ready') || client.events.includes('session:conflict'), `${userId} session`);
   if (ping) client.startPinging();
@@ -146,6 +156,7 @@ async function readyAndStart(roomCode: string, host: TestClient, layouts: Map<Te
 
 beforeAll(async () => {
   configureTiming(TEST_TIMING);
+  configureRateLimits(TEST_RATE_LIMITS);
   server = await startServer(0, { presenceWatchdogIntervalMs: 25 });
   url = `http://127.0.0.1:${server.port}`;
 });
@@ -154,6 +165,8 @@ afterEach(async () => {
   for (const client of clients.splice(0)) client.close();
   for (const party of partyStore.all()) gameEngine.closeParty(party);
   configureTiming(TEST_TIMING);
+  configureRateLimits(TEST_RATE_LIMITS);
+  resetJoinBuckets();
   await sleep(20);
 });
 
@@ -316,5 +329,227 @@ describe('socket integration: presence from any screen', () => {
     p3.stopPinging();
     await waitUntil(() => host.latest()!.players.find((p) => p.userId === p3.userId)!.quit, 'p3 quit after grace', 1_500);
     expect(partyStore.get(roomCode)!.players.get(p2.userId)!.quit).toBe(false);
+  });
+});
+
+/** Emits with a raw (possibly non-function) ack and resolves after a short pause, for malformed-input probes. */
+async function emitRaw(client: TestClient, event: string, ...args: unknown[]): Promise<void> {
+  client.socket.emit(event, ...args);
+  await sleep(20);
+}
+
+describe('hardening: malformed input never takes the server down', () => {
+  it('survives bad ping payloads, non-function acks and wrong types, then keeps serving', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2);
+
+    await emitRaw(host, 'presence:ping', { roomCode: 5 });
+    await emitRaw(host, 'presence:ping', { roomCode: { toUpperCase: 1 } });
+    await emitRaw(host, 'presence:ping', 5);
+    await emitRaw(host, 'presence:ping', null);
+    await emitRaw(host, 'presence:ping', 'ABCD', 'not-a-function');
+    await emitRaw(p2, 'party:join', { roomCode }, 'x');
+    await emitRaw(p2, 'party:join', { roomCode: 5 }, 42);
+    await emitRaw(p2, 'party:create', 'garbage', { not: 'a function' });
+    await emitRaw(host, 'board:set', { roomCode, layout: 'nope' }, 'x');
+    await emitRaw(host, 'game:call', { roomCode: [], number: {} }, 'x');
+    await emitRaw(host, 'party:kick', { roomCode: 7, targetUserId: { a: 1 } }, null);
+    await emitRaw(host, 'party:leave', { roomCode: 9 }, 'x');
+
+    expect(await p2.emit('party:join', { roomCode: 5 })).toEqual({ ok: false, error: 'Room not found or not joinable.' });
+    expect(await host.emit('board:set', { roomCode: { x: 1 }, layout: IDENTITY })).toEqual({ ok: false, error: 'Room not found.' });
+
+    // Still alive: the same sockets play on, and a brand-new connection works.
+    expect((await host.emit('board:randomize', { roomCode })).ok).toBe(true);
+    const fresh = await connect(newUserId('fresh'));
+    expect((await fresh.emit('party:create', {})).ok).toBe(true);
+    expect((await (await fetch(`${url}/api/health`)).json()).ok).toBe(true);
+    errors.mockRestore();
+  });
+
+  it('drops a connection that sends a frame over the 16 KB buffer limit, and the server stays up', async () => {
+    const big = await connect(newUserId('big'));
+    big.socket.emit('board:set', { roomCode: 'ABCD', layout: 'x'.repeat(20_000) });
+    await waitUntil(() => big.events.includes('disconnect'), 'oversized sender disconnected');
+    const after = await connect(newUserId('after'));
+    expect((await after.emit('party:create', {})).ok).toBe(true);
+  });
+});
+
+describe('hardening: rate limits', () => {
+  it('drops events past the per-socket burst with an error ack', async () => {
+    configureRateLimits({ eventBurst: 3, eventsPerSec: 0.001 });
+    const c = await connect(newUserId('spam'), { ping: false });
+    const acks = [];
+    for (let i = 0; i < 5; i++) acks.push(await c.emit('board:randomize', { roomCode: 'ZZZZ' }));
+    expect(acks.slice(0, 3).every((a) => a.error === 'Room not found.')).toBe(true);
+    expect(acks.slice(3)).toEqual([
+      { ok: false, error: RATE_LIMIT_ERROR },
+      { ok: false, error: RATE_LIMIT_ERROR },
+    ]);
+  });
+
+  it('limits party:join per account, across reconnects', async () => {
+    configureRateLimits({ joinBurst: 2, joinsPerMin: 0.001 });
+    resetJoinBuckets();
+    const userId = newUserId('joiner');
+    const first = await connect(userId);
+    expect((await first.emit('party:join', { roomCode: 'ZZZZ' })).error).toBe('Room not found or not joinable.');
+    first.close();
+    await sleep(30);
+    const second = await connect(userId);
+    expect((await second.emit('party:join', { roomCode: 'ZZZZ' })).error).toBe('Room not found or not joinable.');
+    expect(await second.emit('party:join', { roomCode: 'ZZZZ' })).toEqual({ ok: false, error: RATE_LIMIT_ERROR });
+  });
+});
+
+describe('hardening: generic join error', () => {
+  it('missing, started and full rooms all give the same message', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const late = await connect(newUserId('late'));
+    const roomCode = await partyOf(host, p2);
+    const generic = { ok: false, error: 'Room not found or not joinable.' };
+    expect(await late.emit('party:join', { roomCode: 'ZZZZ' })).toEqual(generic);
+    expect(await late.emit('party:join', {})).toEqual(generic);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER]]));
+    expect(await late.emit('party:join', { roomCode })).toEqual(generic);
+
+    const small = await connect(newUserId('small'));
+    const created = await small.emit('party:create', { maxPlayers: 2 });
+    expect((await (await connect(newUserId('fill'))).emit('party:join', { roomCode: created.roomCode })).ok).toBe(true);
+    expect(await late.emit('party:join', { roomCode: created.roomCode })).toEqual(generic);
+  });
+});
+
+describe('hardening: deviceId session takeover', () => {
+  it('the same deviceId takes over silently and the old socket is dropped', async () => {
+    const userId = newUserId('dev');
+    const first = await connect(userId, { deviceId: 'device-a' });
+    const second = await connect(userId, { deviceId: 'device-a' });
+    expect(second.events).toContain('session:ready');
+    expect(second.events).not.toContain('session:conflict');
+    await waitUntil(() => first.events.includes('disconnect'), 'old socket dropped');
+    expect(first.events).not.toContain('session:kicked');
+    expect((await second.emit('party:create', {})).ok).toBe(true);
+  });
+
+  it('a different or missing deviceId still gets session:conflict', async () => {
+    const userId = newUserId('dev');
+    await connect(userId, { deviceId: 'device-a' });
+    const other = await connect(userId, { deviceId: 'device-b', ping: false });
+    const none = await connect(userId, { ping: false });
+    expect(other.events).toEqual(['session:conflict']);
+    expect(none.events).toEqual(['session:conflict']);
+  });
+
+  it('a waiting socket gets session:ready once the active one disconnects', async () => {
+    const userId = newUserId('dev');
+    const first = await connect(userId);
+    const waiting = await connect(userId, { ping: false });
+    expect(waiting.events).toEqual(['session:conflict']);
+    first.close();
+    await waitUntil(() => waiting.events.includes('session:ready'), 'waiting socket promoted');
+    expect((await waiting.emit('party:create', {})).ok).toBe(true);
+  });
+});
+
+describe('hardening: party:removed and room hygiene', () => {
+  it('a setup kick sends party:removed and stops room traffic', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2);
+    expect((await host.emit('party:kick', { roomCode, targetUserId: p2.userId })).ok).toBe(true);
+    await waitUntil(() => p2.removed.length === 1, 'kicked player told');
+    expect(p2.removed[0]).toEqual({ roomCode, reason: 'kicked' });
+    const count = p2.states.length;
+    await host.emit('board:randomize', { roomCode });
+    await sleep(50);
+    expect(p2.states.length).toBe(count);
+  });
+
+  it('a restart drop sends party:removed with reason restart', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const p3 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2, p3);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER], [p3, LOSER]]));
+    expect((await p3.emit('game:quit', { roomCode })).ok).toBe(true);
+    expect((await p2.emit('game:quit', { roomCode })).ok).toBe(true);
+    await waitUntil(() => host.latest()!.status === 'finished', 'host wins');
+    expect((await host.emit('game:restart', { roomCode })).ok).toBe(true);
+    await waitUntil(() => p3.removed.length === 1 && p2.removed.length === 1, 'quitters told');
+    expect(p3.removed[0]).toEqual({ roomCode, reason: 'restart' });
+  });
+
+  it('a setup disconnect timeout sends party:removed with reason timeout to a half-open socket', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2);
+    p2.stopPinging(); // socket stays open, heartbeat goes stale
+    await waitUntil(() => p2.removed.length === 1, 'stale player removed', 1_500);
+    expect(p2.removed[0]).toEqual({ roomCode, reason: 'timeout' });
+  });
+
+  it('the last player leaving does not get party:closed', async () => {
+    const solo = await connect(newUserId('solo'));
+    const created = await solo.emit('party:create', {});
+    expect(await solo.emit('party:leave', { roomCode: created.roomCode })).toEqual({ ok: true });
+    await sleep(50);
+    expect(partyStore.get(created.roomCode!)).toBeUndefined();
+    expect(solo.events).not.toContain('party:closed');
+    expect(solo.removed).toEqual([]);
+  });
+
+  it('creating a party after a finished game leaves the old room; others get party:closed once', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER]]));
+    expect((await p2.emit('game:quit', { roomCode })).ok).toBe(true);
+    await waitUntil(() => host.latest()!.status === 'finished', 'finished');
+
+    const created = await host.emit('party:create', {});
+    expect(created.ok).toBe(true);
+    // p2 quit, so nobody can take over: the old party closes, once.
+    await waitUntil(() => p2.events.includes('party:closed'), 'old party closed');
+    await sleep(50);
+    expect(p2.events.filter((e) => e === 'party:closed')).toHaveLength(1);
+    expect(p2.removed).toEqual([{ roomCode, reason: 'closed' }]);
+    expect(host.events).not.toContain('party:closed');
+    expect(partyStore.get(roomCode)).toBeUndefined();
+    expect(host.latest()!.roomCode).toBe(created.roomCode);
+  });
+
+  it('joining elsewhere after quitting stops traffic from the old game', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const p3 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2, p3);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER], [p3, LOSER]]));
+    expect((await p3.emit('game:quit', { roomCode })).ok).toBe(true);
+
+    const other = await connect(newUserId('other'));
+    const created = await other.emit('party:create', {});
+    expect((await p3.emit('party:join', { roomCode: created.roomCode })).ok).toBe(true);
+    await sleep(30);
+    const before = p3.states.filter((s) => s.roomCode === roomCode).length;
+    const up = [host, p2].find((c) => c.userId === host.latest()!.currentTurnUserId)!;
+    expect((await up.emit('game:call', { roomCode, number: 1 })).ok).toBe(true);
+    await sleep(50);
+    expect(p3.states.filter((s) => s.roomCode === roomCode).length).toBe(before);
+  });
+
+  it('state carries serverNow alongside turnEndsAt', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER]]));
+    const state = host.latest()!;
+    expect(typeof state.serverNow).toBe('number');
+    expect(Math.abs(state.serverNow - Date.now())).toBeLessThan(1_000);
+    expect(state.turnEndsAt! - state.serverNow).toBeGreaterThan(0);
   });
 });

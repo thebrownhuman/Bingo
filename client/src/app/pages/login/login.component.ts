@@ -1,4 +1,4 @@
-import { Component, signal } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { LayoutModule } from '@progress/kendo-angular-layout';
@@ -7,6 +7,7 @@ import { InputsModule } from '@progress/kendo-angular-inputs';
 import { LabelModule } from '@progress/kendo-angular-label';
 import { IndicatorsModule } from '@progress/kendo-angular-indicators';
 import { AuthService } from '../../core/auth.service';
+import { FlashService } from '../../core/flash.service';
 
 @Component({
   selector: 'app-login',
@@ -19,7 +20,8 @@ export class LoginComponent {
   password = '';
   rememberMe = false;
   loading = signal(false);
-  errorMessage = signal<string | null>(null);
+  /** E.g. "Session expired, please sign in again." when the server refused a stored token. */
+  errorMessage = signal<string | null>(inject(FlashService).consume());
 
   constructor(private auth: AuthService, private router: Router) {}
 

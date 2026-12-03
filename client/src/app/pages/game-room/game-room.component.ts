@@ -10,6 +10,8 @@ import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
 import { PublicPartyState } from '../../core/models';
+import { FlashService } from '../../core/flash.service';
+import { turnRemainingMs } from '../../core/socket-utils';
 import { BoardSetupComponent } from '../board-setup/board-setup.component';
 import { PlayerListComponent } from '../../components/player-list/player-list.component';
 import { TurnBannerComponent } from '../../components/turn-banner/turn-banner.component';
@@ -50,6 +52,7 @@ export class GameRoomComponent implements OnInit {
   private router = inject(Router);
   private notification = inject(NotificationService);
   private sound = inject(SoundService);
+  private flash = inject(FlashService);
   auth = inject(AuthService);
   socket = inject(SocketService);
   readonly turnSeconds = TURN_SECONDS;
@@ -81,12 +84,14 @@ export class GameRoomComponent implements OnInit {
   hasQuit = computed(() => this.me()?.quit ?? false);
   meId = computed(() => this.auth.user?.userId ?? null);
 
-  /** Ticks every second while a turn timer runs, driving the countdown ring. */
+  /** Ticks every second while the countdown is on screen, driving the ring. */
   private now = signal(Date.now());
+  private tick: ReturnType<typeof setInterval> | null = null;
   /**
    * Local-clock deadline for the current turn. Re-derived on every state
-   * push, and the remaining time is clamped to the turn length, so a client
-   * clock running behind the server can't show more than a full turn.
+   * push: with the server's clock offset when known (`serverNow`), else
+   * against the local clock. Either way the remaining time is clamped to the
+   * turn length, so skew can't show more than a full turn.
    */
   private localTurnDeadline = signal<number | null>(null);
   secondsLeft = computed(() => {
@@ -102,9 +107,8 @@ export class GameRoomComponent implements OnInit {
   private yourTurnSoundTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
-    const tick = setInterval(() => this.now.set(Date.now()), 1000);
     inject(DestroyRef).onDestroy(() => {
-      clearInterval(tick);
+      this.stopTick();
       if (this.yourTurnSoundTimer) clearTimeout(this.yourTurnSoundTimer);
     });
 
@@ -112,17 +116,23 @@ export class GameRoomComponent implements OnInit {
     effect(
       () => {
         const endsAt = this.state()?.turnEndsAt ?? null;
+        const offset = this.socket.clockOffset();
         const now = Date.now();
         this.now.set(now);
         if (endsAt === null) {
           this.localTurnDeadline.set(null);
           return;
         }
-        const remaining = Math.min(Math.max(endsAt - now, 0), TURN_SECONDS * 1000);
-        this.localTurnDeadline.set(now + remaining);
+        this.localTurnDeadline.set(now + turnRemainingMs(endsAt, now, offset, TURN_SECONDS * 1000));
       },
       { allowSignalWrites: true },
     );
+
+    // Run the 1s tick only while the countdown ring is actually shown.
+    effect(() => {
+      const visible = this.localTurnDeadline() !== null && this.state()?.status === 'in_progress';
+      untracked(() => (visible ? this.startTick() : this.stopTick()));
+    });
 
     // Sound effects on real state changes only. The first state seen for a
     // room (fresh load, reload, resume) is just recorded, never replayed.
@@ -143,6 +153,32 @@ export class GameRoomComponent implements OnInit {
       const newHost = state.players.find((p) => p.userId === state.adminUserId);
       this.showInfo(isMe ? "You're now the host" : `${newHost?.displayName ?? 'Someone else'} is now the host`);
     });
+  }
+
+  private startTick(): void {
+    if (this.tick) return;
+    this.tick = setInterval(() => this.now.set(Date.now()), 1000);
+  }
+
+  private stopTick(): void {
+    if (this.tick) clearInterval(this.tick);
+    this.tick = null;
+  }
+
+  /**
+   * Runs one server action with the shared busy flag: ignores the tap while
+   * another action is pending (no double-submits), and always clears the
+   * flag — SocketService resolves timeouts to a failed ack, and `finally`
+   * covers anything else.
+   */
+  private async withBusy(action: () => Promise<void>): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    try {
+      await action();
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   private playSoundsFor(state: PublicPartyState): void {
@@ -185,10 +221,13 @@ export class GameRoomComponent implements OnInit {
     this.roomCode = this.route.snapshot.paramMap.get('code') ?? '';
     this.socket.connect();
     // Presence pings now come from SocketService on every screen; this page only has to (re)join its room.
-    if (this.socket.state()?.roomCode !== this.roomCode.toUpperCase()) {
+    const haveState = this.socket.state()?.roomCode === this.roomCode.toUpperCase();
+    this.socket.enterRoom(this.roomCode);
+    if (!haveState) {
       this.socket.joinParty(this.roomCode).then((ack) => {
         if (!ack.ok) {
-          this.errorMessage.set(ack.error ?? 'Could not join that room.');
+          // Shown by the lobby — this page is about to go away.
+          this.flash.set(ack.error ?? 'Could not join that room.');
           this.router.navigate(['/lobby']);
         }
       });
@@ -225,35 +264,32 @@ export class GameRoomComponent implements OnInit {
     });
   }
 
-  async submitReady(layout: (number | null)[]): Promise<void> {
-    this.busy.set(true);
-    this.errorMessage.set(null);
-    const setAck = await this.socket.setBoard(this.roomCode, layout);
-    if (!setAck.ok) {
-      this.showError(setAck.error ?? 'Could not save your board.');
-      this.busy.set(false);
-      return;
-    }
-    const readyAck = await this.socket.setReady(this.roomCode);
-    if (!readyAck.ok) {
-      this.showError(readyAck.error ?? 'Could not mark ready.');
-    }
-    this.busy.set(false);
+  submitReady(layout: (number | null)[]): Promise<void> {
+    return this.withBusy(async () => {
+      this.errorMessage.set(null);
+      const setAck = await this.socket.setBoard(this.roomCode, layout);
+      if (!setAck.ok) {
+        this.showError(setAck.error ?? 'Could not save your board.');
+        return;
+      }
+      const readyAck = await this.socket.setReady(this.roomCode);
+      if (!readyAck.ok) this.showError(readyAck.error ?? 'Could not mark ready.');
+    });
   }
 
-  async startGame(): Promise<void> {
-    this.busy.set(true);
-    const ack = await this.socket.startGame(this.roomCode);
-    if (!ack.ok) this.showError(ack.error ?? 'Could not start the game.');
-    this.busy.set(false);
+  startGame(): Promise<void> {
+    return this.withBusy(async () => {
+      const ack = await this.socket.startGame(this.roomCode);
+      if (!ack.ok) this.showError(ack.error ?? 'Could not start the game.');
+    });
   }
 
-  async callNumber(n: number): Promise<void> {
-    if (!this.isMyTurn()) return;
-    this.busy.set(true);
-    const ack = await this.socket.callNumber(this.roomCode, n);
-    if (!ack.ok) this.showError(ack.error ?? 'Could not call that number.');
-    this.busy.set(false);
+  callNumber(n: number): Promise<void> {
+    if (!this.isMyTurn()) return Promise.resolve();
+    return this.withBusy(async () => {
+      const ack = await this.socket.callNumber(this.roomCode, n);
+      if (!ack.ok) this.showError(ack.error ?? 'Could not call that number.');
+    });
   }
 
   /** Tapping a cell on your own board calls that number directly, instead of picking it from a separate list. */
@@ -271,11 +307,11 @@ export class GameRoomComponent implements OnInit {
   }
 
   /** Resets this same room back to setup so everyone can play another round. */
-  async playAgain(): Promise<void> {
-    this.busy.set(true);
-    const ack = await this.socket.restartGame(this.roomCode);
-    if (!ack.ok) this.showError(ack.error ?? 'Could not start a new game.');
-    this.busy.set(false);
+  playAgain(): Promise<void> {
+    return this.withBusy(async () => {
+      const ack = await this.socket.restartGame(this.roomCode);
+      if (!ack.ok) this.showError(ack.error ?? 'Could not start a new game.');
+    });
   }
 
   openLeaveConfirm(): void {
@@ -287,16 +323,16 @@ export class GameRoomComponent implements OnInit {
   }
 
   /** Leaves before the game starts: no loss recorded, and you're free to join or host another party. */
-  async confirmLeave(): Promise<void> {
-    this.busy.set(true);
-    const ack = await this.socket.leaveParty(this.roomCode);
-    this.busy.set(false);
-    this.leaveConfirmOpen.set(false);
-    if (!ack.ok) {
-      this.showError(ack.error ?? 'Could not leave the party.');
-      return;
-    }
-    this.router.navigate(['/lobby']);
+  confirmLeave(): Promise<void> {
+    return this.withBusy(async () => {
+      const ack = await this.socket.leaveParty(this.roomCode);
+      this.leaveConfirmOpen.set(false);
+      if (!ack.ok) {
+        this.showError(ack.error ?? 'Could not leave the party.');
+        return;
+      }
+      this.router.navigate(['/lobby']);
+    });
   }
 
   openQuitConfirm(): void {
@@ -312,16 +348,16 @@ export class GameRoomComponent implements OnInit {
    * order, but the game keeps going for everyone else — you just leave and
    * don't wait around for it to finish.
    */
-  async confirmQuit(): Promise<void> {
-    this.busy.set(true);
-    const ack = await this.socket.quitGame(this.roomCode);
-    this.busy.set(false);
-    this.quitConfirmOpen.set(false);
-    if (!ack.ok) {
-      this.showError(ack.error ?? 'Could not quit the game.');
-      return;
-    }
-    this.router.navigate(['/lobby']);
+  confirmQuit(): Promise<void> {
+    return this.withBusy(async () => {
+      const ack = await this.socket.quitGame(this.roomCode);
+      this.quitConfirmOpen.set(false);
+      if (!ack.ok) {
+        this.showError(ack.error ?? 'Could not quit the game.');
+        return;
+      }
+      this.router.navigate(['/lobby']);
+    });
   }
 
   /** From the player list's kick button: look the name up for the confirmation dialog. */
@@ -340,14 +376,14 @@ export class GameRoomComponent implements OnInit {
    * starts it drops the player entirely; once it's in progress it has the
    * same effect as that player quitting themselves.
    */
-  async confirmKick(): Promise<void> {
+  confirmKick(): Promise<void> {
     const target = this.kickTarget();
-    if (!target) return;
-    this.busy.set(true);
-    const ack = await this.socket.kickPlayer(this.roomCode, target.userId);
-    this.busy.set(false);
-    this.kickTarget.set(null);
-    if (!ack.ok) this.showError(ack.error ?? 'Could not remove that player.');
+    if (!target) return Promise.resolve();
+    return this.withBusy(async () => {
+      const ack = await this.socket.kickPlayer(this.roomCode, target.userId);
+      this.kickTarget.set(null);
+      if (!ack.ok) this.showError(ack.error ?? 'Could not remove that player.');
+    });
   }
 
   openPlayersDialog(): void {
@@ -381,11 +417,11 @@ export class GameRoomComponent implements OnInit {
   }
 
   /** Un-readies this player so they can reshuffle/rearrange their board. */
-  async goBackToRearranging(): Promise<void> {
-    this.busy.set(true);
-    const ack = await this.socket.setNotReady(this.roomCode);
-    if (!ack.ok) this.showError(ack.error ?? 'Could not go back to rearranging.');
-    this.busy.set(false);
-    this.unreadyConfirmOpen.set(false);
+  goBackToRearranging(): Promise<void> {
+    return this.withBusy(async () => {
+      const ack = await this.socket.setNotReady(this.roomCode);
+      if (!ack.ok) this.showError(ack.error ?? 'Could not go back to rearranging.');
+      this.unreadyConfirmOpen.set(false);
+    });
   }
 }

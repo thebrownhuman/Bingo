@@ -9,6 +9,7 @@ import { DialogModule } from '@progress/kendo-angular-dialog';
 import { IndicatorsModule } from '@progress/kendo-angular-indicators';
 import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
+import { FlashService } from '../../core/flash.service';
 import { AdminService, ManagedUser } from '../../core/admin.service';
 import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.service';
 
@@ -50,10 +51,14 @@ export class LobbyComponent implements OnInit {
     public socket: SocketService,
     private router: Router,
     private admin: AdminService,
-    private playerProfile: PlayerProfileService
+    private playerProfile: PlayerProfileService,
+    private flash: FlashService
   ) {}
 
   ngOnInit(): void {
+    // E.g. a failed join from the room screen, which redirected here.
+    const carried = this.flash.consume();
+    if (carried) this.errorMessage.set(carried);
     this.socket.connect();
     if (this.isAdminTier) {
       this.refreshUsers();
@@ -76,10 +81,15 @@ export class LobbyComponent implements OnInit {
   }
 
   async createParty(): Promise<void> {
+    if (this.busy()) return;
     this.busy.set(true);
     this.errorMessage.set(null);
-    const ack = await this.socket.createParty();
-    this.busy.set(false);
+    let ack;
+    try {
+      ack = await this.socket.createParty();
+    } finally {
+      this.busy.set(false);
+    }
     if (!ack.ok) {
       this.errorMessage.set(ack.error ?? 'Could not create a party.');
       return;
@@ -93,10 +103,15 @@ export class LobbyComponent implements OnInit {
       this.errorMessage.set('Enter a room code.');
       return;
     }
+    if (this.busy()) return;
     this.busy.set(true);
     this.errorMessage.set(null);
-    const ack = await this.socket.joinParty(code);
-    this.busy.set(false);
+    let ack;
+    try {
+      ack = await this.socket.joinParty(code);
+    } finally {
+      this.busy.set(false);
+    }
     if (!ack.ok) {
       this.errorMessage.set(ack.error ?? 'Could not join that room.');
       return;

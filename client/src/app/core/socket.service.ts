@@ -3,24 +3,53 @@ import { io, Socket } from 'socket.io-client';
 import { AuthService } from './auth.service';
 import { SOCKET_IO_PATH } from './server.config';
 import { PublicPartyState, SocketAck } from './models';
+import {
+  ACK_TIMEOUT_MS,
+  NOT_CONNECTED_MESSAGE,
+  ackFromError,
+  backoffDelayMs,
+  clockOffsetMs,
+  getOrCreateDeviceId,
+  isAuthConnectError,
+  removalMessage,
+  shouldAcceptState,
+} from './socket-utils';
 
 /** How often to tell the server we're still here. Server marks a player away after 6s of silence (HEARTBEAT_TIMEOUT_MS), so this still leaves room for a couple of missed beats before that happens. */
 const HEARTBEAT_INTERVAL_MS = 2_000;
+
+export interface PartyRemoval {
+  roomCode: string | null;
+  message: string;
+}
+
+function safeLocalStorage(): Storage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
 
 @Injectable({ providedIn: 'root' })
 export class SocketService {
   private socket: Socket | null = null;
   private connectedToken: string | null = null;
+  readonly deviceId = getOrCreateDeviceId(safeLocalStorage());
   readonly state = signal<PublicPartyState | null>(null);
   readonly connected = signal(false);
+  /** True while a socket exists but has lost (or not yet regained) its connection after an error — drives the global "Reconnecting…" banner. */
+  readonly reconnecting = signal(false);
+  /** The server refused our token (expired / invalid / revoked). The app shell signs out and goes to login. */
+  readonly authRejected = signal(false);
+  /** Server clock minus local clock, from the last state push carrying `serverNow`; null with an older server. */
+  readonly clockOffset = signal<number | null>(null);
   /** Another active session exists for this account — needs a user decision. */
   readonly sessionConflict = signal(false);
   /** This session got kicked because the account logged in elsewhere. */
   readonly sessionKicked = signal(false);
-  /** The party closed because nobody was left to take over as host. */
-  readonly partyClosed = signal(false);
-  /** The host removed this session from the party. */
-  readonly kicked = signal(false);
+  /** This account was removed from a party (kicked, timed out, restarted without us, party closed). */
+  readonly removed = signal<PartyRemoval | null>(null);
   /** Set when the server tells us this account is still a live participant in a party that hasn't finished — lets the app jump straight back into that room instead of the lobby. */
   readonly resumeRoomCode = signal<string | null>(null);
   /**
@@ -29,6 +58,15 @@ export class SocketService {
    * "acknowledged" away — the lobby uses it to offer a way back in.
    */
   readonly liveRoomCode = signal<string | null>(null);
+
+  /** The room whose state we want (joined, created or resumed). See `shouldAcceptState`. */
+  private activeRoomCode: string | null = null;
+  /** The room we last left or were removed from — its late pushes are dropped. */
+  private departedRoomCode: string | null = null;
+  /** Successful connects on the current socket; 1 = first connect, more = reconnects. */
+  private connectCount = 0;
+  private retryAttempt = 0;
+  private retryTimer?: ReturnType<typeof setTimeout>;
 
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private handleVisibilityChange = () => {
@@ -45,45 +83,127 @@ export class SocketService {
    * same tab — every subsequent action would silently act on A's account.
    */
   connect(): void {
-    if (this.socket?.connected && this.connectedToken === this.auth.token) return;
+    if (this.socket && this.connectedToken === this.auth.token) return;
     this.disconnect();
     this.connectedToken = this.auth.token;
-    this.sessionConflict.set(false);
-    this.sessionKicked.set(false);
-    this.partyClosed.set(false);
-    this.kicked.set(false);
-    this.resumeRoomCode.set(null);
-    this.liveRoomCode.set(null);
-    this.socket = io(window.location.origin, {
+    this.connectCount = 0;
+    this.retryAttempt = 0;
+    const socket = io(window.location.origin, {
       path: SOCKET_IO_PATH,
-      auth: { token: this.auth.token },
+      auth: { token: this.auth.token, deviceId: this.deviceId },
       transports: ['websocket'],
     });
-    this.socket.on('connect', () => this.connected.set(true));
-    this.socket.on('disconnect', () => this.connected.set(false));
-    this.socket.on('state', (state: PublicPartyState) => {
+    this.socket = socket;
+    socket.on('connect', () => {
+      this.connectCount++;
+      this.retryAttempt = 0;
+      this.clearRetry();
+      this.connected.set(true);
+      this.reconnecting.set(false);
+    });
+    socket.on('disconnect', (reason) => {
+      this.connected.set(false);
+      // A client-side disconnect is deliberate (logout); anything else is a drop socket.io will retry.
+      this.reconnecting.set(reason !== 'io client disconnect');
+    });
+    socket.on('connect_error', (err) => this.handleConnectError(socket, err));
+    socket.on('state', (state: PublicPartyState) => {
+      if (!shouldAcceptState(state.roomCode, this.activeRoomCode, this.departedRoomCode)) return;
+      this.clockOffset.set(clockOffsetMs(state.serverNow, Date.now()));
       this.state.set(state);
       const me = state.players.find((p) => p.userId === this.auth.user?.userId);
       this.liveRoomCode.set(me && !me.quit && state.status !== 'finished' ? state.roomCode : null);
     });
-    this.socket.on('session:conflict', () => this.sessionConflict.set(true));
-    this.socket.on('session:ready', () => this.sessionConflict.set(false));
-    this.socket.on('session:kicked', () => this.sessionKicked.set(true));
-    this.socket.on('party:closed', () => {
-      this.partyClosed.set(true);
-      this.state.set(null);
-      this.liveRoomCode.set(null);
+    socket.on('session:conflict', () => this.sessionConflict.set(true));
+    socket.on('session:ready', () => {
+      // The other session is gone: drop the prompt and resume — a presence
+      // ping makes the server re-join us to our live party and push state.
+      this.sessionConflict.set(false);
+      this.sendHeartbeat();
     });
-    this.socket.on('party:kicked', () => {
-      this.kicked.set(true);
-      this.state.set(null);
-      this.liveRoomCode.set(null);
-    });
-    this.socket.on('party:resume', (payload: { roomCode: string }) => {
-      this.resumeRoomCode.set(payload.roomCode);
+    socket.on('session:kicked', () => this.sessionKicked.set(true));
+    // `party:removed` is the current contract; `party:closed` / `party:kicked`
+    // are what older servers send. All three end up as one removal notice.
+    socket.on('party:removed', (payload?: { roomCode?: string; reason?: string }) =>
+      this.markRemoved(payload?.roomCode ?? null, removalMessage(payload?.reason)),
+    );
+    socket.on('party:closed', (payload?: { roomCode?: string }) =>
+      this.markRemoved(payload?.roomCode ?? null, removalMessage('closed')),
+    );
+    socket.on('party:kicked', (payload?: { roomCode?: string }) =>
+      this.markRemoved(payload?.roomCode ?? null, removalMessage('kicked')),
+    );
+    socket.on('party:resume', (payload: { roomCode: string }) => {
       this.liveRoomCode.set(payload.roomCode);
+      // Auto-navigate rule: only the resume that follows the *first* connect
+      // of this socket (fresh login / page load) pulls the user into the
+      // room. Resumes after a reconnect just refresh `liveRoomCode`, so a
+      // user who chose to step back to the lobby stays there (the lobby
+      // offers "Return"), and a user already in the room stays put.
+      if (this.connectCount <= 1) {
+        if (!this.activeRoomCode) this.setActiveRoom(payload.roomCode);
+        this.resumeRoomCode.set(payload.roomCode);
+      }
     });
     this.startHeartbeat();
+  }
+
+  private handleConnectError(socket: Socket, err: unknown): void {
+    if (socket !== this.socket) return;
+    this.connected.set(false);
+    if (isAuthConnectError(err) || !this.auth.token) {
+      this.authRejected.set(true);
+      this.disconnect();
+      return;
+    }
+    this.reconnecting.set(true);
+    // socket.io retries transport failures itself (`socket.active`); a
+    // rejection from server middleware is not retried, so back off manually.
+    if (socket.active) return;
+    this.clearRetry();
+    this.retryTimer = setTimeout(() => {
+      if (socket === this.socket && !socket.connected) socket.connect();
+    }, backoffDelayMs(this.retryAttempt++));
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+
+  private markRemoved(roomCode: string | null, message: string): void {
+    const code = roomCode ?? this.activeRoomCode ?? this.state()?.roomCode ?? null;
+    this.leaveRoomLocally(code);
+    this.removed.set({ roomCode: code, message });
+  }
+
+  /** The room screen calls this on entry so only that room's state is accepted from now on. */
+  enterRoom(roomCode: string): void {
+    this.setActiveRoom(roomCode);
+  }
+
+  /** Point state filtering at a room; drops any state from a different room. */
+  private setActiveRoom(roomCode: string): void {
+    const code = roomCode.toUpperCase();
+    this.activeRoomCode = code;
+    if (this.departedRoomCode === code) this.departedRoomCode = null;
+    if (this.state() && this.state()!.roomCode.toUpperCase() !== code) this.state.set(null);
+  }
+
+  /** Forget a room client-side and ignore its late pushes. */
+  private leaveRoomLocally(roomCode: string | null): void {
+    const code = roomCode?.toUpperCase() ?? null;
+    if (code && this.activeRoomCode && this.activeRoomCode !== code) {
+      // Not the room on screen: just stop treating it as ours.
+      this.departedRoomCode = code;
+      if (this.liveRoomCode()?.toUpperCase() === code) this.liveRoomCode.set(null);
+      return;
+    }
+    this.departedRoomCode = code ?? this.activeRoomCode;
+    this.activeRoomCode = null;
+    this.state.set(null);
+    this.liveRoomCode.set(null);
+    this.resumeRoomCode.set(null);
   }
 
   /**
@@ -114,14 +234,13 @@ export class SocketService {
     this.resumeRoomCode.set(null);
   }
 
-  /** Call after reacting to a `partyClosed` notification so it only fires once. */
-  acknowledgePartyClosed(): void {
-    this.partyClosed.set(false);
+  /** Call after showing the removal notice so it only shows once. */
+  acknowledgeRemoved(): void {
+    this.removed.set(null);
   }
 
-  /** Call after reacting to a `kicked` notification so it only fires once. */
-  acknowledgeKickedFromParty(): void {
-    this.kicked.set(false);
+  acknowledgeAuthRejected(): void {
+    this.authRejected.set(false);
   }
 
   /** Kicks the other active session for this account and takes over as the active one. */
@@ -131,45 +250,59 @@ export class SocketService {
 
   disconnect(): void {
     this.stopHeartbeat();
-    this.socket?.disconnect();
+    this.clearRetry();
+    const socket = this.socket;
     this.socket = null;
+    socket?.disconnect();
     this.connectedToken = null;
+    this.activeRoomCode = null;
+    this.departedRoomCode = null;
     this.state.set(null);
+    this.clockOffset.set(null);
     this.connected.set(false);
+    this.reconnecting.set(false);
     // Otherwise these dialogs (rendered globally in app root) keep blocking
     // the screen forever after logout/login, since nothing else clears them.
     this.sessionConflict.set(false);
     this.sessionKicked.set(false);
-    this.partyClosed.set(false);
-    this.kicked.set(false);
+    this.removed.set(null);
     this.resumeRoomCode.set(null);
     this.liveRoomCode.set(null);
   }
 
-  private emitWithAck<T extends Record<string, unknown>>(event: string, payload: T): Promise<SocketAck> {
-    return new Promise((resolve, reject) => {
-      if (!this.socket) {
-        reject(new Error('Not connected.'));
-        return;
-      }
-      this.socket.emit(event, payload, (ack: SocketAck) => resolve(ack));
-    });
+  /**
+   * Never rejects and never hangs: a missing socket, a lost connection or no
+   * ack within ACK_TIMEOUT_MS all resolve to `{ ok: false, error }`, so the
+   * caller's busy state always clears.
+   */
+  private async emitWithAck<T extends Record<string, unknown>>(event: string, payload: T): Promise<SocketAck> {
+    if (!this.socket) return { ok: false, error: NOT_CONNECTED_MESSAGE };
+    try {
+      const ack = (await this.socket.timeout(ACK_TIMEOUT_MS).emitWithAck(event, payload)) as SocketAck | undefined;
+      return ack ?? { ok: false, error: 'Unexpected reply from the server.' };
+    } catch (err) {
+      return ackFromError(err);
+    }
   }
 
-  createParty(maxPlayers?: number) {
-    return this.emitWithAck('party:create', { maxPlayers });
+  async createParty(maxPlayers?: number) {
+    const ack = await this.emitWithAck('party:create', { maxPlayers });
+    if (ack.ok && typeof ack['roomCode'] === 'string') this.setActiveRoom(ack['roomCode']);
+    return ack;
   }
 
-  joinParty(roomCode: string) {
-    return this.emitWithAck('party:join', { roomCode });
+  async joinParty(roomCode: string) {
+    const code = roomCode.toUpperCase();
+    const previous = this.activeRoomCode;
+    // Set before emitting: the server pushes state for the new room before the ack arrives.
+    this.setActiveRoom(code);
+    const ack = await this.emitWithAck('party:join', { roomCode: code });
+    if (!ack.ok && this.activeRoomCode === code) this.activeRoomCode = previous;
+    return ack;
   }
 
   setBoard(roomCode: string, layout: (number | null)[]) {
     return this.emitWithAck('board:set', { roomCode, layout });
-  }
-
-  randomizeBoard(roomCode: string) {
-    return this.emitWithAck('board:randomize', { roomCode });
   }
 
   setReady(roomCode: string) {
@@ -192,17 +325,16 @@ export class SocketService {
     return this.emitWithAck('game:restart', { roomCode });
   }
 
-  quitGame(roomCode: string) {
-    return this.emitWithAck('game:quit', { roomCode });
+  async quitGame(roomCode: string) {
+    const ack = await this.emitWithAck('game:quit', { roomCode });
+    if (ack.ok) this.leaveRoomLocally(roomCode);
+    return ack;
   }
 
   /** Leaves a party that hasn't started (or a finished one). Mid-game, use `quitGame`. */
   async leaveParty(roomCode: string) {
     const ack = await this.emitWithAck('party:leave', { roomCode });
-    if (ack.ok) {
-      this.state.set(null);
-      this.liveRoomCode.set(null);
-    }
+    if (ack.ok) this.leaveRoomLocally(roomCode);
     return ack;
   }
 

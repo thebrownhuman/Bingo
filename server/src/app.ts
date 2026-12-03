@@ -9,6 +9,8 @@ import { registerSocketHandlers, SocketOptions } from './socket/socket';
 
 /** Matches the reverse proxy's route so requests behind /bingo (LAN nginx container and the public Cloudflare deploy alike) reach this same endpoint. */
 export const SOCKET_IO_PATH = '/bingo/socket.io';
+/** Largest socket.io message accepted, in bytes. */
+export const MAX_HTTP_BUFFER_SIZE = 16_000;
 
 export interface BingoServer {
   httpServer: HttpServer;
@@ -41,7 +43,9 @@ export function createApp() {
 /** Builds the HTTP + Socket.IO server without listening, so tests can boot it on an ephemeral port. */
 export function createBingoServer(options: SocketOptions = {}): BingoServer {
   const httpServer = createServer(createApp());
-  const io = new Server(httpServer, { cors: { origin: '*' }, path: SOCKET_IO_PATH });
+  // Every legitimate event is a few hundred bytes (a 25-number board at most);
+  // cap frames well below socket.io's 1 MB default so nobody can push huge payloads.
+  const io = new Server(httpServer, { cors: { origin: '*' }, path: SOCKET_IO_PATH, maxHttpBufferSize: MAX_HTTP_BUFFER_SIZE });
   const stopSocketHandlers = registerSocketHandlers(io, options);
   return {
     httpServer,
@@ -49,6 +53,7 @@ export function createBingoServer(options: SocketOptions = {}): BingoServer {
     close: () =>
       new Promise<void>((resolve) => {
         stopSocketHandlers();
+        // io.close also closes the attached HTTP server.
         io.close(() => resolve());
       }),
   };
