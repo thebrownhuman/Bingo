@@ -7,7 +7,8 @@ import { isValidUsername } from './username';
 // ts-node-dev's file watcher never sees these writes and restarts the
 // process mid-request (that restart race was silently corrupting the old
 // single shared users.json file — accounts were vanishing).
-const PLAYERS_DIR = path.join(__dirname, '..', '..', 'data', 'players');
+// BINGO_PLAYERS_DIR overrides it (tests point it at a temp dir).
+const PLAYERS_DIR = process.env.BINGO_PLAYERS_DIR || path.join(__dirname, '..', '..', 'data', 'players');
 
 function ensureDir(): void {
   if (!fs.existsSync(PLAYERS_DIR)) {
@@ -45,7 +46,20 @@ function writeFile(user: User): void {
   const filePath = filePathFor(user.username);
   if (!filePath) throw new Error(`Refusing to save player with invalid username: ${JSON.stringify(user.username)}`);
   ensureDir();
-  fs.writeFileSync(filePath, JSON.stringify(user, null, 2), 'utf-8');
+  // Write-then-rename so a crash or full disk mid-write never leaves a
+  // truncated player file behind: rename is atomic on the same filesystem.
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(user, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // best effort
+    }
+    throw err;
+  }
 }
 
 export const userStore = {
