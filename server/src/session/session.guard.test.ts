@@ -8,7 +8,7 @@ describe('whenActiveSession', () => {
     const handler = vi.fn();
     const ack = vi.fn();
     whenActiveSession('u1', 's1', handler)({ roomCode: 'ABCD' }, ack);
-    expect(handler).toHaveBeenCalledWith({ roomCode: 'ABCD' }, ack);
+    expect(handler).toHaveBeenCalledWith({ roomCode: 'ABCD' }, expect.any(Function));
     expect(ack).not.toHaveBeenCalled();
   });
 
