@@ -21,16 +21,20 @@
     <button kendoButton [fillMode]="'outline'" (click)="logout()">Sign out</button>
   </div>
 
-  @if (socket.state()?.roomCode) {
+  @if (returnRoomCode) {
   <kendo-card [width]="'100%'">
     <kendo-card-body style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
       <div>
-        <div class="headline-md">You're still in a party</div>
+        <div class="headline-md">You're in room {{ returnRoomCode }}</div>
         <p style="color: var(--on-surface-variant); font-size: 13px; margin: 2px 0 0;">
-          Room {{ socket.state()?.roomCode }}
+          @if (socket.liveRoomCode()) {
+          Your party is still going — you're only in one at a time.
+          } @else {
+          The game finished. Go back to see results or play again.
+          }
         </p>
       </div>
-      <button kendoButton themeColor="primary" [rounded]="'large'" (click)="backToParty()">Back to party</button>
+      <button kendoButton themeColor="primary" [rounded]="'large'" (click)="backToParty()">Return</button>
     </kendo-card-body>
   </kendo-card>
   }
@@ -41,7 +45,7 @@
       <p style="color: var(--on-surface-variant); font-size: 14px; margin: 0;">
         You'll get a room code to share with 2-6 friends. You'll be the host of your party.
       </p>
-      <button kendoButton themeColor="primary" [rounded]="'large'" size="large" [disabled]="busy()" (click)="createParty()">
+      <button kendoButton themeColor="primary" [rounded]="'large'" size="large" [disabled]="busy() || !!socket.liveRoomCode()" (click)="createParty()">
         Create party
       </button>
     </kendo-card-body>
@@ -59,7 +63,7 @@
       @if (errorMessage()) {
       <p class="error-text">{{ errorMessage() }}</p>
       }
-      <button kendoButton [fillMode]="'outline'" [rounded]="'large'" size="large" [disabled]="busy()" (click)="joinParty()">
+      <button kendoButton [fillMode]="'outline'" [rounded]="'large'" size="large" [disabled]="busy() || !!socket.liveRoomCode()" (click)="joinParty()">
         Join party
       </button>
     </kendo-card-body>

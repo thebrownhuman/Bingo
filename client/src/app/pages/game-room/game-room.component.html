@@ -133,6 +133,16 @@
   </button>
   }
   }
+  <button
+    kendoButton
+    [fillMode]="'flat'"
+    themeColor="error"
+    [rounded]="'large'"
+    [disabled]="busy()"
+    (click)="openLeaveConfirm()"
+  >
+    Leave party
+  </button>
   }
 
   <!-- Players popup — tap the "N players" chip to open. Keeps the arranging screen uncluttered. -->
@@ -212,6 +222,26 @@
         </button>
         <button kendoButton themeColor="primary" style="flex: 1;" [disabled]="busy()" (click)="goBackToRearranging()">
           Go back
+        </button>
+      </div>
+    </div>
+  </kendo-dialog>
+  }
+
+  <!-- Confirmation shown before leaving a party that hasn't started yet. -->
+  @if (leaveConfirmOpen()) {
+  <kendo-dialog [width]="340">
+    <div style="display: flex; flex-direction: column; gap: 14px; padding: 4px 0; text-align: center;">
+      <div class="headline-md">Leave this party?</div>
+      <p style="color: var(--on-surface-variant); font-size: 14px; margin: 0;">
+        You'll be removed from room {{ roomCode }}.@if (isHost()) { Someone else will take over as host.}
+      </p>
+      <div style="display: flex; gap: 10px;">
+        <button kendoButton [fillMode]="'outline'" style="flex: 1;" [disabled]="busy()" (click)="cancelLeave()">
+          Stay
+        </button>
+        <button kendoButton themeColor="error" style="flex: 1;" [disabled]="busy()" (click)="confirmLeave()">
+          Leave party
         </button>
       </div>
     </div>

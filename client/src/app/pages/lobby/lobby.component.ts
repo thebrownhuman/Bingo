@@ -104,9 +104,21 @@ export class LobbyComponent implements OnInit {
     this.router.navigate(['/room', code]);
   }
 
-  /** Jumps back into the party this session already joined, without re-entering a room code. */
+  /**
+   * The room to offer a way back into: the party this account is live in,
+   * or else a finished game it's still part of (to see results / play again).
+   */
+  get returnRoomCode(): string | null {
+    const live = this.socket.liveRoomCode();
+    if (live) return live;
+    const state = this.socket.state();
+    const me = state?.players.find((p) => p.userId === this.auth.user?.userId);
+    return state?.status === 'finished' && me && !me.quit ? state.roomCode : null;
+  }
+
+  /** Jumps back into the party this account is in, without re-entering a room code. */
   backToParty(): void {
-    const roomCode = this.socket.state()?.roomCode;
+    const roomCode = this.returnRoomCode;
     if (!roomCode) return;
     this.router.navigate(['/room', roomCode]);
   }

@@ -4,7 +4,7 @@ vi.mock('../db/userStore', () => ({
   userStore: { recordGame: vi.fn() },
 }));
 
-import { DISCONNECT_GRACE_MS, GameError, MAX_PLAYERS, MIN_PLAYERS, TURN_TIMEOUT_MS, gameEngine } from './game.engine';
+import { DEFAULT_TIMING, DISCONNECT_GRACE_MS, GameError, configureTiming, MAX_PLAYERS, MIN_PLAYERS, TURN_TIMEOUT_MS, gameEngine } from './game.engine';
 import { partyStore } from '../party/party.store';
 import { userStore } from '../db/userStore';
 import { PartyState } from '../types';
@@ -57,7 +57,6 @@ beforeEach(() => {
 afterEach(() => {
   for (const party of partyStore.all()) {
     gameEngine.clearTurnTimer(party.roomCode);
-    gameEngine.clearOwnerDisconnectTimer(party.roomCode);
     for (const userId of party.players.keys()) gameEngine.clearDisconnectTimer(party.roomCode, userId);
     partyStore.remove(party.roomCode);
   }
@@ -332,14 +331,13 @@ describe('timers', () => {
     expect(party.players.has('b')).toBe(false);
   });
 
-  it('owner disconnect closes the party after grace', () => {
-    const party = setupParty(['a', 'b']);
-    const onClosed = vi.fn();
+  it('owner disconnect in setup hands the host role to the next player after grace', () => {
+    const party = setupParty(['a', 'b', 'c']);
     gameEngine.handleDisconnect(party.roomCode, 'a', () => {});
-    gameEngine.handleOwnerDisconnect(party.roomCode, onClosed);
     vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
-    expect(onClosed).toHaveBeenCalled();
-    expect(partyStore.get(party.roomCode)).toBeUndefined();
+    expect(partyStore.get(party.roomCode)).toBe(party);
+    expect(party.players.has('a')).toBe(false);
+    expect(party.adminUserId).toBe('b');
   });
 });
 
@@ -491,5 +489,149 @@ describe('bug 6: one live party per user', () => {
     const party = setupParty(['a', 'b']);
     expect(gameEngine.findLiveParty('b')?.roomCode).toBe(party.roomCode);
     expect(gameEngine.findLiveParty('nobody')).toBeUndefined();
+  });
+});
+
+describe('presence: heartbeat without a room code', () => {
+  it('refreshes lastSeen in the live party', () => {
+    const party = startedParty(['a', 'b']);
+    vi.advanceTimersByTime(5_000);
+    gameEngine.heartbeat(undefined, 'b');
+    expect(party.players.get('b')!.lastSeenAt).toBe(Date.now());
+  });
+
+  it('reverses a stale disconnect and cancels its grace timer', () => {
+    const party = startedParty(['a', 'b']);
+    gameEngine.handleDisconnect(party.roomCode, 'b', () => {});
+    expect(gameEngine.heartbeat(undefined, 'b')).toBe(party);
+    expect(party.players.get('b')!.connected).toBe(true);
+    vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+    expect(party.players.get('b')!.quit).toBe(false);
+  });
+
+  it('is a no-op when the user has no live party', () => {
+    expect(gameEngine.heartbeat(undefined, 'nobody')).toBeNull();
+  });
+});
+
+describe('leaveParty', () => {
+  it('removes a player during setup without recording a loss', () => {
+    const party = setupParty(['a', 'b']);
+    gameEngine.leaveParty(party.roomCode, 'b');
+    expect(party.players.has('b')).toBe(false);
+    expect(gameEngine.findLiveParty('b')).toBeUndefined();
+    expect(userStore.recordGame).not.toHaveBeenCalled();
+  });
+
+  it('refuses during a game in progress (that is quit)', () => {
+    const party = startedParty(['a', 'b']);
+    expect(() => gameEngine.leaveParty(party.roomCode, 'b')).toThrow('Use Quit to leave a game in progress.');
+  });
+
+  it('cancels a pending disconnect grace timer', () => {
+    const party = setupParty(['a', 'b']);
+    const onResolved = vi.fn();
+    gameEngine.handleDisconnect(party.roomCode, 'b', onResolved);
+    gameEngine.leaveParty(party.roomCode, 'b');
+    vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+    expect(onResolved).not.toHaveBeenCalled();
+  });
+
+  it('host leaving hands the host role to the earliest joined player', () => {
+    const party = setupParty(['a', 'b', 'c']);
+    gameEngine.leaveParty(party.roomCode, 'a');
+    expect(party.adminUserId).toBe('b');
+    expect(() => gameEngine.startGame(party.roomCode, 'b')).toThrow('All players must be ready first.');
+  });
+
+  it('prefers a connected player over a disconnected one', () => {
+    const party = setupParty(['a', 'b', 'c']);
+    party.players.get('b')!.connected = false;
+    gameEngine.leaveParty(party.roomCode, 'a');
+    expect(party.adminUserId).toBe('c');
+  });
+
+  it('the last player leaving closes the party', () => {
+    const party = setupParty(['a']);
+    const onClosed = vi.fn();
+    gameEngine.onPartyClosed(onClosed);
+    gameEngine.leaveParty(party.roomCode, 'a');
+    expect(partyStore.get(party.roomCode)).toBeUndefined();
+    expect(onClosed).toHaveBeenCalledWith(party.roomCode);
+  });
+
+  it('a finished game can be left too, and the host role moves on', () => {
+    const party = startedParty(['a', 'b', 'c']);
+    gameEngine.quitGame(party.roomCode, 'c');
+    gameEngine.quitGame(party.roomCode, 'b'); // a wins, finished
+    gameEngine.leaveParty(party.roomCode, 'a');
+    expect(party.players.has('a')).toBe(false);
+  });
+});
+
+describe('host migration', () => {
+  it('host quitting a game in progress hands the host role on', () => {
+    const party = startedParty(['a', 'b', 'c']);
+    gameEngine.quitGame(party.roomCode, 'a');
+    expect(party.status).toBe('in_progress');
+    expect(party.adminUserId).toBe('b');
+  });
+
+  it('host quitting a 2-player game makes the winner the host so Play again works', () => {
+    const party = startedParty(['a', 'b']);
+    gameEngine.quitGame(party.roomCode, 'a');
+    expect(party.status).toBe('finished');
+    expect(party.adminUserId).toBe('b');
+    expect(() => gameEngine.restartGame(party.roomCode, 'b')).not.toThrow();
+  });
+
+  it('host force-quit on disconnect grace in a game hands the host role on', () => {
+    const party = startedParty(['a', 'b', 'c']);
+    gameEngine.handleDisconnect(party.roomCode, 'a', () => {});
+    vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+    expect(party.players.get('a')!.quit).toBe(true);
+    expect(party.adminUserId).toBe('b');
+  });
+
+  it('host disconnecting from a finished game hands the host role to a connected player', () => {
+    const party = startedParty(['a', 'b', 'c'], { b: LOSER, c: LOSER });
+    for (let n = 1; party.status === 'in_progress'; n++) callAsCurrent(party, n);
+    expect(party.winnerUserIds).toEqual(['a']);
+    gameEngine.handleDisconnect(party.roomCode, 'a', () => {});
+    vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+    expect(party.adminUserId).toBe('b');
+    expect(() => gameEngine.restartGame(party.roomCode, 'b')).not.toThrow();
+  });
+
+  it('closes a finished party when its host leaves and nobody connected remains', () => {
+    const party = startedParty(['a', 'b']);
+    gameEngine.quitGame(party.roomCode, 'b'); // a wins
+    party.players.get('b')!.connected = false;
+    const onClosed = vi.fn();
+    gameEngine.onPartyClosed(onClosed);
+    gameEngine.handleDisconnect(party.roomCode, 'a', () => {});
+    vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+    expect(partyStore.get(party.roomCode)).toBeUndefined();
+    expect(onClosed).toHaveBeenCalledWith(party.roomCode);
+  });
+
+  it('keeps the host when they come back within grace', () => {
+    const party = setupParty(['a', 'b']);
+    gameEngine.handleDisconnect(party.roomCode, 'a', () => {});
+    gameEngine.joinParty(party.roomCode, 'a', 'A', 'admin');
+    vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+    expect(party.adminUserId).toBe('a');
+  });
+});
+
+describe('configurable timing', () => {
+  afterEach(() => configureTiming(DEFAULT_TIMING));
+
+  it('uses the configured disconnect grace', () => {
+    configureTiming({ disconnectGraceMs: 100 });
+    const party = setupParty(['a', 'b']);
+    gameEngine.handleDisconnect(party.roomCode, 'b', () => {});
+    vi.advanceTimersByTime(100);
+    expect(party.players.has('b')).toBe(false);
   });
 });

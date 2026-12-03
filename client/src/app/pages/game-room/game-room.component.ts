@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
 import { LayoutModule } from '@progress/kendo-angular-layout';
@@ -10,16 +10,13 @@ import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
 import { BoardSetupComponent } from '../board-setup/board-setup.component';
 
-/** How often to tell the server we're still here. Server marks a player away after 6s of silence (HEARTBEAT_TIMEOUT_MS), so this still leaves room for a couple of missed beats before that happens. */
-const HEARTBEAT_INTERVAL_MS = 2_000;
-
 @Component({
   selector: 'app-game-room',
   standalone: true,
   imports: [CommonModule, BoardSetupComponent, LayoutModule, ButtonsModule, IndicatorsModule, DialogModule],
   templateUrl: './game-room.component.html',
 })
-export class GameRoomComponent implements OnInit, OnDestroy {
+export class GameRoomComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private notification = inject(NotificationService);
@@ -35,16 +32,12 @@ export class GameRoomComponent implements OnInit, OnDestroy {
   closingPlayersDialog = signal(false);
   /** Confirmation shown when a ready player wants to go back and rearrange. */
   unreadyConfirmOpen = signal(false);
+  /** Confirmation shown before leaving a party that hasn't started. */
+  leaveConfirmOpen = signal(false);
   /** Confirmation shown before quitting an in-progress game. */
   quitConfirmOpen = signal(false);
   /** Player the host is about to kick, while the confirmation is open. */
   kickTarget = signal<{ userId: string; displayName: string } | null>(null);
-
-  private heartbeatTimer?: ReturnType<typeof setInterval>;
-  private handleVisibilityChange = () => {
-    if (document.visibilityState === 'visible') this.sendHeartbeat();
-  };
-  private handleFocus = () => this.sendHeartbeat();
 
   state = this.socket.state;
   /** Whoever created this specific room — controls starting the game and restarting after it ends. */
@@ -67,10 +60,28 @@ export class GameRoomComponent implements OnInit, OnDestroy {
   isWinnerMe = computed(() => this.winners().some((w) => w.userId === this.auth.user?.userId));
   hasQuit = computed(() => this.me()?.quit ?? false);
 
+  /** Last host seen for this room, so a host hand-off can be announced. */
+  private lastHost: { roomCode: string; adminUserId: string } | null = null;
+
+  constructor() {
+    // The host left (or dropped) and someone else took over — say who.
+    effect(() => {
+      const state = this.state();
+      if (!state) return;
+      const previous = this.lastHost;
+      this.lastHost = { roomCode: state.roomCode, adminUserId: state.adminUserId };
+      if (!previous || previous.roomCode !== state.roomCode || previous.adminUserId === state.adminUserId) return;
+      const isMe = state.adminUserId === this.auth.user?.userId;
+      const newHost = state.players.find((p) => p.userId === state.adminUserId);
+      this.showInfo(isMe ? "You're now the host" : `${newHost?.displayName ?? 'Someone else'} is now the host`);
+    });
+  }
+
   ngOnInit(): void {
     this.roomCode = this.route.snapshot.paramMap.get('code') ?? '';
     this.socket.connect();
-    if (!this.socket.state()) {
+    // Presence pings now come from SocketService on every screen; this page only has to (re)join its room.
+    if (this.socket.state()?.roomCode !== this.roomCode.toUpperCase()) {
       this.socket.joinParty(this.roomCode).then((ack) => {
         if (!ack.ok) {
           this.errorMessage.set(ack.error ?? 'Could not join that room.');
@@ -78,31 +89,6 @@ export class GameRoomComponent implements OnInit, OnDestroy {
         }
       });
     }
-    this.startHeartbeat();
-  }
-
-  ngOnDestroy(): void {
-    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
-    window.removeEventListener('focus', this.handleFocus);
-  }
-
-  private sendHeartbeat(): void {
-    if (this.roomCode) this.socket.sendHeartbeat(this.roomCode);
-  }
-
-  /**
-   * Pings the server on an interval, plus immediately whenever the tab comes
-   * back to the foreground or the window regains focus — that's the case
-   * that matters most: the screen was off (or the tab backgrounded) for a
-   * while, and we want the server to see we're back right away instead of
-   * waiting for the next tick.
-   */
-  private startHeartbeat(): void {
-    this.sendHeartbeat();
-    this.heartbeatTimer = setInterval(() => this.sendHeartbeat(), HEARTBEAT_INTERVAL_MS);
-    document.addEventListener('visibilitychange', this.handleVisibilityChange);
-    window.addEventListener('focus', this.handleFocus);
   }
 
   isMarked(index: number): boolean {
@@ -120,6 +106,17 @@ export class GameRoomComponent implements OnInit, OnDestroy {
       animation: { type: 'fade', duration: 200 },
       position: { horizontal: 'center', vertical: 'top' },
       type: { style: 'error', icon: true },
+      hideAfter: 3000,
+    });
+  }
+
+  private showInfo(message: string): void {
+    this.notification.show({
+      content: message,
+      cssClass: 'bingo-toast',
+      animation: { type: 'fade', duration: 200 },
+      position: { horizontal: 'center', vertical: 'top' },
+      type: { style: 'info', icon: true },
       hideAfter: 3000,
     });
   }
@@ -164,7 +161,7 @@ export class GameRoomComponent implements OnInit, OnDestroy {
     await this.callNumber(number);
   }
 
-  /** Leaves to the home screen. The party itself stays alive until its host disconnects. */
+  /** Leaves to the home screen without leaving the party — presence pings keep you in it, and the lobby offers a way back. */
   backToLobby(): void {
     this.router.navigate(['/lobby']);
   }
@@ -175,6 +172,27 @@ export class GameRoomComponent implements OnInit, OnDestroy {
     const ack = await this.socket.restartGame(this.roomCode);
     if (!ack.ok) this.showError(ack.error ?? 'Could not start a new game.');
     this.busy.set(false);
+  }
+
+  openLeaveConfirm(): void {
+    this.leaveConfirmOpen.set(true);
+  }
+
+  cancelLeave(): void {
+    this.leaveConfirmOpen.set(false);
+  }
+
+  /** Leaves before the game starts: no loss recorded, and you're free to join or host another party. */
+  async confirmLeave(): Promise<void> {
+    this.busy.set(true);
+    const ack = await this.socket.leaveParty(this.roomCode);
+    this.busy.set(false);
+    this.leaveConfirmOpen.set(false);
+    if (!ack.ok) {
+      this.showError(ack.error ?? 'Could not leave the party.');
+      return;
+    }
+    this.router.navigate(['/lobby']);
   }
 
   openQuitConfirm(): void {
