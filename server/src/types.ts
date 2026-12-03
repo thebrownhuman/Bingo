@@ -18,6 +18,12 @@ export interface User {
   passwordHash: string;
   displayName: string;
   role: Role;
+  /**
+   * Goes in every token as `tv`; a token whose `tv` no longer matches is
+   * refused. Bumped on password change/reset so old tokens stop working.
+   * Files written before it existed load with 0 (see userStore).
+   */
+  tokenVersion: number;
   /** Every finished game this player took part in — newest first. */
   games: GameRecord[];
 }

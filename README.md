@@ -23,7 +23,7 @@ design export the visual language was pulled from.
 ```bash
 cd server
 npm install
-npm run seed   # DEV ONLY — creates well-known demo accounts, see below
+npm run seed   # DEV ONLY — creates demo accounts, prints their passwords once
 npm run dev    # http://localhost:3000
 ```
 
@@ -35,9 +35,12 @@ npm install
 npm start      # http://localhost:4200
 ```
 
-> **`npm run seed` is for local development only.** It creates accounts with
-> publicly known passwords (listed in `server/src/db/seed.ts`). Never run it against
-> a production data volume, and never expose a seeded instance to the internet.
+> **`npm run seed` is for local development only.** It creates an `admin`
+> super-admin and `player1`–`player4`. Passwords come from `SEED_ADMIN_PASSWORD`
+> and `SEED_PLAYER_PASSWORD` (10+ characters) when set; otherwise each account gets
+> a random password that is **printed once** — save it. There are no built-in
+> defaults. The seed refuses to run with `NODE_ENV=production` unless you pass
+> `npm run seed -- --force`.
 
 Tests: `cd server && npm test` (Vitest). CI (`.github/workflows/ci.yml`) runs the
 server typecheck + tests and the client production build on every push and PR.
@@ -57,8 +60,27 @@ openssl rand -base64 48
 # or: node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 ```
 
-`JWT_SECRET` is required — compose refuses to start without it, and the server refuses
-the built-in dev secret in production. Changing it logs everyone out.
+`JWT_SECRET` is required — compose refuses to start without it, and in production the
+server refuses the built-in dev secret and any secret **shorter than 32 bytes** (in dev
+a short secret only logs a warning). Changing it logs everyone out.
+
+`ALLOWED_ORIGINS` (optional) is a comma-separated list of extra browser origins that
+may call the API and open sockets, e.g. `https://bingo.example.com`. Unset means
+same-origin only: requests whose `Origin` hostname matches the `Host` they were sent
+to, plus requests with no `Origin` at all (curl, health checks). The bundled nginx
+serves the app and the API from one origin, so LAN and Cloudflare deploys need nothing
+here; set it only if the client is served from a different host than the API.
+
+#### Sessions and passwords
+
+- New passwords (change password, admin create/reset) must be **10–72 bytes**
+  (bcrypt ignores anything past 72). Older, shorter passwords still log in.
+- Changing your password signs out your other devices; the device you changed it on
+  stays signed in. An admin password reset or account delete signs that player out
+  everywhere, including open sockets.
+- Failed logins are limited to 10 per IP + username per 15 minutes and 20 per
+  username per hour (from any IP). Wrong current-password attempts on change-password
+  count toward the same limits.
 
 #### Kendo UI license
 
@@ -87,8 +109,9 @@ and the server runs as the unprivileged `node` user under `tini`.
 #### First admin account
 
 There is no sign-up, so the first admin has to be created out of band. Run the seed
-**locally** (dev checkout), sign in as the seeded super-admin, **change its password
-immediately and delete the demo player accounts**, then copy the resulting
+**locally** (dev checkout, with `SEED_ADMIN_PASSWORD` set or note the printed one),
+sign in as the seeded super-admin, **change its password and delete the demo player
+accounts**, then copy the resulting
 `server/data/players/*.json` into the volume:
 
 ```bash

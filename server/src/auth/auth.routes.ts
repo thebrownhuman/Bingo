@@ -1,59 +1,88 @@
-import { Router } from 'express';
+import { Response, Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { authService } from './auth.service';
 import { requireAuth, AuthedRequest } from './auth.middleware';
 import { userStore } from '../db/userStore';
-import { loginRateLimiter, LoginRateLimiter } from './loginRateLimiter';
+import { LoginRateLimiter, passwordGuessLimiter } from './loginRateLimiter';
+import { newPasswordError } from './passwordRules';
+import { bumpTokenVersion, notifySessionsRevoked } from './sessionRevocation';
+import { asyncRoute } from './asyncRoute';
 
 export const authRouter = Router();
 
-authRouter.post('/login', (req, res) => {
-  const { username, password, remember } = req.body ?? {};
-  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
-    res.status(400).json({ error: { message: 'Enter a username and password.' } });
-    return;
-  }
-  const name = username.trim();
-  // req.ip honours X-Forwarded-For only as far as `trust proxy` allows (see index.ts).
-  const ip = req.ip ?? 'unknown';
-  const limit = loginRateLimiter.check(ip, name);
-  if (!limit.allowed) {
-    res.setHeader('Retry-After', String(Math.ceil(limit.retryAfterMs / 1000)));
-    res.status(429).json({ error: { message: LoginRateLimiter.message(limit.retryAfterMs) } });
-    return;
-  }
-  // An invalid username (e.g. a path-traversal attempt) simply fails like a wrong
-  // password, so the response doesn't reveal anything about the file layout.
-  const result = authService.login(name, password, remember === true);
-  if (!result) {
-    loginRateLimiter.recordFailure(ip, name);
-    res.status(401).json({ error: { message: "Those credentials don't match." } });
-    return;
-  }
-  loginRateLimiter.reset(ip, name);
-  res.json(result);
-});
+/** Sends the 429 when the password-guess limiter says no. Returns true if it did. */
+function refuseIfRateLimited(res: Response, ip: string, username: string): boolean {
+  const limit = passwordGuessLimiter.check(ip, username);
+  if (limit.allowed) return false;
+  res.setHeader('Retry-After', String(Math.ceil(limit.retryAfterMs / 1000)));
+  res.status(429).json({ error: { message: LoginRateLimiter.message(limit.retryAfterMs) } });
+  return true;
+}
 
-authRouter.post('/change-password', requireAuth, (req: AuthedRequest, res) => {
-  const { currentPassword, newPassword } = req.body ?? {};
-  if (!currentPassword || !newPassword) {
-    res.status(400).json({ error: { message: 'Enter your current and new password.' } });
-    return;
-  }
-  if (String(newPassword).length < 6) {
-    res.status(400).json({ error: { message: 'New password must be at least 6 characters.' } });
-    return;
-  }
-  const user = userStore.byId(req.user!.userId);
-  if (!user) {
-    res.status(404).json({ error: { message: 'Account not found.' } });
-    return;
-  }
-  if (typeof user.passwordHash !== 'string' || !bcrypt.compareSync(String(currentPassword), user.passwordHash)) {
-    res.status(401).json({ error: { message: 'Current password is incorrect.' } });
-    return;
-  }
-  user.passwordHash = bcrypt.hashSync(String(newPassword), 10);
-  userStore.upsert(user);
-  res.json({ ok: true });
-});
+authRouter.post(
+  '/login',
+  asyncRoute(async (req, res) => {
+    const { username, password, remember } = req.body ?? {};
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+      res.status(400).json({ error: { message: 'Enter a username and password.' } });
+      return;
+    }
+    const name = username.trim();
+    // req.ip honours X-Forwarded-For only as far as `trust proxy` allows (see app.ts).
+    const ip = req.ip ?? 'unknown';
+    if (refuseIfRateLimited(res, ip, name)) return;
+    // An unknown or invalid username (e.g. a path-traversal attempt) fails
+    // exactly like a wrong password, timing included.
+    const result = await authService.login(name, password, remember === true);
+    if (!result) {
+      passwordGuessLimiter.recordFailure(ip, name);
+      res.status(401).json({ error: { message: "Those credentials don't match." } });
+      return;
+    }
+    passwordGuessLimiter.reset(ip, name);
+    res.json(result);
+  })
+);
+
+/**
+ * Changes the caller's own password. Every other session of the account is
+ * signed out; the caller gets a fresh token in the response so it stays
+ * signed in, and may name its own socket (`socketId`) to keep it connected.
+ */
+authRouter.post(
+  '/change-password',
+  requireAuth,
+  asyncRoute<AuthedRequest>(async (req, res) => {
+    const { currentPassword, newPassword, socketId } = req.body ?? {};
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
+      res.status(400).json({ error: { message: 'Enter your current and new password.' } });
+      return;
+    }
+    const ruleError = newPasswordError(newPassword);
+    if (ruleError) {
+      res.status(400).json({ error: { message: ruleError } });
+      return;
+    }
+    const user = userStore.byUsername(req.user!.username);
+    if (!user || user.id !== req.user!.userId) {
+      res.status(404).json({ error: { message: 'Account not found.' } });
+      return;
+    }
+    const ip = req.ip ?? 'unknown';
+    if (refuseIfRateLimited(res, ip, user.username)) return;
+    const valid = typeof user.passwordHash === 'string' && (await bcrypt.compare(currentPassword, user.passwordHash));
+    if (!valid) {
+      passwordGuessLimiter.recordFailure(ip, user.username);
+      res.status(401).json({ error: { message: 'Current password is incorrect.' } });
+      return;
+    }
+    passwordGuessLimiter.reset(ip, user.username);
+    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    bumpTokenVersion(user);
+    userStore.upsert(user);
+    notifySessionsRevoked(user.id, typeof socketId === 'string' ? socketId : undefined);
+    // Same lifetime as the token it replaces, so "remember me" survives a password change.
+    const remember = req.authToken ? authService.isRememberToken(req.authToken) : false;
+    res.json({ ok: true, token: authService.issueToken(user, remember) });
+  })
+);
