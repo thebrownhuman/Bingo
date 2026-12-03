@@ -1,4 +1,4 @@
-import { Component, effect, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs/operators';
 import { ButtonsModule } from '@progress/kendo-angular-buttons';
@@ -7,11 +7,14 @@ import { ThemeService } from './core/theme.service';
 import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
 import { SoundService } from './core/sound.service';
+import { FlashService } from './core/flash.service';
+import { ConnectionBannerComponent } from './core/connection-banner.component';
+import { SESSION_EXPIRED_MESSAGE } from './core/socket-utils';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet, ButtonsModule, DialogModule],
+  imports: [RouterOutlet, ButtonsModule, DialogModule, ConnectionBannerComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })
@@ -21,6 +24,7 @@ export class AppComponent {
   socket = inject(SocketService);
   private auth = inject(AuthService);
   private router = inject(Router);
+  private flash = inject(FlashService);
 
   /** The theme toggle only makes sense on the home screen — hide it once you're in a party/room. */
   isLobbyRoute = signal(this.router.url.startsWith('/lobby'));
@@ -34,17 +38,43 @@ export class AppComponent {
     });
 
     // If we're still a live participant in a party that hasn't finished —
-    // fresh login, reconnect, reload on the lobby — jump straight into that
-    // room instead of leaving the player stuck on the lobby unaware their
-    // game is still running.
+    // fresh login or reload — jump straight into that room instead of leaving
+    // the player stuck on the lobby unaware their game is still running.
+    // SocketService only raises `resumeRoomCode` for the first connect of a
+    // socket, never on reconnects, so this never drags a user back into a
+    // room they stepped out of.
     effect(() => {
       const roomCode = this.socket.resumeRoomCode();
       if (!roomCode) return;
-      this.socket.acknowledgeResume();
-      if (!this.router.url.startsWith(`/room/${roomCode}`)) {
-        this.router.navigate(['/room', roomCode]);
-      }
-    });
+      untracked(() => {
+        this.socket.acknowledgeResume();
+        if (!this.router.url.startsWith(`/room/${roomCode}`)) {
+          this.router.navigate(['/room', roomCode]);
+        }
+      });
+    }, { allowSignalWrites: true });
+
+    // Removed from a party: get off that room's screen right away; the
+    // dialog below says why.
+    effect(() => {
+      const removal = this.socket.removed();
+      if (!removal) return;
+      untracked(() => {
+        if (this.router.url.startsWith('/room')) this.router.navigate(['/lobby']);
+      });
+    }, { allowSignalWrites: true });
+
+    // The server refused our token (expired, invalid, revoked).
+    effect(() => {
+      if (!this.socket.authRejected()) return;
+      untracked(() => {
+        this.socket.acknowledgeAuthRejected();
+        this.socket.disconnect();
+        this.auth.logout();
+        this.flash.set(SESSION_EXPIRED_MESSAGE);
+        this.router.navigate(['/login']);
+      });
+    }, { allowSignalWrites: true });
   }
 
   declineTakeover(): void {
@@ -63,13 +93,8 @@ export class AppComponent {
     this.router.navigate(['/login']);
   }
 
-  acknowledgePartyClosed(): void {
-    this.socket.acknowledgePartyClosed();
-    this.router.navigate(['/lobby']);
-  }
-
-  acknowledgeKickedFromParty(): void {
-    this.socket.acknowledgeKickedFromParty();
-    this.router.navigate(['/lobby']);
+  acknowledgeRemoved(): void {
+    this.socket.acknowledgeRemoved();
+    if (this.router.url.startsWith('/room')) this.router.navigate(['/lobby']);
   }
 }

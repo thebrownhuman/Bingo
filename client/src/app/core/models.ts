@@ -26,6 +26,8 @@ export interface PublicPartyState {
   winnerUserIds: string[];
   /** Epoch ms (server clock) when the current turn auto-resolves; null when no turn timer runs. */
   turnEndsAt: number | null;
+  /** Server `Date.now()` when this state was sent — lets the client correct for clock skew. Missing from older servers. */
+  serverNow?: number;
   yourLayout: (number | null)[];
 }
 
