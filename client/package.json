@@ -52,5 +52,11 @@
     "karma-jasmine-html-reporter": "~2.1.0",
     "sass": "^1.104.0",
     "typescript": "~5.5.2"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   }
 }
