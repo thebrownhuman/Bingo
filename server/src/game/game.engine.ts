@@ -1,6 +1,6 @@
 import { PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
 import { partyStore } from '../party/party.store';
-import { countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
+import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import { userStore } from '../db/userStore';
 
 export const DISCONNECT_GRACE_MS = 30_000;
@@ -24,6 +24,11 @@ function timerKey(roomCode: string, userId: string) {
   return `${roomCode}:${userId}`;
 }
 
+/** An integer within the board's 1-25 range (rejects strings, fractions, NaN). */
+function isBoardNumber(n: unknown): n is number {
+  return Number.isInteger(n) && (n as number) >= NUMBERS_MIN && (n as number) <= NUMBERS_MAX;
+}
+
 function emptyLayout(): (number | null)[] {
   return Array.from({ length: 25 }, () => null);
 }
@@ -35,7 +40,10 @@ export const gameEngine = {
     adminRole: Role,
     maxPlayers: number = MAX_PLAYERS
   ): PartyState {
-    const clamped = Math.min(Math.max(maxPlayers, MIN_PLAYERS), MAX_PLAYERS);
+    // Anyone can host (Among Us style) — whoever creates the room is its host.
+    this.assertNotInOtherParty(adminUserId);
+    const requested = Number.isInteger(maxPlayers) ? maxPlayers : MAX_PLAYERS;
+    const clamped = Math.min(Math.max(requested, MIN_PLAYERS), MAX_PLAYERS);
     const party = partyStore.create(adminUserId, clamped);
     this.joinParty(party.roomCode, adminUserId, adminDisplayName, adminRole);
     return party;
@@ -44,6 +52,7 @@ export const gameEngine = {
   joinParty(roomCode: string, userId: string, displayName: string, role: Role): PartyState {
     const party = partyStore.get(roomCode);
     if (!party) throw new GameError('Room not found.');
+    this.assertNotInOtherParty(userId, party.roomCode);
     if (party.status !== 'setup' && !party.players.has(userId)) {
       throw new GameError('This game has already started.');
     }
@@ -79,9 +88,13 @@ export const gameEngine = {
     const party = this.requireParty(roomCode);
     const player = this.requirePlayer(party, userId);
     if (party.status !== 'setup') throw new GameError('Board is locked once the game has started.');
-    const filled = layout.filter((n) => n !== null);
-    const unique = new Set(filled);
-    if (filled.length !== 25 || unique.size !== 25) {
+    if (player.ready) throw new GameError('Un-ready before changing your board.');
+    const valid =
+      Array.isArray(layout) &&
+      layout.length === 25 &&
+      layout.every((n) => isBoardNumber(n)) &&
+      new Set(layout).size === 25;
+    if (!valid) {
       throw new GameError('Board must contain each number 1-25 exactly once.');
     }
     player.layout = layout;
@@ -100,6 +113,7 @@ export const gameEngine = {
   setReady(roomCode: string, userId: string): PartyState {
     const party = this.requireParty(roomCode);
     const player = this.requirePlayer(party, userId);
+    if (party.status !== 'setup') throw new GameError('The game has already started.');
     const filled = player.layout.filter((n) => n !== null);
     if (filled.length !== 25) throw new GameError('Fill every cell before marking ready.');
     player.ready = true;
@@ -141,6 +155,15 @@ export const gameEngine = {
     party.currentTurnIndex = 0;
     party.calledNumbers = [];
     party.winnerUserIds = [];
+    // Anyone who quit, was kicked, or isn't connected would otherwise linger
+    // as an unready ghost and block Start forever. The host always stays.
+    for (const player of [...party.players.values()]) {
+      if (player.userId === party.adminUserId) continue;
+      if (player.quit || !player.connected) {
+        this.clearDisconnectTimer(roomCode, player.userId);
+        party.players.delete(player.userId);
+      }
+    }
     for (const player of party.players.values()) {
       player.layout = emptyLayout();
       player.ready = false;
@@ -156,7 +179,7 @@ export const gameEngine = {
     if (party.status !== 'in_progress') throw new GameError('Game is not in progress.');
     const currentTurnUserId = party.turnOrder[party.currentTurnIndex];
     if (currentTurnUserId !== callerUserId) throw new GameError('Not your turn.');
-    if (number < 1 || number > 25) throw new GameError('Number out of range.');
+    if (!isBoardNumber(number)) throw new GameError('Number out of range.');
     if (party.calledNumbers.includes(number)) throw new GameError('That number was already called.');
 
     this.resolveCall(party, number);
@@ -288,6 +311,25 @@ export const gameEngine = {
 
   advanceTurn(party: PartyState): void {
     party.currentTurnIndex = (party.currentTurnIndex + 1) % party.turnOrder.length;
+  },
+
+  /**
+   * The party this user is currently a live participant in: still in
+   * `players`, not quit, and the party hasn't finished.
+   */
+  findLiveParty(userId: string): PartyState | undefined {
+    return partyStore.all().find((party) => {
+      const player = party.players.get(userId);
+      return !!player && !player.quit && party.status !== 'finished';
+    });
+  },
+
+  /** A user may only be live in one party at a time; rejoining that same room is fine. */
+  assertNotInOtherParty(userId: string, roomCode?: string): void {
+    const live = this.findLiveParty(userId);
+    if (live && live.roomCode !== roomCode?.toUpperCase()) {
+      throw new GameError(`You're already in room ${live.roomCode}.`);
+    }
   },
 
   requireParty(roomCode: string): PartyState {

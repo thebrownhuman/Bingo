@@ -3,6 +3,7 @@ import { authService, TokenPayload } from '../auth/auth.service';
 import { gameEngine, GameError, HEARTBEAT_TIMEOUT_MS, MAX_PLAYERS } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
+import { whenActiveSession } from '../session/session.guard';
 import { PartyState } from '../types';
 
 /** How often to scan every party for players whose heartbeat has gone stale. Kept well under HEARTBEAT_TIMEOUT_MS so "away" shows up within about a second of actually going stale. */
@@ -39,10 +40,7 @@ function broadcastState(io: Server, party: PartyState) {
  * qualify).
  */
 function notifyIfResumable(socket: AuthedSocket, userId: string): void {
-  const activeParty = partyStore.all().find((party) => {
-    const player = party.players.get(userId);
-    return !!player && !player.quit && party.status !== 'finished';
-  });
+  const activeParty = gameEngine.findLiveParty(userId);
   if (activeParty) {
     socket.emit('party:resume', { roomCode: activeParty.roomCode });
   }
@@ -115,6 +113,11 @@ export function registerSocketHandlers(io: Server) {
       notifyIfResumable(socket, user.userId);
     }
 
+    // Every party/board/game action only runs on the account's active socket,
+    // so a connection still sitting on a session:conflict can't play.
+    const onActiveSession = (event: string, handler: (payload: any, ack?: any) => void) =>
+      socket.on(event, whenActiveSession(user.userId, socket.id, handler));
+
     socket.on('session:force_login', () => {
       const currentSocketId = sessionRegistry.activeSocketId(user.userId);
       const otherSocket = currentSocketId ? io.sockets.sockets.get(currentSocketId) : undefined;
@@ -127,7 +130,7 @@ export function registerSocketHandlers(io: Server) {
       notifyIfResumable(socket, user.userId);
     });
 
-    socket.on('party:create', (payload: { maxPlayers?: number }, ack) => {
+    onActiveSession('party:create', (payload: { maxPlayers?: number }, ack) => {
       try {
         const party = gameEngine.createParty(user.userId, user.displayName, user.role, payload?.maxPlayers ?? MAX_PLAYERS);
         socket.join(roomOf(party.roomCode));
@@ -138,7 +141,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('party:join', (payload: { roomCode: string }, ack) => {
+    onActiveSession('party:join', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role);
         socket.join(roomOf(party.roomCode));
@@ -149,7 +152,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('board:set', (payload: { roomCode: string; layout: (number | null)[] }, ack) => {
+    onActiveSession('board:set', (payload: { roomCode: string; layout: (number | null)[] }, ack) => {
       try {
         const party = gameEngine.setLayout(payload.roomCode, user.userId, payload.layout);
         ack?.({ ok: true });
@@ -159,7 +162,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('board:randomize', (payload: { roomCode: string }, ack) => {
+    onActiveSession('board:randomize', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.randomizeLayout(payload.roomCode, user.userId);
         ack?.({ ok: true, layout: party.players.get(user.userId)?.layout });
@@ -169,7 +172,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('board:ready', (payload: { roomCode: string }, ack) => {
+    onActiveSession('board:ready', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.setReady(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -179,7 +182,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('board:unready', (payload: { roomCode: string }, ack) => {
+    onActiveSession('board:unready', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.unsetReady(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -189,7 +192,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('game:start', (payload: { roomCode: string }, ack) => {
+    onActiveSession('game:start', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.startGame(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -199,12 +202,12 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('presence:ping', (payload: { roomCode: string }) => {
+    onActiveSession('presence:ping', (payload: { roomCode: string }) => {
       const party = gameEngine.heartbeat(payload.roomCode, user.userId);
       if (party) broadcastState(io, party);
     });
 
-    socket.on('game:call', (payload: { roomCode: string; number: number }, ack) => {
+    onActiveSession('game:call', (payload: { roomCode: string; number: number }, ack) => {
       try {
         const party = gameEngine.callNumber(payload.roomCode, user.userId, payload.number);
         ack?.({ ok: true });
@@ -214,7 +217,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('game:restart', (payload: { roomCode: string }, ack) => {
+    onActiveSession('game:restart', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.restartGame(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -224,7 +227,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('game:quit', (payload: { roomCode: string }, ack) => {
+    onActiveSession('game:quit', (payload: { roomCode: string }, ack) => {
       try {
         const party = gameEngine.quitGame(payload.roomCode, user.userId);
         ack?.({ ok: true });
@@ -234,7 +237,7 @@ export function registerSocketHandlers(io: Server) {
       }
     });
 
-    socket.on('party:kick', (payload: { roomCode: string; targetUserId: string }, ack) => {
+    onActiveSession('party:kick', (payload: { roomCode: string; targetUserId: string }, ack) => {
       try {
         const party = gameEngine.kickPlayer(payload.roomCode, user.userId, payload.targetUserId);
         ack?.({ ok: true });
