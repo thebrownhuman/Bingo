@@ -1,2 +1,6 @@
 node_modules
 dist
+.angular
+.env
+telerik-license.txt
+npm-debug.log

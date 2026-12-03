@@ -1,3 +1,12 @@
+# Requires a .env next to this file (see .env.example) and, for a licensed
+# Kendo bundle, telerik-license.txt at the repo root (gitignored).
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   server:
     build: ./server
@@ -7,17 +16,39 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set a strong JWT_SECRET in a .env file next to this compose file}
     volumes:
       - bingo-data:/app/data
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     # No host port published — only reachable from the `client` container's
-    # nginx (see client/nginx.conf), which proxies /bingo/api and
+    # nginx (see client/nginx/default.conf), which proxies /bingo/api and
     # /bingo/socket.io to it over the compose network.
 
   client:
-    build: ./client
+    build:
+      context: ./client
+      secrets:
+        - telerik_license
     restart: unless-stopped
     ports:
       - "4011:80"
     depends_on:
-      - server
+      server:
+        condition: service_healthy
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
+secrets:
+  telerik_license:
+    file: ./telerik-license.txt
 
 volumes:
   bingo-data:

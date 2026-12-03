@@ -24,3 +24,9 @@ Thumbs.db
 
 # Personal Telerik/Kendo UI license — never commit
 telerik-license.txt
+
+# Claude Code worktrees / local session state
+.claude/
+
+# Local data backups (scripts/backup-data.sh)
+backups/
