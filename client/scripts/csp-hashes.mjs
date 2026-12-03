@@ -21,7 +21,9 @@ if (!input) {
   process.exit(2);
 }
 
-const html = readFileSync(input, 'utf8');
+// The HTML parser normalizes CRLF/CR to LF before the browser hashes an inline
+// script, so do the same — a Windows checkout (core.autocrlf) has CRLF here.
+const html = readFileSync(input, 'utf8').replace(/\r\n?/g, '\n');
 const sha = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
 
 // Inline <script> elements without a src attribute: hash the exact body text.
