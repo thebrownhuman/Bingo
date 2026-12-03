@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto';
 import { PartyState } from '../types';
 
 const parties = new Map<string, PartyState>();
@@ -7,7 +8,7 @@ const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no O/0/I/1, avoid
 function generateRoomCode(): string {
   let code: string;
   do {
-    code = Array.from({ length: 4 }, () => ROOM_CODE_CHARS[Math.floor(Math.random() * ROOM_CODE_CHARS.length)]).join('');
+    code = Array.from({ length: 4 }, () => ROOM_CODE_CHARS[randomInt(ROOM_CODE_CHARS.length)]).join('');
   } while (parties.has(code));
   return code;
 }
@@ -25,14 +26,18 @@ export const partyStore = {
       calledNumbers: [],
       winnerUserIds: [],
       createdAt: Date.now(),
+      finishedAt: null,
     };
     parties.set(party.roomCode, party);
     return party;
   },
-  get(roomCode: string): PartyState | undefined {
+  /** Room codes come straight from socket payloads, so anything that isn't a string simply isn't a room. */
+  get(roomCode: unknown): PartyState | undefined {
+    if (typeof roomCode !== 'string') return undefined;
     return parties.get(roomCode.toUpperCase());
   },
   remove(roomCode: string): void {
+    if (typeof roomCode !== 'string') return;
     parties.delete(roomCode.toUpperCase());
   },
   all(): PartyState[] {
