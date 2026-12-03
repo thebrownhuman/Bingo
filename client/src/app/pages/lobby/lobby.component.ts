@@ -12,6 +12,7 @@ import { SocketService } from '../../core/socket.service';
 import { FlashService } from '../../core/flash.service';
 import { AdminService, ManagedUser } from '../../core/admin.service';
 import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.service';
+import { newPasswordError } from '../../core/password-rules';
 
 @Component({
   selector: 'app-lobby',
@@ -172,8 +173,9 @@ export class LobbyComponent implements OnInit {
       this.changePasswordError.set('Enter your current and new password.');
       return;
     }
-    if (this.changePasswordNew.length < 6) {
-      this.changePasswordError.set('New password must be at least 6 characters.');
+    const ruleError = newPasswordError(this.changePasswordNew);
+    if (ruleError) {
+      this.changePasswordError.set(ruleError);
       return;
     }
     if (this.changePasswordNew !== this.changePasswordConfirm) {
@@ -182,7 +184,10 @@ export class LobbyComponent implements OnInit {
     }
     this.changePasswordBusy.set(true);
     try {
-      await this.auth.changePassword(this.changePasswordCurrent, this.changePasswordNew);
+      // The server signs out our other devices and hands this tab a fresh
+      // token; keep this tab's socket on it instead of reconnecting.
+      const token = await this.auth.changePassword(this.changePasswordCurrent, this.changePasswordNew, this.socket.socketId);
+      if (token) this.socket.adoptToken(token);
       this.changePasswordSuccess.set(true);
       this.changePasswordCurrent = '';
       this.changePasswordNew = '';
@@ -207,6 +212,11 @@ export class LobbyComponent implements OnInit {
   async addPlayer(): Promise<void> {
     if (!this.newUsername.trim() || !this.newPassword || !this.newDisplayName.trim()) {
       this.managePlayersError.set('Fill in username, password, and display name.');
+      return;
+    }
+    const passwordRuleError = newPasswordError(this.newPassword);
+    if (passwordRuleError) {
+      this.managePlayersError.set(passwordRuleError);
       return;
     }
     this.managePlayersBusy.set(true);
@@ -254,8 +264,9 @@ export class LobbyComponent implements OnInit {
   }
 
   async submitPasswordReset(userId: string): Promise<void> {
-    if (this.passwordResetValue.length < 6) {
-      this.passwordResetError.set('Password must be at least 6 characters.');
+    const ruleError = newPasswordError(this.passwordResetValue);
+    if (ruleError) {
+      this.passwordResetError.set(ruleError);
       return;
     }
     this.passwordResetBusy.set(true);
