@@ -1,4 +1,4 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { LayoutModule } from '@progress/kendo-angular-layout';
@@ -14,7 +14,7 @@ import { AuthService } from '../../core/auth.service';
   imports: [FormsModule, LayoutModule, ButtonsModule, InputsModule, LabelModule, IndicatorsModule],
   templateUrl: './login.component.html',
 })
-export class LoginComponent implements OnInit {
+export class LoginComponent {
   username = '';
   password = '';
   rememberMe = false;
@@ -22,15 +22,6 @@ export class LoginComponent implements OnInit {
   errorMessage = signal<string | null>(null);
 
   constructor(private auth: AuthService, private router: Router) {}
-
-  ngOnInit(): void {
-    const remembered = this.auth.getRememberedCredentials();
-    if (remembered) {
-      this.username = remembered.username;
-      this.password = remembered.password;
-      this.rememberMe = true;
-    }
-  }
 
   async submit(): Promise<void> {
     if (!this.username.trim() || !this.password) {
@@ -40,12 +31,7 @@ export class LoginComponent implements OnInit {
     this.loading.set(true);
     this.errorMessage.set(null);
     try {
-      await this.auth.login(this.username.trim(), this.password);
-      if (this.rememberMe) {
-        this.auth.rememberCredentials(this.username.trim(), this.password);
-      } else {
-        this.auth.forgetCredentials();
-      }
+      await this.auth.login(this.username.trim(), this.password, this.rememberMe);
       this.router.navigate(['/lobby']);
     } catch (err) {
       const message =

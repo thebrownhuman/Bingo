@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { User } from '../types';
+import { isValidUsername } from './username';
 
 // One JSON file per player, named after their username, kept outside src/ so
 // ts-node-dev's file watcher never sees these writes and restarts the
@@ -14,21 +15,37 @@ function ensureDir(): void {
   }
 }
 
-function filePathFor(username: string): string {
-  return path.join(PLAYERS_DIR, `${username.toLowerCase()}.json`);
+/**
+ * Maps a username to its file, or null when the username isn't a valid one
+ * (see username.ts) or would somehow resolve outside PLAYERS_DIR. Usernames
+ * come straight from request input, so this is the path-traversal guard.
+ */
+function filePathFor(username: string): string | null {
+  if (!isValidUsername(username)) return null;
+  const resolved = path.resolve(PLAYERS_DIR, `${username.toLowerCase()}.json`);
+  if (path.dirname(resolved) !== path.resolve(PLAYERS_DIR)) return null;
+  return resolved;
 }
 
 function readFile(filePath: string): User | undefined {
   if (!fs.existsSync(filePath)) return undefined;
-  const raw = fs.readFileSync(filePath, 'utf-8');
-  const user = JSON.parse(raw) as User;
+  let user: User;
+  try {
+    user = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as User;
+  } catch {
+    console.error(`Skipping unreadable player file: ${path.basename(filePath)}`);
+    return undefined;
+  }
+  if (!user || typeof user !== 'object') return undefined;
   if (!user.games) user.games = [];
   return user;
 }
 
 function writeFile(user: User): void {
+  const filePath = filePathFor(user.username);
+  if (!filePath) throw new Error(`Refusing to save player with invalid username: ${JSON.stringify(user.username)}`);
   ensureDir();
-  fs.writeFileSync(filePathFor(user.username), JSON.stringify(user, null, 2), 'utf-8');
+  fs.writeFileSync(filePath, JSON.stringify(user, null, 2), 'utf-8');
 }
 
 export const userStore = {
@@ -41,7 +58,8 @@ export const userStore = {
       .filter((u): u is User => Boolean(u));
   },
   byUsername(username: string): User | undefined {
-    return readFile(filePathFor(username));
+    const filePath = filePathFor(username);
+    return filePath ? readFile(filePath) : undefined;
   },
   byId(id: string): User | undefined {
     return this.all().find((u) => u.id === id);
@@ -52,7 +70,9 @@ export const userStore = {
   remove(id: string): boolean {
     const user = this.byId(id);
     if (!user) return false;
-    fs.unlinkSync(filePathFor(user.username));
+    const filePath = filePathFor(user.username);
+    if (!filePath) return false;
+    fs.unlinkSync(filePath);
     return true;
   },
   /** Appends a finished-game record to a player's permanent file. */
