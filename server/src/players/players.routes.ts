@@ -17,7 +17,6 @@ playersRouter.get('/:username', requireAuth, (req, res) => {
   res.json({
     username: user.username,
     displayName: user.displayName,
-    role: user.role,
     gamesPlayed,
     gamesWon,
     games: user.games,

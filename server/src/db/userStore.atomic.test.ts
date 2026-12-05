@@ -19,7 +19,7 @@ afterAll(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const alice: User = { id: 'id-alice', username: 'alice', passwordHash: 'h', displayName: 'Alice', role: 'player', games: [] };
+const alice: User = { id: 'id-alice', username: 'alice', passwordHash: 'h', displayName: 'Alice', role: 'player', tokenVersion: 0, games: [] };
 
 describe('P0 #5: atomic player file writes', () => {
   it('writes to a temp file and renames it over the real one', () => {

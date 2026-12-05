@@ -45,11 +45,27 @@ export class AuthService {
     localStorage.removeItem(STORAGE_KEY);
   }
 
-  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  /**
+   * Changes the password. The server signs out every other session of the
+   * account and returns a fresh token for this one, which replaces the old
+   * (now revoked) token here. `socketId` names this tab's live socket so the
+   * server keeps it connected. Resolves with the new token.
+   */
+  async changePassword(currentPassword: string, newPassword: string, socketId?: string): Promise<string | null> {
     const headers = new HttpHeaders({ Authorization: `Bearer ${this.token}` });
-    await firstValueFrom(
-      this.http.post(`${serverUrl()}/api/auth/change-password`, { currentPassword, newPassword }, { headers })
+    const result = await firstValueFrom(
+      this.http.post<{ ok: boolean; token?: string }>(
+        `${serverUrl()}/api/auth/change-password`,
+        { currentPassword, newPassword, socketId },
+        { headers }
+      )
     );
+    const current = this.current();
+    if (!result?.token || !current) return null;
+    const next = { ...current, token: result.token };
+    this.current.set(next);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    return result.token;
   }
 
   private readStorage(): StoredAuth | null {

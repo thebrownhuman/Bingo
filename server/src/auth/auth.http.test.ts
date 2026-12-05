@@ -1,0 +1,337 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import bcrypt from 'bcryptjs';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { io as connectClient, Socket as ClientSocket } from 'socket.io-client';
+import type { User } from '../types';
+
+/**
+ * End-to-end auth checks against the real HTTP + Socket.IO server and the
+ * real file-backed user store (in a temp dir).
+ */
+
+type App = typeof import('../app');
+type Store = typeof import('../db/userStore').userStore;
+
+let dir: string;
+let app: App;
+let userStore: Store;
+let server: Awaited<ReturnType<App['startServer']>>;
+let base: string;
+const sockets: ClientSocket[] = [];
+
+const ALLOWED = 'https://allowed.example';
+
+beforeAll(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-auth-'));
+  process.env.BINGO_PLAYERS_DIR = dir;
+  vi.resetModules();
+  app = await import('../app');
+  ({ userStore } = await import('../db/userStore'));
+  server = await app.startServer(0, { allowedOrigins: [ALLOWED] });
+  base = `http://127.0.0.1:${server.port}`;
+});
+
+afterEach(() => {
+  for (const socket of sockets.splice(0)) socket.disconnect();
+});
+
+afterAll(async () => {
+  await server.close();
+  delete process.env.BINGO_PLAYERS_DIR;
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+let seq = 0;
+/** Creates a user with a cheap hash; unique username per call so limiter state never leaks between tests. */
+function createUser(prefix: string, password: string, role: User['role'] = 'player'): User {
+  seq += 1;
+  const username = `${prefix}${seq}`;
+  const user: User = {
+    id: `id-${username}`,
+    username,
+    passwordHash: bcrypt.hashSync(password, 4),
+    displayName: username.toUpperCase(),
+    role,
+    tokenVersion: 0,
+    games: [],
+  };
+  userStore.upsert(user);
+  return user;
+}
+
+interface Reply {
+  status: number;
+  headers: Headers;
+  body: any;
+}
+
+async function request(method: string, url: string, { token, body, headers = {} }: { token?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<Reply> {
+  const res = await fetch(`${base}${url}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
+}
+
+async function login(username: string, password: string, ip?: string): Promise<Reply> {
+  return request('POST', '/api/auth/login', { body: { username, password }, headers: ip ? { 'X-Forwarded-For': ip } : {} });
+}
+
+async function tokenOf(username: string, password: string): Promise<string> {
+  const reply = await login(username, password);
+  expect(reply.status).toBe(200);
+  return reply.body.token;
+}
+
+interface Probe {
+  socket: ClientSocket;
+  events: string[];
+}
+
+/** Opens a socket and resolves once it connects, or with the connect_error message. */
+function openSocket(token: string, { deviceId, origin }: { deviceId?: string; origin?: string } = {}): Promise<Probe & { error?: string }> {
+  const socket = connectClient(base, {
+    path: app.SOCKET_IO_PATH,
+    auth: { token, deviceId },
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false,
+    extraHeaders: origin ? { Origin: origin } : undefined,
+  });
+  sockets.push(socket);
+  const events: string[] = [];
+  for (const event of ['session:ready', 'session:conflict', 'session:revoked', 'disconnect']) {
+    socket.on(event, () => events.push(event));
+  }
+  return new Promise((resolve) => {
+    socket.on('connect', () => resolve({ socket, events }));
+    socket.on('connect_error', (err) => resolve({ socket, events, error: err.message }));
+  });
+}
+
+async function waitUntil(check: () => boolean, label: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for: ${label}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+describe('token revocation', () => {
+  it('a password change revokes the old token on REST and socket, keeps the caller signed in', async () => {
+    const alice = createUser('alice', 'old-password-1');
+    const oldToken = await tokenOf(alice.username, 'old-password-1');
+
+    const caller = await openSocket(oldToken, { deviceId: 'device-a' });
+    const other = await openSocket(oldToken, { deviceId: 'device-b' });
+    expect(caller.error).toBeUndefined();
+    expect(other.error).toBeUndefined();
+    expect((await request('GET', `/api/players/${alice.username}`, { token: oldToken })).status).toBe(200);
+
+    const changed = await request('POST', '/api/auth/change-password', {
+      token: oldToken,
+      body: { currentPassword: 'old-password-1', newPassword: 'new-password-1', socketId: caller.socket.id },
+    });
+    expect(changed.status).toBe(200);
+    expect(typeof changed.body.token).toBe('string');
+    const newToken: string = changed.body.token;
+
+    // The other socket is told and dropped; the caller's own socket stays.
+    await waitUntil(() => other.events.includes('disconnect'), 'other socket dropped');
+    expect(other.events).toContain('session:revoked');
+    expect(caller.socket.connected).toBe(true);
+    expect(caller.events).not.toContain('session:revoked');
+
+    // REST: the old token is refused with a machine-readable code; the new one works.
+    const stale = await request('GET', `/api/players/${alice.username}`, { token: oldToken });
+    expect(stale.status).toBe(401);
+    expect(stale.body.error.code).toBe('session_revoked');
+    expect((await request('GET', `/api/players/${alice.username}`, { token: newToken })).status).toBe(200);
+
+    // Socket: a new handshake with the old token is refused; the new token connects.
+    const retry = await openSocket(oldToken);
+    expect(retry.error).toMatch(/revoked/i);
+    const fresh = await openSocket(newToken);
+    expect(fresh.error).toBeUndefined();
+
+    // And the new password is the one that logs in.
+    expect((await login(alice.username, 'old-password-1')).status).toBe(401);
+    expect((await login(alice.username, 'new-password-1')).status).toBe(200);
+  });
+
+  it('without a socketId, a password change drops every socket of the account', async () => {
+    const user = createUser('dora', 'old-password-1');
+    const token = await tokenOf(user.username, 'old-password-1');
+    const probe = await openSocket(token);
+    const changed = await request('POST', '/api/auth/change-password', {
+      token,
+      body: { currentPassword: 'old-password-1', newPassword: 'new-password-1' },
+    });
+    expect(changed.status).toBe(200);
+    await waitUntil(() => probe.events.includes('disconnect'), 'socket dropped');
+  });
+
+  it('an admin password reset signs the player out everywhere', async () => {
+    const admin = createUser('boss', 'admin-password-1', 'admin');
+    const bob = createUser('bob', 'bob-password-1');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    const bobToken = await tokenOf(bob.username, 'bob-password-1');
+    const bobSocket = await openSocket(bobToken);
+
+    const reset = await request('POST', '/api/admin/users/password', {
+      token: adminToken,
+      body: { userId: bob.id, newPassword: 'reset-password-1' },
+    });
+    expect(reset.status).toBe(200);
+    await waitUntil(() => bobSocket.events.includes('session:revoked'), 'bob socket revoked');
+    expect((await request('GET', `/api/players/${bob.username}`, { token: bobToken })).status).toBe(401);
+    // The admin's own session is untouched.
+    expect((await request('GET', '/api/admin/users', { token: adminToken })).status).toBe(200);
+  });
+
+  it('deleting an account invalidates its tokens and drops its sockets', async () => {
+    const admin = createUser('boss', 'admin-password-1', 'admin');
+    const carl = createUser('carl', 'carl-password-1');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    const carlToken = await tokenOf(carl.username, 'carl-password-1');
+    const carlSocket = await openSocket(carlToken);
+
+    expect((await request('POST', '/api/admin/users/delete', { token: adminToken, body: { userId: carl.id } })).status).toBe(200);
+    await waitUntil(() => carlSocket.events.includes('disconnect'), 'carl socket dropped');
+    const after = await request('GET', `/api/players/${admin.username}`, { token: carlToken });
+    expect(after.status).toBe(401);
+    expect(after.body.error.code).toBe('session_revoked');
+  });
+
+  it('a role change in the store takes effect without a new token', async () => {
+    const eve = createUser('eve', 'eve-password-1');
+    const token = await tokenOf(eve.username, 'eve-password-1');
+    expect((await request('GET', '/api/admin/users', { token })).status).toBe(403);
+    userStore.upsert({ ...userStore.byUsername(eve.username)!, role: 'admin' });
+    expect((await request('GET', '/api/admin/users', { token })).status).toBe(200);
+  });
+});
+
+describe('players endpoint', () => {
+  it('does not expose role', async () => {
+    const user = createUser('pat', 'pat-password-1', 'admin');
+    const token = await tokenOf(user.username, 'pat-password-1');
+    const reply = await request('GET', `/api/players/${user.username}`, { token });
+    expect(reply.status).toBe(200);
+    expect(reply.body.role).toBeUndefined();
+    expect(reply.body.username).toBe(user.username);
+  });
+});
+
+describe('login rate limits', () => {
+  it('caps failures per username across IPs (20 an hour) with the same 429 shape', async () => {
+    const user = createUser('target', 'right-password-1');
+    for (let i = 0; i < 20; i++) {
+      const reply = await login(user.username, 'wrong', `10.0.0.${i + 1}`);
+      expect(reply.status).toBe(401);
+    }
+    const blocked = await login(user.username, 'right-password-1', '10.0.1.1');
+    expect(blocked.status).toBe(429);
+    expect(blocked.body).toEqual({ error: { message: expect.stringMatching(/Too many attempts, try again in \d+ minutes?\./) } });
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(15 * 60);
+    // Another username from the same IP is unaffected.
+    const other = createUser('bystander', 'right-password-1');
+    expect((await login(other.username, 'right-password-1', '10.0.1.1')).status).toBe(200);
+  });
+
+  it('limits currentPassword guesses on change-password', async () => {
+    const user = createUser('guessme', 'right-password-1');
+    const token = await tokenOf(user.username, 'right-password-1');
+    for (let i = 0; i < 10; i++) {
+      const reply = await request('POST', '/api/auth/change-password', {
+        token,
+        body: { currentPassword: `wrong-${i}`, newPassword: 'new-password-1' },
+      });
+      expect(reply.status).toBe(401);
+    }
+    const blocked = await request('POST', '/api/auth/change-password', {
+      token,
+      body: { currentPassword: 'right-password-1', newPassword: 'new-password-1' },
+    });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.message).toMatch(/Too many attempts/);
+  });
+});
+
+describe('password rules', () => {
+  it('change-password needs 10+ characters and at most 72 bytes', async () => {
+    const user = createUser('rules', 'right-password-1');
+    const token = await tokenOf(user.username, 'right-password-1');
+    const attempt = (newPassword: string) =>
+      request('POST', '/api/auth/change-password', { token, body: { currentPassword: 'right-password-1', newPassword } });
+
+    const short = await attempt('nine-char');
+    expect(short.status).toBe(400);
+    expect(short.body.error.message).toMatch(/at least 10/);
+    expect((await attempt('a'.repeat(73))).status).toBe(400);
+    // 37 characters but 74 bytes in UTF-8.
+    const wide = await attempt('é'.repeat(37));
+    expect(wide.status).toBe(400);
+    expect(wide.body.error.message).toMatch(/72 bytes/);
+    expect((await attempt('a'.repeat(72))).status).toBe(200);
+  });
+
+  it('admin create and reset enforce the same rules', async () => {
+    const admin = createUser('boss', 'admin-password-1', 'admin');
+    const token = await tokenOf(admin.username, 'admin-password-1');
+    seq += 1;
+    const create = (password: string) =>
+      request('POST', '/api/admin/users', { token, body: { username: `newbie${seq}`, password, displayName: 'Newbie' } });
+    expect((await create('short')).status).toBe(400);
+    expect((await create('x'.repeat(73))).status).toBe(400);
+    const created = await create('long-enough-1');
+    expect(created.status).toBe(200);
+
+    const reset = (newPassword: string) =>
+      request('POST', '/api/admin/users/password', { token, body: { userId: created.body.user.id, newPassword } });
+    expect((await reset('short')).status).toBe(400);
+    expect((await reset('long-enough-2')).status).toBe(200);
+  });
+
+  it('an existing short password still logs in', async () => {
+    const user = createUser('legacy', 'abc123');
+    expect((await login(user.username, 'abc123')).status).toBe(200);
+  });
+});
+
+describe('CORS / allowed origins', () => {
+  it('reflects only allowed or same-host origins on the REST API', async () => {
+    const evil = await request('GET', '/api/health', { headers: { Origin: 'https://evil.example' } });
+    expect(evil.headers.get('access-control-allow-origin')).toBeNull();
+
+    const allowed = await request('GET', '/api/health', { headers: { Origin: ALLOWED } });
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(ALLOWED);
+
+    // Same hostname as the Host header (port and scheme ignored: nginx drops the port).
+    const sameHost = await request('GET', '/api/health', { headers: { Origin: 'https://127.0.0.1:8443' } });
+    expect(sameHost.headers.get('access-control-allow-origin')).toBe('https://127.0.0.1:8443');
+
+    // No Origin at all (curl, health checks): served normally.
+    const none = await request('GET', '/api/health');
+    expect(none.status).toBe(200);
+  });
+
+  it('refuses a socket handshake from a foreign origin', async () => {
+    const user = createUser('sock', 'sock-password-1');
+    const token = await tokenOf(user.username, 'sock-password-1');
+    const evil = await openSocket(token, { origin: 'https://evil.example' });
+    expect(evil.error).toBeDefined();
+    const allowed = await openSocket(token, { origin: ALLOWED });
+    expect(allowed.error).toBeUndefined();
+    const noOrigin = await openSocket(token);
+    expect(noOrigin.error).toBeUndefined();
+  });
+});

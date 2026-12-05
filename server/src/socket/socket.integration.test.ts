@@ -1,7 +1,21 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+/** tokenVersion per username; tests bump it to revoke a user's tokens. */
+const { tokenVersions } = vi.hoisted(() => ({ tokenVersions: new Map<string, number>() }));
 vi.mock('../db/userStore', () => ({
-  userStore: { recordGame: vi.fn() },
+  userStore: {
+    recordGame: vi.fn(),
+    // Every username "exists"; the socket handshake loads it to check tv.
+    byUsername: (username: string) => ({
+      id: username,
+      username,
+      passwordHash: 'unused',
+      displayName: username.toUpperCase(),
+      role: 'player',
+      tokenVersion: tokenVersions.get(username) ?? 0,
+      games: [],
+    }),
+  },
 }));
 
 import jwt from 'jsonwebtoken';
@@ -71,7 +85,7 @@ const secret = resolveJwtSecret(process.env);
 /** Fresh user ids per test so module-level registries never carry state across tests. */
 function newUserId(name: string): string {
   userSeq += 1;
-  return `${name}${userSeq}`;
+  return `${name}_${userSeq}`; // always 3+ chars, a valid username
 }
 
 function tokenFor(userId: string): string {

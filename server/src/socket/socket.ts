@@ -1,5 +1,6 @@
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
+import { onSessionsRevoked } from '../auth/sessionRevocation';
 import { gameEngine, JOIN_ERROR, MAX_PLAYERS, RemovalReason, timing } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
@@ -19,7 +20,12 @@ interface AuthedSocket extends Socket {
   user?: TokenPayload;
   /** Stable per-browser id from the handshake; a reconnect from the same browser takes over its own session silently. */
   deviceId?: string;
+  /** Set just before the server drops this socket because its token was revoked. */
+  revoked?: boolean;
 }
+
+/** Sent to a socket right before it is dropped because its account's tokens were revoked. */
+export const SESSION_REVOKED_EVENT = 'session:revoked';
 
 /** Payload shape of `party:removed`, shared with the client. */
 export interface PartyRemovedEvent {
@@ -129,7 +135,9 @@ function removeFromRoom(io: Server, roomCode: string, userId: string, reason: Re
 function socketsOfUser(io: Server, userId: string, exceptSocketId: string): AuthedSocket[] {
   const matches: AuthedSocket[] = [];
   for (const socket of io.sockets.sockets.values() as Iterable<AuthedSocket>) {
-    if (socket.id !== exceptSocketId && socket.user?.userId === userId && socket.connected) matches.push(socket);
+    if (socket.id !== exceptSocketId && socket.user?.userId === userId && socket.connected && !socket.revoked) {
+      matches.push(socket);
+    }
   }
   return matches;
 }
@@ -149,12 +157,27 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   });
   gameEngine.onPlayerRemoved((roomCode, userId, reason) => removeFromRoom(io, roomCode, userId, reason));
 
+  // Password changed/reset or account deleted: drop every live socket of that
+  // account (except the caller's own, on a self password change). The client
+  // hears session:revoked first so it can sign out instead of reconnecting.
+  const stopRevocations = onSessionsRevoked((userId, exceptSocketId) => {
+    const doomed = socketsOfUser(io, userId, exceptSocketId ?? '');
+    for (const socket of doomed) socket.revoked = true;
+    for (const socket of doomed) {
+      socket.emit(SESSION_REVOKED_EVENT);
+      socket.disconnect(true);
+    }
+  });
+
   io.use((socket: AuthedSocket, next) => {
     const token = socket.handshake.auth?.token as string | undefined;
     if (!token) return next(new Error('Missing auth token.'));
-    const payload = authService.verify(token);
-    if (!payload) return next(new Error('Invalid or expired token.'));
-    socket.user = payload;
+    const result = authService.authenticate(token);
+    if (!result.ok) {
+      return next(new Error(result.reason === 'revoked' ? 'Session revoked. Sign in again.' : 'Invalid or expired token.'));
+    }
+    // Role and display name come from the store, not the token.
+    socket.user = result.user;
     socket.deviceId = parseDeviceId(socket.handshake.auth?.deviceId);
     next();
   });
@@ -459,5 +482,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     );
   });
 
-  return () => clearInterval(watchdog);
+  return () => {
+    clearInterval(watchdog);
+    stopRevocations();
+  };
 }

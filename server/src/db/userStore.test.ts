@@ -17,8 +17,34 @@ describe('userStore path safety', () => {
         passwordHash: 'h',
         displayName: 'Evil',
         role: 'player',
+        tokenVersion: 0,
         games: [],
       })
     ).toThrow();
+  });
+});
+
+describe('userStore legacy files', () => {
+  it('loads a file written before tokenVersion existed with tokenVersion 0', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const { vi } = await import('vitest');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-legacy-'));
+    const previous = process.env.BINGO_PLAYERS_DIR;
+    process.env.BINGO_PLAYERS_DIR = dir;
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'oldtimer.json'),
+        JSON.stringify({ id: 'id-old', username: 'oldtimer', passwordHash: 'h', displayName: 'Old', role: 'player', games: [] })
+      );
+      vi.resetModules();
+      const { userStore: fresh } = await import('./userStore');
+      expect(fresh.byUsername('oldtimer')!.tokenVersion).toBe(0);
+    } finally {
+      if (previous === undefined) delete process.env.BINGO_PLAYERS_DIR;
+      else process.env.BINGO_PLAYERS_DIR = previous;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

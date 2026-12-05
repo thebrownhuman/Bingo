@@ -118,7 +118,7 @@
           <kendo-textbox
             [(ngModel)]="passwordResetValue"
             type="password"
-            placeholder="New password (min 6 characters)"
+            placeholder="New password (10+ characters)"
           ></kendo-textbox>
           @if (passwordResetError()) {
           <p class="error-text" style="margin: 0;">{{ passwordResetError() }}</p>
@@ -145,7 +145,7 @@
       <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 4px;">
         <kendo-textbox [(ngModel)]="newDisplayName" placeholder="Display name"></kendo-textbox>
         <kendo-textbox [(ngModel)]="newUsername" placeholder="Username"></kendo-textbox>
-        <kendo-textbox [(ngModel)]="newPassword" type="password" placeholder="Password (min 6 characters)"></kendo-textbox>
+        <kendo-textbox [(ngModel)]="newPassword" type="password" placeholder="Password (10+ characters)"></kendo-textbox>
         @if (managePlayersError()) {
         <p class="error-text">{{ managePlayersError() }}</p>
         }
@@ -208,7 +208,7 @@
       <div style="border-top: 1px solid var(--outline-variant); padding-top: 14px; display: flex; flex-direction: column; gap: 8px;">
         <p class="label-sm" style="margin: 0;">Change password</p>
         <kendo-textbox [(ngModel)]="changePasswordCurrent" type="password" placeholder="Current password"></kendo-textbox>
-        <kendo-textbox [(ngModel)]="changePasswordNew" type="password" placeholder="New password (min 6 characters)"></kendo-textbox>
+        <kendo-textbox [(ngModel)]="changePasswordNew" type="password" placeholder="New password (10+ characters)"></kendo-textbox>
         <kendo-textbox [(ngModel)]="changePasswordConfirm" type="password" placeholder="Confirm new password"></kendo-textbox>
         @if (changePasswordError()) {
         <p class="error-text" style="margin: 0;">{{ changePasswordError() }}</p>

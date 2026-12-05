@@ -39,6 +39,7 @@ function readFile(filePath: string): User | undefined {
   }
   if (!user || typeof user !== 'object') return undefined;
   if (!user.games) user.games = [];
+  if (typeof user.tokenVersion !== 'number') user.tokenVersion = 0;
   return user;
 }
 

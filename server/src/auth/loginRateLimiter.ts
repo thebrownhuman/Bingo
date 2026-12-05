@@ -84,5 +84,34 @@ export class LoginRateLimiter {
   }
 }
 
-/** Shared limiter for POST /api/auth/login: 10 failures per IP+username per 15 minutes. */
+/** Shared limiter for password guesses (login and change-password): 10 failures per IP+username per 15 minutes. */
 export const loginRateLimiter = new LoginRateLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
+
+/**
+ * Per-username cap across every IP: 20 failures per hour. Stops a guesser
+ * who rotates IPs. The flip side is that anyone can lock a known username
+ * out of logging in for up to an hour; acceptable for a party game.
+ */
+export const usernameRateLimiter = new LoginRateLimiter({ maxAttempts: 20, windowMs: 60 * 60 * 1000 });
+const ANY_IP = '*';
+
+/**
+ * Both limiters together, keyed by IP + username and by username alone.
+ * Blocked when either one is; the longer wait wins.
+ */
+export const passwordGuessLimiter = {
+  check(ip: string, username: string): RateLimitCheck {
+    const perIp = loginRateLimiter.check(ip, username);
+    const perUser = usernameRateLimiter.check(ANY_IP, username);
+    if (perIp.allowed && perUser.allowed) return { allowed: true, retryAfterMs: 0 };
+    return { allowed: false, retryAfterMs: Math.max(perIp.retryAfterMs, perUser.retryAfterMs) };
+  },
+  recordFailure(ip: string, username: string): void {
+    loginRateLimiter.recordFailure(ip, username);
+    usernameRateLimiter.recordFailure(ANY_IP, username);
+  },
+  reset(ip: string, username: string): void {
+    loginRateLimiter.reset(ip, username);
+    usernameRateLimiter.reset(ANY_IP, username);
+  },
+};

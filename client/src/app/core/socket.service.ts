@@ -122,6 +122,8 @@ export class SocketService {
       this.sendHeartbeat();
     });
     socket.on('session:kicked', () => this.sessionKicked.set(true));
+    // Password changed/reset elsewhere or account deleted: this token is dead.
+    socket.on('session:revoked', () => this.rejectAuth());
     // `party:removed` is the current contract; `party:closed` / `party:kicked`
     // are what older servers send. All three end up as one removal notice.
     socket.on('party:removed', (payload?: { roomCode?: string; reason?: string }) =>
@@ -237,6 +239,26 @@ export class SocketService {
   /** Call after showing the removal notice so it only shows once. */
   acknowledgeRemoved(): void {
     this.removed.set(null);
+  }
+
+  /** This tab's live socket id, if connected (lets a password change keep this socket). */
+  get socketId(): string | undefined {
+    return this.socket?.connected ? this.socket.id : undefined;
+  }
+
+  /**
+   * Switches to a fresh token for the same account (after a password change)
+   * without dropping the live socket: later reconnects send the new token.
+   */
+  adoptToken(token: string): void {
+    if (!this.socket) return;
+    this.connectedToken = token;
+    this.socket.auth = { token, deviceId: this.deviceId };
+  }
+
+  /** The server says our token is no longer valid (socket or REST); the app shell signs out. */
+  rejectAuth(): void {
+    this.authRejected.set(true);
   }
 
   acknowledgeAuthRejected(): void {

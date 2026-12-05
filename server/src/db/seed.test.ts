@@ -1,0 +1,64 @@
+import bcrypt from 'bcryptjs';
+import { describe, expect, it, vi } from 'vitest';
+import type { User } from '../types';
+
+vi.mock('./userStore', () => ({ userStore: { byUsername: () => undefined, upsert: () => {} } }));
+
+import { runSeed, SeedStore } from './seed';
+
+function memoryStore(): SeedStore & { users: Map<string, User> } {
+  const users = new Map<string, User>();
+  return {
+    users,
+    byUsername: (name) => users.get(name),
+    upsert: (user) => void users.set(user.username, user),
+  };
+}
+
+describe('seed', () => {
+  it('refuses to run in production without --force', () => {
+    const store = memoryStore();
+    expect(() => runSeed([], { NODE_ENV: 'production' }, store, () => {})).toThrow(/production/);
+    expect(store.users.size).toBe(0);
+  });
+
+  it('runs in production with --force', () => {
+    const store = memoryStore();
+    runSeed(['--force'], { NODE_ENV: 'production' }, store, () => {});
+    expect(store.users.size).toBeGreaterThan(0);
+  });
+
+  it('uses passwords from env and never the old defaults', () => {
+    const store = memoryStore();
+    runSeed([], { SEED_ADMIN_PASSWORD: 'admin-from-env', SEED_PLAYER_PASSWORD: 'player-from-env' }, store, () => {});
+    const admin = store.users.get('admin')!;
+    const player = store.users.get('player1')!;
+    expect(bcrypt.compareSync('admin-from-env', admin.passwordHash)).toBe(true);
+    expect(bcrypt.compareSync('player-from-env', player.passwordHash)).toBe(true);
+    expect(bcrypt.compareSync('admin123', admin.passwordHash)).toBe(false);
+    expect(admin.tokenVersion).toBe(0);
+  });
+
+  it('generates a random password per account when env is unset and prints it once', () => {
+    const store = memoryStore();
+    const lines: string[] = [];
+    runSeed([], {}, store, (line) => lines.push(line));
+    const generated = lines.map((line) => /generated password: (\S+)/.exec(line)?.[1]).filter(Boolean) as string[];
+    expect(generated).toHaveLength(store.users.size);
+    expect(new Set(generated).size).toBe(generated.length);
+    for (const password of generated) expect(password.length).toBeGreaterThanOrEqual(10);
+    expect(bcrypt.compareSync('player123', store.users.get('player1')!.passwordHash)).toBe(false);
+  });
+
+  it('rejects a weak password from env', () => {
+    expect(() => runSeed([], { SEED_ADMIN_PASSWORD: 'admin123' }, memoryStore(), () => {})).toThrow(/SEED_ADMIN_PASSWORD/);
+  });
+
+  it('leaves existing accounts alone', () => {
+    const store = memoryStore();
+    runSeed([], {}, store, () => {});
+    const before = store.users.get('admin')!.passwordHash;
+    runSeed([], {}, store, () => {});
+    expect(store.users.get('admin')!.passwordHash).toBe(before);
+  });
+});
