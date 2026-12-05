@@ -12,12 +12,9 @@
       </svg>
       <span>Lobby</span>
     </button>
-    <kendo-chip
-      [label]="(state()?.players?.length ?? 0) + ' players'"
-      [rounded]="'full'"
-      size="small"
-      (contentClick)="openPlayersDialog()"
-    ></kendo-chip>
+    <button type="button" class="pill-button" aria-haspopup="dialog" (click)="openPlayersDialog()">
+      {{ state()?.players?.length ?? 0 }} {{ (state()?.players?.length ?? 0) === 1 ? 'player' : 'players' }}
+    </button>
   </div>
   }
 
@@ -29,7 +26,7 @@
       [fillMode]="'outline'"
       themeColor="error"
       [rounded]="'small'"
-      style="position: absolute; top: 0; right: 0; width: 60px; height: 34px; padding: 0;"
+      style="position: absolute; top: 0; right: 0; min-width: 60px; min-height: 44px; padding: 0 12px;"
       [attr.aria-label]="'Quit game'"
       (click)="openQuitConfirm()"
     >
@@ -39,6 +36,10 @@
     <p class="label-sm">Room</p>
     <div class="headline-lg" style="color: var(--primary);">{{ roomCode }}</div>
   </div>
+
+  @if (state()?.status === 'setup') {
+  <app-room-invite [code]="roomCode" [alone]="(state()?.players?.length ?? 0) < 2" />
+  }
 
   @if (errorMessage()) {
   <p class="error-text">{{ errorMessage() }}</p>
@@ -89,8 +90,8 @@
   </kendo-card>
 
   @if (isHost()) {
-  <button kendoButton themeColor="primary" [rounded]="'large'" size="large" [disabled]="!allReady() || busy()" (click)="startGame()">
-    {{ allReady() ? 'Start game' : 'Waiting for all players to be ready' }}
+  <button kendoButton themeColor="primary" [rounded]="'large'" size="large" [disabled]="!canStart() || busy()" (click)="startGame()">
+    {{ startLabel() }}
   </button>
   }
   }
@@ -234,7 +235,7 @@
 
   <kendo-card [width]="'100%'">
     <kendo-card-body style="padding: 8px; background: var(--surface-container-low); border-radius: var(--radius-lg);">
-      <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;">
+      <div class="play-grid" role="group" aria-label="Your board">
         @for (n of state()!.yourLayout; track $index) {
         <button
           #cellButton
@@ -244,7 +245,8 @@
           [fillMode]="isMarked($index) ? 'solid' : 'outline'"
           [disabled]="!isMarked($index) && (!isMyTurn() || busy())"
           (click)="callFromGrid($index); cellButton.blur()"
-          style="aspect-ratio: 1; padding: 0; font-weight: 800; font-size: 18px; justify-content: center;"
+          [attr.aria-label]="'Number ' + n + (isMarked($index) ? ', called' : isMyTurn() ? ', tap to call' : '')"
+          style="aspect-ratio: 1; padding: 0; font-weight: 800; font-size: 20px; justify-content: center;"
         >
           {{ n }}
         </button>

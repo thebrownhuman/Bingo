@@ -1,8 +1,8 @@
-import { Component, EventEmitter, Input, OnInit, Output, signal } from '@angular/core';
+import { Component, ElementRef, EventEmitter, Input, OnInit, Output, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { LayoutModule } from '@progress/kendo-angular-layout';
 import { ButtonsModule } from '@progress/kendo-angular-buttons';
-import { ProgressBarModule } from '@progress/kendo-angular-progressbar';
+import { cellPosition, moveFocus, swapCells, tapCell } from './board-arrange';
 import { DataMoveEvent, DragEndEvent, DragOverEvent, DragStartEvent, SortableModule } from '@progress/kendo-angular-sortable';
 
 function shuffle<T>(items: T[]): T[] {
@@ -21,7 +21,7 @@ function randomFullLayout(): number[] {
 @Component({
   selector: 'app-board-setup',
   standalone: true,
-  imports: [CommonModule, LayoutModule, ButtonsModule, ProgressBarModule, SortableModule],
+  imports: [CommonModule, LayoutModule, ButtonsModule, SortableModule],
   templateUrl: './board-setup.component.html',
 })
 export class BoardSetupComponent implements OnInit {
@@ -37,6 +37,13 @@ export class BoardSetupComponent implements OnInit {
   /** Index currently being dragged, and the index it's hovering over — both get highlighted so the swap is unambiguous. */
   dragSourceIndex = signal<number | null>(null);
   dragOverIndex = signal<number | null>(null);
+  /** Tap-to-swap: the cell picked first, waiting for the cell to swap with. */
+  selected = signal<number | null>(null);
+  /** Roving tabindex: the one cell reachable with Tab; arrows move it. */
+  focusIndex = signal(0);
+  /** Polite live-region text after a select/swap. */
+  announcement = signal('');
+  private host: ElementRef<HTMLElement> = inject(ElementRef);
 
   ngOnInit(): void {
     if (this.initialLayout?.every((n): n is number => n !== null)) {
@@ -46,6 +53,44 @@ export class BoardSetupComponent implements OnInit {
 
   randomize(): void {
     this.cells.set(randomFullLayout());
+    this.selected.set(null);
+    this.announcement.set('Board shuffled');
+  }
+
+  cellLabel(value: number, index: number): string {
+    const state = index === this.selected() ? ', selected' : '';
+    return `Number ${value}, ${cellPosition(index)}${state}`;
+  }
+
+  /** Tap or Enter/Space on a cell: select it, deselect it, or swap it with the selected one. */
+  onCellActivate(index: number): void {
+    const before = this.selected();
+    const result = tapCell(this.cells(), before, index);
+    this.cells.set(result.cells);
+    this.selected.set(result.selected);
+    this.focusIndex.set(index);
+    if (result.swapped) {
+      this.announcement.set(`Swapped ${result.swapped[0]} and ${result.swapped[1]}`);
+    } else if (result.selected !== null) {
+      this.announcement.set(`${result.cells[index]} selected. Choose a number to swap with.`);
+    } else {
+      this.announcement.set('Selection cleared');
+    }
+  }
+
+  /** Arrow keys / Home / End move focus around the 5×5 grid; Escape clears a selection. */
+  onCellKeydown(event: KeyboardEvent, index: number): void {
+    if (event.key === 'Escape' && this.selected() !== null) {
+      event.preventDefault();
+      this.selected.set(null);
+      this.announcement.set('Selection cleared');
+      return;
+    }
+    const next = moveFocus(index, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    this.focusIndex.set(next);
+    this.host.nativeElement.querySelector<HTMLElement>(`[data-index="${next}"]`)?.focus();
   }
 
   /**
@@ -60,6 +105,7 @@ export class BoardSetupComponent implements OnInit {
   }
 
   onDragStart(event: DragStartEvent): void {
+    this.selected.set(null);
     this.dragSourceIndex.set(event.index);
   }
 
@@ -75,11 +121,7 @@ export class BoardSetupComponent implements OnInit {
     const from = this.dragSourceIndex();
     const to = event.index;
     if (from !== null && to >= 0 && to !== from) {
-      const cells = [...this.cells()];
-      const temp = cells[from];
-      cells[from] = cells[to];
-      cells[to] = temp;
-      this.cells.set(cells);
+      this.cells.set(swapCells(this.cells(), from, to));
     }
     this.dragSourceIndex.set(null);
     this.dragOverIndex.set(null);

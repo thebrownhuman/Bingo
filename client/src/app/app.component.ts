@@ -1,20 +1,19 @@
 import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs/operators';
-import { ButtonsModule } from '@progress/kendo-angular-buttons';
-import { DialogModule } from '@progress/kendo-angular-dialog';
 import { ThemeService } from './core/theme.service';
 import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
 import { SoundService } from './core/sound.service';
 import { FlashService } from './core/flash.service';
 import { ConnectionBannerComponent } from './core/connection-banner.component';
+import { SessionDialogsComponent } from './core/session-dialogs.component';
 import { SESSION_EXPIRED_MESSAGE } from './core/socket-utils';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet, ButtonsModule, DialogModule, ConnectionBannerComponent],
+  imports: [RouterOutlet, ConnectionBannerComponent, SessionDialogsComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })

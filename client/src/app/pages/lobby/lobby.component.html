@@ -41,9 +41,12 @@
 
   <kendo-card [width]="'100%'">
     <kendo-card-body style="display: flex; flex-direction: column; gap: 10px;">
-      <div class="headline-md">Create a party</div>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <h2 class="headline-md">Create a party</h2>
+        <button type="button" class="text-button" aria-haspopup="dialog" (click)="howToPlayOpen.set(true)">How to play</button>
+      </div>
       <p style="color: var(--on-surface-variant); font-size: 14px; margin: 0;">
-        You'll get a room code to share with 2-6 friends. You'll be the host of your party.
+        You'll get a room code to share with 1 to 6 friends. You'll be the host of your party.
       </p>
       <button kendoButton themeColor="primary" [rounded]="'large'" size="large" [disabled]="busy() || !!socket.liveRoomCode()" (click)="createParty()">
         Create party
@@ -53,12 +56,14 @@
 
   <kendo-card [width]="'100%'">
     <kendo-card-body style="display: flex; flex-direction: column; gap: 10px;">
-      <div class="headline-md">Join a party</div>
+      <h2 class="headline-md"><label for="room-code-input">Join a party</label></h2>
       <kendo-textbox
         [(ngModel)]="roomCodeInput"
         placeholder="Room code, e.g. 7K4P"
         [maxlength]="4"
+        [inputAttributes]="roomCodeAttributes"
         style="text-transform: uppercase;"
+        (keydown.enter)="joinParty()"
       ></kendo-textbox>
       @if (errorMessage()) {
       <p class="error-text">{{ errorMessage() }}</p>
@@ -79,6 +84,9 @@
         </p>
       </div>
 
+      @if (managedUsers().length === 0 && !managePlayersError()) {
+      <p style="color: var(--on-surface-variant); font-size: 14px; margin: 0;">No player accounts yet. Add one below.</p>
+      }
       @for (u of managedUsers(); track u.id) {
       <div style="display: flex; flex-direction: column; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--outline-variant);">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
@@ -155,6 +163,10 @@
       </div>
     </kendo-card-body>
   </kendo-card>
+  }
+
+  @if (howToPlayOpen()) {
+  <app-how-to-play (closed)="howToPlayOpen.set(false)" />
   }
 
   @if (profileLoading()) {

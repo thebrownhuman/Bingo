@@ -31,6 +31,8 @@ export class SoundService {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private unavailable = false;
+  /** Re-attaches the gesture unlock listeners (set up by listenForFirstGesture). */
+  private rearmUnlock: (() => void) | null = null;
 
   constructor() {
     this.listenForFirstGesture();
@@ -145,6 +147,12 @@ export class SoundService {
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.8;
       this.master.connect(this.ctx.destination);
+      // iOS suspends/interrupts the context when the app is backgrounded or a
+      // call comes in; the next tap has to resume it again.
+      const ctx = this.ctx;
+      ctx.addEventListener?.('statechange', () => {
+        if (ctx.state !== 'running') this.rearmUnlock?.();
+      });
     } catch {
       this.unavailable = true;
       this.ctx = null;
@@ -153,20 +161,50 @@ export class SoundService {
     return this.ctx;
   }
 
+  /**
+   * Mobile browsers keep a new AudioContext suspended until it is resumed
+   * inside a user gesture. iOS Safari only counts `touchend`/`click`/`keydown`
+   * (not `touchstart` or a touch `pointerdown`) as such a gesture, and also
+   * wants a sound actually started in it, so the unlock plays one silent
+   * sample. Listeners stay armed until the context really is running, and
+   * re-arm whenever iOS suspends/interrupts it again (backgrounding, calls).
+   */
   private listenForFirstGesture(): void {
     if (typeof document === 'undefined') return;
-    const events = ['pointerdown', 'touchstart', 'keydown'] as const;
+    const events = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
+    let armed = false;
+    const disarm = () => {
+      armed = false;
+      events.forEach((e) => document.removeEventListener(e, unlock, true));
+    };
+    const arm = () => {
+      if (armed) return;
+      armed = true;
+      events.forEach((e) => document.addEventListener(e, unlock, { capture: true, passive: true }));
+    };
     const unlock = () => {
       const ctx = this.ensureContext();
-      const done = () => events.forEach((e) => document.removeEventListener(e, unlock, true));
-      if (!ctx) return done();
-      if (ctx.state === 'suspended') {
-        ctx.resume().then(done, () => undefined);
-      } else {
-        done();
+      if (!ctx) return disarm();
+      if (ctx.state === 'running') return disarm();
+      try {
+        // A one-sample silent buffer started inside the gesture: required by iOS.
+        const buffer = ctx.createBuffer(1, 1, 22050);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start(0);
+      } catch {
+        /* ignore — resume() below is the main thing */
       }
+      ctx.resume().then(
+        () => {
+          if (ctx.state === 'running') disarm();
+        },
+        () => undefined,
+      );
     };
-    events.forEach((e) => document.addEventListener(e, unlock, { capture: true, passive: true }));
+    this.rearmUnlock = arm;
+    arm();
   }
 }
 

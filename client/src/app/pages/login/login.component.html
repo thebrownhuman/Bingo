@@ -4,12 +4,17 @@
     <p class="label-sm">Local LAN multiplayer</p>
   </div>
 
+  @if (inviteCode) {
+  <p class="invite-note" role="status">Sign in to join room <strong>{{ inviteCode }}</strong>.</p>
+  }
+
   <kendo-card [width]="'100%'">
     <kendo-card-body style="display: flex; flex-direction: column; gap: 20px;">
       <kendo-floatinglabel text="Username">
         <kendo-textbox
           [(ngModel)]="username"
           name="username"
+          [inputAttributes]="{ autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' }"
           [clearButton]="true"
           (keydown.enter)="submit()"
         ></kendo-textbox>
@@ -20,6 +25,7 @@
           [(ngModel)]="password"
           name="password"
           type="password"
+          [inputAttributes]="{ autocomplete: 'current-password' }"
           (keydown.enter)="submit()"
         ></kendo-textbox>
       </kendo-floatinglabel>

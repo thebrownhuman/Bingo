@@ -1,0 +1,17 @@
+{
+  "name": "Bingo Party",
+  "short_name": "Bingo",
+  "description": "Party bingo with friends: host a room, share the code, race to 5 lines.",
+  "id": "/bingo/",
+  "start_url": "/bingo/",
+  "scope": "/bingo/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#faf8ff",
+  "theme_color": "#ff3b30",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
