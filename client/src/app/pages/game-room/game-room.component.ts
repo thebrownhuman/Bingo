@@ -17,9 +17,12 @@ import { PlayerListComponent } from '../../components/player-list/player-list.co
 import { TurnBannerComponent } from '../../components/turn-banner/turn-banner.component';
 import { CalledNumbersComponent } from '../../components/called-numbers/called-numbers.component';
 import { GameOverComponent } from '../../components/game-over/game-over.component';
+import { RoomInviteComponent } from '../../components/room-invite/room-invite.component';
 
 /** Server turn timeout, in seconds — the countdown ring is measured against this. */
 export const TURN_SECONDS = 30;
+/** Fewest players a game can start with (the server enforces this too). */
+export const MIN_PLAYERS = 2;
 
 /** What the sound effect last saw, so only real changes (not a reload/resume) make noise. */
 interface SoundSnapshot {
@@ -40,6 +43,7 @@ interface SoundSnapshot {
     TurnBannerComponent,
     CalledNumbersComponent,
     GameOverComponent,
+    RoomInviteComponent,
     LayoutModule,
     ButtonsModule,
     IndicatorsModule,
@@ -81,6 +85,12 @@ export class GameRoomComponent implements OnInit {
   currentTurnPlayer = computed(() => this.state()?.players.find((p) => p.userId === this.state()?.currentTurnUserId));
   readyCount = computed(() => this.state()?.players.filter((p) => p.ready).length ?? 0);
   allReady = computed(() => (this.state()?.players.length ?? 0) > 0 && this.readyCount() === this.state()?.players.length);
+  /** Game rules: at least two players, all of them ready. */
+  canStart = computed(() => this.allReady() && (this.state()?.players.length ?? 0) >= MIN_PLAYERS);
+  startLabel = computed(() => {
+    if ((this.state()?.players.length ?? 0) < MIN_PLAYERS) return 'Waiting for friends to join';
+    return this.allReady() ? 'Start game' : 'Waiting for all players to be ready';
+  });
   hasQuit = computed(() => this.me()?.quit ?? false);
   meId = computed(() => this.auth.user?.userId ?? null);
 

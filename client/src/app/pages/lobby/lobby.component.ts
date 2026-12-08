@@ -13,15 +13,27 @@ import { FlashService } from '../../core/flash.service';
 import { AdminService, ManagedUser } from '../../core/admin.service';
 import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.service';
 import { newPasswordError } from '../../core/password-rules';
+import { HowToPlayComponent } from '../../components/how-to-play/how-to-play.component';
 
 @Component({
   selector: 'app-lobby',
   standalone: true,
-  imports: [CommonModule, FormsModule, LayoutModule, ButtonsModule, InputsModule, DialogModule, IndicatorsModule],
+  imports: [CommonModule, FormsModule, LayoutModule, ButtonsModule, InputsModule, DialogModule, IndicatorsModule, HowToPlayComponent],
   templateUrl: './lobby.component.html',
 })
 export class LobbyComponent implements OnInit {
   roomCodeInput = '';
+  /** Attributes for the real <input> inside the room-code textbox (label target, phone keyboard hints). */
+  readonly roomCodeAttributes = {
+    id: 'room-code-input',
+    autocapitalize: 'characters',
+    autocomplete: 'off',
+    autocorrect: 'off',
+    spellcheck: 'false',
+    inputmode: 'text',
+    enterkeyhint: 'go',
+  };
+  howToPlayOpen = signal(false);
   errorMessage = signal<string | null>(null);
   busy = signal(false);
 

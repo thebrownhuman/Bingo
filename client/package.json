@@ -33,6 +33,7 @@
     "@progress/kendo-angular-sortable": "^21.0.0",
     "@progress/kendo-svg-icons": "^4.11.0",
     "@progress/kendo-theme-default": "^5.0.0-beta.6",
+    "qrcode-generator": "1.4.4",
     "rxjs": "~7.8.0",
     "socket.io-client": "^4.8.3",
     "tslib": "^2.3.0",

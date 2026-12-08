@@ -1,13 +1,10 @@
 <app-connection-banner />
 @if (isLobbyRoute()) {
 <button
-  kendoButton
-  [fillMode]="'outline'"
-  [rounded]="'full'"
-  size="large"
+  type="button"
+  class="fab fab-right"
   [attr.aria-label]="theme.mode() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'"
   title="{{ theme.mode() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode' }}"
-  style="position: fixed; bottom: 16px; right: 16px; z-index: 1000; width: 44px; height: 44px; padding: 0; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);"
   (click)="theme.toggle()"
 >
   @if (theme.mode() === 'dark') {
@@ -24,15 +21,13 @@
 }
 @if (isLobbyRoute() || isRoomRoute()) {
 <button
-  kendoButton
-  [fillMode]="'outline'"
-  [rounded]="'full'"
-  size="large"
+  type="button"
+  class="fab"
+  [class.fab-right]="!isLobbyRoute()"
+  [class.fab-right-2]="isLobbyRoute()"
   [attr.aria-label]="sound.muted() ? 'Turn sounds on' : 'Mute sounds'"
   [attr.aria-pressed]="sound.muted()"
   title="{{ sound.muted() ? 'Turn sounds on' : 'Mute sounds' }}"
-  [style.right.px]="isLobbyRoute() ? 68 : 16"
-  style="position: fixed; bottom: 16px; z-index: 1000; width: 44px; height: 44px; padding: 0; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);"
   (click)="sound.toggleMute()"
 >
   @if (sound.muted()) {
@@ -50,40 +45,9 @@
 }
 <router-outlet></router-outlet>
 
-@if (socket.sessionConflict()) {
-<kendo-dialog [width]="360">
-  <div style="display: flex; flex-direction: column; gap: 14px; padding: 4px 0;">
-    <div class="headline-md">Already signed in elsewhere</div>
-    <p style="font-size: 14px; color: var(--on-surface-variant); margin: 0;">
-      This account is already logged in on another device or tab. You can log in here instead — that will sign the
-      other session out — or leave things as they are.
-    </p>
-    <div style="display: flex; gap: 10px;">
-      <button kendoButton [fillMode]="'outline'" style="flex: 1;" (click)="declineTakeover()">Don't log in</button>
-      <button kendoButton themeColor="primary" style="flex: 1;" (click)="takeOverSession()">Log in here</button>
-    </div>
-  </div>
-</kendo-dialog>
+@if (socket.sessionConflict() || socket.sessionKicked() || socket.removed()) {
+<!-- Kendo's dialog code is only fetched when one of these is actually needed, keeping it out of the initial bundle. -->
+@defer (on immediate) {
+<app-session-dialogs (declineTakeover)="declineTakeover()" (takeOver)="takeOverSession()" (acknowledgeKicked)="acknowledgeSessionKicked()" (acknowledgeRemoved)="acknowledgeRemoved()" />
 }
-
-@if (socket.sessionKicked()) {
-<kendo-dialog [width]="340">
-  <div style="display: flex; flex-direction: column; gap: 14px; padding: 4px 0; text-align: center;">
-    <div class="headline-md">Signed out</div>
-    <p style="font-size: 14px; color: var(--on-surface-variant); margin: 0;">
-      Your account was signed in on another device, so this session was signed out.
-    </p>
-    <button kendoButton themeColor="primary" (click)="acknowledgeSessionKicked()">OK</button>
-  </div>
-</kendo-dialog>
-}
-
-@if (socket.removed(); as removal) {
-<kendo-dialog [width]="340">
-  <div style="display: flex; flex-direction: column; gap: 14px; padding: 4px 0; text-align: center;">
-    <div class="headline-md">Removed from party</div>
-    <p style="font-size: 14px; color: var(--on-surface-variant); margin: 0;">{{ removal.message }}</p>
-    <button kendoButton themeColor="primary" (click)="acknowledgeRemoved()">OK</button>
-  </div>
-</kendo-dialog>
 }

@@ -3,6 +3,8 @@ import { Injectable, signal } from '@angular/core';
 export type ThemeMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'bingo-party-theme';
+/** Page background per theme (matches --surface in styles.css), used for the theme-color meta. */
+const THEME_COLORS = { light: '#faf8ff', dark: '#121212' } as const;
 
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
@@ -28,6 +30,9 @@ export class ThemeService {
     const darkLink = document.getElementById('dark-theme-link') as HTMLLinkElement | null;
     if (lightLink) lightLink.disabled = mode === 'dark';
     if (darkLink) darkLink.disabled = mode !== 'dark';
+    // Browser chrome / status bar colour follows the in-app choice, not just the OS setting.
+    const color = mode === 'dark' ? THEME_COLORS.dark : THEME_COLORS.light;
+    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute('content', color));
   }
 
   private readStoredMode(): ThemeMode {
