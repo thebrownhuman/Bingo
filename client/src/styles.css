@@ -165,6 +165,12 @@ input {
   gap: 0.75rem;
 }
 
+/* .screen has a fixed height, so without this its cards (overflow: hidden)
+   would shrink and clip their buttons instead of letting .screen scroll. */
+.screen > * {
+  flex-shrink: 0;
+}
+
 /* Leaves room below the last card so the fixed round buttons (mute/theme) never cover it. */
 .screen.has-fab {
   padding-bottom: calc(76px + env(safe-area-inset-bottom));
@@ -281,6 +287,21 @@ h3 {
 .error-text {
   color: var(--error);
   font-size: 13px;
+}
+
+.invite-note {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-container);
+  color: var(--on-surface);
+  font-size: 14px;
+  text-align: center;
+}
+
+.invite-note strong {
+  color: var(--primary);
+  letter-spacing: 0.08em;
 }
 
 .back-link {
