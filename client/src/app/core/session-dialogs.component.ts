@@ -11,7 +11,6 @@ import { SocketService } from './socket.service';
  */
 @Component({
   selector: 'app-session-dialogs',
-  standalone: true,
   imports: [ButtonsModule, DialogModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './session-dialogs.component.html',

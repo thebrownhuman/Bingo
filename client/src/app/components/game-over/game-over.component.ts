@@ -23,7 +23,6 @@ export interface Standing {
 /** End-of-game screen: celebration, headline, standings, Play again / Back to lobby. */
 @Component({
   selector: 'app-game-over',
-  standalone: true,
   imports: [ConfettiComponent],
   templateUrl: './game-over.component.html',
   styleUrl: './game-over.component.css',

@@ -5,7 +5,6 @@ import { DialogModule } from '@progress/kendo-angular-dialog';
 /** Plain-language rules, opened from the lobby. */
 @Component({
   selector: 'app-how-to-play',
-  standalone: true,
   imports: [ButtonsModule, DialogModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `

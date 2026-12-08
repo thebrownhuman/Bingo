@@ -17,7 +17,6 @@ import { HowToPlayComponent } from '../../components/how-to-play/how-to-play.com
 
 @Component({
   selector: 'app-lobby',
-  standalone: true,
   imports: [CommonModule, FormsModule, LayoutModule, ButtonsModule, InputsModule, DialogModule, IndicatorsModule, HowToPlayComponent],
   templateUrl: './lobby.component.html',
 })

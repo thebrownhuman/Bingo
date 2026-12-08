@@ -1,5 +1,4 @@
 import { Component, DestroyRef, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
 import { LayoutModule } from '@progress/kendo-angular-layout';
 import { ButtonsModule } from '@progress/kendo-angular-buttons';
@@ -35,9 +34,7 @@ interface SoundSnapshot {
 
 @Component({
   selector: 'app-game-room',
-  standalone: true,
   imports: [
-    CommonModule,
     BoardSetupComponent,
     PlayerListComponent,
     TurnBannerComponent,

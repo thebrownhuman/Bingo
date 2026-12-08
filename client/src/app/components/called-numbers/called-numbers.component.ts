@@ -3,7 +3,6 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 /** Latest called number (big, pops in) + compact history chips, newest first. */
 @Component({
   selector: 'app-called-numbers',
-  standalone: true,
   templateUrl: './called-numbers.component.html',
   styleUrl: './called-numbers.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
