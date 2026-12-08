@@ -20,7 +20,6 @@ function randomFullLayout(): number[] {
 
 @Component({
   selector: 'app-board-setup',
-  standalone: true,
   imports: [CommonModule, LayoutModule, ButtonsModule, SortableModule],
   templateUrl: './board-setup.component.html',
 })

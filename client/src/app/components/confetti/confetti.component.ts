@@ -8,7 +8,6 @@ const COLORS = ['#ff3b30', '#ffcc00', '#34c759', '#007aff', '#af52de', '#ff9500'
  */
 @Component({
   selector: 'app-confetti',
-  standalone: true,
   template: `
     @for (c of pieces(); track $index) {
       <span

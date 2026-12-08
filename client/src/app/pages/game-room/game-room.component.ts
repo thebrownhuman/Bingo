@@ -35,7 +35,6 @@ interface SoundSnapshot {
 
 @Component({
   selector: 'app-game-room',
-  standalone: true,
   imports: [
     CommonModule,
     BoardSetupComponent,

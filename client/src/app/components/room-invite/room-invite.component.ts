@@ -14,7 +14,6 @@ const QR_MARGIN = 4;
  */
 @Component({
   selector: 'app-room-invite',
-  standalone: true,
   imports: [ButtonsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './room-invite.component.html',

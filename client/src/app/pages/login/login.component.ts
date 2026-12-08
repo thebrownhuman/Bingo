@@ -12,7 +12,6 @@ import { safeRedirect } from '../../core/invite';
 
 @Component({
   selector: 'app-login',
-  standalone: true,
   imports: [FormsModule, LayoutModule, ButtonsModule, InputsModule, LabelModule, IndicatorsModule],
   templateUrl: './login.component.html',
 })

@@ -15,7 +15,6 @@ export interface PlayerRow {
 /** Presentational roster: avatars, host crown, ready/lines state, turn + away indicators. */
 @Component({
   selector: 'app-player-list',
-  standalone: true,
   templateUrl: './player-list.component.html',
   styleUrl: './player-list.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
