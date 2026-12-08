@@ -1,5 +1,4 @@
 import { Component, ElementRef, EventEmitter, Input, OnInit, Output, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { LayoutModule } from '@progress/kendo-angular-layout';
 import { ButtonsModule } from '@progress/kendo-angular-buttons';
 import { cellPosition, moveFocus, swapCells, tapCell } from './board-arrange';
@@ -20,7 +19,7 @@ function randomFullLayout(): number[] {
 
 @Component({
   selector: 'app-board-setup',
-  imports: [CommonModule, LayoutModule, ButtonsModule, SortableModule],
+  imports: [LayoutModule, ButtonsModule, SortableModule],
   templateUrl: './board-setup.component.html',
 })
 export class BoardSetupComponent implements OnInit {
