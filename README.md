@@ -11,6 +11,19 @@ design export the visual language was pulled from.
 - **Anyone can host** (Among Us style): any signed-in player creates a room and shares
   its room code; others join with the code. If the host leaves, hosting migrates to
   another player in the room. Admin accounts manage users; hosting needs no admin role.
+- **2–8 players** per room. Everyone arranges a 5×5 board of 1–25 and readies up, then
+  the host starts. Players take turns calling a number; a turn left idle for 30 s is
+  auto-called. First to complete 5 lines (rows, columns, diagonals) wins, and if one call
+  completes 5 lines for several players they all win together.
+- **Host controls:** the host can kick a player (mid-game that counts as the player
+  quitting) and can **End game** at any time: everyone goes back to setup with no winner
+  and nothing written to anyone's game history.
+- **Dropped connections:** a player who loses connection has a 30 s grace to come back.
+  In setup a lapsed grace removes them from the room. Mid-game they're marked **away**
+  instead: they keep their board and their turn, their turns are auto-called after about
+  1.5 s, they can still win, and coming back clears it. An away host hands the host role
+  to someone still connected. Only quitting or being kicked can leave one player to win
+  by default. If nobody is connected for 5 minutes the game is closed with no history.
 - **Accounts** are created by an admin in the admin panel (there is no public sign-up).
 - **Remember me** on the login page asks the server for a **30-day session token**
   instead of the default 12-hour one. No password is ever stored on the device; older

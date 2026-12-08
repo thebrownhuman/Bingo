@@ -33,6 +33,12 @@ export interface PartyRemovedEvent {
   reason: RemovalReason;
 }
 
+/** Payload shape of `game:ended`: sent to the whole room after the host ends a game in progress (see the contract in types.ts). */
+export interface GameEndedEvent {
+  roomCode: string;
+  byUserId: string;
+}
+
 const MAX_DEVICE_ID_LENGTH = 128;
 
 function parseDeviceId(raw: unknown): string | undefined {
@@ -96,8 +102,9 @@ function socketsForUserInRoom(io: Server, room: string, userId: string): AuthedS
  * Backstop for the case a socket never fires "disconnect" in a timely way —
  * a phone locking its screen, for instance, can leave the underlying
  * connection half-open for a long time. Runs continuously so a stale player
- * gets marked away (and eventually kicked, same as a real disconnect) even
- * though no socket-level event ever told us they left.
+ * gets marked disconnected (and after the grace, away mid-game or removed in
+ * setup, same as a real disconnect) even though no socket-level event ever
+ * told us they left.
  */
 function startPresenceWatchdog(io: Server, intervalMs: number): NodeJS.Timeout {
   return setInterval(() => {
@@ -424,6 +431,24 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         const party = gameEngine.restartGame(payload.roomCode, user.userId);
         ack({ ok: true });
         broadcastState(io, party);
+      } catch (err) {
+        ack({ ok: false, error: errorMessage(err) });
+      }
+    });
+
+    /**
+     * Host stops a game in progress: back to setup, no winner, no history.
+     * Players dropped by the reset hear `party:removed` (reason 'ended') from
+     * the engine hook and leave the room first, so only those still in the
+     * party get the fresh state and `game:ended`.
+     */
+    onActiveSession('game:end', (payload: { roomCode?: unknown }, ack) => {
+      try {
+        const party = gameEngine.endGame(payload.roomCode as string, user.userId);
+        ack({ ok: true });
+        broadcastState(io, party);
+        const event: GameEndedEvent = { roomCode: party.roomCode, byUserId: user.userId };
+        io.to(roomOf(party.roomCode)).emit('game:ended', event);
       } catch (err) {
         ack({ ok: false, error: errorMessage(err) });
       }

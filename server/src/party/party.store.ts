@@ -24,6 +24,7 @@ export const partyStore = {
       turnOrder: [],
       currentTurnIndex: 0,
       calledNumbers: [],
+      calls: [],
       winnerUserIds: [],
       createdAt: Date.now(),
       finishedAt: null,

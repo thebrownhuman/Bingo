@@ -5,6 +5,8 @@ vi.mock('../db/userStore', () => ({
 }));
 
 import {
+  ABANDONED_GAME_MS,
+  AWAY_TURN_DELAY_MS,
   DEFAULT_TIMING,
   DISCONNECT_GRACE_MS,
   FINISHED_PARTY_TTL_MS,
@@ -73,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const party of partyStore.all()) {
     gameEngine.clearTurnTimer(party.roomCode);
+    gameEngine.clearAbandonTimer(party.roomCode);
     for (const userId of party.players.keys()) gameEngine.clearDisconnectTimer(party.roomCode, userId);
     partyStore.remove(party.roomCode);
   }
@@ -137,11 +140,27 @@ describe('P0 #4: game history write failures never escape', () => {
     expect(party.winnerUserIds).toEqual(['a']);
   });
 
-  it('a disconnect-grace force quit inside a timer does not throw', () => {
+  it('a disconnect grace going away inside a timer does not throw, and the game goes on', () => {
     const party = startedParty(['a', 'b']);
     gameEngine.handleDisconnect(party.roomCode, 'b', () => {});
     expect(() => vi.advanceTimersByTime(DISCONNECT_GRACE_MS)).not.toThrow();
+    expect(party.status).toBe('in_progress');
+    expect(party.players.get('b')!.away).toBe(true);
+  });
+
+  it('an away auto-call that wins does not throw', () => {
+    const party = startedParty(['a', 'b']);
+    const away = party.turnOrder[1];
+    gameEngine.handleDisconnect(party.roomCode, away, () => {});
+    vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+    expect(party.players.get(away)!.away).toBe(true);
+    // Any number left wins for IDENTITY; put the away player on turn directly.
+    party.calledNumbers = Array.from({ length: 24 }, (_, i) => i + 1).filter((n) => n !== 21);
+    party.currentTurnIndex = party.turnOrder.indexOf(away);
+    gameEngine.scheduleTurnTimer(party);
+    expect(() => vi.advanceTimersByTime(AWAY_TURN_DELAY_MS)).not.toThrow();
     expect(party.status).toBe('finished');
+    expect(party.winnerUserIds).toContain(away);
   });
 
   it('a turn-timer auto call that wins does not throw', () => {
@@ -212,19 +231,25 @@ describe('#8: removal notifications', () => {
   });
 });
 
-describe('#9: host disconnect timeout in a 2-player game closes the party once', () => {
-  it('sends a single close', () => {
+describe('#9: both players of a 2-player game dropping', () => {
+  it('keeps the game (host stays, away) until the abandon timer closes it once, with no history', () => {
     const party = startedParty(['a', 'b']);
     gameEngine.handleDisconnect(party.roomCode, 'b', () => {});
     vi.advanceTimersByTime(1_000);
-    // Freeze b's grace so only a's fires: a quits, b "wins" but is away, nobody can host.
+    // Freeze b's grace so only a's fires: a goes away, nobody connected can take over as host.
     gameEngine.clearDisconnectTimer(party.roomCode, 'b');
     const onResolved = vi.fn();
-    gameEngine.handleDisconnect(party.roomCode, 'a', onResolved);
+    gameEngine.handleDisconnect(party.roomCode, 'a', onResolved); // nobody connected from here
     vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
+    expect(partyStore.get(party.roomCode)).toBe(party);
+    expect(party.status).toBe('in_progress');
+    expect(party.players.get('a')!.away).toBe(true);
+    expect(party.adminUserId).toBe('a');
+    expect(onResolved).toHaveBeenCalledWith(party);
+    vi.advanceTimersByTime(ABANDONED_GAME_MS - DISCONNECT_GRACE_MS);
     expect(partyStore.get(party.roomCode)).toBeUndefined();
     expect(closed).toHaveBeenCalledTimes(1);
-    expect(onResolved).not.toHaveBeenCalled();
+    expect(userStore.recordGame).not.toHaveBeenCalled();
   });
 
   it('closeParty is idempotent', () => {
