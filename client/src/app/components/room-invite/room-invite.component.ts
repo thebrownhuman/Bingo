@@ -1,5 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, viewChild } from '@angular/core';
-import { DOCUMENT } from '@angular/common';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, viewChild, DOCUMENT } from '@angular/core';
 import { ButtonsModule } from '@progress/kendo-angular-buttons';
 import { buildJoinLink, copyText, shareOrCopy, ShareNavigator } from '../../core/invite';
 
