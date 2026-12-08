@@ -35,7 +35,7 @@ const TEST_RATE_LIMITS = { eventBurst: 10_000, eventsPerSec: 10_000, joinBurst: 
  * drives it with real socket.io clients. Timeouts are shortened so presence
  * and grace behaviour can be observed in well under a second.
  */
-const TEST_TIMING = { disconnectGraceMs: 300, heartbeatTimeoutMs: 200, turnTimeoutMs: 60_000 };
+const TEST_TIMING = { disconnectGraceMs: 300, heartbeatTimeoutMs: 200, turnTimeoutMs: 60_000, awayTurnDelayMs: 50, abandonedGameMs: 60_000 };
 const PING_INTERVAL_MS = 50;
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
@@ -53,9 +53,10 @@ type State = {
   roomCode: string;
   adminUserId: string;
   status: string;
-  players: { userId: string; connected: boolean; quit: boolean; linesCompleted: number }[];
+  players: { userId: string; connected: boolean; away: boolean; quit: boolean; linesCompleted: number }[];
   currentTurnUserId: string | null;
   calledNumbers: number[];
+  calls: { number: number; byUserId: string; auto: boolean; at: number }[];
   winnerUserIds: string[];
   yourLayout: (number | null)[];
   turnEndsAt: number | null;
@@ -69,6 +70,7 @@ interface TestClient {
   states: State[];
   events: string[];
   removed: Removed[];
+  ended: unknown[];
   latest(): State | undefined;
   emit(event: string, payload?: unknown): Promise<Ack>;
   startPinging(): void;
@@ -118,6 +120,7 @@ async function connect(userId: string, { ping = true, deviceId }: { ping?: boole
     states: [],
     events: [],
     removed: [],
+    ended: [],
     latest: () => client.states[client.states.length - 1],
     emit: (event, payload = {}) => new Promise((resolve) => socket.emit(event, payload, (ack: Ack) => resolve(ack))),
     startPinging() {
@@ -139,6 +142,7 @@ async function connect(userId: string, { ping = true, deviceId }: { ping?: boole
     socket.on(event, () => client.events.push(event));
   }
   socket.on('party:removed', (payload: Removed) => client.removed.push(payload));
+  socket.on('game:ended', (payload: unknown) => client.ended.push(payload));
   clients.push(client);
   await waitUntil(() => client.events.includes('session:ready') || client.events.includes('session:conflict'), `${userId} session`);
   if (ping) client.startPinging();
@@ -333,16 +337,84 @@ describe('socket integration: presence from any screen', () => {
     await waitUntil(() => p2Lobby.latest()?.roomCode === roomCode, 'lobby socket receives party state');
   });
 
-  it('a player who stops pinging is marked away and then quit', async () => {
+  it('a player who stops pinging goes away (not quit), is auto-called on their turn, and pinging again brings them back', async () => {
     const host = await connect(newUserId('host'));
     const p2 = await connect(newUserId('p'));
     const p3 = await connect(newUserId('p'));
     const roomCode = await partyOf(host, p2, p3);
     await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER], [p3, LOSER]]));
+    const byId = new Map([host, p2, p3].map((c) => [c.userId, c]));
+    const p3Seen = () => host.latest()!.players.find((p) => p.userId === p3.userId)!;
 
     p3.stopPinging();
-    await waitUntil(() => host.latest()!.players.find((p) => p.userId === p3.userId)!.quit, 'p3 quit after grace', 1_500);
-    expect(partyStore.get(roomCode)!.players.get(p2.userId)!.quit).toBe(false);
+    await waitUntil(() => p3Seen().away, 'p3 away after grace', 1_500);
+    expect(p3Seen().quit).toBe(false);
+    expect(p3Seen().connected).toBe(false);
+    expect(host.latest()!.status).toBe('in_progress');
+
+    // Play on until the server has called for p3 (turn timeout is 60s here, so only the away delay can do it).
+    const deadline = Date.now() + 2_000;
+    while (!host.latest()!.calls.some((c) => c.byUserId === p3.userId && c.auto)) {
+      if (Date.now() > deadline) throw new Error('p3 was never auto-called');
+      const state = host.latest()!;
+      if (state.currentTurnUserId === p3.userId) {
+        await sleep(10);
+        continue;
+      }
+      const next = IDENTITY.find((n) => !state.calledNumbers.includes(n))!;
+      expect((await byId.get(state.currentTurnUserId!)!.emit('game:call', { roomCode, number: next })).ok).toBe(true);
+      await waitUntil(() => host.latest()!.calledNumbers.length > state.calledNumbers.length, `call ${next} seen`);
+    }
+    expect(p3Seen().quit).toBe(false);
+    expect(partyStore.get(roomCode)!.turnOrder).toContain(p3.userId);
+
+    p3.startPinging();
+    await waitUntil(() => !p3Seen().away && p3Seen().connected, 'p3 back after pinging again');
+  });
+});
+
+describe('socket integration: host ends the game', () => {
+  it('only the host, only in progress; back to setup with game:ended, no history, quitters dropped', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const p3 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2, p3);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER], [p3, LOSER]]));
+    const byId = new Map([host, p2, p3].map((c) => [c.userId, c]));
+
+    const up = byId.get(host.latest()!.currentTurnUserId!)!;
+    expect((await up.emit('game:call', { roomCode, number: 1 })).ok).toBe(true);
+    expect((await p3.emit('game:quit', { roomCode })).ok).toBe(true);
+    await waitUntil(() => host.latest()!.players.find((p) => p.userId === p3.userId)!.quit, 'p3 quit seen');
+    expect(host.latest()!.calls).toEqual([expect.objectContaining({ number: 1, byUserId: up.userId, auto: false })]);
+
+    expect(await p2.emit('game:end', { roomCode })).toEqual({ ok: false, error: 'Only the host can end the game.' });
+    vi.mocked(userStore.recordGame).mockClear();
+    expect(await host.emit('game:end', { roomCode })).toEqual({ ok: true });
+
+    await waitUntil(() => [host, p2].every((c) => c.ended.length === 1), 'game:ended reaches the room');
+    for (const c of [host, p2]) {
+      expect(c.ended[0]).toEqual({ roomCode, byUserId: host.userId });
+      const state = c.latest()!;
+      expect(state.status).toBe('setup');
+      expect(state.currentTurnUserId).toBeNull();
+      expect(state.calledNumbers).toEqual([]);
+      expect(state.calls).toEqual([]);
+      expect(state.winnerUserIds).toEqual([]);
+      expect(state.turnEndsAt).toBeNull();
+      expect(state.players.map((p) => p.userId)).toEqual([host.userId, p2.userId]);
+      expect(state.yourLayout.every((n) => n === null)).toBe(true);
+    }
+    await waitUntil(() => p3.removed.length === 1, 'quitter dropped');
+    expect(p3.removed[0]).toEqual({ roomCode, reason: 'ended' });
+    await sleep(30);
+    expect(p3.ended).toEqual([]);
+    expect(vi.mocked(userStore.recordGame)).not.toHaveBeenCalled();
+
+    expect(await host.emit('game:end', { roomCode })).toEqual({ ok: false, error: 'There is no game in progress to end.' });
+    expect(await host.emit('game:end', { roomCode: 'ZZZZ' })).toEqual({ ok: false, error: 'Room not found.' });
+    // The same room plays again.
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER]]));
   });
 });
 

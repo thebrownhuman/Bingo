@@ -4,7 +4,7 @@ vi.mock('../db/userStore', () => ({
   userStore: { recordGame: vi.fn() },
 }));
 
-import { DEFAULT_TIMING, DISCONNECT_GRACE_MS, GameError, configureTiming, MAX_PLAYERS, MIN_PLAYERS, TURN_TIMEOUT_MS, gameEngine } from './game.engine';
+import { AWAY_TURN_DELAY_MS, DEFAULT_TIMING, DISCONNECT_GRACE_MS, GameError, configureTiming, MAX_PLAYERS, MIN_PLAYERS, TURN_TIMEOUT_MS, gameEngine } from './game.engine';
 import { partyStore } from '../party/party.store';
 import { userStore } from '../db/userStore';
 import { PartyState } from '../types';
@@ -57,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const party of partyStore.all()) {
     gameEngine.clearTurnTimer(party.roomCode);
+    gameEngine.clearAbandonTimer(party.roomCode);
     for (const userId of party.players.keys()) gameEngine.clearDisconnectTimer(party.roomCode, userId);
     partyStore.remove(party.roomCode);
   }
@@ -297,7 +298,7 @@ describe('timers', () => {
     expect(listener).toHaveBeenCalledWith(party);
   });
 
-  it('disconnect grace: auto-calls if it is their turn, then force-quits', () => {
+  it('disconnect grace: marks the player away (not quit), then auto-calls their turn after the short delay', () => {
     const party = startedParty(['a', 'b', 'c']);
     const [first, second, third] = party.turnOrder;
     const onResolved = vi.fn();
@@ -307,11 +308,16 @@ describe('timers', () => {
     vi.advanceTimersByTime(5_000);
     gameEngine.callNumber(party.roomCode, first, 1); // now second's turn; turn timer would fire at t=40s
     vi.advanceTimersByTime(DISCONNECT_GRACE_MS - 5_000); // grace fires at t=35s
-    expect(party.calledNumbers).toHaveLength(2);
-    expect(party.players.get(second)!.quit).toBe(true);
-    expect(party.turnOrder).toEqual([first, third]);
-    expect(currentTurn(party)).toBe(third);
+    expect(party.players.get(second)!.away).toBe(true);
+    expect(party.players.get(second)!.quit).toBe(false);
+    expect(party.turnOrder).toEqual([first, second, third]);
+    expect(party.calledNumbers).toHaveLength(1);
     expect(onResolved).toHaveBeenCalledWith(party);
+    vi.advanceTimersByTime(AWAY_TURN_DELAY_MS);
+    expect(party.calledNumbers).toHaveLength(2);
+    expect(party.calls[1]).toMatchObject({ byUserId: second, auto: true });
+    expect(currentTurn(party)).toBe(third);
+    expect(userStore.recordGame).not.toHaveBeenCalled();
   });
 
   it('disconnect grace is cancelled by rejoining', () => {
@@ -585,11 +591,13 @@ describe('host migration', () => {
     expect(() => gameEngine.restartGame(party.roomCode, 'b')).not.toThrow();
   });
 
-  it('host force-quit on disconnect grace in a game hands the host role on', () => {
+  it('host going away on disconnect grace in a game hands the host role on and stays in the game', () => {
     const party = startedParty(['a', 'b', 'c']);
     gameEngine.handleDisconnect(party.roomCode, 'a', () => {});
     vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
-    expect(party.players.get('a')!.quit).toBe(true);
+    expect(party.players.get('a')!.quit).toBe(false);
+    expect(party.players.get('a')!.away).toBe(true);
+    expect(party.turnOrder).toContain('a');
     expect(party.adminUserId).toBe('b');
   });
 

@@ -45,6 +45,24 @@ export interface PlayerState {
   linesCompleted: number;
   /** Left the game early, by their own choice — counts as a loss and takes them out of the turn order. */
   quit: boolean;
+  /**
+   * Disconnect grace ran out during a game in progress. The player stays in
+   * the game (board, turn order, can still win); their turns are auto-called
+   * after a short delay. Cleared the moment they reconnect. Always implies
+   * `connected === false`.
+   */
+  away: boolean;
+}
+
+/** One entry per number called, in call order. */
+export interface CallRecord {
+  number: number;
+  /** Whose turn it was: the caller, or the player the server called for. */
+  byUserId: string;
+  /** True when the server picked the number (turn timer ran out, or the player is away). */
+  auto: boolean;
+  /** Epoch ms of the call. */
+  at: number;
 }
 
 export interface PartyState {
@@ -57,6 +75,8 @@ export interface PartyState {
   turnOrder: string[];
   currentTurnIndex: number;
   calledNumbers: number[];
+  /** Same calls as `calledNumbers`, with who they were for and whether the server made them. */
+  calls: CallRecord[];
   /** Every player who completed 5 lines on the same call is a co-winner. */
   winnerUserIds: string[];
   createdAt: number;
@@ -69,18 +89,67 @@ export interface PublicPlayer {
   displayName: string;
   role: Role;
   ready: boolean;
+  /** Live socket/heartbeat right now. False during the disconnect grace and while away. */
   connected: boolean;
+  /** Grace ran out mid-game: still playing, turns auto-called. See the contract on PublicPartyState. */
+  away: boolean;
   linesCompleted: number;
   quit: boolean;
 }
 
+/**
+ * Client contract (game rules, server is the source of truth):
+ *
+ * Players: MIN_PLAYERS = 2, MAX_PLAYERS = 8 per room (`maxPlayers` below is
+ * this room's cap). A 9th join gets the generic join error.
+ *
+ * Presence, per player:
+ *  - `connected: true`                  playing normally.
+ *  - `connected: false, away: false`    dropped, inside the 30s grace. Turns use the normal 30s timer.
+ *  - `connected: false, away: true`     grace ran out mid-game. Still in the game with their board,
+ *                                       still in the turn order, can still win (co-winners included).
+ *                                       On their turn the server auto-calls after ~1.5s
+ *                                       (`turnEndsAt` shows that short deadline). Reconnecting
+ *                                       (presence:ping or party:join) clears `away`; if it's
+ *                                       their turn they get a fresh full turn window.
+ *  - In setup, a lapsed grace still removes the player (`party:removed`, reason 'timeout').
+ *  - Host away mid-game: the host role moves to the first connected player; the old host
+ *    stays in the game as away. With nobody connected the role stays put and moves to
+ *    whoever reconnects first.
+ *  - Nobody (non-quit) connected mid-game: the game pauses (`turnEndsAt: null`, no
+ *    auto-calls). If that lasts 5 minutes the party is closed with no history
+ *    (`party:closed` + `party:removed` reason 'closed').
+ *  - Only `game:quit` and host kicks count as quits (loss recorded, out of the turn
+ *    order, `away` cleared); only they can leave a single player to win by default.
+ *    A host can kick an away player.
+ *
+ * Calls: `calls` lists every call in order as `{ number, byUserId, auto, at }`.
+ * `byUserId` is whose turn it was; `auto: true` means the server picked it (turn timer
+ * or away player), so a client can show "auto-called for X". `calledNumbers` is the same
+ * list of numbers, kept for older clients.
+ *
+ * End game (host only, `status === 'in_progress'`):
+ *   emit  `game:end` `{ roomCode }`  ack `{ ok: true }` | `{ ok: false, error }`
+ *   Errors: 'Room not found.', 'There is no game in progress to end.',
+ *           'Only the host can end the game.'
+ *   Effect: back to `status: 'setup'`, no winner, no game history for anyone
+ *   (losses already recorded by earlier quits stay). Called numbers, calls, winners and
+ *   turn order are cleared; every board is cleared and everyone is un-ready (same as
+ *   `game:restart`). Quit, disconnected or away non-host players are dropped and get
+ *   `party:removed` `{ roomCode, reason: 'ended' }`. Then everyone left gets `state`,
+ *   and the room gets `game:ended` `{ roomCode, byUserId }` (byUserId = the host).
+ */
 export interface PublicPartyState {
   roomCode: string;
   adminUserId: string;
   status: PartyStatus;
+  /** This room's player cap (2..MAX_PLAYERS). */
+  maxPlayers: number;
   players: PublicPlayer[];
   currentTurnUserId: string | null;
   calledNumbers: number[];
+  /** Every call so far, oldest first. See the contract above. */
+  calls: CallRecord[];
   winnerUserIds: string[];
   /** Epoch ms when the current turn auto-resolves; null when no turn timer is running. */
   turnEndsAt: number | null;
