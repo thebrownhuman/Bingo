@@ -40,13 +40,18 @@ npm run seed   # DEV ONLY — creates demo accounts, prints their passwords once
 npm run dev    # http://localhost:3000
 ```
 
-**Frontend**:
+**Frontend** (with the backend running):
 
 ```bash
 cd client
 npm install
-npm start      # http://localhost:4200
+npm start      # http://localhost:4200/bingo/
 ```
+
+`ng serve` serves the app under `/bingo/`, as in production, and proxies
+`/bingo/api` and the `/bingo/socket.io` socket to the backend on port 3000
+(`client/proxy.conf.json`), so the browser only ever talks to `localhost:4200`.
+`http://localhost:4200/` redirects to `/bingo/`.
 
 > **`npm run seed` is for local development only.** It creates an `admin`
 > super-admin and `player1`–`player4`. Passwords come from `SEED_ADMIN_PASSWORD`

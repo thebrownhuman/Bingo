@@ -84,6 +84,10 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
+          "options": {
+            "proxyConfig": "proxy.conf.json",
+            "servePath": "/bingo/"
+          },
           "configurations": {
             "production": {
               "buildTarget": "client:build:production"
