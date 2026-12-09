@@ -77,4 +77,88 @@ describe('SocketService', () => {
     expect(svc.state()).toBeNull();
     expect(svc.liveRoomCode()).toBeNull();
   });
+
+  describe('server events', () => {
+    type Handler = (payload?: unknown) => void;
+    let handlers: Map<string, Handler>;
+
+    /** Wires the service's listeners onto a fake socket and returns a way to fire server events. */
+    function listen(): (event: string, payload?: unknown) => void {
+      handlers = new Map();
+      const socket = { ...fakeSocket(() => Promise.resolve({ ok: true })), on: (event: string, fn: Handler) => handlers.set(event, fn) };
+      attach(socket);
+      (svc as unknown as { listen(s: unknown): void }).listen(socket);
+      return (event, payload) => handlers.get(event)?.(payload);
+    }
+
+    const roomState = (roomCode: string) =>
+      ({
+        roomCode,
+        adminUserId: 'host',
+        players: [{ userId: 'host', displayName: 'Maya' }],
+      }) as never;
+
+    it('endGame emits game:end with an ack timeout', async () => {
+      const socket = fakeSocket(() => Promise.resolve({ ok: true }));
+      attach(socket);
+      expect(await svc.endGame('ABCD')).toEqual({ ok: true });
+      expect(socket.calls[0]).toEqual({ ms: 8000, event: 'game:end', payload: { roomCode: 'ABCD' } });
+    });
+
+    it('createParty sends the seat count', async () => {
+      const socket = fakeSocket(() => Promise.resolve({ ok: true, roomCode: 'WXYZ' }));
+      attach(socket);
+      await svc.createParty(4);
+      expect(socket.calls[0].event).toBe('party:create');
+      expect(socket.calls[0].payload).toEqual({ maxPlayers: 4 });
+    });
+
+    it('game:ended for the room on screen is kept until acknowledged', () => {
+      const fire = listen();
+      svc.enterRoom('ABCD');
+      fire('game:ended', { roomCode: 'abcd', byUserId: 'host' });
+      expect(svc.gameEnded()).toEqual({ roomCode: 'ABCD', byUserId: 'host' });
+      svc.acknowledgeGameEnded();
+      expect(svc.gameEnded()).toBeNull();
+    });
+
+    it('ignores game:ended for another room', () => {
+      const fire = listen();
+      svc.enterRoom('ABCD');
+      fire('game:ended', { roomCode: 'ZZZZ', byUserId: 'host' });
+      expect(svc.gameEnded()).toBeNull();
+    });
+
+    it("party:removed 'ended' keeps the reason and the host's name, and drops the room", () => {
+      const fire = listen();
+      svc.enterRoom('ABCD');
+      svc.state.set(roomState('ABCD'));
+      fire('party:removed', { roomCode: 'ABCD', reason: 'ended' });
+      expect(svc.removed()).toEqual({
+        roomCode: 'ABCD',
+        reason: 'ended',
+        message: 'Removed: the host ended the game.',
+        hostName: 'Maya',
+      });
+      expect(svc.state()).toBeNull();
+    });
+
+    it('an unknown removal reason still removes, with a generic message', () => {
+      const fire = listen();
+      svc.enterRoom('ABCD');
+      fire('party:removed', { roomCode: 'ABCD', reason: 'mystery' });
+      expect(svc.removed()?.reason).toBeNull();
+      expect(svc.removed()?.message).toBe('You are no longer in that party.');
+    });
+
+    it('the legacy party:kicked after party:removed keeps the first notice', () => {
+      const fire = listen();
+      svc.enterRoom('ABCD');
+      svc.state.set(roomState('ABCD'));
+      fire('party:removed', { roomCode: 'ABCD', reason: 'kicked' });
+      fire('party:kicked');
+      expect(svc.removed()?.hostName).toBe('Maya');
+      expect(svc.removed()?.reason).toBe('kicked');
+    });
+  });
 });

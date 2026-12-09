@@ -8,6 +8,7 @@ import {
   getOrCreateDeviceId,
   isAuthConnectError,
   removalMessage,
+  toRemovalReason,
   shouldAcceptState,
   turnRemainingMs,
 } from './socket-utils';
@@ -127,6 +128,14 @@ describe('socket-utils', () => {
     expect(removalMessage('timeout')).toContain('timed out');
     expect(removalMessage('kicked')).toContain('removed you');
     expect(removalMessage('closed')).toContain('closed');
+    expect(removalMessage('ended')).toContain('ended the game');
     expect(removalMessage(undefined)).toBeTruthy();
+  });
+
+  it('toRemovalReason keeps known reasons and drops anything else', () => {
+    expect(toRemovalReason('ended')).toBe('ended');
+    expect(toRemovalReason('kicked')).toBe('kicked');
+    expect(toRemovalReason('nope')).toBeNull();
+    expect(toRemovalReason(undefined)).toBeNull();
   });
 });

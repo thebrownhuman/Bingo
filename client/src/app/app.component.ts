@@ -1,40 +1,37 @@
-import { Component, effect, inject, signal, untracked } from '@angular/core';
-import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
-import { filter } from 'rxjs/operators';
-import { ThemeService } from './core/theme.service';
+import { DialogRef } from '@angular/cdk/dialog';
+import { Component, effect, inject, untracked } from '@angular/core';
+import { Router, RouterOutlet } from '@angular/router';
 import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
-import { SoundService } from './core/sound.service';
 import { FlashService } from './core/flash.service';
-import { ConnectionBannerComponent } from './core/connection-banner.component';
-import { SessionDialogsComponent } from './core/session-dialogs.component';
 import { SESSION_EXPIRED_MESSAGE } from './core/socket-utils';
+import {
+  ConflictChoice,
+  PartyRemovedDialogComponent,
+  RemovalChoice,
+  SessionConflictDialogComponent,
+  SessionRevokedDialogComponent,
+} from './core/session-dialogs.component';
+import { AppDialog } from './ui/app-dialog.service';
+import { ToastHostComponent } from './ui/toast-host.component';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, ConnectionBannerComponent, SessionDialogsComponent],
+  imports: [RouterOutlet, ToastHostComponent],
   templateUrl: './app.component.html',
-  styleUrl: './app.component.css',
 })
 export class AppComponent {
-  theme = inject(ThemeService);
-  sound = inject(SoundService);
-  socket = inject(SocketService);
+  readonly socket = inject(SocketService);
   private auth = inject(AuthService);
   private router = inject(Router);
   private flash = inject(FlashService);
+  private dialogs = inject(AppDialog);
 
-  /** The theme toggle only makes sense on the home screen — hide it once you're in a party/room. */
-  isLobbyRoute = signal(this.router.url.startsWith('/lobby'));
-  /** Sounds only play in a room, so the mute toggle shows there as well as beside the theme toggle in the lobby. */
-  isRoomRoute = signal(this.router.url.startsWith('/room'));
+  private conflictRef: DialogRef<ConflictChoice> | null = null;
+  private revokedRef: DialogRef<void> | null = null;
+  private removedRef: DialogRef<RemovalChoice> | null = null;
 
   constructor() {
-    this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => {
-      this.isLobbyRoute.set(this.router.url.startsWith('/lobby'));
-      this.isRoomRoute.set(this.router.url.startsWith('/room'));
-    });
-
     // If we're still a live participant in a party that hasn't finished —
     // fresh login or reload — jump straight into that room instead of leaving
     // the player stuck on the lobby unaware their game is still running.
@@ -50,49 +47,87 @@ export class AppComponent {
           this.router.navigate(['/room', roomCode]);
         }
       });
-    }, { allowSignalWrites: true });
+    });
 
-    // Removed from a party: get off that room's screen right away; the
-    // dialog below says why.
+    // Removed from a party: get off that room's screen right away, then say why.
     effect(() => {
       const removal = this.socket.removed();
-      if (!removal) return;
       untracked(() => {
+        this.removedRef?.close();
+        this.removedRef = null;
+        if (!removal) return;
         if (this.router.url.startsWith('/room')) this.router.navigate(['/lobby']);
+        const ref = this.dialogs.open<RemovalChoice>(PartyRemovedDialogComponent, { data: removal });
+        this.removedRef = ref;
+        ref.closed.subscribe((choice) => {
+          if (this.removedRef === ref) this.removedRef = null;
+          // Only acknowledge the removal this dialog was about, not a newer one.
+          if (this.socket.removed() === removal) this.socket.acknowledgeRemoved();
+          if (choice === 'rejoin' && removal.roomCode) this.router.navigate(['/room', removal.roomCode]);
+        });
       });
-    }, { allowSignalWrites: true });
+    });
+
+    // Another session holds this account: ask, and keep asking until the
+    // server says we're the active one (`session:ready` clears the flag).
+    effect(() => {
+      const conflict = this.socket.sessionConflict();
+      untracked(() => {
+        if (!conflict) {
+          this.conflictRef?.close();
+          this.conflictRef = null;
+          return;
+        }
+        if (this.conflictRef) return;
+        const ref = this.dialogs.open<ConflictChoice>(SessionConflictDialogComponent, {
+          data: () => this.socket.takeOverSession(),
+          disableClose: true,
+        });
+        this.conflictRef = ref;
+        ref.closed.subscribe((choice) => {
+          if (this.conflictRef === ref) this.conflictRef = null;
+          if (choice === 'decline') this.declineTakeover();
+        });
+      });
+    });
+
+    // This session was signed out because the account logged in elsewhere.
+    effect(() => {
+      if (!this.socket.sessionKicked()) return;
+      untracked(() => {
+        if (this.revokedRef) return;
+        const ref = this.dialogs.open<void>(SessionRevokedDialogComponent, { disableClose: true });
+        this.revokedRef = ref;
+        ref.closed.subscribe(() => {
+          this.revokedRef = null;
+          this.acknowledgeSessionKicked();
+        });
+      });
+    });
 
     // The server refused our token (expired, invalid, revoked).
     effect(() => {
       if (!this.socket.authRejected()) return;
       untracked(() => {
         this.socket.acknowledgeAuthRejected();
-        this.socket.disconnect();
-        this.auth.logout();
-        this.flash.set(SESSION_EXPIRED_MESSAGE);
-        this.router.navigate(['/login']);
+        this.signOut(SESSION_EXPIRED_MESSAGE);
       });
-    }, { allowSignalWrites: true });
+    });
   }
 
-  declineTakeover(): void {
+  private declineTakeover(): void {
+    this.signOut();
+  }
+
+  private acknowledgeSessionKicked(): void {
+    this.signOut();
+  }
+
+  private signOut(flash?: string): void {
     this.socket.disconnect();
     this.auth.logout();
+    this.dialogs.closeAll();
+    if (flash) this.flash.set(flash);
     this.router.navigate(['/login']);
-  }
-
-  takeOverSession(): void {
-    this.socket.takeOverSession();
-  }
-
-  acknowledgeSessionKicked(): void {
-    this.socket.disconnect();
-    this.auth.logout();
-    this.router.navigate(['/login']);
-  }
-
-  acknowledgeRemoved(): void {
-    this.socket.acknowledgeRemoved();
-    if (this.router.url.startsWith('/room')) this.router.navigate(['/lobby']);
   }
 }
