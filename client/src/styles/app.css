@@ -434,9 +434,12 @@ button{cursor:pointer}
   .setup__acts{flex-direction:row;align-items:center;margin-top:0;max-width:520px}
   .setup__acts .btn--primary{flex:none;width:auto;padding:0 40px}
   /* game */
-  .game{display:grid;grid-template-columns:300px minmax(0,1fr) 290px;grid-template-rows:auto 1fr;gap:20px 32px;max-width:1220px;margin:0 auto;width:100%;padding-top:24px;padding-bottom:24px;overflow:hidden}
+  /* .main scrolls vertically, so nothing is ever cut off on a short window; only sideways spill is hidden. */
+  .game{display:grid;grid-template-columns:300px minmax(0,1fr) 290px;grid-template-rows:auto 1fr;gap:20px 32px;max-width:1220px;margin:0 auto;width:100%;padding-top:24px;padding-bottom:24px;overflow-x:hidden}
   .game__side{display:flex;flex-direction:column;gap:20px;grid-column:1;grid-row:1 / span 2}
-  .game .board-wrap{grid-column:2;grid-row:1 / span 2;max-width:540px;justify-self:center}
+  /* Square board sized to the window height so all five rows fit without scrolling:
+     100dvh minus topbar 68, page padding 2x24, board head 20, letters 48 and two 8px gaps = 200. */
+  .game .board-wrap{grid-column:2;grid-row:1 / span 2;max-width:min(540px,max(320px,calc(100dvh - 200px - env(safe-area-inset-top))));justify-self:center}
   .game .players{grid-column:3;grid-row:1 / span 2;align-self:start;display:flex;flex-direction:column;gap:2px;padding:8px;overflow:visible}
   .game .pl{flex-direction:row;align-items:center;gap:12px;padding:8px;text-align:left}
   .game .pl.is-turn{background:var(--warn-bg)}
@@ -455,6 +458,14 @@ button{cursor:pointer}
   .game__calls-all{display:flex}
   .game__host{display:flex;flex-direction:column;gap:8px;margin-top:auto}
   .players__title{display:block}
+  /* short laptop windows (1366x768, 1440x900 with browser chrome): tighter side columns */
+  @media (max-height:800px){
+    .game{gap:16px 32px}
+    .game__side{gap:16px}
+    .game__host{flex-direction:row}
+    .game__host .btn{flex:1;padding-inline:8px}
+    .game .pl{padding:4px 8px}
+  }
   /* game over */
   .over{display:grid;grid-template-columns:1fr 440px;align-items:center;gap:24px 56px;max-width:1000px;margin:0 auto;width:100%}
   .over .hero{grid-column:1;grid-row:1}
