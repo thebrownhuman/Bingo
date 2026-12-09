@@ -3,6 +3,7 @@ import { Component, effect, inject, untracked } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
+import { CHANGE_PASSWORD_PATH } from './core/auth.guard';
 import { FlashService } from './core/flash.service';
 import { SESSION_EXPIRED_MESSAGE } from './core/socket-utils';
 import {
@@ -111,6 +112,19 @@ export class AppComponent {
       untracked(() => {
         this.socket.acknowledgeAuthRejected();
         this.signOut(SESSION_EXPIRED_MESSAGE);
+      });
+    });
+
+    // The server wants a new password first (a REST 403 or a refused
+    // socket): stay signed in, but only on the change screen.
+    effect(() => {
+      if (!this.socket.passwordChangeRequired()) return;
+      untracked(() => {
+        this.socket.acknowledgePasswordChangeRequired();
+        this.socket.disconnect();
+        this.auth.markPasswordChangeRequired();
+        this.dialogs.closeAll();
+        if (!this.router.url.startsWith(CHANGE_PASSWORD_PATH)) this.router.navigateByUrl(CHANGE_PASSWORD_PATH);
       });
     });
   }

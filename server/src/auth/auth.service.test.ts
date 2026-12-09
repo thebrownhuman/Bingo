@@ -25,6 +25,7 @@ function addUser(partial: Partial<User> & { username: string }): User {
     displayName: partial.username,
     role: 'player',
     tokenVersion: 0,
+    mustChangePassword: false,
     games: [],
     passwordHash: bcrypt.hashSync('secret1', 4),
     ...partial,
@@ -69,6 +70,13 @@ describe('authService.login', () => {
     expect(decoded.payload).toMatchObject({ userId: 'id-alice', username: 'alice', tv: 3 });
     expect(decoded.payload.role).toBeUndefined();
     expect(result!.user.role).toBe('admin');
+  });
+
+  it('returns mustChangePassword with the user', async () => {
+    addUser({ username: 'alice' });
+    addUser({ username: 'newbie', mustChangePassword: true });
+    expect((await authService.login('alice', 'secret1'))!.user.mustChangePassword).toBe(false);
+    expect((await authService.login('newbie', 'secret1'))!.user.mustChangePassword).toBe(true);
   });
 
   it('rejects a wrong password', async () => {
@@ -120,7 +128,7 @@ describe('authService.authenticate', () => {
     expect(result).toEqual({
       ok: true,
       tokenVersion: 0,
-      user: { userId: 'id-alice', username: 'alice', displayName: 'Renamed', role: 'admin' },
+      user: { userId: 'id-alice', username: 'alice', displayName: 'Renamed', role: 'admin', mustChangePassword: false },
     });
   });
 

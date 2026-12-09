@@ -50,6 +50,15 @@ describe('seed', () => {
     expect(bcrypt.compareSync('player123', store.users.get('player1')!.passwordHash)).toBe(false);
   });
 
+  it('makes every seeded account change its password at first sign-in', () => {
+    for (const env of [{}, { SEED_ADMIN_PASSWORD: 'admin-from-env', SEED_PLAYER_PASSWORD: 'player-from-env' }]) {
+      const store = memoryStore();
+      runSeed([], env, store, () => {});
+      expect(store.users.get('admin')!.mustChangePassword).toBe(true);
+      for (const user of store.users.values()) expect(user.mustChangePassword).toBe(true);
+    }
+  });
+
   it('rejects a weak password from env', () => {
     expect(() => runSeed([], { SEED_ADMIN_PASSWORD: 'admin123' }, memoryStore(), () => {})).toThrow(/SEED_ADMIN_PASSWORD/);
   });

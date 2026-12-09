@@ -4,6 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { Component } from '@angular/core';
 import { AppComponent } from './app.component';
 import { SocketService } from './core/socket.service';
+import { AuthService } from './core/auth.service';
 
 @Component({ template: '' })
 class BlankComponent {}
@@ -28,6 +29,7 @@ describe('AppComponent', () => {
         provideRouter([
           { path: 'lobby', component: BlankComponent },
           { path: 'room/:code', component: BlankComponent },
+          { path: 'change-password', component: BlankComponent },
         ]),
         provideHttpClient(),
       ],
@@ -80,5 +82,23 @@ describe('AppComponent', () => {
 
     expect(overlayText()).toContain('Maya removed you from room 7K4P.');
     expect(overlayButtons().map((b) => b.textContent?.trim())).toEqual(['OK']);
+  });
+
+  it('goes to the change screen when the server wants a new password, staying signed in', async () => {
+    const auth = TestBed.inject(AuthService);
+    const mark = spyOn(auth, 'markPasswordChangeRequired');
+    const logout = spyOn(auth, 'logout');
+    const disconnect = spyOn(socket, 'disconnect').and.callThrough();
+    const fixture = TestBed.createComponent(AppComponent);
+    await router.navigateByUrl('/room/7K4P');
+    socket.requirePasswordChange();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/change-password');
+    expect(mark).toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalled();
+    expect(logout).not.toHaveBeenCalled();
+    expect(socket.passwordChangeRequired()).toBeFalse();
   });
 });

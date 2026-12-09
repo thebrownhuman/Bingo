@@ -14,6 +14,10 @@ import { newPasswordError } from '../auth/passwordRules';
  *
  * Refuses to run with NODE_ENV=production unless `--force` is passed, so a
  * stray seed can't add known accounts to a live deploy.
+ *
+ * Every seeded account must change its password at first sign-in: a
+ * generated one has been printed to a console, and an env one is shared
+ * (SEED_PLAYER_PASSWORD is the same for every player).
  */
 const ACCOUNTS: Array<{ username: string; displayName: string; role: Role }> = [
   { username: 'admin', displayName: 'Shivansh', role: 'super_admin' },
@@ -73,6 +77,7 @@ export function runSeed(
       displayName: account.displayName,
       role: account.role,
       tokenVersion: 0,
+      mustChangePassword: true,
       games: [],
     };
     store.upsert(user);
