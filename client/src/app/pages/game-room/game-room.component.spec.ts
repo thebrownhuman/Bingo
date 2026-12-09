@@ -1,0 +1,371 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { provideHttpClient } from '@angular/common/http';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { GameRoomComponent } from './game-room.component';
+import { AuthService } from '../../core/auth.service';
+import { GameEnded, SocketService } from '../../core/socket.service';
+import { SoundService } from '../../core/sound.service';
+import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
+import { AppDialog } from '../../ui/app-dialog.service';
+import { ToastService } from '../../ui/toast.service';
+
+const p = (over: Partial<PublicPlayer>): PublicPlayer => ({
+  userId: 'x',
+  displayName: 'X',
+  role: 'player',
+  ready: true,
+  connected: true,
+  away: false,
+  linesCompleted: 0,
+  quit: false,
+  ...over,
+});
+
+const LAYOUT = Array.from({ length: 25 }, (_, i) => i + 1);
+
+function calls(numbers: number[], by = 'me', auto = false): CallRecord[] {
+  return numbers.map((number, i) => ({ number, byUserId: by, auto, at: 1000 + i }));
+}
+
+function state(over: Partial<PublicPartyState> = {}): PublicPartyState {
+  return {
+    roomCode: '7K4P',
+    adminUserId: 'maya',
+    status: 'setup',
+    maxPlayers: 6,
+    players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben' })],
+    currentTurnUserId: null,
+    calledNumbers: [],
+    calls: [],
+    winnerUserIds: [],
+    turnEndsAt: null,
+    yourLayout: LAYOUT,
+    ...over,
+  };
+}
+
+/** In a game, with `me` to call and a live turn timer. */
+function playing(over: Partial<PublicPartyState> = {}): PublicPartyState {
+  return state({ status: 'in_progress', currentTurnUserId: 'me', turnEndsAt: Date.now() + 20_000, ...over });
+}
+
+class FakeSocket {
+  readonly state = signal<PublicPartyState | null>(null);
+  readonly connected = signal(true);
+  readonly reconnecting = signal(false);
+  readonly clockOffset = signal<number | null>(null);
+  readonly gameEnded = signal<GameEnded | null>(null);
+  readonly connect = jasmine.createSpy('connect');
+  readonly enterRoom = jasmine.createSpy('enterRoom');
+  readonly joinParty = jasmine.createSpy('joinParty').and.resolveTo({ ok: true });
+  readonly acknowledgeGameEnded = jasmine.createSpy('acknowledgeGameEnded').and.callFake(() => this.gameEnded.set(null));
+  readonly callNumber = jasmine.createSpy('callNumber').and.resolveTo({ ok: true });
+  readonly endGame = jasmine.createSpy('endGame').and.resolveTo({ ok: true });
+  readonly kickPlayer = jasmine.createSpy('kickPlayer').and.resolveTo({ ok: true });
+  readonly startGame = jasmine.createSpy('startGame').and.resolveTo({ ok: true });
+  readonly setNotReady = jasmine.createSpy('setNotReady').and.resolveTo({ ok: true });
+  readonly setBoard = jasmine.createSpy('setBoard').and.resolveTo({ ok: true });
+  readonly setReady = jasmine.createSpy('setReady').and.resolveTo({ ok: true });
+  readonly restartGame = jasmine.createSpy('restartGame').and.resolveTo({ ok: true });
+  readonly quitGame = jasmine.createSpy('quitGame').and.resolveTo({ ok: true });
+  readonly leaveParty = jasmine.createSpy('leaveParty').and.resolveTo({ ok: true });
+}
+
+describe('GameRoomComponent', () => {
+  let socket: FakeSocket;
+  let dialogs: jasmine.SpyObj<AppDialog>;
+  let toasts: jasmine.SpyObj<ToastService>;
+  let fixture: ComponentFixture<GameRoomComponent>;
+  let el: HTMLElement;
+
+  beforeEach(async () => {
+    socket = new FakeSocket();
+    dialogs = jasmine.createSpyObj<AppDialog>('AppDialog', ['open', 'confirm', 'closeAll']);
+    dialogs.confirm.and.resolveTo(true);
+    toasts = jasmine.createSpyObj<ToastService>('ToastService', ['show', 'info', 'success', 'warn', 'error', 'dismiss', 'clear']);
+    await TestBed.configureTestingModule({
+      imports: [GameRoomComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ code: '7k4p' }) } } },
+        { provide: SocketService, useValue: socket },
+        { provide: AppDialog, useValue: dialogs },
+        { provide: ToastService, useValue: toasts },
+        {
+          provide: SoundService,
+          useValue: { muted: signal(false), toggleMute() {}, yourTurn() {}, numberCalled() {}, lineCompleted() {}, win() {}, lose() {} },
+        },
+      ],
+    }).compileComponents();
+    TestBed.inject(AuthService).current.set({
+      token: 't',
+      user: { userId: 'me', username: 'ben', displayName: 'Ben', role: 'player' },
+    });
+  });
+
+  function render(s: PublicPartyState | null): void {
+    socket.state.set(s);
+    fixture = TestBed.createComponent(GameRoomComponent);
+    el = fixture.nativeElement;
+    fixture.detectChanges();
+  }
+
+  function update(s: PublicPartyState): void {
+    socket.state.set(s);
+    fixture.detectChanges();
+  }
+
+  /** The room's turn clock keeps the zone busy, so whenStable() never settles: flush a macrotask instead. */
+  async function settle(): Promise<void> {
+    await new Promise((r) => setTimeout(r));
+    fixture.detectChanges();
+  }
+
+  const text = (sel: string) => el.querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+  describe('setup', () => {
+    it('joins the room when it has no state for it yet', () => {
+      render(null);
+      expect(socket.enterRoom).toHaveBeenCalledWith('7K4P');
+      expect(socket.joinParty).toHaveBeenCalledWith('7K4P');
+      expect(text('main')).toContain('Joining room 7K4P');
+    });
+
+    it('shows the board setup until I am ready', () => {
+      render(state({ players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben', ready: false })] }));
+      expect(socket.joinParty).not.toHaveBeenCalled();
+      expect(el.querySelector('app-board-setup')).not.toBeNull();
+      expect(text('.setup__side .chip')).toBe('1 of 2');
+    });
+
+    it('as a ready guest, waits for the host by name', () => {
+      render(state({ players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben' }), p({ userId: 'c', displayName: 'Cara', ready: false })] }));
+      expect(text('.room__head h1')).toBe('Waiting for Maya to start');
+      expect(text('.room__head p')).toBe("2 of 3 players ready. You're ready.");
+      expect(text('.room__acts .notice')).toBe('Maya starts the game when everyone is ready.');
+      expect(el.querySelector('.js-start')).toBeNull();
+    });
+
+    it('as host, keeps Start disabled with the reason', () => {
+      render(
+        state({
+          adminUserId: 'me',
+          players: [p({ userId: 'me', displayName: 'Ben' }), p({ userId: 'l', displayName: 'Lena', ready: false }), p({ userId: 'pr', displayName: 'Priya', ready: false })],
+        }),
+      );
+      const start = el.querySelector<HTMLButtonElement>('.js-start')!;
+      expect(text('.room__head h1')).toBe('Waiting for boards');
+      expect(start.disabled).toBeTrue();
+      expect(start.textContent?.trim()).toBe('Waiting on Lena and Priya');
+    });
+
+    it('needs a second player before anything else', () => {
+      render(state({ adminUserId: 'me', players: [p({ userId: 'me', displayName: 'Ben' })] }));
+      expect(text('.room__head h1')).toBe('Invite your friends');
+      expect(text('.js-start')).toBe('Need 1 more player');
+      expect(el.querySelector('app-progress')).toBeNull();
+    });
+
+    it("says everyone's in when the room is full and ready, and starts", async () => {
+      render(state({ adminUserId: 'me', maxPlayers: 2 }));
+      expect(text('.room__head h1')).toBe("Everyone's in");
+      expect(text('.room__head p')).toBe('2 of 2 seats filled, all ready.');
+      el.querySelector<HTMLButtonElement>('.js-start')!.click();
+      await settle();
+      expect(socket.startGame).toHaveBeenCalledWith('7K4P');
+    });
+
+    it('confirms before going back to rearrange', async () => {
+      render(state());
+      el.querySelector<HTMLButtonElement>('.js-rearrange')!.click();
+      await settle();
+      expect(dialogs.confirm.calls.mostRecent().args[0].title).toBe('Go back and rearrange?');
+      expect(socket.setNotReady).toHaveBeenCalledWith('7K4P');
+    });
+
+    it('uses the party wording when the host removes someone before the game', async () => {
+      render(state({ adminUserId: 'me', players: [p({ userId: 'me', displayName: 'Ben' }), p({ userId: 'l', displayName: 'Lena' })] }));
+      await fixture.componentInstance.confirmKick('l');
+      const opts = dialogs.confirm.calls.mostRecent().args[0];
+      expect(opts.title).toBe('Remove Lena?');
+      expect(opts.body).toBe('Lena goes back to the lobby and leaves this party.');
+      expect(socket.kickPlayer).toHaveBeenCalledWith('7K4P', 'l');
+    });
+  });
+
+  describe('in game', () => {
+    it('lets me call an open number and shows it pending while in flight', async () => {
+      let resolve!: (v: { ok: boolean }) => void;
+      socket.callNumber.and.returnValue(new Promise((r) => (resolve = r)));
+      render(playing({ calledNumbers: [3], calls: calls([3], 'maya') }));
+      const cells = Array.from(el.querySelectorAll<HTMLButtonElement>('.cell'));
+      expect(cells.length).toBe(25);
+      expect(el.querySelectorAll('.cell.is-open').length).toBe(24);
+      expect(cells[2].classList).toContain('is-hit');
+      expect(cells[2].getAttribute('aria-label')).toBe('3, called');
+
+      cells[8].click();
+      fixture.detectChanges();
+      expect(socket.callNumber).toHaveBeenCalledWith('7K4P', 9);
+      expect(cells[8].classList).toContain('is-pending');
+      expect(cells[8].getAttribute('aria-label')).toBe('Calling 9');
+      expect(el.querySelectorAll('.cell.is-open').length).toBe(0);
+
+      resolve({ ok: true });
+      await settle();
+      fixture.detectChanges();
+      expect(el.querySelector('.cell.is-pending')).toBeNull();
+    });
+
+    it("leaves numbers closed when it isn't my turn", () => {
+      render(playing({ currentTurnUserId: 'maya' }));
+      expect(el.querySelectorAll('.cell.is-open').length).toBe(0);
+      expect(el.querySelector('.cell')!.getAttribute('aria-label')).toBe('1, not called');
+    });
+
+    it('freezes the board while paused or offline', () => {
+      render(playing({ turnEndsAt: null }));
+      expect(el.querySelector('.board-wrap')!.classList).toContain('is-frozen');
+      expect(el.querySelectorAll('.cell.is-open').length).toBe(0);
+
+      update(playing());
+      expect(el.querySelector('.board-wrap')!.classList).not.toContain('is-frozen');
+      socket.connected.set(false);
+      fixture.detectChanges();
+      expect(el.querySelector('.board-wrap')!.classList).toContain('is-frozen');
+      expect(el.querySelector('.board')!.getAttribute('aria-label')).toContain('Reconnecting');
+    });
+
+    it('strikes completed lines and lights their letters', () => {
+      render(
+        playing({
+          calledNumbers: [1, 2, 3, 4, 5],
+          calls: calls([1, 2, 3, 4, 5]),
+          players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', linesCompleted: 1 })],
+        }),
+      );
+      expect(el.querySelectorAll('.strikes line').length).toBe(1);
+      expect(el.querySelectorAll('.letter.is-on').length).toBe(1);
+      expect(el.querySelector('.letters')!.getAttribute('aria-label')).toBe('1 of 5 lines: B');
+      expect(el.querySelector('.cell.is-latest')!.textContent?.trim()).toBe('5');
+    });
+
+    it('lets the host end the game after a destructive confirm', async () => {
+      render(playing({ adminUserId: 'me' }));
+      el.querySelector<HTMLButtonElement>('.js-end')!.click();
+      await settle();
+      const opts = dialogs.confirm.calls.mostRecent().args[0];
+      expect(opts.title).toBe('End the game for everyone?');
+      expect(opts.destructive).toBeTrue();
+      expect(socket.endGame).toHaveBeenCalledWith('7K4P');
+    });
+
+    it('does not end the game when the host keeps playing', async () => {
+      dialogs.confirm.and.resolveTo(false);
+      render(playing({ adminUserId: 'me' }));
+      await fixture.componentInstance.confirmEndGame();
+      expect(socket.endGame).not.toHaveBeenCalled();
+    });
+
+    it('hides host tools from guests', () => {
+      render(playing());
+      expect(el.querySelector('.js-end')).toBeNull();
+    });
+
+    it('confirms a mid-game kick as a loss for that player', async () => {
+      render(playing({ adminUserId: 'me', currentTurnUserId: 'maya' }));
+      await fixture.componentInstance.confirmKick('maya');
+      const opts = dialogs.confirm.calls.mostRecent().args[0];
+      expect(opts.title).toBe('Remove Maya from this game?');
+      expect(opts.body).toBe('Maya counts as having lost this game. Everyone else keeps playing.');
+      expect(socket.kickPlayer).toHaveBeenCalledWith('7K4P', 'maya');
+    });
+
+    it('shows the watching notice after I quit', () => {
+      render(playing({ players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
+      expect(text('.game__quit')).toContain("You quit this game, so you're watching.");
+      expect(el.querySelectorAll('.cell.is-open').length).toBe(0);
+    });
+  });
+
+  describe('announcements', () => {
+    const awayMaya = p({ userId: 'maya', displayName: 'Maya', role: 'admin', connected: false, away: true });
+
+    it('toasts a live auto-call for an away player', () => {
+      render(playing({ currentTurnUserId: 'maya', players: [awayMaya, p({ userId: 'me', displayName: 'Ben' })] }));
+      expect(toasts.warn).not.toHaveBeenCalled();
+      update(
+        playing({
+          players: [awayMaya, p({ userId: 'me', displayName: 'Ben' })],
+          calledNumbers: [16],
+          calls: calls([16], 'maya', true),
+        }),
+      );
+      expect(toasts.warn).toHaveBeenCalledOnceWith('Auto-called 16 for Maya', {
+        icon: 'bolt',
+        detail: 'Maya is away. Their turn was called for them.',
+      });
+    });
+
+    it('stays quiet about manual calls', () => {
+      render(playing({ currentTurnUserId: 'maya' }));
+      update(playing({ calledNumbers: [16], calls: calls([16], 'maya') }));
+      expect(toasts.warn).not.toHaveBeenCalled();
+      expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('welcomes me back with the numbers called for me', () => {
+      render(playing({ currentTurnUserId: 'maya' }));
+      socket.connected.set(false);
+      update(playing({ currentTurnUserId: 'maya' }));
+      socket.connected.set(true);
+      update(
+        playing({
+          currentTurnUserId: 'maya',
+          calledNumbers: [14, 2, 5],
+          calls: [...calls([14], 'me', true), ...calls([2], 'maya'), ...calls([5], 'me', true)],
+        }),
+      );
+      expect(toasts.success).toHaveBeenCalledOnceWith('Welcome back', {
+        icon: 'check',
+        detail: 'While you were away we called 14 and 5 for you.',
+      });
+    });
+
+    it('tells me when I become host', () => {
+      render(playing({ currentTurnUserId: 'maya' }));
+      update(playing({ adminUserId: 'me', currentTurnUserId: 'maya', players: [awayMaya, p({ userId: 'me', displayName: 'Ben' })] }));
+      expect(toasts.info).toHaveBeenCalledOnceWith("You're the host now", {
+        icon: 'crown',
+        detail: 'Maya went away. You can end the game or remove players.',
+      });
+    });
+
+    it('shows a guest who ended the game, then acknowledges it', () => {
+      render(state({ players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', ready: false })] }));
+      socket.gameEnded.set({ roomCode: '7K4P', byUserId: 'maya' });
+      fixture.detectChanges();
+      const opts = dialogs.confirm.calls.mostRecent().args[0];
+      expect(opts.title).toBe('Maya ended the game');
+      expect(opts.cancelLabel).toBeNull();
+      expect(opts.confirmLabel).toBe('Arrange my board');
+      expect(socket.acknowledgeGameEnded).toHaveBeenCalled();
+    });
+
+    it('only toasts the host who ended it', () => {
+      render(state({ adminUserId: 'me' }));
+      socket.gameEnded.set({ roomCode: '7K4P', byUserId: 'me' });
+      fixture.detectChanges();
+      expect(dialogs.confirm).not.toHaveBeenCalled();
+      expect(toasts.info).toHaveBeenCalledWith('Game ended', jasmine.anything());
+    });
+  });
+
+  it('shows the game over screen when finished', () => {
+    render(state({ status: 'finished', winnerUserIds: ['me'], calls: calls([1, 2, 3]) }));
+    expect(el.querySelector('app-game-over')).not.toBeNull();
+    expect(text('#over-heading')).toBe('You win!');
+  });
+});

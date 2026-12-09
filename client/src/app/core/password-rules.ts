@@ -11,3 +11,16 @@ export function newPasswordError(password: string): string | null {
   }
   return null;
 }
+
+/** UTF-8 length, the unit bcrypt's 72-byte limit is measured in. */
+export function passwordBytes(password: string): number {
+  return new TextEncoder().encode(password).length;
+}
+
+/** The live checklist under a new-password field. */
+export function passwordChecks(password: string): { label: string; ok: boolean }[] {
+  return [
+    { label: `At least ${PASSWORD_MIN_LENGTH} characters`, ok: password.length >= PASSWORD_MIN_LENGTH },
+    { label: `No more than ${PASSWORD_MAX_BYTES} bytes`, ok: password.length > 0 && passwordBytes(password) <= PASSWORD_MAX_BYTES },
+  ];
+}

@@ -38,3 +38,18 @@ app-root{display:block;height:100vh;height:100dvh}
 .players-dialog{width:100%;display:flex;flex-direction:column;gap:var(--s-3,12px)}
 .players-dialog .notice{text-align:left}
 .prow__n--open{font-weight:600}
+
+/* App hooks the prototype wrote inline */
+.btn--danger-text{--btn-fg:var(--red-text)}
+.lobby__return{background:var(--mus);color:var(--on-mus)}
+.lobby__return-sub{font-weight:600}
+.lobby__add{border-top:var(--bw-line) dashed var(--line);padding-top:var(--s-4);gap:12px}
+.prow--wrap{flex-wrap:wrap}
+.prow__form{flex-basis:100%;gap:12px}
+.profile__who{gap:14px;width:100%}
+.profile__body{width:100%;gap:var(--s-4)}
+.profile__pw{gap:12px}
+.room__code{font:700 22px/1.2 var(--font-display);letter-spacing:.08em}
+.room__mine{gap:14px;align-items:flex-start}
+.room__mine-t{gap:6px}
+@media (min-width:880px){.room__rearrange-m{display:none}}

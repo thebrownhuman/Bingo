@@ -366,14 +366,19 @@ export class GameRoomComponent implements OnInit {
     return waiting.length > 2 ? `Waiting on ${waiting.length} players` : `Waiting on ${andList(waiting)}`;
   });
   readonly roomHeading = computed(() => {
-    if ((this.state()?.players.length ?? 0) < MIN_PLAYERS) return 'Invite your friends';
+    const s = this.state();
+    const count = s?.players.length ?? 0;
+    if (count < MIN_PLAYERS) return 'Invite your friends';
+    if (s && count >= s.maxPlayers && this.allReady()) return "Everyone's in";
     return this.isHost() ? 'Waiting for boards' : `Waiting for ${this.hostName()} to start`;
   });
   readonly roomSub = computed(() => {
     const s = this.state();
     if (!s) return '';
-    if (s.players.length < MIN_PLAYERS) return 'You need at least one more player to start.';
-    return `${this.readyCount()} of ${s.players.length} players ready. You're ready.`;
+    const count = s.players.length;
+    if (count < MIN_PLAYERS) return 'You need at least one more player to start.';
+    if (count >= s.maxPlayers && this.allReady()) return `${count} of ${s.maxPlayers} seats filled, all ready.`;
+    return `${this.readyCount()} of ${count} players ready.${this.isHost() ? '' : " You're ready."}`;
   });
 
   /** My board in play, cell by cell. */
