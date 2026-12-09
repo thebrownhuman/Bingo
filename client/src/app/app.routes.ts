@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { authGuard, guestGuard, joinGuard } from './core/auth.guard';
+import { authGuard, guestGuard, joinGuard, passwordChangeGuard } from './core/auth.guard';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'lobby' },
@@ -7,6 +7,14 @@ export const routes: Routes = [
     path: 'login',
     canActivate: [guestGuard],
     loadComponent: () => import('./pages/login/login.component').then((m) => m.LoginComponent),
+  },
+  // Forced password change after a seed, admin create or admin reset: the
+  // only screen such a session can reach (authGuard and guestGuard send it here).
+  {
+    path: 'change-password',
+    canActivate: [passwordChangeGuard],
+    loadComponent: () =>
+      import('./pages/change-password/change-password.component').then((m) => m.ChangePasswordComponent),
   },
   {
     path: 'lobby',

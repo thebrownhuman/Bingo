@@ -151,6 +151,18 @@ describe('SocketService', () => {
       expect(svc.removed()?.message).toBe('You are no longer in that party.');
     });
 
+    it('a handshake refused with "Password change required." asks for the change screen, not a sign-out', () => {
+      const fire = listen();
+      fire('connect_error', Object.assign(new Error('Password change required.'), { data: { code: 'password_change_required' } }));
+      expect(svc.passwordChangeRequired()).toBeTrue();
+      expect(svc.authRejected()).toBeFalse();
+      expect(svc.reconnecting()).toBeFalse();
+      // Dropped, so it does not keep retrying a handshake the server will refuse.
+      expect((svc as unknown as { socket: unknown }).socket).toBeNull();
+      svc.acknowledgePasswordChangeRequired();
+      expect(svc.passwordChangeRequired()).toBeFalse();
+    });
+
     it('the legacy party:kicked after party:removed keeps the first notice', () => {
       const fire = listen();
       svc.enterRoom('ABCD');

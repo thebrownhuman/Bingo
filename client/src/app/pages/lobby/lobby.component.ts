@@ -417,7 +417,7 @@ export class LobbyComponent implements OnInit {
     try {
       await this.admin.createPlayer(username, password, displayName);
       this.cancelAdd();
-      this.toasts.success(`Added ${displayName}`, { icon: 'check', detail: `They can sign in as ${username}.` });
+      this.toasts.success(`Added ${displayName}`, { icon: 'check', detail: `They sign in as ${username}, then choose their own password.` });
       await this.refreshUsers();
     } catch (err) {
       this.addError.set(apiErrorMessage(err, 'Could not create account.'));
@@ -475,7 +475,7 @@ export class LobbyComponent implements OnInit {
       await this.admin.changePlayerPassword(userId, this.resetPassword());
       const name = this.managedUsers().find((u) => u.id === userId)?.displayName ?? 'the player';
       this.cancelReset();
-      this.toasts.success('Password changed', { icon: 'key', detail: `Tell ${name} their new password.` });
+      this.toasts.success('Password changed', { icon: 'key', detail: `Tell ${name} their new password. They choose their own at next sign-in.` });
     } catch (err) {
       this.resetError.set(apiErrorMessage(err, 'Could not change password.'));
     } finally {

@@ -63,6 +63,12 @@ export interface AuthUser {
   username: string;
   displayName: string;
   role: Role;
+  /**
+   * Someone else set this password (seed, admin create or reset): the server
+   * refuses everything but change-password until it is changed. Missing on
+   * sessions stored by older builds, which counts as false.
+   */
+  mustChangePassword?: boolean;
 }
 
 export interface SocketAck {
