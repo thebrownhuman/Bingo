@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "seed": "ts-node src/db/seed.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "load": "npm run build && node scripts/load/run.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
