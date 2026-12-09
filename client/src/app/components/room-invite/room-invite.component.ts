@@ -129,7 +129,7 @@ export class RoomCodeComponent {
   template: `
     <section class="card invite" aria-labelledby="invite-h">
       <h2 class="card__title" id="invite-h">Invite friends</h2>
-      <p class="card__sub">On the same Wi-Fi, scan the code or open the link.</p>
+      <p class="card__sub">Share the code or link, or let friends scan the QR.</p>
       <app-room-code [code]="code()" />
       <div class="field">
         <label class="field__label" for="invite-link">Invite link</label>
@@ -162,7 +162,7 @@ export class RoomInviteComponent {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-dialog-shell center closable [heading]="'Invite to ' + code">
-      Same Wi-Fi? Scan the code or send the link.
+      Share the code or link, or let friends scan the QR.
       <div dialogExtra class="invite-dialog__qr"><app-invite-qr [code]="code" large /></div>
       <button dialogAction type="button" class="btn" (click)="invite.copyLink(code)"><svg icon="copy"></svg>Copy link</button>
       <button dialogAction type="button" class="btn btn--primary" (click)="invite.share(code)"><svg icon="share"></svg>Share</button>

@@ -77,7 +77,7 @@ export const DEFAULT_SEATS = 6;
 
       <section class="card lobby__create" aria-labelledby="ch">
         <h2 class="card__title" id="ch">Host a party</h2>
-        <p class="card__sub">You get a room code to share. Everyone joins on the same Wi-Fi.</p>
+        <p class="card__sub">You get a room code to share. Friends join with the code or link.</p>
         <div class="seats">
           <div class="seats__t">
             <span class="field__label" id="seats-l">Seats</span>
