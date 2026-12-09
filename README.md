@@ -90,10 +90,7 @@ Locally it drives your installed Google Chrome (`E2E_CHANNEL` picks another
 channel); CI uses Playwright's Chromium. Test accounts are made through the
 admin API. The presence tests wait out the server's real 30-second disconnect
 grace, so the run takes about two minutes. The 5-minute abandoned-game timeout
-is not covered (it has no test hook). "Host removes a player during setup"
-(`e2e/tests/kick.spec.ts`) is marked `test.fail` for a known app bug: the host
-has no remove button before the game starts. Once that is fixed the test starts
-to pass, Playwright reports it as a failure, and the mark should be removed.
+is not covered (it has no test hook).
 
 ## Docker deploy
 

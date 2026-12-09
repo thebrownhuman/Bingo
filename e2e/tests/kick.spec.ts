@@ -1,6 +1,6 @@
 import { expect, test } from '../support/fixtures';
 import type { Page } from '@playwright/test';
-import { confirmButton, confirmDialog, hostAction, gameBoard, gatherParty, markReady, seatsPill, startGame } from '../support/game';
+import { confirmButton, confirmDialog, gameBoard, gatherParty, hostAction, markReady, openRoomMenu, seatsPill, startGame } from '../support/game';
 
 async function expectRemoved(page: Page, hostName: string): Promise<void> {
   // (The dialog element itself reads as hidden to Playwright, so check its text.)
@@ -9,25 +9,29 @@ async function expectRemoved(page: Page, hostName: string): Promise<void> {
   await expect(page).toHaveURL(/\/lobby$/);
 }
 
-// APP BUG (expected to fail until fixed): a host cannot remove anyone before the
-// game starts. The players dialog only shows remove buttons in game:
-// PlayersDialogComponent sets [showKick]="data.isHost() && s.status === 'in_progress'"
-// (client/src/app/components/player-list/player-list.component.ts), and the room
-// menu's "Remove a player…" is in-game only too. The rules let the host remove
-// players in setup, and the server supports it.
-test.fail('host removes a player during setup', async ({ players }) => {
+test('host removes players during setup, from the players dialog and the room menu', async ({ players }) => {
   const [ava, ben, cleo] = await players(3);
   await gatherParty(ava, [ben, cleo]);
 
+  // Players dialog from the seats pill: a remove button on everyone but the host.
   await seatsPill(ava.page).click();
-  const remove = ava.page.getByRole('button', { name: 'Remove Ben from the party' });
-  await expect(remove).toBeVisible({ timeout: 5_000 });
-  await remove.click();
+  await expect(ava.page.getByRole('button', { name: 'Remove Ava from the party' })).toHaveCount(0);
+  await ava.page.getByRole('button', { name: 'Remove Ben from the party' }).click();
   await expect(confirmDialog(ava.page, 'Remove Ben?')).toBeVisible();
   await confirmButton(ava.page).click();
 
   await expectRemoved(ben.page, 'Ava');
   await expect(seatsPill(cleo.page)).toHaveAccessibleName('Players: 2 of 6 seats filled');
+
+  // The room menu's "Remove a player…" opens the same dialog.
+  await openRoomMenu(ava.page);
+  await ava.page.getByRole('menuitem', { name: 'Remove a player…' }).click();
+  await ava.page.getByRole('button', { name: 'Remove Cleo from the party' }).click();
+  await expect(confirmDialog(ava.page, 'Remove Cleo?')).toBeVisible();
+  await confirmButton(ava.page).click();
+
+  await expectRemoved(cleo.page, 'Ava');
+  await expect(seatsPill(ava.page)).toHaveAccessibleName('Players: 1 of 6 seats filled');
 });
 
 test('host removes a player mid-game; the others play on', async ({ players }) => {
