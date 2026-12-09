@@ -45,7 +45,7 @@ afterAll(async () => {
 
 let seq = 0;
 /** Creates a user with a cheap hash; unique username per call so limiter state never leaks between tests. */
-function createUser(prefix: string, password: string, role: User['role'] = 'player'): User {
+function createUser(prefix: string, password: string, role: User['role'] = 'player', mustChangePassword = false): User {
   seq += 1;
   const username = `${prefix}${seq}`;
   const user: User = {
@@ -55,6 +55,7 @@ function createUser(prefix: string, password: string, role: User['role'] = 'play
     displayName: username.toUpperCase(),
     role,
     tokenVersion: 0,
+    mustChangePassword,
     games: [],
   };
   userStore.upsert(user);
@@ -217,6 +218,139 @@ describe('token revocation', () => {
     expect((await request('GET', '/api/admin/users', { token })).status).toBe(403);
     userStore.upsert({ ...userStore.byUsername(eve.username)!, role: 'admin' });
     expect((await request('GET', '/api/admin/users', { token })).status).toBe(200);
+  });
+});
+
+describe('forced password change', () => {
+  const REQUIRED = { error: { message: 'Password change required.', code: 'password_change_required' } };
+
+  it('login says so, and every other route refuses the token with a 403', async () => {
+    const admin = createUser('fresh', 'given-password-1', 'super_admin', true);
+    const reply = await login(admin.username, 'given-password-1');
+    expect(reply.status).toBe(200);
+    expect(reply.body.user).toMatchObject({ username: admin.username, mustChangePassword: true });
+    const token: string = reply.body.token;
+
+    const profile = await request('GET', `/api/players/${admin.username}`, { token });
+    expect(profile.status).toBe(403);
+    expect(profile.body).toEqual(REQUIRED);
+    // Admin routes say "change your password" too, not "only an admin".
+    const users = await request('GET', '/api/admin/users', { token });
+    expect(users.status).toBe(403);
+    expect(users.body).toEqual(REQUIRED);
+    const create = await request('POST', '/api/admin/users', {
+      token,
+      body: { username: `blocked${seq}`, password: 'long-enough-1', displayName: 'Blocked' },
+    });
+    expect(create.status).toBe(403);
+    expect(create.body).toEqual(REQUIRED);
+    const reset = await request('POST', '/api/admin/users/password', { token, body: { userId: 'anyone', newPassword: 'long-enough-1' } });
+    expect(reset.status).toBe(403);
+    const remove = await request('POST', '/api/admin/users/delete', { token, body: { userId: 'anyone' } });
+    expect(remove.status).toBe(403);
+  });
+
+  it('refuses the socket handshake with the same error and a code', async () => {
+    const user = createUser('sockfresh', 'given-password-1', 'player', true);
+    const token = await tokenOf(user.username, 'given-password-1');
+    const socket = connectClient(base, {
+      path: app.SOCKET_IO_PATH,
+      auth: { token },
+      transports: ['websocket'],
+      forceNew: true,
+      reconnection: false,
+    });
+    sockets.push(socket);
+    const err = await new Promise<Error & { data?: { code?: string } }>((resolve, reject) => {
+      socket.on('connect', () => reject(new Error('socket connected')));
+      socket.on('connect_error', resolve);
+    });
+    expect(err.message).toBe('Password change required.');
+    expect(err.data?.code).toBe('password_change_required');
+  });
+
+  it('still allows login, health and change-password; the change clears the flag and opens everything', async () => {
+    const user = createUser('opens', 'given-password-1', 'player', true);
+    const token = await tokenOf(user.username, 'given-password-1');
+    expect((await request('GET', '/api/health', { token })).status).toBe(200);
+
+    // The route is open: a wrong current password is a 401, a reused one a 400.
+    const wrong = await request('POST', '/api/auth/change-password', {
+      token,
+      body: { currentPassword: 'not-the-password', newPassword: 'my-own-password-1' },
+    });
+    expect(wrong.status).toBe(401);
+    const reused = await request('POST', '/api/auth/change-password', {
+      token,
+      body: { currentPassword: 'given-password-1', newPassword: 'given-password-1' },
+    });
+    expect(reused.status).toBe(400);
+    expect(reused.body.error.message).toMatch(/different/);
+    expect(userStore.byUsername(user.username)!.mustChangePassword).toBe(true);
+
+    const changed = await request('POST', '/api/auth/change-password', {
+      token,
+      body: { currentPassword: 'given-password-1', newPassword: 'my-own-password-1' },
+    });
+    expect(changed.status).toBe(200);
+    expect(changed.body.user).toMatchObject({ userId: user.id, mustChangePassword: false });
+    expect(userStore.byUsername(user.username)!.mustChangePassword).toBe(false);
+    const fresh: string = changed.body.token;
+
+    expect((await request('GET', `/api/players/${user.username}`, { token: fresh })).status).toBe(200);
+    const socket = await openSocket(fresh);
+    expect(socket.error).toBeUndefined();
+    // The flagged token was revoked by the change: 401 session_revoked, not the 403.
+    const stale = await request('GET', `/api/players/${user.username}`, { token });
+    expect(stale.status).toBe(401);
+    expect(stale.body.error.code).toBe('session_revoked');
+    expect((await login(user.username, 'my-own-password-1')).body.user.mustChangePassword).toBe(false);
+  });
+
+  it('a revoked token is refused as revoked even while the flag is set', async () => {
+    const admin = createUser('boss', 'admin-password-1', 'admin');
+    const pat = createUser('patty', 'pat-password-1', 'player', true);
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    const patToken = await tokenOf(pat.username, 'pat-password-1');
+    expect((await request('POST', '/api/admin/users/password', { token: adminToken, body: { userId: pat.id, newPassword: 'reset-password-1' } })).status).toBe(200);
+    const stale = await request('POST', '/api/auth/change-password', {
+      token: patToken,
+      body: { currentPassword: 'reset-password-1', newPassword: 'my-own-password-1' },
+    });
+    expect(stale.status).toBe(401);
+    expect(stale.body.error.code).toBe('session_revoked');
+  });
+
+  it('an admin reset makes the player change it at next sign-in; the admin is not affected', async () => {
+    const admin = createUser('boss', 'admin-password-1', 'admin');
+    const bob = createUser('bobby', 'bob-password-1');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    const reset = await request('POST', '/api/admin/users/password', {
+      token: adminToken,
+      body: { userId: bob.id, newPassword: 'reset-password-1' },
+    });
+    expect(reset.status).toBe(200);
+    expect(userStore.byUsername(bob.username)!.mustChangePassword).toBe(true);
+    expect(userStore.byUsername(admin.username)!.mustChangePassword).toBe(false);
+
+    const bobLogin = await login(bob.username, 'reset-password-1');
+    expect(bobLogin.body.user.mustChangePassword).toBe(true);
+    expect((await request('GET', `/api/players/${bob.username}`, { token: bobLogin.body.token })).status).toBe(403);
+    expect((await request('GET', '/api/admin/users', { token: adminToken })).status).toBe(200);
+  });
+
+  it('an account created by an admin must change its password too', async () => {
+    const admin = createUser('boss', 'admin-password-1', 'admin');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    seq += 1;
+    const username = `made${seq}`;
+    const created = await request('POST', '/api/admin/users', {
+      token: adminToken,
+      body: { username, password: 'given-password-1', displayName: 'Made' },
+    });
+    expect(created.status).toBe(200);
+    expect(userStore.byUsername(username)!.mustChangePassword).toBe(true);
+    expect((await login(username, 'given-password-1')).body.user.mustChangePassword).toBe(true);
   });
 });
 

@@ -24,6 +24,13 @@ export interface User {
    * Files written before it existed load with 0 (see userStore).
    */
   tokenVersion: number;
+  /**
+   * The current password was set by someone else (seed, admin create or
+   * admin reset), so the player must pick their own before doing anything
+   * else. Cleared by a successful change-password. Files written before it
+   * existed load with false (see userStore).
+   */
+  mustChangePassword: boolean;
   /** Every finished game this player took part in — newest first. */
   games: GameRecord[];
 }

@@ -13,6 +13,7 @@ vi.mock('../db/userStore', () => ({
       displayName: username.toUpperCase(),
       role: 'player',
       tokenVersion: tokenVersions.get(username) ?? 0,
+      mustChangePassword: false,
       games: [],
     }),
   },

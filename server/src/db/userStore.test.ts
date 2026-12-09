@@ -18,6 +18,7 @@ describe('userStore path safety', () => {
         displayName: 'Evil',
         role: 'player',
         tokenVersion: 0,
+        mustChangePassword: false,
         games: [],
       })
     ).toThrow();
@@ -25,6 +26,32 @@ describe('userStore path safety', () => {
 });
 
 describe('userStore legacy files', () => {
+  it('keeps a stored mustChangePassword: true and reads anything else as false', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const { vi } = await import('vitest');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-flag-'));
+    const previous = process.env.BINGO_PLAYERS_DIR;
+    process.env.BINGO_PLAYERS_DIR = dir;
+    const base = { passwordHash: 'h', displayName: 'X', role: 'player', tokenVersion: 0, games: [] };
+    try {
+      fs.writeFileSync(path.join(dir, 'flagged.json'), JSON.stringify({ ...base, id: 'id-1', username: 'flagged', mustChangePassword: true }));
+      fs.writeFileSync(path.join(dir, 'odd.json'), JSON.stringify({ ...base, id: 'id-2', username: 'odd', mustChangePassword: 'yes' }));
+      vi.resetModules();
+      const { userStore: fresh } = await import('./userStore');
+      expect(fresh.byUsername('flagged')!.mustChangePassword).toBe(true);
+      expect(fresh.byUsername('odd')!.mustChangePassword).toBe(false);
+      // A save writes the flag out, so it survives the next read.
+      fresh.upsert({ ...fresh.byUsername('odd')!, mustChangePassword: true });
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'odd.json'), 'utf-8')).mustChangePassword).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.BINGO_PLAYERS_DIR;
+      else process.env.BINGO_PLAYERS_DIR = previous;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('loads a file written before tokenVersion existed with tokenVersion 0', async () => {
     const fs = await import('fs');
     const os = await import('os');
@@ -41,6 +68,7 @@ describe('userStore legacy files', () => {
       vi.resetModules();
       const { userStore: fresh } = await import('./userStore');
       expect(fresh.byUsername('oldtimer')!.tokenVersion).toBe(0);
+      expect(fresh.byUsername('oldtimer')!.mustChangePassword).toBe(false);
     } finally {
       if (previous === undefined) delete process.env.BINGO_PLAYERS_DIR;
       else process.env.BINGO_PLAYERS_DIR = previous;

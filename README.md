@@ -125,6 +125,11 @@ here; set it only if the client is served from a different host than the API.
 - Changing your password signs out your other devices; the device you changed it on
   stays signed in. An admin password reset or account delete signs that player out
   everywhere, including open sockets.
+- A password someone else set (the seed, an admin creating the account or resetting
+  its password) has to be changed at the next sign-in. Until then the server answers
+  every API call except change-password with 403 `Password change required.` (code
+  `password_change_required`) and refuses the socket, and the app shows only the
+  change-password screen. Accounts stored before this existed are not affected.
 - Failed logins are limited to 10 per IP + username per 15 minutes and 20 per
   username per hour (from any IP). Wrong current-password attempts on change-password
   count toward the same limits.
@@ -145,8 +150,8 @@ and the server runs as the unprivileged `node` user under `tini`.
 
 There is no sign-up, so the first admin has to be created out of band. Run the seed
 **locally** (dev checkout, with `SEED_ADMIN_PASSWORD` set or note the printed one),
-sign in as the seeded super-admin, **change its password and delete the demo player
-accounts**, then copy the resulting
+sign in as the seeded super-admin (the app makes you **change its password** first),
+**delete the demo player accounts**, then copy the resulting
 `server/data/players/*.json` into the volume:
 
 ```bash

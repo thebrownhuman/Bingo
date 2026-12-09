@@ -246,7 +246,7 @@ describe('LobbyComponent', () => {
       el.querySelector<HTMLFormElement>('.lobby__add')!.dispatchEvent(new Event('submit'));
       await settle();
       expect(admin.createPlayer).toHaveBeenCalledWith('priya', 'correct horse battery', 'Priya');
-      expect(toasts.success).toHaveBeenCalledWith('Added Priya', jasmine.objectContaining({ detail: 'They can sign in as priya.' }));
+      expect(toasts.success).toHaveBeenCalledWith('Added Priya', jasmine.objectContaining({ detail: 'They sign in as priya, then choose their own password.' }));
       expect(el.querySelector('.lobby__add')).toBeNull();
     });
   });

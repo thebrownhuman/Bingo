@@ -40,6 +40,8 @@ function readFile(filePath: string): User | undefined {
   if (!user || typeof user !== 'object') return undefined;
   if (!user.games) user.games = [];
   if (typeof user.tokenVersion !== 'number') user.tokenVersion = 0;
+  // Anything but an explicit true (missing on older files) means no forced change.
+  user.mustChangePassword = user.mustChangePassword === true;
   return user;
 }
 
