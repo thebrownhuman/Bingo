@@ -5,6 +5,7 @@ import { PartyStatus } from '../../core/models';
 import { SoundService } from '../../core/sound.service';
 import { ThemeService } from '../../core/theme.service';
 import { AppDialog } from '../../ui/app-dialog.service';
+import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { IconComponent } from '../../ui/icon.component';
 import { openHowToPlay } from '../how-to-play/how-to-play.component';
 
@@ -20,7 +21,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <button type="button" class="icon-btn" aria-label="Room menu" [cdkMenuTriggerFor]="menu"
-            [cdkMenuPosition]="positions">
+            [cdkMenuPosition]="positions" (cdkMenuClosed)="closeGuard.markClosed()">
       <svg icon="more"></svg>
     </button>
     <ng-template #menu>
@@ -76,6 +77,8 @@ export class RoomMenuComponent {
   protected readonly sound = inject(SoundService);
   protected readonly theme = inject(ThemeService);
   private readonly dialogs = inject(AppDialog);
+  /** A tap on a menu item can come back as a click on the board under it. */
+  protected readonly closeGuard = inject(OverlayCloseGuard);
 
   readonly phase = input.required<PartyStatus>();
   readonly isHost = input(false);

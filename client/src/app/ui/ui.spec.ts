@@ -6,6 +6,7 @@ import { ButtonComponent } from './button.component';
 import { ChipComponent, ChipKind } from './chip.component';
 import { FieldComponent, FieldInputDirective } from './field.component';
 import { IconComponent } from './icon.component';
+import { GHOST_CLICK_MS, OverlayCloseGuard } from './overlay-close-guard';
 import { ProgressComponent } from './progress.component';
 import { MAX_VISIBLE_TOASTS, MIN_TOAST_MS, ToastService } from './toast.service';
 import { ToastHostComponent } from './toast-host.component';
@@ -314,4 +315,54 @@ describe('AppDialog.confirm', () => {
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
     expect(await answer).toBeFalse();
   });
+});
+
+describe('OverlayCloseGuard', () => {
+  let guard: OverlayCloseGuard;
+  let now: number;
+  /** A finger tap (or mouse click) has detail >= 1; Enter/Space on a button gives 0. */
+  const tap = () => new MouseEvent('click', { detail: 1 });
+  const keyboard = () => new MouseEvent('click', { detail: 0 });
+  const overlay = () => document.querySelector('.cdk-overlay-container')!;
+
+  beforeEach(() => {
+    now = Date.now();
+    spyOn(Date, 'now').and.callFake(() => now);
+    guard = TestBed.inject(OverlayCloseGuard);
+  });
+
+  afterEach(() => {
+    TestBed.inject(AppDialog).closeAll();
+    overlay()?.replaceChildren();
+  });
+
+  it('drops pointer clicks for a moment after an overlay closes, never keyboard ones', () => {
+    expect(guard.isGhostClick(tap())).toBeFalse();
+    guard.markClosed();
+    now += GHOST_CLICK_MS - 1;
+    expect(guard.isGhostClick(tap())).toBeTrue();
+    expect(guard.isGhostClick(keyboard())).toBeFalse();
+    now += 1;
+    expect(guard.isGhostClick(tap())).toBeFalse();
+  });
+
+  it('hears every dialog close by itself', async () => {
+    const answer = TestBed.inject(AppDialog).confirm({ title: 'Quit this game?', body: 'You lose.', confirmLabel: 'Quit game' });
+    await new Promise((r) => setTimeout(r));
+    expect(guard.isGhostClick(tap())).toBeFalse();
+    overlay().querySelector<HTMLButtonElement>('.js-cancel')!.click();
+    expect(await answer).toBeFalse();
+    expect(guard.isGhostClick(tap())).toBeTrue();
+  });
+
+  it('counts a dismissed toast as a close', fakeAsync(() => {
+    const fixture = TestBed.createComponent(ToastHostComponent);
+    TestBed.inject(ToastService).error('Could not call that number.');
+    fixture.detectChanges();
+    expect(guard.isGhostClick(tap())).toBeFalse();
+    fixture.nativeElement.querySelector('[aria-label="Dismiss"]').click();
+    expect(guard.isGhostClick(tap())).toBeTrue();
+    TestBed.inject(ToastService).clear();
+    tick(10_000);
+  }));
 });

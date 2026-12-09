@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { IconComponent } from './icon.component';
+import { OverlayCloseGuard } from './overlay-close-guard';
 import { ToastService } from './toast.service';
 
 /** Renders the toast queue; lives once in the app shell. */
@@ -16,10 +17,10 @@ import { ToastService } from './toast.service';
           <span class="toast__i" aria-hidden="true"><svg [icon]="t.icon"></svg></span>
           <p class="toast__t">{{ t.title }}@if (t.detail) {<small>{{ t.detail }}</small>}</p>
           @if (t.action; as action) {
-            <button type="button" class="btn btn--ghost" (click)="toasts.runAction(t)">{{ action.label }}</button>
+            <button type="button" class="btn btn--ghost" (click)="closeGuard.markClosed(); toasts.runAction(t)">{{ action.label }}</button>
           }
           @if (t.action || t.kind === 'error') {
-            <button type="button" class="icon-btn icon-btn--plain" aria-label="Dismiss" (click)="toasts.dismiss(t.id)">
+            <button type="button" class="icon-btn icon-btn--plain" aria-label="Dismiss" (click)="closeGuard.markClosed(); toasts.dismiss(t.id)">
               <svg icon="x"></svg>
             </button>
           }
@@ -30,4 +31,6 @@ import { ToastService } from './toast.service';
 })
 export class ToastHostComponent {
   protected readonly toasts = inject(ToastService);
+  /** The toast leaves under the finger; its tap must not land on the board below. */
+  protected readonly closeGuard = inject(OverlayCloseGuard);
 }

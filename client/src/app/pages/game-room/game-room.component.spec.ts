@@ -8,6 +8,7 @@ import { GameEnded, SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
 import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
+import { GHOST_CLICK_MS, OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { ToastService } from '../../ui/toast.service';
 
 const p = (over: Partial<PublicPlayer>): PublicPlayer => ({
@@ -217,6 +218,22 @@ describe('GameRoomComponent', () => {
       await settle();
       fixture.detectChanges();
       expect(el.querySelector('.cell.is-pending')).toBeNull();
+    });
+
+    it('ignores a ghost tap on the board right after an overlay closes', () => {
+      let now = Date.now();
+      spyOn(Date, 'now').and.callFake(() => now);
+      render(playing({ calledNumbers: [3], calls: calls([3], 'maya') }));
+      const tap = () => el.querySelectorAll<HTMLButtonElement>('.cell')[8].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+
+      TestBed.inject(OverlayCloseGuard).markClosed();
+      now += 300;
+      tap();
+      expect(socket.callNumber).not.toHaveBeenCalled();
+
+      now += GHOST_CLICK_MS - 300;
+      tap();
+      expect(socket.callNumber).toHaveBeenCalledOnceWith('7K4P', 9);
     });
 
     it("leaves numbers closed when it isn't my turn", () => {

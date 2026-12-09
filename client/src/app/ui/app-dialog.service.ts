@@ -3,6 +3,7 @@ import { ComponentType } from '@angular/cdk/portal';
 import { Injectable, TemplateRef, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ConfirmDialogComponent, ConfirmOptions } from './confirm-dialog.component';
+import { OverlayCloseGuard } from './overlay-close-guard';
 
 export interface OpenOptions<D> {
   data?: D;
@@ -18,6 +19,8 @@ let nextDialogId = 0;
 @Injectable({ providedIn: 'root' })
 export class AppDialog {
   private readonly dialog = inject(Dialog);
+  /** Created with the first dialog so it sees every close (mobile ghost-click guard). */
+  private readonly closeGuard = inject(OverlayCloseGuard);
 
   open<R = unknown, D = unknown, C = unknown>(
     content: ComponentType<C> | TemplateRef<C>,

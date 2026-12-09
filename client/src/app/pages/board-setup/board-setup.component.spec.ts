@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { BoardSetupComponent } from './board-setup.component';
 
 describe('BoardSetupComponent tap-to-swap', () => {
@@ -16,6 +17,17 @@ describe('BoardSetupComponent tap-to-swap', () => {
     component = fixture.componentInstance;
     component.initialLayout = [...layout];
     fixture.detectChanges();
+  });
+
+  it('ignores the ghost of a tap that just closed an overlay, but not the keyboard', () => {
+    TestBed.inject(OverlayCloseGuard).markClosed();
+    cell(0).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    fixture.detectChanges();
+    expect(component.selected()).toBeNull();
+
+    cell(0).click(); // detail 0, as Enter/Space give
+    fixture.detectChanges();
+    expect(component.selected()).toBe(0);
   });
 
   it('selects, then swaps on a second tap', () => {

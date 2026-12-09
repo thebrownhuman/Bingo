@@ -2,6 +2,7 @@ import { Component, ElementRef, EventEmitter, Input, OnInit, Output, computed, i
 import { CdkDrag, CdkDragMove, CdkDropList } from '@angular/cdk/drag-drop';
 import { ButtonComponent } from '../../ui/button.component';
 import { IconComponent } from '../../ui/icon.component';
+import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { BOARD_SIZE, cellPosition, moveFocus, swapCells, tapCell } from './board-arrange';
 
 function shuffle<T>(items: T[]): T[] {
@@ -70,7 +71,7 @@ const ROWS: number[][] = Array.from({ length: BOARD_SIZE }, (_, r) =>
                   [attr.aria-pressed]="selected() === i"
                   [attr.tabindex]="focusIndex() === i ? 0 : -1"
                   [attr.aria-label]="cellLabel(cells()[i], i)"
-                  (click)="onCellActivate(i)"
+                  (click)="onCellClick(i, $event)"
                   (keydown)="onCellKeydown($event, i)"
                   (cdkDragStarted)="onDragStart(i)"
                   (cdkDragMoved)="onDragMoved($event)"
@@ -120,6 +121,7 @@ export class BoardSetupComponent implements OnInit {
   /** Polite live-region text after a select/swap. */
   announcement = signal('');
   private host: ElementRef<HTMLElement> = inject(ElementRef);
+  private readonly closeGuard = inject(OverlayCloseGuard);
 
   ngOnInit(): void {
     if (this.initialLayout?.length === BOARD_SIZE * BOARD_SIZE && this.initialLayout.every((n): n is number => n !== null)) {
@@ -141,6 +143,12 @@ export class BoardSetupComponent implements OnInit {
   cellLabel(value: number, index: number): string {
     const state = index === this.selected() ? ', selected' : '';
     return `Number ${value}, ${cellPosition(index)}${state}`;
+  }
+
+  /** Pointer or keyboard click on a cell; drops the ghost of a tap that just closed an overlay. */
+  onCellClick(index: number, event: MouseEvent): void {
+    if (this.closeGuard.isGhostClick(event)) return;
+    this.onCellActivate(index);
   }
 
   /** Tap or Enter/Space on a cell: select it, deselect it, or swap it with the selected one. */

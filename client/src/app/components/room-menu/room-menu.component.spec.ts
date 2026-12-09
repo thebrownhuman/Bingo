@@ -1,6 +1,7 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { PartyStatus } from '../../core/models';
+import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { RoomMenuComponent } from './room-menu.component';
 
 @Component({
@@ -67,6 +68,17 @@ describe('RoomMenuComponent', () => {
 
   it('hides host tools from guests and Quit from players who already quit', () => {
     expect(labels(open('in_progress', false, true))).toEqual(['How to play', 'Sounds', 'Dark mode']);
+  });
+
+  it('reports its close so the closing tap cannot land on the board below', () => {
+    const guard = TestBed.inject(OverlayCloseGuard);
+    const tap = () => new MouseEvent('click', { detail: 1 });
+    const items = open('in_progress');
+    expect(guard.isGhostClick(tap())).toBeFalse();
+    items.find((b) => b.textContent?.includes('Quit'))!.click();
+    fixture.detectChanges();
+    expect(document.querySelector('.cdk-overlay-container .menu')).toBeNull();
+    expect(guard.isGhostClick(tap())).toBeTrue();
   });
 
   it('shows sound and theme as checkable items', () => {

@@ -36,6 +36,7 @@ import { InviteActions, RoomInviteComponent } from '../../components/room-invite
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
 import { joinNames } from '../../components/shared/names';
 import { AppDialog } from '../../ui/app-dialog.service';
+import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { ToastService } from '../../ui/toast.service';
 import { ButtonComponent } from '../../ui/button.component';
 import { IconComponent } from '../../ui/icon.component';
@@ -256,7 +257,7 @@ function andList(items: string[]): string {
                           [attr.aria-label]="c.label"
                           [attr.aria-disabled]="c.kind === 'open' ? null : 'true'"
                           [attr.aria-busy]="c.kind === 'pending' ? 'true' : null"
-                          (click)="onCell(c)"
+                          (click)="onCell(c, $event)"
                         >
                           <span>{{ c.number }}</span>
                         </button>
@@ -310,6 +311,7 @@ export class GameRoomComponent implements OnInit {
   private readonly sound = inject(SoundService);
   private readonly flash = inject(FlashService);
   private readonly dialogs = inject(AppDialog);
+  private readonly closeGuard = inject(OverlayCloseGuard);
   private readonly toasts = inject(ToastService);
   protected readonly invite = inject(InviteActions);
   readonly auth = inject(AuthService);
@@ -697,9 +699,14 @@ export class GameRoomComponent implements OnInit {
     });
   }
 
-  /** Tapping an open cell on your own board calls that number. */
-  onCell(cell: GameCell): void {
+  /**
+   * Tapping an open cell on your own board calls that number. A tap that
+   * just closed a dialog, the menu or a toast can arrive again here as a
+   * ghost click, so those are dropped.
+   */
+  onCell(cell: GameCell, event?: MouseEvent): void {
     if (cell.kind !== 'open') return;
+    if (this.closeGuard.isGhostClick(event)) return;
     void this.callNumber(cell.number);
   }
 
