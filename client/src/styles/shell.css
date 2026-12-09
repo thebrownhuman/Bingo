@@ -1,0 +1,55 @@
+/* App-shell glue: things a static prototype does not need but the running app does. */
+html,body{height:100%}
+app-root{display:block;height:100vh;height:100dvh}
+/* routed pages and their host elements fill the shell; .main inside scrolls */
+.page{flex:1;min-height:0;display:flex;flex-direction:column}
+.app>router-outlet{display:none}
+/* the sprite lives in index.html */
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
+
+/* CDK overlay: the backdrop takes the scrim look; the pane is a plain host for .dialog / .menu */
+.cdk-overlay-backdrop.scrim{background:var(--scrim)}
+.cdk-overlay-backdrop.scrim.cdk-overlay-backdrop-showing{opacity:1}
+.cdk-dialog-container{display:block;outline:0}
+.dialog:focus{outline:none}
+.menu:focus{outline:none}
+.menu__item:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
+.menu__item .switch input{pointer-events:none}
+
+/* a busy button keeps its look and label but ignores repeat clicks */
+.btn[aria-busy="true"]{pointer-events:none}
+
+/* inline flash / error under a form */
+.flash{margin:0}
+
+/* board drag: the board is one CDK drop list with sorting off (DESIGN 5 + 10).
+   The source slot keeps a dashed ghost, the preview floats like a lifted tile,
+   and there is no fly-back animation: the swap renders the moment it drops. */
+.board--setup .cell.cdk-drag-placeholder{background:transparent;border:var(--bw-edge) dashed var(--ink-2);box-shadow:none;color:transparent;transform:none}
+.cdk-drag-preview.cell{display:grid;place-items:center;border-radius:var(--r-md);background:var(--mus);color:var(--on-mus);border:var(--bw-edge) solid var(--edge);
+  font:600 25px/1 var(--font-display);box-shadow:0 8px 0 var(--edge),0 22px 30px -8px rgba(0,0,0,.4);rotate:-7deg;scale:1.12;cursor:grabbing;z-index:1100}
+.cdk-drag-preview.cell::after{display:none}
+.cdk-drop-list-dragging .cell{transition:none}
+.swapbar__n{font-family:var(--font-display);font-size:20px}
+@media (prefers-reduced-motion:reduce){.cdk-drag-preview.cell{rotate:none;scale:none}}
+.invite-dialog__qr{display:grid;place-items:center;margin-top:var(--s-4,16px)}
+.calls-dialog{width:100%;display:flex;flex-direction:column;gap:var(--s-3,12px);margin-top:var(--s-3,12px)}
+.ball--empty{color:var(--ink-2)}
+.players-dialog{width:100%;display:flex;flex-direction:column;gap:var(--s-3,12px)}
+.players-dialog .notice{text-align:left}
+.prow__n--open{font-weight:600}
+
+/* App hooks the prototype wrote inline */
+.btn--danger-text{--btn-fg:var(--red-text)}
+.lobby__return{background:var(--mus);color:var(--on-mus)}
+.lobby__return-sub{font-weight:600}
+.lobby__add{border-top:var(--bw-line) dashed var(--line);padding-top:var(--s-4);gap:12px}
+.prow--wrap{flex-wrap:wrap}
+.prow__form{flex-basis:100%;gap:12px}
+.profile__who{gap:14px;width:100%}
+.profile__body{width:100%;gap:var(--s-4)}
+.profile__pw{gap:12px}
+.room__code{font:700 22px/1.2 var(--font-display);letter-spacing:.08em}
+.room__mine{gap:14px;align-items:flex-start}
+.room__mine-t{gap:6px}
+@media (min-width:880px){.room__rearrange-m{display:none}}

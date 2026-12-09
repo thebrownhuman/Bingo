@@ -35,11 +35,6 @@ jobs:
     defaults:
       run:
         working-directory: client
-    env:
-      # Secrets are not available to pull requests from forks; the build then
-      # runs unlicensed (it still compiles, the bundle would just show Kendo's
-      # license banner) and the activation step is skipped.
-      HAS_TELERIK_LICENSE: ${{ secrets.TELERIK_LICENSE != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,17 +43,8 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
-      - name: Activate Kendo UI license
-        if: env.HAS_TELERIK_LICENSE == 'true'
-        env:
-          TELERIK_LICENSE: ${{ secrets.TELERIK_LICENSE }}
-        run: |
-          printf '%s' "$TELERIK_LICENSE" > telerik-license.txt
-          npx kendo-ui-license activate
-          rm -f telerik-license.txt
-      - name: Note missing license
-        if: env.HAS_TELERIK_LICENSE != 'true'
-        run: echo "::warning::TELERIK_LICENSE secret not set - building without Kendo license activation"
+      # Unit tests (Karma). ubuntu-latest ships Google Chrome; the launcher finds it on PATH.
+      - run: npx ng test --watch=false --browsers=ChromeHeadless --progress=false
       - run: npx ng build --configuration production
       - name: Check CSP hashes generate
         run: node scripts/csp-hashes.mjs dist/client/browser/index.html

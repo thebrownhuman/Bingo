@@ -6,25 +6,52 @@
 export type Role = 'super_admin' | 'admin' | 'player';
 export type PartyStatus = 'setup' | 'in_progress' | 'finished';
 
+/** Seats per room (the server enforces these too). */
+export const MIN_PLAYERS = 2;
+export const MAX_PLAYERS = 8;
+
 export interface PublicPlayer {
   userId: string;
   displayName: string;
   role: Role;
   ready: boolean;
+  /** Live socket/heartbeat right now. False while dropped (grace) and while away. */
   connected: boolean;
+  /** Grace ran out mid-game: still playing, the server auto-calls their turns. Always implies `connected: false`. */
+  away: boolean;
   linesCompleted: number;
   quit: boolean;
+}
+
+/** One entry per number called, in call order. */
+export interface CallRecord {
+  number: number;
+  /** Whose turn it was: the caller, or the player the server called for. */
+  byUserId: string;
+  /** True when the server picked the number (turn timer ran out, or the player is away). */
+  auto: boolean;
+  /** Epoch ms (server clock) of the call. */
+  at: number;
 }
 
 export interface PublicPartyState {
   roomCode: string;
   adminUserId: string;
   status: PartyStatus;
+  /** This room's player cap (MIN_PLAYERS..MAX_PLAYERS). */
+  maxPlayers: number;
   players: PublicPlayer[];
   currentTurnUserId: string | null;
   calledNumbers: number[];
+  /** Every call so far, oldest first; `calledNumbers` is the same list of numbers. */
+  calls: CallRecord[];
+  /** Everyone who finished line five on the same call; more than one means co-winners. */
   winnerUserIds: string[];
-  /** Epoch ms (server clock) when the current turn auto-resolves; null when no turn timer runs. */
+  /**
+   * Epoch ms (server clock) when the current turn auto-resolves. Null while
+   * no turn timer runs; in a game in progress that means it is paused
+   * because nobody (non-quit) is connected.
+   */
   turnEndsAt: number | null;
   /** Server `Date.now()` when this state was sent — lets the client correct for clock skew. Missing from older servers. */
   serverNow?: number;

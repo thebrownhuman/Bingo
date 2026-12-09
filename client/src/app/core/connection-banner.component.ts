@@ -1,32 +1,25 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 import { SocketService } from './socket.service';
 
-/** Thin bar pinned to the top of the screen while the socket is down and retrying. */
+/**
+ * "Reconnecting…" strip under the top bar while the socket is down and
+ * retrying. Each page places it right after its own top bar.
+ */
 @Component({
   selector: 'app-connection-banner',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (socket.reconnecting()) {
-      <div class="banner" role="status" aria-live="polite">Reconnecting…</div>
+      <div class="banner" role="status">
+        <span class="spin" aria-hidden="true"></span>
+        <span>Reconnecting…@if (inGame()) {<small>Your board is safe. If your turn comes up, we'll call a number for you.</small>}</span>
+      </div>
     }
   `,
-  styles: `
-    .banner {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      z-index: 20000;
-      padding: 6px 16px;
-      text-align: center;
-      font-size: 13px;
-      font-weight: 600;
-      background: var(--kendo-color-warning, #f5a623);
-      color: var(--kendo-color-on-warning, #1a1a1a);
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-    }
-  `,
+  host: { style: 'display:contents' },
 })
 export class ConnectionBannerComponent {
   readonly socket = inject(SocketService);
+  /** In a game in progress: reassure that the board is kept and turns get auto-called. */
+  readonly inGame = input(false);
 }

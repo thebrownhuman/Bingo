@@ -11,8 +11,10 @@ import {
   clockOffsetMs,
   getOrCreateDeviceId,
   isAuthConnectError,
+  RemovalReason,
   removalMessage,
   shouldAcceptState,
+  toRemovalReason,
 } from './socket-utils';
 
 /** How often to tell the server we're still here. Server marks a player away after 6s of silence (HEARTBEAT_TIMEOUT_MS), so this still leaves room for a couple of missed beats before that happens. */
@@ -20,7 +22,17 @@ const HEARTBEAT_INTERVAL_MS = 2_000;
 
 export interface PartyRemoval {
   roomCode: string | null;
+  /** Null for older servers' `party:closed` / `party:kicked` without a known reason. */
+  reason: RemovalReason | null;
   message: string;
+  /** The room's host when we were removed, from the last state we saw; null if unknown. */
+  hostName: string | null;
+}
+
+/** The host ended the game in progress (`game:ended`): the room is back in setup. */
+export interface GameEnded {
+  roomCode: string;
+  byUserId: string;
 }
 
 function safeLocalStorage(): Storage | null {
@@ -50,6 +62,8 @@ export class SocketService {
   readonly sessionKicked = signal(false);
   /** This account was removed from a party (kicked, timed out, restarted without us, party closed). */
   readonly removed = signal<PartyRemoval | null>(null);
+  /** Last `game:ended` for the room on screen; the room page announces it, then acknowledges. */
+  readonly gameEnded = signal<GameEnded | null>(null);
   /** Set when the server tells us this account is still a live participant in a party that hasn't finished — lets the app jump straight back into that room instead of the lobby. */
   readonly resumeRoomCode = signal<string | null>(null);
   /**
@@ -94,6 +108,12 @@ export class SocketService {
       transports: ['websocket'],
     });
     this.socket = socket;
+    this.listen(socket);
+    this.startHeartbeat();
+  }
+
+  /** Wires every server event for this socket (kept apart from `connect` so tests can drive it with a fake socket). */
+  private listen(socket: Socket): void {
     socket.on('connect', () => {
       this.connectCount++;
       this.retryAttempt = 0;
@@ -127,14 +147,15 @@ export class SocketService {
     // `party:removed` is the current contract; `party:closed` / `party:kicked`
     // are what older servers send. All three end up as one removal notice.
     socket.on('party:removed', (payload?: { roomCode?: string; reason?: string }) =>
-      this.markRemoved(payload?.roomCode ?? null, removalMessage(payload?.reason)),
+      this.markRemoved(payload?.roomCode ?? null, toRemovalReason(payload?.reason)),
     );
-    socket.on('party:closed', (payload?: { roomCode?: string }) =>
-      this.markRemoved(payload?.roomCode ?? null, removalMessage('closed')),
-    );
-    socket.on('party:kicked', (payload?: { roomCode?: string }) =>
-      this.markRemoved(payload?.roomCode ?? null, removalMessage('kicked')),
-    );
+    socket.on('party:closed', (payload?: { roomCode?: string }) => this.markRemoved(payload?.roomCode ?? null, 'closed'));
+    socket.on('party:kicked', (payload?: { roomCode?: string }) => this.markRemoved(payload?.roomCode ?? null, 'kicked'));
+    socket.on('game:ended', (payload?: { roomCode?: string; byUserId?: string }) => {
+      if (typeof payload?.roomCode !== 'string' || typeof payload.byUserId !== 'string') return;
+      if (!shouldAcceptState(payload.roomCode, this.activeRoomCode, this.departedRoomCode)) return;
+      this.gameEnded.set({ roomCode: payload.roomCode.toUpperCase(), byUserId: payload.byUserId });
+    });
     socket.on('party:resume', (payload: { roomCode: string }) => {
       this.liveRoomCode.set(payload.roomCode);
       // Auto-navigate rule: only the resume that follows the *first* connect
@@ -147,7 +168,6 @@ export class SocketService {
         this.resumeRoomCode.set(payload.roomCode);
       }
     });
-    this.startHeartbeat();
   }
 
   private handleConnectError(socket: Socket, err: unknown): void {
@@ -173,10 +193,17 @@ export class SocketService {
     this.retryTimer = undefined;
   }
 
-  private markRemoved(roomCode: string | null, message: string): void {
+  private markRemoved(roomCode: string | null, reason: RemovalReason | null): void {
     const code = roomCode ?? this.activeRoomCode ?? this.state()?.roomCode ?? null;
+    // Read the host before the room's state is dropped, so the notice can say who ended it.
+    const state = this.state();
+    const sameRoom = !!state && !!code && state.roomCode.toUpperCase() === code.toUpperCase();
+    const hostName = sameRoom ? (state!.players.find((p) => p.userId === state!.adminUserId)?.displayName ?? null) : null;
+    // `party:kicked` follows `party:removed` for the same kick: keep the first, richer notice.
+    const current = this.removed();
+    if (current?.reason === 'kicked' && reason === 'kicked' && (!roomCode || current.roomCode === code)) return;
     this.leaveRoomLocally(code);
-    this.removed.set({ roomCode: code, message });
+    this.removed.set({ roomCode: code, reason, message: removalMessage(reason ?? undefined), hostName: hostName ?? current?.hostName ?? null });
   }
 
   /** The room screen calls this on entry so only that room's state is accepted from now on. */
@@ -241,6 +268,11 @@ export class SocketService {
     this.removed.set(null);
   }
 
+  /** Call after announcing `game:ended` so it only shows once. */
+  acknowledgeGameEnded(): void {
+    this.gameEnded.set(null);
+  }
+
   /** This tab's live socket id, if connected (lets a password change keep this socket). */
   get socketId(): string | undefined {
     return this.socket?.connected ? this.socket.id : undefined;
@@ -288,6 +320,7 @@ export class SocketService {
     this.sessionConflict.set(false);
     this.sessionKicked.set(false);
     this.removed.set(null);
+    this.gameEnded.set(null);
     this.resumeRoomCode.set(null);
     this.liveRoomCode.set(null);
   }
@@ -307,6 +340,7 @@ export class SocketService {
     }
   }
 
+  /** `maxPlayers` is this room's seat cap (2..8); the server clamps it and defaults to 8. */
   async createParty(maxPlayers?: number) {
     const ack = await this.emitWithAck('party:create', { maxPlayers });
     if (ack.ok && typeof ack['roomCode'] === 'string') this.setActiveRoom(ack['roomCode']);
@@ -345,6 +379,11 @@ export class SocketService {
 
   restartGame(roomCode: string) {
     return this.emitWithAck('game:restart', { roomCode });
+  }
+
+  /** Host only, game in progress: back to setup for everyone, no winner, nothing saved. */
+  endGame(roomCode: string) {
+    return this.emitWithAck('game:end', { roomCode });
   }
 
   async quitGame(roomCode: string) {

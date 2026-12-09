@@ -45,10 +45,10 @@ if (handlerHashes.size) scriptSrc.push("'unsafe-hashes'", ...handlerHashes);
 const policy = [
   "default-src 'self'",
   `script-src ${scriptSrc.join(' ')}`,
-  // Kendo sets inline style attributes and the Angular build inlines critical CSS.
+  // Angular inlines critical CSS and components bind a few style attributes (--c, --p).
   "style-src 'self' 'unsafe-inline'",
-  // Google Fonts CSS is inlined at build time; the font files stay on gstatic.
-  "font-src 'self' https://fonts.gstatic.com data:",
+  // Fonts are self-hosted under /bingo/fonts/.
+  "font-src 'self'",
   "img-src 'self' data:",
   // 'self' covers same-origin ws:/wss: for Socket.IO in current browsers (CSP3).
   "connect-src 'self'",

@@ -118,12 +118,22 @@ export function getOrCreateDeviceId(storage: Pick<Storage, 'getItem' | 'setItem'
   return id;
 }
 
-export type RemovalReason = 'restart' | 'timeout' | 'kicked' | 'closed';
+/** Why the server took this account out of a party (`party:removed`'s `reason`). */
+export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed';
+
+const REMOVAL_REASONS: readonly string[] = ['restart', 'ended', 'timeout', 'kicked', 'closed'];
+
+/** The reason, if it's one this client knows; anything else is shown as a plain "no longer in that party". */
+export function toRemovalReason(reason: unknown): RemovalReason | null {
+  return typeof reason === 'string' && REMOVAL_REASONS.includes(reason) ? (reason as RemovalReason) : null;
+}
 
 export function removalMessage(reason: string | undefined): string {
   switch (reason) {
     case 'restart':
       return 'Removed: the game restarted.';
+    case 'ended':
+      return 'Removed: the host ended the game.';
     case 'timeout':
       return 'Removed: you timed out.';
     case 'kicked':

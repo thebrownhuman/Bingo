@@ -1,5 +1,20 @@
 import { TestBed } from '@angular/core/testing';
+import { PublicPlayer } from '../../core/models';
 import { TurnBannerComponent } from './turn-banner.component';
+
+function player(over: Partial<PublicPlayer> = {}): PublicPlayer {
+  return {
+    userId: 'u2',
+    displayName: 'Theo',
+    role: 'player',
+    ready: true,
+    connected: true,
+    away: false,
+    linesCompleted: 0,
+    quit: false,
+    ...over,
+  };
+}
 
 describe('TurnBannerComponent', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [TurnBannerComponent] }));
@@ -11,34 +26,65 @@ describe('TurnBannerComponent', () => {
     return { fixture, el: fixture.nativeElement as HTMLElement };
   }
 
-  it('shows your-turn prompt', () => {
-    const { el } = render({ isMyTurn: true });
-    expect(el.querySelector('.banner')?.classList).toContain('is-mine');
-    expect(el.textContent).toContain('Your turn');
-    expect(el.querySelector('[aria-live="polite"]')?.textContent).toContain('Your turn');
+  const live = (el: HTMLElement) => el.querySelector('[aria-live="polite"]')?.textContent?.trim();
+
+  it('shows your turn with the timer', () => {
+    const { el } = render({ isMyTurn: true, secondsLeft: 18 });
+    expect(el.querySelector('.turn')?.classList).toContain('turn--you');
+    expect(el.querySelector('.turn__h')?.textContent).toBe('Your turn');
+    expect(el.querySelector('.timer')?.getAttribute('aria-label')).toBe('18 seconds left');
+    expect(live(el)).toBe('Your turn. Tap a number.');
   });
 
-  it('shows who we are waiting for', () => {
-    const { el } = render({ isMyTurn: false, currentPlayerName: 'Maya' });
-    expect(el.querySelector('.who')?.textContent?.trim()).toBe('Maya');
-    expect(el.querySelector('[aria-live="polite"]')?.textContent).toContain('Waiting for Maya');
-  });
-
-  it('hides the ring when secondsLeft is null', () => {
-    const { el } = render({ secondsLeft: null });
-    expect(el.querySelector('.ring')).toBeNull();
-  });
-
-  it('draws the ring proportionally and flags urgency', () => {
-    const { fixture, el } = render({ isMyTurn: true, secondsLeft: 15 });
-    const c = fixture.componentInstance;
-    expect(el.querySelector('.ring-num')?.textContent?.trim()).toBe('15');
-    expect(c.ringOffset()).toBeCloseTo(c.ringLength / 2, 3);
-    expect(c.urgent()).toBeFalse();
-
-    fixture.componentRef.setInput('secondsLeft', 3);
+  it('turns red under 6 seconds without changing the announcement', () => {
+    const { fixture, el } = render({ isMyTurn: true, secondsLeft: 9 });
+    fixture.componentRef.setInput('secondsLeft', 4.2);
     fixture.detectChanges();
-    expect(c.urgent()).toBeTrue();
-    expect(el.querySelector('.ring')?.getAttribute('aria-label')).toBe('3 seconds left');
+    expect(el.querySelector('.turn')?.classList).toContain('turn--hurry');
+    expect(el.querySelector('.turn__s')?.textContent).toBe('5 seconds, then we pick one for you.');
+    expect(live(el)).toBe('Your turn. Tap a number.');
+  });
+
+  it('shows the number being called while the server confirms it', () => {
+    const { el } = render({ isMyTurn: true, secondsLeft: 14, pendingNumber: 9 });
+    expect(el.querySelector('.turn__h')?.textContent).toBe('Calling 9…');
+    expect(el.querySelector('.turn')?.classList).toContain('turn--you');
+  });
+
+  it("shows whose turn it is, with their avatar", () => {
+    const { el } = render({ player: player({ displayName: 'Arjun' }), secondsLeft: 22 });
+    expect(el.querySelector('.turn')?.classList).toContain('turn--them');
+    expect(el.querySelector('.turn__h')?.textContent).toBe("Arjun's turn");
+    expect(el.querySelector('app-avatar')).not.toBeNull();
+    expect(live(el)).toBe("Arjun's turn.");
+  });
+
+  it('says an away player is being auto-called, with no timer', () => {
+    const { el } = render({ player: player({ connected: false, away: true }), secondsLeft: 1 });
+    expect(el.querySelector('.turn')?.classList).toContain('turn--auto');
+    expect(el.querySelector('.turn__h')?.textContent).toBe('Theo is away');
+    expect(el.querySelector('.timer')).toBeNull();
+    expect(el.querySelector('.avatar__b--away')).not.toBeNull();
+  });
+
+  it('keeps the clock running for a dropped player', () => {
+    const { el } = render({ player: player({ connected: false }), secondsLeft: 21 });
+    expect(el.querySelector('.turn')?.classList).toContain('turn--them');
+    expect(el.querySelector('.turn__s')?.textContent).toContain('lost connection');
+    expect(el.querySelector('.timer')).not.toBeNull();
+    expect(el.querySelector('.avatar__b--recon')).not.toBeNull();
+  });
+
+  it('shows the paused state with no countdown', () => {
+    const { el } = render({ paused: true, secondsLeft: null });
+    expect(el.querySelector('.turn')?.classList).toContain('turn--paused');
+    expect(el.querySelector('.pausebadge')).not.toBeNull();
+    expect(el.querySelector('.timer')).toBeNull();
+    expect(live(el)).toContain('Game paused');
+  });
+
+  it('drives the timer ring from the remaining share of the turn', () => {
+    const { fixture } = render({ isMyTurn: true, secondsLeft: 15, totalSeconds: 30 });
+    expect(fixture.componentInstance.fraction()).toBeCloseTo(0.5, 3);
   });
 });

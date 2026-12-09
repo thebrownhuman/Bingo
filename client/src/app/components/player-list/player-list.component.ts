@@ -1,22 +1,123 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { PartyStatus, PublicPlayer } from '../../core/models';
-import { initials } from '../shared/names';
+import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output } from '@angular/core';
+import { PartyStatus, PublicPartyState, PublicPlayer } from '../../core/models';
+import { LINES_TO_WIN, Presence, presenceOf } from '../../core/game-rules';
+import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
+import { DialogShellComponent } from '../../ui/dialog-shell.component';
+import { IconComponent } from '../../ui/icon.component';
 
 export interface PlayerRow {
   player: PublicPlayer;
-  initials: string;
+  /** Join order, for the avatar colour. */
+  seat: number;
   isMe: boolean;
   isHost: boolean;
   isTurn: boolean;
-  away: boolean;
-  left: boolean;
+  presence: Presence;
+  quit: boolean;
+  lines: number;
 }
 
-/** Presentational roster: avatars, host crown, ready/lines state, turn + away indicators. */
+export function playerRows(
+  players: readonly PublicPlayer[],
+  opts: { meId: string | null; adminUserId: string | null; currentTurnUserId: string | null; status: PartyStatus },
+): PlayerRow[] {
+  const inGame = opts.status === 'in_progress';
+  return players.map((p, seat) => ({
+    player: p,
+    seat,
+    isMe: p.userId === opts.meId,
+    isHost: p.userId === opts.adminUserId,
+    isTurn: inGame && !p.quit && p.userId === opts.currentTurnUserId,
+    presence: presenceOf(p),
+    quit: p.quit,
+    lines: Math.min(p.linesCompleted, LINES_TO_WIN),
+  }));
+}
+
+/** In-game status words, shared by the strip, its labels and the players dialog. */
+export function gameStatus(r: PlayerRow): string {
+  if (r.quit) return 'Quit · watching';
+  if (r.presence === 'away') return 'Away · auto-calling';
+  if (r.presence === 'dropped') return 'Reconnecting';
+  return r.isTurn ? 'Calling now' : 'Online';
+}
+
+export function stripLabel(r: PlayerRow): string {
+  const who = r.isMe ? `${r.player.displayName} (you)` : r.player.displayName;
+  return `${who}${r.isHost ? ', host' : ''}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
+}
+
+const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
+
+/**
+ * Roster rows (`.plist`): room setup (ready state, open seats, invite) and
+ * the in-game players dialog (presence, lines, remove). The host's kick
+ * button never shows on their own row or on a player who already quit.
+ */
 @Component({
   selector: 'app-player-list',
-  templateUrl: './player-list.component.html',
-  styleUrl: './player-list.component.css',
+  imports: [AvatarComponent, IconComponent],
+  host: { style: 'display:contents' },
+  template: `
+    <ul class="plist">
+      @for (r of rows(); track r.player.userId) {
+        <li class="prow">
+          <app-avatar [name]="r.player.displayName" [seat]="r.seat" [turn]="r.isTurn" [away]="r.presence === 'away' || r.quit" [badges]="badges(r)" />
+          <div class="prow__t">
+            <span class="prow__n">
+              {{ r.player.displayName }}
+              @if (r.isMe) {<span class="chip chip--you">You</span>}
+              @if (r.isHost && inSetup()) {<span class="chip chip--host"><svg icon="crown" />Host</span>}
+            </span>
+            <span class="prow__s">
+              @if (r.presence === 'dropped' && !r.quit) {
+                <span class="spin" aria-hidden="true"></span>Reconnecting…
+              } @else if (inSetup()) {
+                {{ r.player.ready ? 'Board set' : 'Arranging their board…' }}
+              } @else if (r.quit) {
+                Quit · watching
+              } @else if (r.presence === 'away') {
+                <span class="chip chip--away"><svg icon="wifi-off" />Away</span> turns auto-called
+              } @else {
+                Online{{ r.isTurn ? ' · calling now' : '' }}
+              }
+            </span>
+          </div>
+          @if (inSetup()) {
+            @if (r.player.ready) {
+              <span class="chip chip--ready"><svg icon="check" />Ready</span>
+            } @else {
+              <span class="chip">Arranging</span>
+            }
+          } @else {
+            <span class="row pips-wrap" [attr.aria-label]="r.lines + ' of 5 lines'">
+              <span class="pips" aria-hidden="true">@for (i of pips; track i) {<i [class.on]="i < r.lines"></i>}</span>
+            </span>
+          }
+          @if (showKick() && !r.isMe && !r.quit) {
+            <button
+              type="button"
+              class="icon-btn icon-btn--plain icon-btn--danger"
+              [attr.aria-label]="'Remove ' + r.player.displayName + (inSetup() ? ' from the party' : ' from this game')"
+              (click)="kick.emit(r.player.userId)"
+            >
+              <svg icon="user-x" />
+            </button>
+          }
+        </li>
+      }
+      @if (inSetup() && openSeats() > 0) {
+        <li class="prow prow--open">
+          <span class="seat" aria-hidden="true"><svg icon="plus" /></span>
+          <div class="prow__t">
+            <span class="prow__n prow__n--open">{{ openSeats() }} open {{ openSeats() === 1 ? 'seat' : 'seats' }}</span>
+          </div>
+          <button type="button" class="btn btn--sm" (click)="invite.emit()"><svg icon="share" />Invite</button>
+        </li>
+      }
+    </ul>
+  `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PlayerListComponent {
@@ -25,44 +126,135 @@ export class PlayerListComponent {
   readonly adminUserId = input<string | null>(null);
   readonly meId = input<string | null>(null);
   readonly status = input<PartyStatus>('setup');
-  /** Show the host-only kick button (never shown on the host's own row). */
+  /** Room cap: in setup the free seats show as one "N open seats" row with Invite. */
+  readonly maxPlayers = input(0);
+  /** Show the host-only kick button. */
   readonly showKick = input(false);
-
   readonly kick = output<string>();
+  readonly invite = output<void>();
+  readonly pips = PIPS;
 
-  readonly lineSlots = [0, 1, 2, 3, 4];
+  readonly inSetup = computed(() => this.status() === 'setup');
+  readonly openSeats = computed(() => Math.max(0, this.maxPlayers() - this.players().length));
+  readonly rows = computed(() =>
+    playerRows(this.players(), {
+      meId: this.meId(),
+      adminUserId: this.adminUserId(),
+      currentTurnUserId: this.currentTurnUserId(),
+      status: this.status(),
+    }),
+  );
 
-  readonly rows = computed<PlayerRow[]>(() => {
-    const turn = this.currentTurnUserId();
-    const admin = this.adminUserId();
-    const me = this.meId();
-    const inGame = this.status() === 'in_progress';
-    return this.players().map((p) => ({
-      player: p,
-      initials: initials(p.displayName),
-      isMe: p.userId === me,
-      isHost: p.userId === admin,
-      isTurn: inGame && p.userId === turn && !p.quit,
-      away: !p.connected && !p.quit,
-      left: p.quit,
-    }));
-  });
-
-  readonly showLines = computed(() => this.status() !== 'setup');
-
-  onKick(row: PlayerRow): void {
-    this.kick.emit(row.player.userId);
+  badges(r: PlayerRow): AvatarBadge[] {
+    const out: AvatarBadge[] = [];
+    if (r.presence === 'dropped' && !r.quit) out.push('recon');
+    else if (this.inSetup() && r.player.ready) out.push('ready');
+    else if (!this.inSetup() && r.isHost) out.push('host');
+    if (!this.inSetup() && r.presence === 'away' && !r.quit) out.push('away');
+    return out.slice(0, 1);
   }
+}
 
-  rowLabel(r: PlayerRow): string {
-    const parts = [r.player.displayName];
-    if (r.isMe) parts.push('you');
-    if (r.isHost) parts.push('host');
-    if (r.isTurn) parts.push('current turn');
-    if (r.left) parts.push('left the game');
-    else if (r.away) parts.push('away');
-    if (this.status() === 'setup' && !r.left) parts.push(r.player.ready ? 'ready' : 'not ready');
-    if (this.showLines()) parts.push(`${Math.min(r.player.linesCompleted, 5)} of 5 lines`);
-    return parts.join(', ');
+/** In-game strip of players; any tap opens the players dialog. */
+@Component({
+  selector: 'app-players-strip',
+  imports: [AvatarComponent],
+  host: { style: 'display:contents' },
+  template: `
+    <ul class="players" aria-label="Players">
+      <li class="players__title eyebrow">Players · {{ rows().length }}</li>
+      @for (r of rows(); track r.player.userId) {
+        <li>
+          <button type="button" class="pl" [class.is-turn]="r.isTurn" [attr.aria-label]="label(r)" (click)="open.emit()">
+            <app-avatar
+              [name]="r.player.displayName"
+              [seat]="r.seat"
+              [turn]="r.isTurn"
+              [away]="r.presence === 'away' || r.quit"
+              [badges]="badges(r)"
+            />
+            <span class="pl__t">
+              <span class="pl__n">{{ r.isMe ? 'You' : r.player.displayName }}</span>
+              <span class="pl__s">{{ status(r) }} · {{ r.lines }} of 5</span>
+              <span class="pips" aria-hidden="true">@for (i of pips; track i) {<i [class.on]="i < r.lines"></i>}</span>
+              @if (r.quit) {
+                <span class="chip">Quit</span>
+              } @else if (r.presence === 'away') {
+                <span class="chip chip--away">Away</span>
+              }
+            </span>
+          </button>
+        </li>
+      }
+    </ul>
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class PlayersStripComponent {
+  readonly players = input.required<PublicPlayer[]>();
+  readonly currentTurnUserId = input<string | null>(null);
+  readonly adminUserId = input<string | null>(null);
+  readonly meId = input<string | null>(null);
+  readonly open = output<void>();
+  readonly pips = PIPS;
+
+  readonly rows = computed(() =>
+    playerRows(this.players(), {
+      meId: this.meId(),
+      adminUserId: this.adminUserId(),
+      currentTurnUserId: this.currentTurnUserId(),
+      status: 'in_progress',
+    }),
+  );
+
+  label = stripLabel;
+  status = gameStatus;
+
+  badges(r: PlayerRow): AvatarBadge[] {
+    if (r.quit) return [];
+    if (r.presence === 'away') return ['away'];
+    if (r.presence === 'dropped') return ['recon'];
+    return r.isHost ? ['host'] : [];
   }
+}
+
+export interface PlayersDialogData {
+  state: Signal<PublicPartyState | null>;
+  meId: string | null;
+  isHost: Signal<boolean>;
+  kick: (userId: string) => void;
+}
+
+/** "Players · N" dialog from the strip (and the host's "Remove a player…"). */
+@Component({
+  selector: 'app-players-dialog',
+  imports: [DialogShellComponent, PlayerListComponent, IconComponent],
+  template: `
+    <app-dialog-shell closable [heading]="'Players · ' + (state()?.players?.length ?? 0)">
+      <div dialogExtra class="players-dialog">
+        @if (state(); as s) {
+          <app-player-list
+            [players]="s.players"
+            [adminUserId]="s.adminUserId"
+            [meId]="data.meId"
+            [status]="s.status"
+            [currentTurnUserId]="s.currentTurnUserId"
+            [showKick]="data.isHost() && s.status === 'in_progress'"
+            (kick)="data.kick($event)"
+          />
+        }
+        <p class="notice sm">
+          <svg icon="info" /><span>Lost connection? Players get 30 seconds to come back. After that they show as Away: they keep their board,
+            their turns are called for them, and they can still win.</span>
+        </p>
+      </div>
+      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Done</button>
+    </app-dialog-shell>
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class PlayersDialogComponent {
+  protected readonly data = inject<PlayersDialogData>(DIALOG_DATA);
+  protected readonly ref = inject(DialogRef);
+  readonly state = this.data.state;
 }
