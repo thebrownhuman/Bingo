@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, Directive, computed, inject, input, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { IconComponent } from './icon.component';
 
 let nextFieldId = 0;
@@ -15,12 +16,14 @@ let nextFieldId = 0;
 @Component({
   selector: 'app-field',
   standalone: true,
-  imports: [IconComponent],
+  imports: [IconComponent, NgTemplateOutlet],
   template: `
     <label class="field__label" [attr.for]="inputId">{{ label() }}</label>
+    <!-- One <ng-content> only: Angular projects into a single slot, so both branches use this template. -->
+    <ng-template #control><ng-content /></ng-template>
     @if (revealable()) {
       <div class="field__control">
-        <ng-content />
+        <ng-container [ngTemplateOutlet]="control" />
         <button type="button" class="field__btn" (click)="revealed.set(!revealed())"
                 [attr.aria-label]="revealed() ? 'Hide password' : 'Show password'"
                 [attr.aria-pressed]="revealed()" [attr.aria-controls]="inputId">
@@ -28,7 +31,7 @@ let nextFieldId = 0;
         </button>
       </div>
     } @else {
-      <ng-content />
+      <ng-container [ngTemplateOutlet]="control" />
     }
     @if (hint() || count()) {
       <div class="field__meta">

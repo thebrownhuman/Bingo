@@ -1,0 +1,77 @@
+import { Component, signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { PartyStatus } from '../../core/models';
+import { RoomMenuComponent } from './room-menu.component';
+
+@Component({
+  imports: [RoomMenuComponent],
+  template: `<app-room-menu [phase]="phase()" [isHost]="isHost()" [hasQuit]="hasQuit()"
+    (invite)="events.push('invite')" (removePlayer)="events.push('remove')" (endGame)="events.push('end')"
+    (quit)="events.push('quit')" (leave)="events.push('leave')" />`,
+})
+class Host {
+  readonly phase = signal<PartyStatus>('setup');
+  readonly isHost = signal(false);
+  readonly hasQuit = signal(false);
+  readonly events: string[] = [];
+}
+
+describe('RoomMenuComponent', () => {
+  let fixture: ComponentFixture<Host>;
+
+  function open(phase: PartyStatus, isHost = false, hasQuit = false): HTMLButtonElement[] {
+    fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.phase.set(phase);
+    fixture.componentInstance.isHost.set(isHost);
+    fixture.componentInstance.hasQuit.set(hasQuit);
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('[aria-label="Room menu"]').click();
+    fixture.detectChanges();
+    return Array.from(document.querySelectorAll<HTMLButtonElement>('.cdk-overlay-container .menu__item'));
+  }
+
+  /** Opens the menu again (picking an item closes it) and picks by label. */
+  function pick(label: string): void {
+    fixture.nativeElement.querySelector('[aria-label="Room menu"]').click();
+    fixture.detectChanges();
+    const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.cdk-overlay-container .menu__item'));
+    items.find((b) => b.textContent?.includes(label))!.click();
+    fixture.detectChanges();
+  }
+
+  const labels = (items: HTMLButtonElement[]) => items.map((b) => b.textContent?.replace(/\s+/g, ' ').trim());
+
+  afterEach(() => {
+    fixture.destroy();
+    document.querySelectorAll('.cdk-overlay-container').forEach((el) => (el.innerHTML = ''));
+  });
+
+  it('offers the invite and Leave party during setup', () => {
+    const items = open('setup');
+    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Leave party']);
+    items[1].click();
+    fixture.detectChanges();
+    pick('Leave party');
+    expect(fixture.componentInstance.events).toEqual(['invite', 'leave']);
+  });
+
+  it('gives the host Remove a player and End game mid-game', () => {
+    const items = open('in_progress', true);
+    expect(labels(items)).toEqual(['How to play', 'Sounds', 'Dark mode', 'Remove a player…', 'End game for everyone', 'Quit this game']);
+    items[3].click();
+    fixture.detectChanges();
+    pick('End game');
+    pick('Quit');
+    expect(fixture.componentInstance.events).toEqual(['remove', 'end', 'quit']);
+  });
+
+  it('hides host tools from guests and Quit from players who already quit', () => {
+    expect(labels(open('in_progress', false, true))).toEqual(['How to play', 'Sounds', 'Dark mode']);
+  });
+
+  it('shows sound and theme as checkable items', () => {
+    const items = open('finished');
+    expect(items[1].getAttribute('role')).toBe('menuitemcheckbox');
+    expect(items[2].getAttribute('role')).toBe('menuitemcheckbox');
+  });
+});
