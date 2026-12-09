@@ -1,7 +1,7 @@
 # Bingo Party
 
 Real-time multiplayer Bingo for a room full of phones — played on the LAN or over the
-internet at `https://<your-domain>/bingo/`. Angular 18 + Kendo UI client (`client/`),
+internet at `https://<your-domain>/bingo/`. Angular 21 client (`client/`),
 Node/Express/Socket.IO server (`server/`), one JSON file per user in a Docker volume.
 See `.planning/specs/` for the design. `stitch_bingo_party_mobile_app/` holds the Stitch
 design export the visual language was pulled from.
@@ -94,18 +94,6 @@ here; set it only if the client is served from a different host than the API.
 - Failed logins are limited to 10 per IP + username per 15 minutes and 20 per
   username per hour (from any IP). Wrong current-password attempts on change-password
   count toward the same limits.
-
-#### Kendo UI license
-
-Put the Telerik license key in `telerik-license.txt` at the repo root (gitignored, never
-commit it). Compose passes it to the client build as a **BuildKit secret**
-(`build.secrets: telerik_license`), so it is mounted only during `kendo-ui-license
-activate` and never stored in an image layer. Without the file the build fails at the
-compose level; with an empty file it builds but every visitor sees Kendo's license banner.
-
-For CI, add the key as the GitHub Actions secret **`TELERIK_LICENSE`**
-(Settings → Secrets and variables → Actions). Without it the client job still builds,
-unlicensed, with a warning.
 
 ### 2. Build and run
 
@@ -206,46 +194,33 @@ external origin is needed (fonts, images), add it to the policy in that script.
 
 ## Implementation notes
 
-The UI is built entirely on **Kendo UI for Angular** (a commercial Telerik license is
-activated at build time from the gitignored `telerik-license.txt` at the repo root — see
-[Kendo license](#kendo-ui-license)): Card, Avatar, Chip/ChipList, Button, TextBox + FloatingLabel, ProgressBar,
-Loader, Dialog (game-over modal), and NotificationService (toasts on turn-change,
-number-called, and errors). Brand colors/radius/font are applied via a Sass variable
-override in `client/src/theme.scss` (Kendo's own `!default` variables — `$primary`,
-`$success`, `$error`, `$border-radius`, `$font-family` — overridden before importing
-the theme), not CSS custom properties, since this Kendo theme generation compiles
-color into static class rules rather than exposing runtime CSS variables.
+The UI has no component library. It is plain Angular (standalone components,
+signals) plus **`@angular/cdk`** for the accessible pieces: Dialog (all modals,
+focus trap and restore), Menu (the room menu), Overlay, and DragDrop (board setup).
+The shared kit lives in `client/src/app/ui/`: Button (with a busy state), Field,
+DialogShell and confirm dialogs, Toast, Avatar, Chip, Icon (one SVG sprite),
+Spinner and Progress.
 
-**Kendo version note:** the newest component packages (v21) only pair correctly with
-the theme's `next`-tagged prerelease line (`@progress/kendo-theme-default@5.0.0-beta.x`)
-— the "latest" stable theme tag (14.5.0) is generation-locked to older component
-majors and silently fails to apply colors (right CSS loads, wrong class names) if
-mixed with v21 components. If Kendo pushes a stable v5 theme release, bump
-`client/package.json`'s pin off `next` and re-verify buttons/chips pick up brand colors.
+Styling follows `docs/design/DESIGN.md` ("Tabletop"): design tokens in
+`client/src/styles/tokens.css`, component rules in `app.css` and `shell.css`. Fonts
+(Fraunces and Figtree) are self-hosted from `@fontsource`, copied to `fonts/` at build
+time, so the CSP keeps `font-src 'self'`.
 
 ### Dark mode
 
-Toggle button top-right on every screen (`client/src/app/core/theme.service.ts`),
-persisted to `localStorage` (`bingo-party-theme`) and applied before Angular even
-bootstraps (inline script in `client/src/index.html`) so there's no light-mode flash
-on reload. Because Kendo's theme generation compiles colors into static classes
-rather than runtime CSS variables (see above), dark mode isn't a variable flip — it's
-a **second, fully separate compiled theme** (`client/src/theme-dark.scss`, near-black
-surfaces inspired by Apple Music's dark sign-in modal, same brand indigo/emerald
-accents as light mode) built as its own non-injected CSS bundle and swapped in via two
-mutually-exclusive `<link>` tags (`#light-theme-link` / `#dark-theme-link`) — enabling
-one always disables the other, since both target identical Kendo class names and would
-otherwise conflict. Non-Kendo chrome (our own `--surface`/`--on-surface`/etc. tokens in
-`styles.css`) flips via a `:root[data-theme='dark']` block, toggled on `<html>` at the
-same time.
+Toggle on every screen (`client/src/app/core/theme.service.ts`), persisted to
+`localStorage` (`bingo-party-theme`). An inline script in `client/src/index.html` sets
+`data-theme` on `<html>` before first paint, so there is no light-mode flash on
+reload. Dark mode is a token flip: `tokens.css` redefines the colour variables under
+`:root[data-theme="dark"]`, and every component reads those variables.
 
 ## Deviations from the original architecture doc (worth knowing)
 
 - **User storage is a JSON file** (`server/src/db/userStore.ts`), not SQLite — avoids
   native module build tooling on Windows. Fine at this scale (a handful of
   accounts); swap in SQLite later if that ever matters.
-- **Board arrangement uses tap-to-select-then-place**, not native drag-and-drop (tap a
-  number, tap a cell to place it; tap two filled cells to swap; double-tap to return to
-  tray). Kendo's Sortable component doesn't cleanly model a fixed 25-slot grid with
-  holes, so this was kept as a reliable custom interaction instead of forcing it.
+- **Board arrangement starts from a shuffled full board and works by swapping.** Tap
+  one cell, then another, to swap them; or drag a cell onto another (CDK drag-drop
+  with swap semantics); or use the arrow keys and Space/Enter. Tap-to-swap and the
+  keyboard are the primary paths; drag is a shortcut.
 

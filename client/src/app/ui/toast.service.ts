@@ -43,7 +43,7 @@ interface Timer {
 }
 
 /**
- * Signal-backed toast queue (replaces Kendo's NotificationService). A toast never
+ * Signal-backed toast queue. A toast never
  * carries the only path to something: dialogs do that.
  */
 @Injectable({ providedIn: 'root' })

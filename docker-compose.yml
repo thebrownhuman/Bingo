@@ -1,5 +1,4 @@
-# Requires a .env next to this file (see .env.example) and, for a licensed
-# Kendo bundle, telerik-license.txt at the repo root (gitignored).
+# Requires a .env next to this file (see .env.example).
 
 x-logging: &default-logging
   driver: json-file
@@ -32,8 +31,6 @@ services:
   client:
     build:
       context: ./client
-      secrets:
-        - telerik_license
     restart: unless-stopped
     ports:
       - "4011:80"
@@ -47,10 +44,6 @@ services:
       timeout: 5s
       start_period: 5s
       retries: 3
-
-secrets:
-  telerik_license:
-    file: ./telerik-license.txt
 
 volumes:
   bingo-data:

@@ -4,19 +4,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-# Activate the Kendo UI license from a BuildKit secret (compose `build.secrets`
-# -> telerik_license, sourced from the gitignored telerik-license.txt at the
-# repo root). The secret is only mounted for this one RUN and never lands in an
-# image layer; the final nginx stage only receives the built bundle. Without
-# it the build still succeeds but every visitor sees Kendo's
-# "License key missing" banner.
-RUN --mount=type=secret,id=telerik_license,required=false \
-    if [ -s /run/secrets/telerik_license ]; then \
-      TELERIK_LICENSE="$(cat /run/secrets/telerik_license)" npx kendo-ui-license activate; \
-    else \
-      echo "WARNING: no telerik_license build secret - bundle will show the Kendo license banner" >&2; \
-    fi \
- && npm run build -- --configuration production \
+RUN npm run build -- --configuration production \
  && node scripts/csp-hashes.mjs dist/client/browser/index.html /app/csp.conf
 
 FROM nginx:1.27-alpine
