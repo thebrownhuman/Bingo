@@ -6,7 +6,6 @@ const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 /** "Your turn" / "Waiting for X…" banner with an optional countdown ring. */
 @Component({
   selector: 'app-turn-banner',
-  standalone: true,
   templateUrl: './turn-banner.component.html',
   styleUrl: './turn-banner.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

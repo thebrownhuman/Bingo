@@ -12,7 +12,6 @@ import { SESSION_EXPIRED_MESSAGE } from './core/socket-utils';
 
 @Component({
   selector: 'app-root',
-  standalone: true,
   imports: [RouterOutlet, ConnectionBannerComponent, SessionDialogsComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',

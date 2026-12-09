@@ -41,7 +41,7 @@
 
       <button kendoButton themeColor="primary" [rounded]="'large'" size="large" style="width: 100%;" [disabled]="loading()" (click)="submit()">
         @if (loading()) {
-        <kendo-loader size="small" themeColor="light" style="margin-right: 8px;"></kendo-loader>
+        <kendo-loader size="small" style="margin-right: 8px; color: inherit;"></kendo-loader>
         }
         {{ loading() ? 'Signing in…' : 'Sign in' }}
       </button>

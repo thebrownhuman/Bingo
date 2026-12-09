@@ -4,7 +4,6 @@ import { SocketService } from './socket.service';
 /** Thin bar pinned to the top of the screen while the socket is down and retrying. */
 @Component({
   selector: 'app-connection-banner',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (socket.reconnecting()) {

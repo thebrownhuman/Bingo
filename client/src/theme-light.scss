@@ -1,14 +1,16 @@
 // Bingo Party's Kendo theme customization — light mode.
-// Overrides Kendo's default SASS variables (all `!default`) before the
-// theme partials that consume them are imported — the classic Sass
-// `@import` global-override pattern (Kendo's own partials still use
-// `@import` internally, not `@use`/`@forward` configuration). Primary
-// accent is red (iOS system red), replacing the earlier indigo/blue.
+// Kendo's stock "default-main" swatch, then our brand values on top. Kendo
+// themes (v8+) read every color, radius and font from `--kendo-*` custom
+// properties, and the hover/active/subtle/on-* shades are derived from the
+// base color at runtime, so overriding the base properties here is enough.
+// Primary accent is red (iOS system red).
 
-$primary: #ff3b30;
-$success: #006c49;
-$error: #ba1a1a;
-$border-radius: 8px;
-$font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+@use '@progress/kendo-theme-default/dist/default-main.scss';
 
-@import '@progress/kendo-theme-default/scss/index.scss';
+:root {
+  --kendo-color-primary: #ff3b30;
+  --kendo-color-success: #006c49;
+  --kendo-color-error: #ba1a1a;
+  --kendo-border-radius-base: 8px;
+  --kendo-font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+}
