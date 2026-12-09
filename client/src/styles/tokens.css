@@ -1,0 +1,41 @@
+/* Tabletop design tokens (docs/design/DESIGN.md section 1). Light on :root, dark on
+   :root[data-theme="dark"]; index.html sets data-theme before first paint. */
+:root{
+  /* surface + ink */
+  --bg:#EFE6D6;--paper:#FFFAF1;--inset:#F7EEDF;--ink:#27211A;--ink-2:#5D5347;--line:#D9CBB3;--edge:#27211A;
+  /* brand + semantic */
+  --red:#C8371F;--on-red:#FFFFFF;--red-text:#B0301B;
+  --mus:#EDB43E;--on-mus:#27211A;
+  --green:#2E6A4E;--on-green:#FFFFFF;--green-text:#2E6A4E;
+  --warn-bg:#F6DDA6;--warn-fg:#6B4300;
+  --err-bg:#F7D9D2;--err-fg:#8A2414;
+  --inverse:#27211A;--on-inverse:#FFFAF1;
+  --scrim:rgba(39,33,26,.55);--focus:#27211A;--grain:rgba(39,33,26,.055);
+  /* fixed (same in both themes) */
+  --timer-ring:#27211A;--timer-face:#FFFAF1;--timer-ink:#27211A;
+  /* players */
+  --p1:#C8371F;--p2:#2E6A4E;--p3:#9A6212;--p4:#3B5C8C;--p5:#8A4A6B;--p6:#1F6F78;--p7:#5B6B2A;--p8:#4F5560;
+  /* type */
+  --font-display:"Fraunces","Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,Georgia,serif;
+  --font-body:"Figtree","Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  --fs-display:44px;--fs-h1:34px;--fs-h2:26px;--fs-h3:20px;--fs-lg:17px;--fs-md:16px;--fs-sm:14px;--fs-xs:13px;--fs-eyebrow:12px;
+  /* space, shape, depth */
+  --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:20px;--s-6:24px;--s-8:32px;--s-10:40px;--s-14:56px;
+  --r-sm:8px;--r-md:12px;--r-lg:16px;--r-xl:22px;--r-sheet:26px;--r-pill:999px;
+  --bw-line:1.5px;--bw-edge:2px;
+  --lift-1:0 2px 0 var(--edge);--lift-2:0 3px 0 var(--edge);--lift-3:0 4px 0 var(--edge);--lift-4:0 5px 0 var(--edge);
+  --shadow-pop:0 6px 0 var(--edge),0 24px 48px -20px rgba(0,0,0,.45);
+  /* motion */
+  --dur-1:90ms;--dur-2:160ms;--dur-3:240ms;--dur-4:420ms;
+  --ease-out:cubic-bezier(.2,.8,.2,1);--ease-in:cubic-bezier(.4,0,1,1);--ease-stamp:cubic-bezier(.3,1.6,.5,1);
+}
+:root[data-theme="dark"]{
+  --bg:#1A1511;--paper:#29221C;--inset:#211B16;--ink:#F3E8D6;--ink-2:#BDAF9B;--line:#4A3E33;--edge:#0B0806;
+  --red:#D1402A;--red-text:#F28B74;
+  --mus:#E8B04A;--on-mus:#1A1511;
+  --green:#4C9A73;--on-green:#10100C;--green-text:#7CC49E;
+  --warn-bg:#4A3714;--warn-fg:#F6D58C;
+  --err-bg:#4A1D15;--err-fg:#F6B3A4;
+  --inverse:#F3E8D6;--on-inverse:#1A1511;
+  --scrim:rgba(0,0,0,.62);--focus:#F3E8D6;--grain:rgba(255,240,220,.035);
+}

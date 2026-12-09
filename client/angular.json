@@ -28,19 +28,29 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "fraunces-latin-{600,700}-normal.woff2",
+                "input": "node_modules/@fontsource/fraunces/files",
+                "output": "fonts"
+              },
+              {
+                "glob": "figtree-latin-{500,600,700,800}-normal.woff2",
+                "input": "node_modules/@fontsource/figtree/files",
+                "output": "fonts"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/@fontsource/fraunces",
+                "output": "fonts/fraunces"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/@fontsource/figtree",
+                "output": "fonts/figtree"
               }
             ],
             "styles": [
-              {
-                "input": "src/theme-light.scss",
-                "bundleName": "theme-light",
-                "inject": false
-              },
-              {
-                "input": "src/theme-dark.scss",
-                "bundleName": "theme-dark",
-                "inject": false
-              },
               "src/styles.css"
             ],
             "scripts": [],
@@ -99,19 +109,29 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "fraunces-latin-{600,700}-normal.woff2",
+                "input": "node_modules/@fontsource/fraunces/files",
+                "output": "fonts"
+              },
+              {
+                "glob": "figtree-latin-{500,600,700,800}-normal.woff2",
+                "input": "node_modules/@fontsource/figtree/files",
+                "output": "fonts"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/@fontsource/fraunces",
+                "output": "fonts/fraunces"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/@fontsource/figtree",
+                "output": "fonts/figtree"
               }
             ],
             "styles": [
-              {
-                "input": "src/theme-light.scss",
-                "bundleName": "theme-light",
-                "inject": false
-              },
-              {
-                "input": "src/theme-dark.scss",
-                "bundleName": "theme-dark",
-                "inject": false
-              },
               "src/styles.css"
             ],
             "scripts": []
