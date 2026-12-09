@@ -6,7 +6,10 @@
  * 3. Copies the seeded admin to the extra admin usernames in E2E_EXTRA_ADMINS,
  *    so tests in parallel projects each drive their own admin account (the
  *    server allows one live session per account).
- * 4. Starts the server on PORT.
+ * 4. Clears the forced password change the seed sets on every account, so
+ *    these accounts sign straight in to the lobby. (Accounts the tests create
+ *    or reset through the admin API keep the flag, as in production.)
+ * 5. Starts the server on PORT.
  *
  * Playwright's webServer passes every value in through env (see playwright.config.ts).
  */
@@ -40,5 +43,9 @@ for (const username of (process.env.E2E_EXTRA_ADMINS ?? '').split(',').filter(Bo
   userStore.upsert({ ...seededAdmin, id: randomUUID(), username, displayName: `Admin ${username}`, games: [] });
   console.log(`[seed] Copied admin to: ${username}`);
 }
+for (const user of userStore.all()) {
+  if (user.mustChangePassword) userStore.upsert({ ...user, mustChangePassword: false });
+}
+console.log('[seed] Cleared the forced password change on the seeded accounts');
 
 serverRequire('./src/index.ts');

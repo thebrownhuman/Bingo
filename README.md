@@ -73,8 +73,8 @@ then `/healthz`, `/bingo/` and `/bingo/api/health` on port 4011).
 browser context per player: tap-to-swap and ready, a win, co-winners on the same
 call, the 8-seat cap, kicks, "End game", a dropped player going away and being
 auto-called (and still winning on return), host hand-over, the pause with
-nobody online, invite links, reload, leaving, the admin panel and the dark
-theme. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
+nobody online, invite links, reload, leaving, the admin panel, the forced
+password change after an admin reset, and the dark theme. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
 
 ```bash
 cd server && npm install && cd ../client && npm install && cd ../e2e
@@ -88,7 +88,10 @@ port 3100 (from source, seeded into a throwaway `e2e/.data/` folder) and
 `ng serve` on port 4300 with its own proxy config (`e2e/proxy.conf.mjs`).
 Locally it drives your installed Google Chrome (`E2E_CHANNEL` picks another
 channel); CI uses Playwright's Chromium. Test accounts are made through the
-admin API. The presence tests wait out the server's real 30-second disconnect
+admin API, which also takes them through the forced password change; the
+harness clears that flag on the seeded accounts so they sign straight in. The
+admin-panel test needs its project's admin account to itself (one live
+session per account), so don't run it with `--repeat-each`. The presence tests wait out the server's real 30-second disconnect
 grace, so the run takes about two minutes. The 5-minute abandoned-game timeout
 is not covered (it has no test hook).
 

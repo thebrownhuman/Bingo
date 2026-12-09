@@ -22,6 +22,12 @@ test('admin panel: add a player, then reset their password', async ({ newGuest }
   await panel.getByLabel('Password', { exact: true }).fill(PLAYER_TEMP_PASSWORD);
   await panel.getByRole('button', { name: 'Create account' }).click();
   await expect(toast(page, `Added ${displayName}`)).toBeVisible();
+  // On a phone that toast can sit over the new row. It closes itself after
+  // 6 s, but hovering it pauses the timer, so move the pointer off it first.
+  await page.mouse.move(0, 0);
+  await expect(toast(page, `Added ${displayName}`)).toBeHidden();
+  // The admin picked that password, so the player must choose their own first.
+  expect((await login(username, PLAYER_TEMP_PASSWORD)).user.mustChangePassword).toBe(true);
   const { password: before } = await loginReady(username, PLAYER_TEMP_PASSWORD, PLAYER_PASSWORD);
 
   const resetTo = 'e2e-reset-pass-0042';
@@ -31,7 +37,8 @@ test('admin panel: add a player, then reset their password', async ({ newGuest }
   await panel.getByRole('button', { name: 'Save password' }).click();
   await expect(toast(page, 'Password changed')).toBeVisible();
 
-  // The new password signs in (following a forced change if the server asks for one); the old one no longer does.
+  // The new password signs in, again with a forced change; the old one no longer does.
+  expect((await login(username, resetTo)).user.mustChangePassword).toBe(true);
   await expect((await loginReady(username, resetTo, `${PLAYER_PASSWORD}-2`)).token).toBeTruthy();
   await expect(login(username, before)).rejects.toMatchObject({ status: 401 });
 });

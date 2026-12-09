@@ -14,11 +14,13 @@ import {
  * Direct calls to the API server, for test setup only. Everything a player
  * does in a test goes through the UI.
  *
- * This is the one place that knows how accounts get a working password:
- * if the server makes an account change its password first
- * (`mustChangePassword`, set for the seed admin and for accounts an admin
- * creates or resets), the change happens here, so tests always get an
- * account that can sign in and play straight away.
+ * This is the one place that knows how accounts get a working password.
+ * The server makes an account change its password first (`mustChangePassword`)
+ * after the seed and after an admin creates or resets it. The harness clears
+ * it on the seeded accounts (scripts/start-server.cjs); for accounts made
+ * here the change happens here, so tests get an account that can sign in and
+ * play straight away. tests/forced-password.spec.ts covers the change itself
+ * in the browser.
  */
 
 export interface TestUser {
@@ -122,4 +124,9 @@ export async function createPlayer(displayName: string): Promise<TestUser> {
   );
   const ready = await loginReady(username, PLAYER_TEMP_PASSWORD, PLAYER_PASSWORD);
   return { id: created.user.id, username, password: ready.password, displayName };
+}
+
+/** Admin API: sets a new password; the player must change it at next sign-in. */
+export async function resetPassword(userId: string, newPassword: string): Promise<void> {
+  await call('POST', '/api/admin/users/password', { userId, newPassword }, adminState().token);
 }
