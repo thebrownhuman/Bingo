@@ -55,8 +55,10 @@ npm start      # http://localhost:4200
 > defaults. The seed refuses to run with `NODE_ENV=production` unless you pass
 > `npm run seed -- --force`.
 
-Tests: `cd server && npm test` (Vitest). CI (`.github/workflows/ci.yml`) runs the
-server typecheck + tests and the client production build on every push and PR.
+Tests: `cd server && npm test` (Vitest) and
+`cd client && npx ng test --watch=false --browsers=ChromeHeadless` (Karma). CI
+(`.github/workflows/ci.yml`) runs the server typecheck + tests, the client unit tests
+and the client production build on every push and PR.
 
 ## Docker deploy
 

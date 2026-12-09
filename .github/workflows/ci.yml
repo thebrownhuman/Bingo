@@ -43,6 +43,8 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
+      # Unit tests (Karma). ubuntu-latest ships Google Chrome; the launcher finds it on PATH.
+      - run: npx ng test --watch=false --browsers=ChromeHeadless --progress=false
       - run: npx ng build --configuration production
       - name: Check CSP hashes generate
         run: node scripts/csp-hashes.mjs dist/client/browser/index.html
