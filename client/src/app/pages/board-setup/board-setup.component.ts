@@ -1,8 +1,8 @@
-import { Component, ElementRef, EventEmitter, Input, OnInit, Output, inject, signal } from '@angular/core';
-import { LayoutModule } from '@progress/kendo-angular-layout';
-import { ButtonsModule } from '@progress/kendo-angular-buttons';
-import { cellPosition, moveFocus, swapCells, tapCell } from './board-arrange';
-import { DataMoveEvent, DragEndEvent, DragOverEvent, DragStartEvent, SortableModule } from '@progress/kendo-angular-sortable';
+import { Component, ElementRef, EventEmitter, Input, OnInit, Output, computed, inject, signal } from '@angular/core';
+import { CdkDrag, CdkDragMove, CdkDropList } from '@angular/cdk/drag-drop';
+import { ButtonComponent } from '../../ui/button.component';
+import { IconComponent } from '../../ui/icon.component';
+import { BOARD_SIZE, cellPosition, moveFocus, swapCells, tapCell } from './board-arrange';
 
 function shuffle<T>(items: T[]): T[] {
   const result = [...items];
@@ -14,29 +14,107 @@ function shuffle<T>(items: T[]): T[] {
 }
 
 function randomFullLayout(): number[] {
-  return shuffle(Array.from({ length: 25 }, (_, i) => i + 1));
+  return shuffle(Array.from({ length: BOARD_SIZE * BOARD_SIZE }, (_, i) => i + 1));
 }
 
+/** Cell indexes grouped by row, for the grid's row/gridcell structure. */
+const ROWS: number[][] = Array.from({ length: BOARD_SIZE }, (_, r) =>
+  Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c),
+);
+
+/**
+ * Arrange-your-board step. Tap-to-swap (and the keyboard) is the main way
+ * to move numbers; drag is a shortcut on top of it. The whole board is one
+ * CDK drop list with sorting turned off, so a drag never reflows the grid:
+ * the cell under the pointer is tracked while moving and the two cells trade
+ * places once, on drop.
+ */
 @Component({
   selector: 'app-board-setup',
-  imports: [LayoutModule, ButtonsModule, SortableModule],
-  templateUrl: './board-setup.component.html',
+  imports: [CdkDropList, CdkDrag, ButtonComponent, IconComponent],
+  host: { style: 'display:contents' },
+  template: `
+    <div class="setup__head">
+      <h1 class="h2">Arrange your board</h1>
+      <p class="muted sm" id="arrange-help">Tap two numbers to swap them, or drag one onto another.</p>
+    </div>
+    @if (selectedValue() !== null) {
+      <div class="swapbar" role="status">
+        <span class="grow">Swap <b class="swapbar__n">{{ selectedValue() }}</b> with…</span>
+        <button type="button" class="btn btn--ghost" (click)="clearSelection()">Cancel</button>
+      </div>
+    }
+    <section class="board-wrap">
+      <div
+        class="board board--setup"
+        [class.has-selection]="selected() !== null"
+        role="grid"
+        aria-label="Your board, arrange mode"
+        aria-describedby="arrange-help"
+        cdkDropList
+        cdkDropListSortingDisabled
+        (cdkDropListDropped)="onDrop()"
+      >
+        @for (row of rows; track $index) {
+          <div role="row">
+            @for (i of row; track i) {
+              <span role="gridcell">
+                <button
+                  type="button"
+                  class="cell arrange-cell"
+                  cdkDrag
+                  [cdkDragData]="i"
+                  [attr.data-index]="i"
+                  [class.is-selected]="selected() === i"
+                  [class.is-drop]="dragOverIndex() === i"
+                  [attr.aria-pressed]="selected() === i"
+                  [attr.tabindex]="focusIndex() === i ? 0 : -1"
+                  [attr.aria-label]="cellLabel(cells()[i], i)"
+                  (click)="onCellActivate(i)"
+                  (keydown)="onCellKeydown($event, i)"
+                  (cdkDragStarted)="onDragStart(i)"
+                  (cdkDragMoved)="onDragMoved($event)"
+                >
+                  <span>{{ cells()[i] }}</span>
+                </button>
+              </span>
+            }
+          </div>
+        }
+      </div>
+      <p class="vh" aria-live="polite">{{ announcement() }}</p>
+    </section>
+    <div class="setup__tools">
+      <button type="button" class="btn btn--sm" (click)="randomize()"><svg icon="shuffle" />Shuffle</button>
+      <span class="sm muted">Numbers 1 to 25, each once.</span>
+    </div>
+    <div class="setup__acts">
+      <button type="button" class="btn btn--primary btn--block" [busy]="busy" (click)="confirmReady()">
+        <svg icon="check" />I'm ready
+      </button>
+      <p class="field__hint">You can rearrange until the host starts.</p>
+    </div>
+  `,
 })
 export class BoardSetupComponent implements OnInit {
-  @Input() readyCount = 0;
-  @Input() totalPlayers = 0;
   /** Restores a previously-submitted board (e.g. after going back from "ready") instead of starting blank. */
   @Input() initialLayout: (number | null)[] | null = null;
-  /** True while the ready request is in flight — the Ready button stays disabled so it can't be double-submitted. */
+  /** True while the ready request is in flight: the button shows busy and ignores repeat taps. */
   @Input() busy = false;
   @Output() ready = new EventEmitter<(number | null)[]>();
 
+  readonly rows = ROWS;
   cells = signal<number[]>(randomFullLayout());
-  /** Index currently being dragged, and the index it's hovering over — both get highlighted so the swap is unambiguous. */
+  /** Index being dragged, and the cell it is over: the drop target is highlighted so the swap is unambiguous. */
   dragSourceIndex = signal<number | null>(null);
   dragOverIndex = signal<number | null>(null);
   /** Tap-to-swap: the cell picked first, waiting for the cell to swap with. */
   selected = signal<number | null>(null);
+  /** The number on the selected cell, for the swap bar. */
+  selectedValue = computed(() => {
+    const index = this.selected();
+    return index === null ? null : this.cells()[index];
+  });
   /** Roving tabindex: the one cell reachable with Tab; arrows move it. */
   focusIndex = signal(0);
   /** Polite live-region text after a select/swap. */
@@ -44,7 +122,7 @@ export class BoardSetupComponent implements OnInit {
   private host: ElementRef<HTMLElement> = inject(ElementRef);
 
   ngOnInit(): void {
-    if (this.initialLayout?.every((n): n is number => n !== null)) {
+    if (this.initialLayout?.length === BOARD_SIZE * BOARD_SIZE && this.initialLayout.every((n): n is number => n !== null)) {
       this.cells.set([...this.initialLayout]);
     }
   }
@@ -55,6 +133,11 @@ export class BoardSetupComponent implements OnInit {
     this.announcement.set('Board shuffled');
   }
 
+  clearSelection(): void {
+    this.selected.set(null);
+    this.announcement.set('Selection cleared');
+  }
+
   cellLabel(value: number, index: number): string {
     const state = index === this.selected() ? ', selected' : '';
     return `Number ${value}, ${cellPosition(index)}${state}`;
@@ -62,8 +145,7 @@ export class BoardSetupComponent implements OnInit {
 
   /** Tap or Enter/Space on a cell: select it, deselect it, or swap it with the selected one. */
   onCellActivate(index: number): void {
-    const before = this.selected();
-    const result = tapCell(this.cells(), before, index);
+    const result = tapCell(this.cells(), this.selected(), index);
     this.cells.set(result.cells);
     this.selected.set(result.selected);
     this.focusIndex.set(index);
@@ -80,8 +162,7 @@ export class BoardSetupComponent implements OnInit {
   onCellKeydown(event: KeyboardEvent, index: number): void {
     if (event.key === 'Escape' && this.selected() !== null) {
       event.preventDefault();
-      this.selected.set(null);
-      this.announcement.set('Selection cleared');
+      this.clearSelection();
       return;
     }
     const next = moveFocus(index, event.key);
@@ -91,47 +172,43 @@ export class BoardSetupComponent implements OnInit {
     this.host.nativeElement.querySelector<HTMLElement>(`[data-index="${next}"]`)?.focus();
   }
 
-  /**
-   * Kendo's Sortable fires `dataMove` on every cell you pass over mid-drag
-   * (not just the final drop) and its default behavior is a list-reorder —
-   * shifting every item in between. Neither fits a swap-two-cells board, so
-   * every one of these is cancelled; the actual swap happens once, in
-   * `onDragEnd`, between the drag's start and end positions.
-   */
-  onDataMove(event: DataMoveEvent): void {
-    event.preventDefault();
-  }
-
-  onDragStart(event: DragStartEvent): void {
+  onDragStart(index: number): void {
     this.selected.set(null);
-    this.dragSourceIndex.set(event.index);
-  }
-
-  onDragOver(event: DragOverEvent): void {
-    this.dragOverIndex.set(event.index);
-  }
-
-  onDragLeave(): void {
+    this.dragSourceIndex.set(index);
     this.dragOverIndex.set(null);
+    this.announcement.set(`Moving ${this.cells()[index]}. Drop it on another number to swap.`);
   }
 
-  onDragEnd(event: DragEndEvent): void {
+  /** The preview ignores the pointer, so the element under it is the board cell (or the source's placeholder). */
+  onDragMoved(event: CdkDragMove<number>): void {
+    const { x, y } = event.pointerPosition;
+    const under = document.elementFromPoint(x, y)?.closest<HTMLElement>('.board--setup [data-index]');
+    const index = under ? Number(under.dataset['index']) : null;
+    this.dragOverIndex.set(index !== null && index !== this.dragSourceIndex() ? index : null);
+  }
+
+  onDrop(): void {
     const from = this.dragSourceIndex();
-    const to = event.index;
-    if (from !== null && to >= 0 && to !== from) {
-      this.cells.set(swapCells(this.cells(), from, to));
-    }
+    const to = this.dragOverIndex();
     this.dragSourceIndex.set(null);
     this.dragOverIndex.set(null);
+    if (from === null || to === null) return;
+    this.swapByDrag(from, to);
+  }
+
+  /** The swap a drag ends in, also used by tests (pointer geometry is not available in a headless run). */
+  swapByDrag(from: number, to: number): void {
+    if (from === to) return;
+    const cells = this.cells();
+    const a = cells[from];
+    const b = cells[to];
+    this.cells.set(swapCells(cells, from, to));
+    this.focusIndex.set(to);
+    this.announcement.set(`Swapped ${a} and ${b}`);
   }
 
   confirmReady(): void {
     if (this.busy) return;
     this.ready.emit(this.cells());
-  }
-
-  /** Lets the button show its normal pressed/focus feedback briefly, then clears it, instead of it staying stuck until the next tap elsewhere. */
-  blurAfterDelay(el: EventTarget | null, delay = 200): void {
-    setTimeout(() => (el as HTMLElement)?.blur(), delay);
   }
 }

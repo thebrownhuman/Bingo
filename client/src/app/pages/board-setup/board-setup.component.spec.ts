@@ -1,5 +1,4 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { BoardSetupComponent } from './board-setup.component';
 
 describe('BoardSetupComponent tap-to-swap', () => {
@@ -12,7 +11,6 @@ describe('BoardSetupComponent tap-to-swap', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [BoardSetupComponent],
-      providers: [provideNoopAnimations()],
     }).compileComponents();
     fixture = TestBed.createComponent(BoardSetupComponent);
     component = fixture.componentInstance;
@@ -64,5 +62,51 @@ describe('BoardSetupComponent tap-to-swap', () => {
     cell(24).click();
     component.confirmReady();
     expect(spy).toHaveBeenCalledWith([25, ...layout.slice(1, 24), 1]);
+  });
+
+  it('shows the swap bar while a cell is picked, and Cancel clears it', () => {
+    cell(0).click();
+    fixture.detectChanges();
+    const bar = fixture.nativeElement.querySelector('.swapbar') as HTMLElement;
+    expect(bar.textContent).toContain('Swap 1 with');
+    (bar.querySelector('button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(component.selected()).toBeNull();
+    expect(fixture.nativeElement.querySelector('.swapbar')).toBeNull();
+  });
+
+  it('swaps the dragged cell with the one it is dropped on', () => {
+    component.onDragStart(2);
+    component.dragOverIndex.set(10);
+    fixture.detectChanges();
+    expect(cell(10).classList).toContain('is-drop');
+    component.onDrop();
+    fixture.detectChanges();
+    expect(component.cells()[2]).toBe(11);
+    expect(component.cells()[10]).toBe(3);
+    expect(component.announcement()).toBe('Swapped 3 and 11');
+    expect(component.dragSourceIndex()).toBeNull();
+    expect(cell(10).classList).not.toContain('is-drop');
+  });
+
+  it('leaves the board alone when a drag ends off the board or on itself', () => {
+    component.onDragStart(4);
+    component.onDrop();
+    expect(component.cells()).toEqual(layout);
+    component.swapByDrag(4, 4);
+    expect(component.cells()).toEqual(layout);
+  });
+
+  it('marks the board as a drop list and every cell as draggable', () => {
+    expect(fixture.nativeElement.querySelector('.board.cdk-drop-list')).not.toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.arrange-cell.cdk-drag').length).toBe(25);
+  });
+
+  it('ignores a partial initial layout', () => {
+    const other = TestBed.createComponent(BoardSetupComponent);
+    other.componentInstance.initialLayout = [1, 2, null];
+    other.detectChanges();
+    expect(other.componentInstance.cells().length).toBe(25);
+    expect([...other.componentInstance.cells()].sort((a, b) => a - b)).toEqual(layout);
   });
 });
