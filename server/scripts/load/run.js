@@ -640,7 +640,7 @@ async function main() {
     timeline.end();
 
     // Merge worker stats.
-    const merged = { ack: {}, hists: {}, ackBySpeed: { realistic: new Hist(), max: new Hist() }, counts: {}, errors: {}, races: {}, rateLimitedLegit: {}, anomalies: {}, anomalyDetails: [], scenarios: {}, expectedHistory: {}, workerLoop: [] };
+    const merged = { ack: {}, hists: {}, ackBySpeed: { realistic: new Hist(), max: new Hist() }, counts: {}, errors: {}, races: {}, rateLimitedLegit: {}, anomalies: {}, anomalyDetails: [], errorDetails: [], scenarios: {}, expectedHistory: {}, workerLoop: [] };
     for (const { stats } of results) {
       for (const [k, h] of Object.entries(stats.ack)) (merged.ack[k] = merged.ack[k] || new Hist()).merge(Hist.from(h));
       for (const [k, h] of Object.entries(stats.hists)) (merged.hists[k] = merged.hists[k] || new Hist()).merge(Hist.from(h));
@@ -648,6 +648,7 @@ async function main() {
       merged.ackBySpeed.max.merge(Hist.from(stats.ackBySpeed.max));
       for (const key of ['counts', 'errors', 'races', 'rateLimitedLegit', 'anomalies', 'scenarios', 'expectedHistory']) addTo(merged[key], stats[key]);
       merged.anomalyDetails.push(...stats.anomalyDetails);
+      merged.errorDetails.push(...(stats.errorDetails || []));
       merged.workerLoop.push(stats.workerLoop);
     }
 
@@ -669,6 +670,16 @@ async function main() {
           seen.add(key);
         }
       }
+    }
+    if (history.mismatches.length || history.duplicates.length) {
+      // Keep the evidence: the next run resets bot histories.
+      const names = new Set([...history.mismatches, ...history.duplicates].map((m) => m.username));
+      const dump = {};
+      for (const name of names) {
+        const user = histories.get(accounts[name].id);
+        dump[name] = { id: accounts[name].id, expected: merged.expectedHistory[accounts[name].id] || 0, games: (user && user.games) || [] };
+      }
+      writeJson(path.join(runDir, 'history-mismatch.json'), dump);
     }
     if (history.mismatches.length) history.mismatchCount = slots.flatMap((s) => s.users).filter((n) => (((histories.get(accounts[n].id) || {}).games || []).length) !== (merged.expectedHistory[accounts[n].id] || 0)).length;
 
@@ -754,6 +765,7 @@ async function main() {
         counts: merged.counts,
         scenarios: merged.scenarios,
         errors: merged.errors,
+        errorDetails: merged.errorDetails.slice(0, 40),
         races: merged.races,
         rateLimitedLegit: merged.rateLimitedLegit,
         anomalies: merged.anomalies,

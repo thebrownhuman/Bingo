@@ -55,6 +55,7 @@ const stats = {
   rateLimitedLegit: {},
   anomalies: {},
   anomalyDetails: [],
+  errorDetails: [],
   scenarios: {},
   expectedHistory: {},
 };
@@ -68,6 +69,25 @@ function anomaly(type, detail) {
     stats.anomalyDetails.push({ type, detail: String(detail).slice(0, 600), at: new Date().toISOString() });
   }
 }
+/** Context for an unexpected ack error, so a run report can tell a server bug from a bot race. */
+function errorDetail(event, error, bot) {
+  if (stats.errorDetails.length >= 40) return;
+  const room = bot.room;
+  const s = bot.state;
+  stats.errorDetails.push({
+    event,
+    error,
+    bot: bot.name,
+    role: room ? (room.victim === bot ? 'victim' : room.observer === bot ? 'observer' : 'player') : 'none',
+    scenario: room && room.plan ? room.plan.scenario : null,
+    room: room ? room.code : null,
+    stateRoom: s ? s.roomCode : null,
+    stateStatus: s ? s.status : null,
+    removed: bot.removed.slice(-2),
+    at: new Date().toISOString(),
+  });
+}
+
 function ackHist(event) {
   if (!stats.ack.has(event)) stats.ack.set(event, new Hist());
   return stats.ack.get(event);
@@ -320,7 +340,10 @@ class Bot {
 
   /** Records any unexpected error ack. Returns res.ok. */
   check(event, res) {
-    if (!res.ok && res.error !== '__not_connected') inc(stats.errors, `${event}: ${res.error}`);
+    if (!res.ok && res.error !== '__not_connected') {
+      inc(stats.errors, `${event}: ${res.error}`);
+      errorDetail(event, res.error, this);
+    }
     return !!res.ok;
   }
 
@@ -427,7 +450,10 @@ class Bot {
     // A victim whose think timer fires just as it quits or is kicked gets "not in this game": expected.
     const victimRace = res.error === 'You are not in this game.' && room.victim === this && room.plan && ['quit', 'kick-game'].includes(room.plan.scenario);
     if (RACE_ERRORS.has(res.error) || victimRace) inc(stats.races, res.error);
-    else if (res.error !== '__not_connected') inc(stats.errors, `game:call: ${res.error}`);
+    else if (res.error !== '__not_connected') {
+      inc(stats.errors, `game:call: ${res.error}`);
+      errorDetail('game:call', res.error, this);
+    }
     if (this.turnKey === key && this.turnRetries < 3) {
       this.turnRetries += 1;
       this.turnKey = null;
@@ -814,7 +840,11 @@ class Room {
     if (scenario !== 'plain') {
       await obs.waitUntil(() => !inProgress() || this.st().calls.length >= K, 5 * 60_000, `reach call ${K}`);
       if (!inProgress()) inc(stats.counts, `scenarioSkipped:${scenario}`);
-      else background = this.applyScenario(scenario);
+      else {
+        background = this.applyScenario(scenario);
+        // Awaited below; this only stops a failure that lands before then from counting as unhandled.
+        background.catch(() => {});
+      }
     }
     if (scenario === 'abandon' && background) {
       await background;
@@ -970,7 +1000,13 @@ class Room {
       await sleep(this.setupDelay());
       const res = await b.emitAck('party:leave', { roomCode: this.code });
       // The room may already be gone (finished-party TTL closed it): that's a clean leave too.
-      if (!res.ok && res.error === 'Room not found.' && b.removed.some((e) => e.roomCode === this.code && e.reason === 'closed')) inc(stats.races, 'party:leave after room closed');
+      // The room may already be gone: the finished-party TTL closed it, or the host left and only
+      // quitters/kicked players remained (handOffHost closes it; a kicked player is no longer in the
+      // socket.io room, so it never hears "closed"). Either way the bot is out: a clean leave.
+      const gone = !res.ok && res.error === 'Room not found.';
+      const heardClose = b.removed.some((e) => e.roomCode === this.code && e.reason === 'closed');
+      const wasOut = b.removed.some((e) => e.roomCode === this.code && e.reason === 'kicked') || (this.victim === b && this.plan && this.plan.scenario === 'quit');
+      if (gone && (heardClose || wasOut)) inc(stats.races, heardClose ? 'party:leave after room closed' : 'party:leave after host left (kicked/quit bot)');
       else b.check('party:leave', res);
     }
     const t = Date.now();
@@ -1059,6 +1095,7 @@ function serialize() {
     rateLimitedLegit: stats.rateLimitedLegit,
     anomalies: stats.anomalies,
     anomalyDetails: stats.anomalyDetails,
+    errorDetails: stats.errorDetails,
     scenarios: stats.scenarios,
     expectedHistory: stats.expectedHistory,
     workerLoop: { p99: workerLoop.percentile(99) / 1e6, max: workerLoop.max / 1e6 },
