@@ -62,6 +62,8 @@ export interface TokenPayload {
   username: string;
   displayName: string;
   role: User['role'];
+  /** While true the account may only change its password (see requireAuth and the socket handshake). */
+  mustChangePassword: boolean;
 }
 
 export type AuthResult =
@@ -73,11 +75,20 @@ export interface LoginResult {
   user: TokenPayload;
 }
 
+/** The account as the client sees it (login and change-password responses). */
 function publicUser(user: User): TokenPayload {
-  return { userId: user.id, username: user.username, displayName: user.displayName, role: user.role };
+  return {
+    userId: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    mustChangePassword: user.mustChangePassword === true,
+  };
 }
 
 export const authService = {
+  publicUser,
+
   /**
    * Checks a username and password. Always runs exactly one bcrypt compare,
    * against a dummy hash when there is no such user, so timing is the same
