@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { PublicPlayer } from '../../core/models';
-import { PlayerListComponent } from './player-list.component';
+import { PlayerListComponent, PlayersStripComponent, gameStatus, playerRows, stripLabel } from './player-list.component';
 
 const p = (over: Partial<PublicPlayer>): PublicPlayer => ({
   userId: 'x',
@@ -8,25 +8,55 @@ const p = (over: Partial<PublicPlayer>): PublicPlayer => ({
   role: 'player',
   ready: false,
   connected: true,
+  away: false,
   linesCompleted: 0,
   quit: false,
   ...over,
+});
+
+const players = [
+  p({ userId: 'host', displayName: 'Alex Rivera', role: 'admin', ready: true, linesCompleted: 2 }),
+  p({ userId: 'me', displayName: 'Maya', ready: false, linesCompleted: 1 }),
+  p({ userId: 'drop', displayName: 'Sam', connected: false }),
+  p({ userId: 'away', displayName: 'Theo', connected: false, away: true, linesCompleted: 7 }),
+  p({ userId: 'gone', displayName: 'Tom', quit: true, connected: false }),
+];
+
+describe('playerRows / gameStatus / stripLabel', () => {
+  const rows = playerRows(players, { meId: 'me', adminUserId: 'host', currentTurnUserId: 'host', status: 'in_progress' });
+
+  it('flags me, host, turn and presence, and caps lines at five', () => {
+    expect(rows.map((r) => r.presence)).toEqual(['connected', 'connected', 'dropped', 'away', 'dropped']);
+    expect(rows[0].isHost && rows[0].isTurn).toBeTrue();
+    expect(rows[1].isMe).toBeTrue();
+    expect(rows[3].lines).toBe(5);
+    expect(rows.map((r) => r.seat)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('gives each presence its in-game status words', () => {
+    expect(rows.map(gameStatus)).toEqual(['Calling now', 'Online', 'Reconnecting', 'Away · auto-calling', 'Quit · watching']);
+  });
+
+  it('builds the strip button label', () => {
+    expect(stripLabel(rows[0])).toBe('Alex Rivera, host. Calling now. 2 of 5 lines.');
+    expect(stripLabel(rows[1])).toBe('Maya (you). Online. 1 of 5 lines.');
+  });
+
+  it('marks nobody as on turn outside a game', () => {
+    const setup = playerRows(players, { meId: 'me', adminUserId: 'host', currentTurnUserId: 'host', status: 'setup' });
+    expect(setup.some((r) => r.isTurn)).toBeFalse();
+  });
 });
 
 describe('PlayerListComponent', () => {
   let fixture: ComponentFixture<PlayerListComponent>;
   let el: HTMLElement;
 
-  const players = [
-    p({ userId: 'host', displayName: 'Alex Rivera', role: 'admin', ready: true, linesCompleted: 2 }),
-    p({ userId: 'me', displayName: 'Maya', ready: false, linesCompleted: 1 }),
-    p({ userId: 'away', displayName: 'Sam', connected: false }),
-    p({ userId: 'gone', displayName: 'Tom', quit: true, connected: false }),
-  ];
+  beforeEach(() => TestBed.configureTestingModule({ imports: [PlayerListComponent] }));
 
-  function setup(inputs: Record<string, unknown>): void {
+  function setup(inputs: Record<string, unknown>, list = players): void {
     fixture = TestBed.createComponent(PlayerListComponent);
-    fixture.componentRef.setInput('players', players);
+    fixture.componentRef.setInput('players', list);
     fixture.componentRef.setInput('adminUserId', 'host');
     fixture.componentRef.setInput('meId', 'me');
     for (const [k, v] of Object.entries(inputs)) fixture.componentRef.setInput(k, v);
@@ -34,51 +64,94 @@ describe('PlayerListComponent', () => {
     el = fixture.nativeElement;
   }
 
-  const rows = () => Array.from(el.querySelectorAll<HTMLElement>('li.player'));
+  const rowText = (i: number) => el.querySelectorAll('.prow')[i].textContent!.replace(/\s+/g, ' ').trim();
 
-  beforeEach(() => TestBed.configureTestingModule({ imports: [PlayerListComponent] }));
-
-  it('renders initials, You tag and host crown', () => {
+  it('shows ready state, You and Host chips in room setup', () => {
     setup({ status: 'setup' });
-    expect(rows().length).toBe(4);
-    expect(rows()[0].querySelector('.avatar')?.textContent?.trim()).toBe('AR');
-    expect(rows()[0].querySelector('.crown')).toBeTruthy();
-    expect(rows()[1].querySelector('.tag-you')).toBeTruthy();
+    expect(rowText(0)).toContain('Host');
+    expect(rowText(0)).toContain('Board set');
+    expect(el.querySelectorAll('.prow')[0].querySelector('.chip--ready')).not.toBeNull();
+    expect(rowText(1)).toContain('You');
+    expect(rowText(1)).toContain('Arranging their board…');
+    expect(rowText(2)).toContain('Reconnecting…');
   });
 
-  it('shows ready state in setup and hides lines', () => {
-    setup({ status: 'setup' });
-    expect(rows()[0].querySelector('.ready')).toBeTruthy();
-    expect(rows()[1].querySelector('.not-ready')).toBeTruthy();
-    expect(el.querySelector('.lines')).toBeNull();
+  it('shows open seats with Invite and emits invite', () => {
+    setup({ status: 'setup', maxPlayers: 8 });
+    const open = el.querySelector('.prow--open')!;
+    expect(open.textContent).toContain('3 open seats');
+    let invited = 0;
+    fixture.componentInstance.invite.subscribe(() => invited++);
+    open.querySelector('button')!.click();
+    expect(invited).toBe(1);
   });
 
-  it('shows lines progress and current turn in game', () => {
-    setup({ status: 'in_progress', currentTurnUserId: 'me' });
-    expect(rows()[0].querySelectorAll('.pip.on').length).toBe(2);
-    expect(rows()[1].classList).toContain('is-turn');
-    expect(rows()[1].getAttribute('aria-current')).toBe('true');
-    expect(el.querySelector('.ready')).toBeNull();
+  it('hides the open-seats row when the room is full or in a game', () => {
+    setup({ status: 'setup', maxPlayers: 5 });
+    expect(el.querySelector('.prow--open')).toBeNull();
+    setup({ status: 'in_progress', maxPlayers: 8 });
+    expect(el.querySelector('.prow--open')).toBeNull();
   });
 
-  it('marks away and left players', () => {
+  it('shows presence and lines in a game', () => {
+    setup({ status: 'in_progress', currentTurnUserId: 'host' });
+    expect(rowText(0)).toContain('Online · calling now');
+    expect(rowText(3)).toContain('Away');
+    expect(rowText(3)).toContain('turns auto-called');
+    expect(rowText(4)).toContain('Quit · watching');
+    expect(el.querySelectorAll('.prow')[0].querySelector('[aria-label="2 of 5 lines"]')).not.toBeNull();
+  });
+
+  it('offers kick only when allowed, never on me or a quit player', () => {
     setup({ status: 'in_progress' });
-    expect(rows()[2].classList).toContain('is-away');
-    expect(rows()[2].textContent).toContain('away');
-    expect(rows()[3].classList).toContain('is-left');
-    expect(rows()[3].classList).not.toContain('is-away');
+    expect(el.querySelectorAll('.icon-btn--danger').length).toBe(0);
+
+    setup({ status: 'in_progress', showKick: true });
+    const labels = [...el.querySelectorAll('.icon-btn--danger')].map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual(['Remove Alex Rivera from this game', 'Remove Sam from this game', 'Remove Theo from this game']);
+
+    let kicked = '';
+    fixture.componentInstance.kick.subscribe((id) => (kicked = id));
+    el.querySelectorAll<HTMLButtonElement>('.icon-btn--danger')[2].click();
+    expect(kicked).toBe('away');
   });
 
-  it('only shows kick when showKick, never for host/me/left, and emits userId', () => {
-    setup({ status: 'setup' });
-    expect(el.querySelector('.kick')).toBeNull();
-
+  it('uses party wording for kick in room setup', () => {
     setup({ status: 'setup', showKick: true });
-    const kicks = el.querySelectorAll<HTMLButtonElement>('.kick');
-    expect(kicks.length).toBe(1);
-    let emitted: string | undefined;
-    fixture.componentInstance.kick.subscribe((id) => (emitted = id));
-    kicks[0].click();
-    expect(emitted).toBe('away');
+    expect(el.querySelector('.icon-btn--danger')!.getAttribute('aria-label')).toBe('Remove Alex Rivera from the party');
+  });
+
+  it('shows at most one avatar badge', () => {
+    setup({ status: 'in_progress' });
+    for (const a of el.querySelectorAll('app-avatar')) {
+      expect(a.querySelectorAll('.avatar__b').length).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('PlayersStripComponent', () => {
+  beforeEach(() => TestBed.configureTestingModule({ imports: [PlayersStripComponent] }));
+
+  it('labels each player and emits open on tap', () => {
+    const fixture = TestBed.createComponent(PlayersStripComponent);
+    fixture.componentRef.setInput('players', players);
+    fixture.componentRef.setInput('adminUserId', 'host');
+    fixture.componentRef.setInput('meId', 'me');
+    fixture.componentRef.setInput('currentTurnUserId', 'me');
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+
+    expect(el.querySelector('.players__title')!.textContent).toContain('Players · 5');
+    const buttons = el.querySelectorAll<HTMLButtonElement>('button.pl');
+    expect(buttons.length).toBe(5);
+    expect(buttons[1].classList).toContain('is-turn');
+    expect(buttons[1].querySelector('.pl__n')!.textContent).toBe('You');
+    expect(buttons[3].getAttribute('aria-label')).toBe('Theo. Away · auto-calling. 5 of 5 lines.');
+    expect(buttons[4].querySelector('.chip')!.textContent).toBe('Quit');
+
+    let opened = 0;
+    fixture.componentInstance.open.subscribe(() => opened++);
+    buttons[0].click();
+    expect(opened).toBe(1);
   });
 });

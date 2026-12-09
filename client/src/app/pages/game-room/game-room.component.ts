@@ -1,27 +1,48 @@
-import { Component, DestroyRef, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
-import { LayoutModule } from '@progress/kendo-angular-layout';
-import { ButtonsModule } from '@progress/kendo-angular-buttons';
-import { IndicatorsModule } from '@progress/kendo-angular-indicators';
-import { DialogModule } from '@progress/kendo-angular-dialog';
-import { NotificationService } from '@progress/kendo-angular-notification';
 import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
-import { PublicPartyState } from '../../core/models';
+import { CallRecord, MIN_PLAYERS, PublicPartyState, PublicPlayer } from '../../core/models';
 import { FlashService } from '../../core/flash.service';
 import { turnRemainingMs } from '../../core/socket-utils';
+import { BOARD_SIZE, LETTERS, LINES_TO_WIN, completedLines, isPaused, newCalls, presenceOf } from '../../core/game-rules';
+import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { BoardSetupComponent } from '../board-setup/board-setup.component';
-import { PlayerListComponent } from '../../components/player-list/player-list.component';
+import {
+  PlayerListComponent,
+  PlayersDialogComponent,
+  PlayersDialogData,
+  PlayersStripComponent,
+} from '../../components/player-list/player-list.component';
 import { TurnBannerComponent } from '../../components/turn-banner/turn-banner.component';
-import { CalledNumbersComponent } from '../../components/called-numbers/called-numbers.component';
+import {
+  CalledNumbersComponent,
+  CallsDialogComponent,
+  CallsDialogData,
+} from '../../components/called-numbers/called-numbers.component';
 import { GameOverComponent } from '../../components/game-over/game-over.component';
-import { RoomInviteComponent } from '../../components/room-invite/room-invite.component';
+import { InviteActions, RoomInviteComponent } from '../../components/room-invite/room-invite.component';
+import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
+import { joinNames } from '../../components/shared/names';
+import { AppDialog } from '../../ui/app-dialog.service';
+import { ToastService } from '../../ui/toast.service';
+import { ButtonComponent } from '../../ui/button.component';
+import { IconComponent } from '../../ui/icon.component';
+import { ProgressComponent } from '../../ui/progress.component';
 
-/** Server turn timeout, in seconds — the countdown ring is measured against this. */
+/** Server turn timeout, in seconds; the countdown ring is measured against this. */
 export const TURN_SECONDS = 30;
-/** Fewest players a game can start with (the server enforces this too). */
-export const MIN_PLAYERS = 2;
 
 /** What the sound effect last saw, so only real changes (not a reload/resume) make noise. */
 interface SoundSnapshot {
@@ -32,67 +53,382 @@ interface SoundSnapshot {
   myLines: number;
 }
 
+/** One cell of the in-game board. */
+export interface GameCell {
+  index: number;
+  number: number;
+  kind: 'open' | 'pending' | 'hit' | 'plain';
+  latest: boolean;
+  /** Stamp rotation, stable per number. */
+  rotate: string;
+  label: string;
+}
+
+const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c));
+
+/** Deterministic "hand-stamped" tilt between -14 and 14 degrees. */
+function stampTilt(n: number): string {
+  return `${((n * 37) % 29) - 14}deg`;
+}
+
+/** "14", "14 and 5", "14, 5 and 9" */
+function andList(items: string[]): string {
+  return joinNames(items).replace(/ & ([^&]*)$/, ' and $1');
+}
+
 @Component({
   selector: 'app-game-room',
   imports: [
     BoardSetupComponent,
     PlayerListComponent,
+    PlayersStripComponent,
     TurnBannerComponent,
     CalledNumbersComponent,
     GameOverComponent,
     RoomInviteComponent,
-    LayoutModule,
-    ButtonsModule,
-    IndicatorsModule,
-    DialogModule,
+    RoomMenuComponent,
+    ConnectionBannerComponent,
+    ButtonComponent,
+    IconComponent,
+    ProgressComponent,
   ],
-  templateUrl: './game-room.component.html',
+  host: { style: 'display:contents' },
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (state(); as s) {
+      <header class="topbar" [class.topbar--back]="s.status === 'setup'">
+        @if (s.status === 'setup') {
+          <button type="button" class="icon-btn icon-btn--plain" aria-label="Back to lobby, you stay in the room" (click)="backToLobby()">
+            <svg icon="back" />
+          </button>
+        }
+        <div class="room-id"><span class="eyebrow">Room</span><b>{{ s.roomCode }}</b></div>
+        <span class="spacer"></span>
+        @if (s.status === 'setup') {
+          <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' of ' + s.maxPlayers + ' seats filled'" (click)="openPlayers()">
+            <svg icon="users" />{{ s.players.length }}/{{ s.maxPlayers }}
+          </button>
+          <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
+        } @else {
+          <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' players'" (click)="openPlayers()">
+            <svg icon="users" />{{ s.players.length }}
+          </button>
+        }
+        <app-room-menu
+          [phase]="s.status"
+          [isHost]="isHost()"
+          [hasQuit]="hasQuit()"
+          (invite)="openInvite()"
+          (removePlayer)="openPlayers()"
+          (endGame)="confirmEndGame()"
+          (quit)="confirmQuit()"
+          (leave)="confirmLeave()"
+        />
+      </header>
+      <app-connection-banner [inGame]="s.status === 'in_progress' && !hasQuit()" />
+
+      @switch (s.status) {
+        @case ('setup') {
+          @if (me()?.ready) {
+            <main class="main room">
+              <section class="room__head">
+                <h1 class="h1">{{ roomHeading() }}</h1>
+                <p class="muted">{{ roomSub() }}</p>
+                @if (s.players.length >= minPlayers) {
+                  <app-progress [value]="readyCount()" [max]="s.players.length" label="Players ready" />
+                }
+              </section>
+              <section class="card" aria-labelledby="room-players-h">
+                <div class="card__head">
+                  <h2 class="card__title" id="room-players-h">Players</h2>
+                  <span class="chip">{{ s.players.length }} of {{ s.maxPlayers }} seats</span>
+                </div>
+                <app-player-list
+                  [players]="s.players"
+                  [adminUserId]="s.adminUserId"
+                  [meId]="meId()"
+                  status="setup"
+                  [maxPlayers]="s.maxPlayers"
+                  [showKick]="isHost()"
+                  (kick)="confirmKick($event)"
+                  (invite)="openInvite()"
+                />
+              </section>
+              <section class="card card--flat card--tight room__invite-m">
+                <div class="row">
+                  <div class="grow">
+                    <p class="eyebrow">Invite</p>
+                    <p class="room__code">{{ s.roomCode }}</p>
+                  </div>
+                  <button type="button" class="btn btn--sm" (click)="invite.copyLink(s.roomCode)"><svg icon="copy" />Copy link</button>
+                  <button type="button" class="icon-btn" aria-label="Show QR code" (click)="openInvite()"><svg icon="qr" /></button>
+                </div>
+              </section>
+              <div class="room__acts">
+                @if (isHost()) {
+                  <button type="button" class="btn btn--primary btn--block js-start" [busy]="busy()" [disabled]="!canStart()" (click)="startGame()">
+                    @if (canStart()) {<svg icon="arrow" />}{{ startLabel() }}
+                  </button>
+                } @else {
+                  <p class="notice" role="status">
+                    <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span>{{ hostName() }} starts the game when everyone is ready.</span>
+                  </p>
+                }
+                <button type="button" class="btn btn--ghost room__rearrange-m js-rearrange" (click)="confirmUnready()"><svg icon="shuffle" />Rearrange my board</button>
+                <button type="button" class="btn btn--ghost btn--danger-text js-leave" (click)="confirmLeave()">Leave party</button>
+              </div>
+              <aside class="room__side">
+                <app-room-invite [code]="s.roomCode" />
+                <section class="card card--flat" aria-labelledby="mine-h">
+                  <div class="row room__mine">
+                    <div class="mini" aria-hidden="true">
+                      @for (n of s.yourLayout; track $index) {<i>{{ n }}</i>}
+                    </div>
+                    <div class="stack room__mine-t">
+                      <h2 class="h3" id="mine-h">Your board is set</h2>
+                      <p class="sm muted">Locked in until the host starts.</p>
+                      <button type="button" class="btn btn--ghost" (click)="confirmUnready()">Rearrange</button>
+                    </div>
+                  </div>
+                </section>
+              </aside>
+            </main>
+          } @else {
+            <main class="main setup">
+              <app-board-setup [initialLayout]="s.yourLayout" [busy]="busy()" (ready)="submitReady($event)" />
+              <aside class="setup__side">
+                <section class="card" aria-labelledby="ready-h">
+                  <div class="card__head">
+                    <h2 class="card__title" id="ready-h">Who's ready</h2>
+                    <span class="chip">{{ readyCount() }} of {{ s.players.length }}</span>
+                  </div>
+                  <app-player-list [players]="s.players" [adminUserId]="s.adminUserId" [meId]="meId()" status="setup" />
+                </section>
+                <app-room-invite [code]="s.roomCode" />
+              </aside>
+            </main>
+          }
+        }
+        @case ('in_progress') {
+          <main class="main game">
+            <div class="game__side">
+              <app-turn-banner
+                [isMyTurn]="isMyTurn()"
+                [player]="turnPlayer()"
+                [seat]="turnSeat()"
+                [secondsLeft]="secondsLeft()"
+                [totalSeconds]="turnSeconds"
+                [paused]="paused()"
+                [pendingNumber]="pendingNumber()"
+                [offline]="!socket.connected()"
+              />
+              <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" (showAll)="openCalls()" />
+              @if (hasQuit()) {
+                <p class="notice game__quit" role="status">
+                  <svg icon="eye" /><span>You quit this game, so you're watching. It ends with a winner or when the host ends it.</span>
+                </p>
+              } @else if (isHost()) {
+                <div class="game__host">
+                  <button type="button" class="btn btn--sm" (click)="openPlayers()"><svg icon="user-x" />Remove a player</button>
+                  <button type="button" class="btn btn--danger btn--sm js-end" (click)="confirmEndGame()"><svg icon="stop" />End game</button>
+                </div>
+              }
+            </div>
+            <section class="board-wrap" [class.is-frozen]="frozen()" aria-label="Your board">
+              <div class="board-head"><span>Your board</span><span><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span></div>
+              <div class="letters" role="img" [attr.aria-label]="lettersLabel()">
+                @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
+              </div>
+              <div class="board" role="grid" [attr.aria-label]="boardLabel()">
+                @for (row of gameRows(); track $index) {
+                  <div role="row">
+                    @for (c of row; track c.index) {
+                      <span role="gridcell">
+                        <button
+                          type="button"
+                          class="cell"
+                          [class.is-open]="c.kind === 'open'"
+                          [class.is-pending]="c.kind === 'pending'"
+                          [class.is-hit]="c.kind === 'hit'"
+                          [class.is-latest]="c.latest"
+                          [style.--r]="c.rotate"
+                          [attr.aria-label]="c.label"
+                          [attr.aria-disabled]="c.kind === 'open' ? null : 'true'"
+                          [attr.aria-busy]="c.kind === 'pending' ? 'true' : null"
+                          (click)="onCell(c)"
+                        >
+                          <span>{{ c.number }}</span>
+                        </button>
+                      </span>
+                    }
+                  </div>
+                }
+                <svg class="strikes" viewBox="0 0 5 5" preserveAspectRatio="none" aria-hidden="true">
+                  @for (line of strikes(); track $index) {
+                    <svg:line [attr.x1]="line.from[0]" [attr.y1]="line.from[1]" [attr.x2]="line.to[0]" [attr.y2]="line.to[1]" pathLength="1" />
+                  }
+                </svg>
+              </div>
+            </section>
+            <app-players-strip
+              [players]="s.players"
+              [adminUserId]="s.adminUserId"
+              [meId]="meId()"
+              [currentTurnUserId]="s.currentTurnUserId"
+              (open)="openPlayers()"
+            />
+          </main>
+        }
+        @case ('finished') {
+          <app-game-over
+            [players]="s.players"
+            [winnerUserIds]="s.winnerUserIds"
+            [meId]="meId()"
+            [isHost]="isHost()"
+            [adminUserId]="s.adminUserId"
+            [calls]="s.calls"
+            (playAgain)="playAgain()"
+            (backToLobby)="backToLobby()"
+          />
+        }
+      }
+    } @else {
+      <header class="topbar">
+        <div class="room-id"><span class="eyebrow">Room</span><b>{{ roomCode }}</b></div>
+      </header>
+      <app-connection-banner />
+      <main class="main" aria-busy="true">
+        <p class="notice" role="status"><span class="spin" aria-hidden="true"></span><span>Joining room {{ roomCode }}…</span></p>
+      </main>
+    }
+  `,
 })
 export class GameRoomComponent implements OnInit {
-  private route = inject(ActivatedRoute);
-  private router = inject(Router);
-  private notification = inject(NotificationService);
-  private sound = inject(SoundService);
-  private flash = inject(FlashService);
-  auth = inject(AuthService);
-  socket = inject(SocketService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly sound = inject(SoundService);
+  private readonly flash = inject(FlashService);
+  private readonly dialogs = inject(AppDialog);
+  private readonly toasts = inject(ToastService);
+  protected readonly invite = inject(InviteActions);
+  readonly auth = inject(AuthService);
+  readonly socket = inject(SocketService);
+
   readonly turnSeconds = TURN_SECONDS;
+  readonly minPlayers = MIN_PLAYERS;
+  readonly linesToWin = LINES_TO_WIN;
+  readonly letters = LETTERS;
 
   roomCode = '';
-  errorMessage = signal<string | null>(null);
-  busy = signal(false);
-  /** Players list popup — only reachable by tapping the "N players" chip while arranging. */
-  playersDialogOpen = signal(false);
-  /** True for a brief grace period after tapping close, to swallow a mobile ghost-click. */
-  closingPlayersDialog = signal(false);
-  /** Confirmation shown when a ready player wants to go back and rearrange. */
-  unreadyConfirmOpen = signal(false);
-  /** Confirmation shown before leaving a party that hasn't started. */
-  leaveConfirmOpen = signal(false);
-  /** Confirmation shown before quitting an in-progress game. */
-  quitConfirmOpen = signal(false);
-  /** Player the host is about to kick, while the confirmation is open. */
-  kickTarget = signal<{ userId: string; displayName: string } | null>(null);
+  readonly busy = signal(false);
+  /** The number whose call is in flight, shown as pending on the board and in the banner. */
+  readonly pendingNumber = signal<number | null>(null);
 
-  state = this.socket.state;
-  /** Whoever created this specific room — controls starting the game and restarting after it ends. */
-  isHost = computed(() => this.auth.user?.userId === this.state()?.adminUserId);
-  me = computed(() => this.state()?.players.find((p) => p.userId === this.auth.user?.userId));
-  isMyTurn = computed(() => this.state()?.currentTurnUserId === this.auth.user?.userId);
-  currentTurnPlayer = computed(() => this.state()?.players.find((p) => p.userId === this.state()?.currentTurnUserId));
-  readyCount = computed(() => this.state()?.players.filter((p) => p.ready).length ?? 0);
-  allReady = computed(() => (this.state()?.players.length ?? 0) > 0 && this.readyCount() === this.state()?.players.length);
-  /** Game rules: at least two players, all of them ready. */
-  canStart = computed(() => this.allReady() && (this.state()?.players.length ?? 0) >= MIN_PLAYERS);
-  startLabel = computed(() => {
-    if ((this.state()?.players.length ?? 0) < MIN_PLAYERS) return 'Waiting for friends to join';
-    return this.allReady() ? 'Start game' : 'Waiting for all players to be ready';
+  readonly state = this.socket.state;
+  readonly meId = computed(() => this.auth.user?.userId ?? null);
+  /** Whoever hosts this room right now: starts, ends, restarts and removes. */
+  readonly isHost = computed(() => this.meId() !== null && this.meId() === this.state()?.adminUserId);
+  readonly me = computed(() => this.state()?.players.find((p) => p.userId === this.meId()));
+  readonly hasQuit = computed(() => this.me()?.quit ?? false);
+  readonly hostName = computed(
+    () => this.state()?.players.find((p) => p.userId === this.state()?.adminUserId)?.displayName ?? 'The host',
+  );
+  readonly isMyTurn = computed(() => {
+    const s = this.state();
+    return s?.status === 'in_progress' && s.currentTurnUserId !== null && s.currentTurnUserId === this.meId();
   });
-  hasQuit = computed(() => this.me()?.quit ?? false);
-  meId = computed(() => this.auth.user?.userId ?? null);
+  readonly turnPlayer = computed(() => this.state()?.players.find((p) => p.userId === this.state()?.currentTurnUserId) ?? null);
+  readonly turnSeat = computed(() => {
+    const s = this.state();
+    return s ? Math.max(0, s.players.findIndex((p) => p.userId === s.currentTurnUserId)) : 0;
+  });
+  readonly paused = computed(() => {
+    const s = this.state();
+    return !!s && isPaused(s);
+  });
+  /** No input while we are offline (the server may have moved on) or while the game is paused. */
+  readonly frozen = computed(() => !this.socket.connected() || this.paused());
+
+  readonly readyCount = computed(() => this.state()?.players.filter((p) => p.ready).length ?? 0);
+  readonly allReady = computed(() => {
+    const players = this.state()?.players ?? [];
+    return players.length > 0 && players.every((p) => p.ready);
+  });
+  /** Game rules: at least two players, all of them ready. */
+  readonly canStart = computed(() => this.allReady() && (this.state()?.players.length ?? 0) >= MIN_PLAYERS);
+  readonly startLabel = computed(() => {
+    const players = this.state()?.players ?? [];
+    const missing = MIN_PLAYERS - players.length;
+    if (missing > 0) return `Need ${missing} more player${missing === 1 ? '' : 's'}`;
+    const waiting = players.filter((p) => !p.ready).map((p) => p.displayName);
+    if (waiting.length === 0) return 'Start game';
+    return waiting.length > 2 ? `Waiting on ${waiting.length} players` : `Waiting on ${andList(waiting)}`;
+  });
+  readonly roomHeading = computed(() => {
+    if ((this.state()?.players.length ?? 0) < MIN_PLAYERS) return 'Invite your friends';
+    return this.isHost() ? 'Waiting for boards' : `Waiting for ${this.hostName()} to start`;
+  });
+  readonly roomSub = computed(() => {
+    const s = this.state();
+    if (!s) return '';
+    if (s.players.length < MIN_PLAYERS) return 'You need at least one more player to start.';
+    return `${this.readyCount()} of ${s.players.length} players ready. You're ready.`;
+  });
+
+  /** My board in play, cell by cell. */
+  readonly gameCells = computed<GameCell[]>(() => {
+    const s = this.state();
+    if (!s || s.status !== 'in_progress') return [];
+    const called = new Set(s.calledNumbers);
+    const latest = s.calledNumbers.at(-1) ?? null;
+    const pending = this.pendingNumber();
+    const canCall = this.isMyTurn() && !this.hasQuit() && !this.frozen() && pending === null && !this.busy();
+    return s.yourLayout.map((n, index) => {
+      const number = n ?? 0;
+      let kind: GameCell['kind'];
+      let label: string;
+      if (called.has(number)) {
+        kind = 'hit';
+        label = `${number}, called`;
+      } else if (pending === number) {
+        kind = 'pending';
+        label = `Calling ${number}`;
+      } else if (canCall) {
+        kind = 'open';
+        label = `Call ${number}`;
+      } else {
+        kind = 'plain';
+        label = `${number}, not called`;
+      }
+      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label };
+    });
+  });
+  readonly gameRows = computed(() => {
+    const cells = this.gameCells();
+    return cells.length === BOARD_SIZE * BOARD_SIZE ? ROWS.map((row) => row.map((i) => cells[i])) : [];
+  });
+  readonly strikes = computed(() => {
+    const s = this.state();
+    return s ? completedLines(s.yourLayout, s.calledNumbers) : [];
+  });
+  readonly myLines = computed(() => Math.min(this.me()?.linesCompleted ?? 0, LINES_TO_WIN));
+  readonly lettersLabel = computed(() => {
+    const n = this.myLines();
+    return n ? `${n} of ${LINES_TO_WIN} lines: ${LETTERS.slice(0, n).join(', ')}` : `0 of ${LINES_TO_WIN} lines`;
+  });
+  readonly boardLabel = computed(() => {
+    const n = this.myLines();
+    let tail = '';
+    if (!this.socket.connected()) tail = ' Reconnecting, so the board is frozen.';
+    else if (this.paused()) tail = ' Game paused.';
+    else if (this.pendingNumber() !== null) tail = ` Calling ${this.pendingNumber()}.`;
+    else if (this.isMyTurn() && !this.hasQuit()) tail = ' Your turn: pick a number.';
+    return `Your board. ${n} ${n === 1 ? 'line' : 'lines'} done.${tail}`;
+  });
 
   /** Ticks every second while the countdown is on screen, driving the ring. */
-  private now = signal(Date.now());
+  private readonly now = signal(Date.now());
   private tick: ReturnType<typeof setInterval> | null = null;
   /**
    * Local-clock deadline for the current turn. Re-derived on every state
@@ -100,15 +436,17 @@ export class GameRoomComponent implements OnInit {
    * against the local clock. Either way the remaining time is clamped to the
    * turn length, so skew can't show more than a full turn.
    */
-  private localTurnDeadline = signal<number | null>(null);
-  secondsLeft = computed(() => {
+  private readonly localTurnDeadline = signal<number | null>(null);
+  readonly secondsLeft = computed(() => {
     const deadline = this.localTurnDeadline();
     if (deadline === null || this.state()?.status !== 'in_progress') return null;
     return Math.max(0, (deadline - this.now()) / 1000);
   });
 
   /** Last host seen for this room, so a host hand-off can be announced. */
-  private lastHost: { roomCode: string; adminUserId: string } | null = null;
+  private lastHost: { roomCode: string; adminUserId: string; players: PublicPlayer[] } | null = null;
+  /** Last calls seen for this room, so only fresh auto-calls get a toast. */
+  private lastCalls: { roomCode: string; calls: CallRecord[]; meAway: boolean } | null = null;
   /** Last state the sound effect reacted to. */
   private lastSound: SoundSnapshot | null = null;
   private yourTurnSoundTimer: ReturnType<typeof setTimeout> | null = null;
@@ -120,20 +458,13 @@ export class GameRoomComponent implements OnInit {
     });
 
     // Turn countdown: restart from each new state (also absorbs clock skew drift).
-    effect(
-      () => {
-        const endsAt = this.state()?.turnEndsAt ?? null;
-        const offset = this.socket.clockOffset();
-        const now = Date.now();
-        this.now.set(now);
-        if (endsAt === null) {
-          this.localTurnDeadline.set(null);
-          return;
-        }
-        this.localTurnDeadline.set(now + turnRemainingMs(endsAt, now, offset, TURN_SECONDS * 1000));
-      },
-      { allowSignalWrites: true },
-    );
+    effect(() => {
+      const endsAt = this.state()?.turnEndsAt ?? null;
+      const offset = this.socket.clockOffset();
+      const now = Date.now();
+      this.now.set(now);
+      this.localTurnDeadline.set(endsAt === null ? null : now + turnRemainingMs(endsAt, now, offset, TURN_SECONDS * 1000));
+    });
 
     // Run the 1s tick only while the countdown ring is actually shown.
     effect(() => {
@@ -141,25 +472,41 @@ export class GameRoomComponent implements OnInit {
       untracked(() => (visible ? this.startTick() : this.stopTick()));
     });
 
-    // Sound effects on real state changes only. The first state seen for a
-    // room (fresh load, reload, resume) is just recorded, never replayed.
+    // Sound, auto-call toasts and host hand-off react to real state changes
+    // only. The first state seen for a room (load, reload, resume) is just recorded.
     effect(() => {
       const state = this.state();
       if (!state) return;
-      untracked(() => this.playSoundsFor(state));
+      untracked(() => {
+        this.playSoundsFor(state);
+        this.announceCalls(state);
+        this.announceHost(state);
+      });
     });
 
-    // The host left (or dropped) and someone else took over — say who.
+    // The host ended the game: everyone else gets an info dialog on the arrange screen.
     effect(() => {
-      const state = this.state();
-      if (!state) return;
-      const previous = this.lastHost;
-      this.lastHost = { roomCode: state.roomCode, adminUserId: state.adminUserId };
-      if (!previous || previous.roomCode !== state.roomCode || previous.adminUserId === state.adminUserId) return;
-      const isMe = state.adminUserId === this.auth.user?.userId;
-      const newHost = state.players.find((p) => p.userId === state.adminUserId);
-      this.showInfo(isMe ? "You're now the host" : `${newHost?.displayName ?? 'Someone else'} is now the host`);
+      const ended = this.socket.gameEnded();
+      if (!ended) return;
+      untracked(() => this.announceGameEnded(ended.roomCode, ended.byUserId));
     });
+  }
+
+  ngOnInit(): void {
+    this.roomCode = (this.route.snapshot.paramMap.get('code') ?? '').toUpperCase();
+    this.socket.connect();
+    // Presence pings come from SocketService on every screen; this page only has to (re)join its room.
+    const haveState = this.socket.state()?.roomCode === this.roomCode;
+    this.socket.enterRoom(this.roomCode);
+    if (!haveState) {
+      this.socket.joinParty(this.roomCode).then((ack) => {
+        if (!ack.ok) {
+          // Shown by the lobby: this page is about to go away.
+          this.flash.set(ack.error ?? 'Could not join that room.');
+          this.router.navigate(['/lobby']);
+        }
+      });
+    }
   }
 
   private startTick(): void {
@@ -175,7 +522,7 @@ export class GameRoomComponent implements OnInit {
   /**
    * Runs one server action with the shared busy flag: ignores the tap while
    * another action is pending (no double-submits), and always clears the
-   * flag — SocketService resolves timeouts to a failed ack, and `finally`
+   * flag. SocketService resolves timeouts to a failed ack, and `finally`
    * covers anything else.
    */
   private async withBusy(action: () => Promise<void>): Promise<void> {
@@ -189,7 +536,7 @@ export class GameRoomComponent implements OnInit {
   }
 
   private playSoundsFor(state: PublicPartyState): void {
-    const myId = this.auth.user?.userId ?? null;
+    const myId = this.meId();
     const me = state.players.find((p) => p.userId === myId);
     const next: SoundSnapshot = {
       roomCode: state.roomCode,
@@ -224,56 +571,96 @@ export class GameRoomComponent implements OnInit {
     }
   }
 
-  ngOnInit(): void {
-    this.roomCode = this.route.snapshot.paramMap.get('code') ?? '';
-    this.socket.connect();
-    // Presence pings now come from SocketService on every screen; this page only has to (re)join its room.
-    const haveState = this.socket.state()?.roomCode === this.roomCode.toUpperCase();
-    this.socket.enterRoom(this.roomCode);
-    if (!haveState) {
-      this.socket.joinParty(this.roomCode).then((ack) => {
-        if (!ack.ok) {
-          // Shown by the lobby — this page is about to go away.
-          this.flash.set(ack.error ?? 'Could not join that room.');
-          this.router.navigate(['/lobby']);
-        }
+  /** "Auto-called 16 for Theo", "We called 9 for you", or "Welcome back" after time away. */
+  private announceCalls(state: PublicPartyState): void {
+    const myId = this.meId();
+    const me = state.players.find((p) => p.userId === myId);
+    const prev = this.lastCalls;
+    this.lastCalls = {
+      roomCode: state.roomCode,
+      calls: state.calls,
+      meAway: !this.socket.connected() || (!!me && presenceOf(me) !== 'connected'),
+    };
+    if (!prev || prev.roomCode !== state.roomCode || state.status !== 'in_progress' || !me || me.quit) return;
+    const fresh = newCalls(prev.calls, state.calls).filter((c) => c.auto);
+    if (!fresh.length) return;
+
+    const mine = fresh.filter((c) => c.byUserId === myId);
+    if (mine.length && (prev.meAway || mine.length > 1)) {
+      this.toasts.success('Welcome back', {
+        icon: 'check',
+        detail: `While you were away we called ${andList(mine.map((c) => String(c.number)))} for you.`,
       });
+      return;
+    }
+    if (mine.length) {
+      this.toasts.warn(`We called ${mine[0].number} for you`, { icon: 'bolt', detail: 'Your 30 seconds ran out.' });
+      return;
+    }
+    // Others: live single calls only; a burst after our own reconnect is old news.
+    if (fresh.length !== 1) return;
+    const call = fresh[0];
+    const player = state.players.find((p) => p.userId === call.byUserId);
+    if (!player) return;
+    const detail =
+      presenceOf(player) === 'away'
+        ? `${player.displayName} is away. Their turn was called for them.`
+        : `${player.displayName}'s 30 seconds ran out.`;
+    this.toasts.warn(`Auto-called ${call.number} for ${player.displayName}`, { icon: 'bolt', detail });
+  }
+
+  private announceHost(state: PublicPartyState): void {
+    const prev = this.lastHost;
+    this.lastHost = { roomCode: state.roomCode, adminUserId: state.adminUserId, players: state.players };
+    if (!prev || prev.roomCode !== state.roomCode || prev.adminUserId === state.adminUserId) return;
+    const oldHost = state.players.find((p) => p.userId === prev.adminUserId);
+    const oldName = oldHost?.displayName ?? prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? 'The host';
+    const why = !oldHost
+      ? `${oldName} left the room.`
+      : oldHost.quit
+        ? `${oldName} quit the game.`
+        : presenceOf(oldHost) === 'away'
+          ? `${oldName} went away.`
+          : `${oldName} lost connection.`;
+    if (state.adminUserId === this.meId()) {
+      const can =
+        state.status === 'in_progress'
+          ? 'You can end the game or remove players.'
+          : state.status === 'setup'
+            ? 'You start the game when everyone is ready.'
+            : 'You can start the next round.';
+      this.toasts.info("You're the host now", { icon: 'crown', detail: `${why} ${can}` });
+    } else {
+      const newHost = state.players.find((p) => p.userId === state.adminUserId);
+      this.toasts.info(`${newHost?.displayName ?? 'Someone else'} is the host now`, { icon: 'crown', detail: why });
     }
   }
 
-  isMarked(index: number): boolean {
-    const layout = this.state()?.yourLayout ?? [];
-    const number = layout[index];
-    if (number === null || number === undefined) return false;
-    return (this.state()?.calledNumbers ?? []).includes(number);
+  private announceGameEnded(roomCode: string, byUserId: string): void {
+    this.socket.acknowledgeGameEnded();
+    if (roomCode !== this.roomCode) return;
+    // The host chose this; a short note is enough for them.
+    if (byUserId === this.meId()) {
+      this.toasts.info('Game ended', { icon: 'stop', detail: 'No winner this time. Arrange a new board to play again.' });
+      return;
+    }
+    const name = this.state()?.players.find((p) => p.userId === byUserId)?.displayName ?? 'The host';
+    void this.dialogs.confirm({
+      title: `${name} ended the game`,
+      body: 'No winner this time. Boards were cleared, so arrange a new one and tap Ready.',
+      confirmLabel: 'Arrange my board',
+      cancelLabel: null,
+      icon: 'info',
+      quiet: true,
+    });
   }
 
   private showError(message: string): void {
-    this.errorMessage.set(message);
-    this.notification.show({
-      content: message,
-      cssClass: 'bingo-toast',
-      animation: { type: 'fade', duration: 200 },
-      position: { horizontal: 'center', vertical: 'top' },
-      type: { style: 'error', icon: true },
-      hideAfter: 3000,
-    });
-  }
-
-  private showInfo(message: string): void {
-    this.notification.show({
-      content: message,
-      cssClass: 'bingo-toast',
-      animation: { type: 'fade', duration: 200 },
-      position: { horizontal: 'center', vertical: 'top' },
-      type: { style: 'info', icon: true },
-      hideAfter: 3000,
-    });
+    this.toasts.error(message);
   }
 
   submitReady(layout: (number | null)[]): Promise<void> {
     return this.withBusy(async () => {
-      this.errorMessage.set(null);
       const setAck = await this.socket.setBoard(this.roomCode, layout);
       if (!setAck.ok) {
         this.showError(setAck.error ?? 'Could not save your board.');
@@ -285,6 +672,7 @@ export class GameRoomComponent implements OnInit {
   }
 
   startGame(): Promise<void> {
+    if (!this.canStart()) return Promise.resolve();
     return this.withBusy(async () => {
       const ack = await this.socket.startGame(this.roomCode);
       if (!ack.ok) this.showError(ack.error ?? 'Could not start the game.');
@@ -292,23 +680,25 @@ export class GameRoomComponent implements OnInit {
   }
 
   callNumber(n: number): Promise<void> {
-    if (!this.isMyTurn()) return Promise.resolve();
+    if (!this.isMyTurn() || this.hasQuit() || this.frozen()) return Promise.resolve();
     return this.withBusy(async () => {
-      const ack = await this.socket.callNumber(this.roomCode, n);
-      if (!ack.ok) this.showError(ack.error ?? 'Could not call that number.');
+      this.pendingNumber.set(n);
+      try {
+        const ack = await this.socket.callNumber(this.roomCode, n);
+        if (!ack.ok) this.showError(ack.error ?? 'Could not call that number.');
+      } finally {
+        this.pendingNumber.set(null);
+      }
     });
   }
 
-  /** Tapping a cell on your own board calls that number directly, instead of picking it from a separate list. */
-  async callFromGrid(index: number): Promise<void> {
-    if (!this.isMyTurn() || this.busy()) return;
-    const number = this.state()?.yourLayout[index];
-    if (number === null || number === undefined) return;
-    if (this.isMarked(index)) return;
-    await this.callNumber(number);
+  /** Tapping an open cell on your own board calls that number. */
+  onCell(cell: GameCell): void {
+    if (cell.kind !== 'open') return;
+    void this.callNumber(cell.number);
   }
 
-  /** Leaves to the home screen without leaving the party — presence pings keep you in it, and the lobby offers a way back. */
+  /** Leaves to the home screen without leaving the party: the lobby offers a way back. */
   backToLobby(): void {
     this.router.navigate(['/lobby']);
   }
@@ -321,19 +711,45 @@ export class GameRoomComponent implements OnInit {
     });
   }
 
-  openLeaveConfirm(): void {
-    this.leaveConfirmOpen.set(true);
+  openInvite(): void {
+    this.invite.openDialog(this.dialogs, this.roomCode);
   }
 
-  cancelLeave(): void {
-    this.leaveConfirmOpen.set(false);
+  openCalls(): void {
+    const data: CallsDialogData = { state: this.state, meId: this.meId() };
+    this.dialogs.open(CallsDialogComponent, { data });
   }
 
-  /** Leaves before the game starts: no loss recorded, and you're free to join or host another party. */
-  confirmLeave(): Promise<void> {
-    return this.withBusy(async () => {
+  /** Players dialog: from the pill, the strip, and the host's "Remove a player". */
+  openPlayers(): void {
+    const data: PlayersDialogData = {
+      state: this.state,
+      meId: this.meId(),
+      isHost: this.isHost,
+      kick: (userId) => {
+        this.dialogs.closeAll();
+        void this.confirmKick(userId);
+      },
+    };
+    this.dialogs.open(PlayersDialogComponent, { data });
+  }
+
+  /** Leaves before the game starts: no loss recorded. */
+  async confirmLeave(): Promise<void> {
+    const ok = await this.dialogs.confirm({
+      title: `Leave room ${this.roomCode}?`,
+      body: this.isHost()
+        ? "You'll be removed from this party. Someone else will take over as host."
+        : "You'll be removed from this party.",
+      confirmLabel: 'Leave party',
+      cancelLabel: 'Stay',
+      icon: 'door',
+      confirmIcon: 'door',
+      destructive: true,
+    });
+    if (!ok) return;
+    await this.withBusy(async () => {
       const ack = await this.socket.leaveParty(this.roomCode);
-      this.leaveConfirmOpen.set(false);
       if (!ack.ok) {
         this.showError(ack.error ?? 'Could not leave the party.');
         return;
@@ -342,23 +758,20 @@ export class GameRoomComponent implements OnInit {
     });
   }
 
-  openQuitConfirm(): void {
-    this.quitConfirmOpen.set(true);
-  }
-
-  cancelQuit(): void {
-    this.quitConfirmOpen.set(false);
-  }
-
-  /**
-   * Quitting counts as an immediate loss and drops you out of the turn
-   * order, but the game keeps going for everyone else — you just leave and
-   * don't wait around for it to finish.
-   */
-  confirmQuit(): Promise<void> {
-    return this.withBusy(async () => {
+  /** Quitting counts as a loss and drops you out of the turn order; the game goes on without you. */
+  async confirmQuit(): Promise<void> {
+    const ok = await this.dialogs.confirm({
+      title: 'Quit this game?',
+      body: "You'll count as having lost. Everyone else keeps playing without you. (Locking your phone doesn't do this: you just show as Away.)",
+      confirmLabel: 'Quit game',
+      cancelLabel: 'Keep playing',
+      icon: 'door',
+      confirmIcon: 'door',
+      destructive: true,
+    });
+    if (!ok) return;
+    await this.withBusy(async () => {
       const ack = await this.socket.quitGame(this.roomCode);
-      this.quitConfirmOpen.set(false);
       if (!ack.ok) {
         this.showError(ack.error ?? 'Could not quit the game.');
         return;
@@ -367,68 +780,64 @@ export class GameRoomComponent implements OnInit {
     });
   }
 
-  /** From the player list's kick button: look the name up for the confirmation dialog. */
-  openKickConfirm(userId: string): void {
-    const player = this.state()?.players.find((p) => p.userId === userId);
-    if (!player) return;
-    this.kickTarget.set({ userId, displayName: player.displayName });
-  }
-
-  cancelKick(): void {
-    this.kickTarget.set(null);
-  }
-
   /**
-   * Only the host can do this, to anyone but themselves. Before the game
-   * starts it drops the player entirely; once it's in progress it has the
-   * same effect as that player quitting themselves.
+   * Host only, never on themselves. Before the game it drops the player from
+   * the party; during a game it counts as that player quitting.
    */
-  confirmKick(): Promise<void> {
-    const target = this.kickTarget();
-    if (!target) return Promise.resolve();
-    return this.withBusy(async () => {
-      const ack = await this.socket.kickPlayer(this.roomCode, target.userId);
-      this.kickTarget.set(null);
+  async confirmKick(userId: string): Promise<void> {
+    const s = this.state();
+    const player = s?.players.find((p) => p.userId === userId);
+    if (!s || !player) return;
+    const name = player.displayName;
+    const inGame = s.status === 'in_progress';
+    const ok = await this.dialogs.confirm({
+      title: inGame ? `Remove ${name} from this game?` : `Remove ${name}?`,
+      body: inGame
+        ? `${name} counts as having lost this game. Everyone else keeps playing.`
+        : `${name} goes back to the lobby and leaves this party.`,
+      confirmLabel: `Remove ${name}`,
+      icon: 'user-x',
+      confirmIcon: 'user-x',
+      destructive: true,
+    });
+    if (!ok) return;
+    await this.withBusy(async () => {
+      const ack = await this.socket.kickPlayer(this.roomCode, userId);
       if (!ack.ok) this.showError(ack.error ?? 'Could not remove that player.');
     });
   }
 
-  openPlayersDialog(): void {
-    if (this.closingPlayersDialog()) return;
-    this.playersDialogOpen.set(true);
+  /** Host only: back to room setup with no winner and nothing saved. */
+  async confirmEndGame(): Promise<void> {
+    const ok = await this.dialogs.confirm({
+      title: 'End the game for everyone?',
+      body: "No one wins and this game isn't saved. Boards are cleared and everyone goes back to room setup. Players who are offline or away leave the room.",
+      confirmLabel: 'End game',
+      cancelLabel: 'Keep playing',
+      icon: 'stop',
+      confirmIcon: 'stop',
+      destructive: true,
+    });
+    if (!ok) return;
+    await this.withBusy(async () => {
+      const ack = await this.socket.endGame(this.roomCode);
+      if (!ack.ok) this.showError(ack.error ?? 'Could not end the game.');
+    });
   }
 
-  /**
-   * On mobile, the same touch that taps the close button can register as a
-   * "ghost click" a moment later on whatever is now underneath it (a board
-   * cell) once the dialog and its backdrop are removed from the DOM. Keep
-   * the (now-disabled) dialog mounted for a beat after closing so it keeps
-   * absorbing taps until that ghost click has had a chance to land on it
-   * instead of the grid.
-   */
-  closePlayersDialog(): void {
-    if (this.closingPlayersDialog()) return;
-    this.closingPlayersDialog.set(true);
-    setTimeout(() => {
-      this.playersDialogOpen.set(false);
-      this.closingPlayersDialog.set(false);
-    }, 500);
-  }
-
-  openUnreadyConfirm(): void {
-    this.unreadyConfirmOpen.set(true);
-  }
-
-  keepReady(): void {
-    this.unreadyConfirmOpen.set(false);
-  }
-
-  /** Un-readies this player so they can reshuffle/rearrange their board. */
-  goBackToRearranging(): Promise<void> {
-    return this.withBusy(async () => {
+  /** Un-readies this player so they can rearrange their board. */
+  async confirmUnready(): Promise<void> {
+    const ok = await this.dialogs.confirm({
+      title: 'Go back and rearrange?',
+      body: "You'll be marked not ready and can reshuffle your board.",
+      confirmLabel: 'Go back',
+      cancelLabel: 'Stay ready',
+      icon: 'shuffle',
+    });
+    if (!ok) return;
+    await this.withBusy(async () => {
       const ack = await this.socket.setNotReady(this.roomCode);
       if (!ack.ok) this.showError(ack.error ?? 'Could not go back to rearranging.');
-      this.unreadyConfirmOpen.set(false);
     });
   }
 }

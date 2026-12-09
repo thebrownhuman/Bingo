@@ -109,8 +109,10 @@ export type RemovalChoice = 'rejoin' | 'ok';
     <app-dialog-shell center [heading]="copy.title" icon="info" tone="quiet">
       {{ copy.body }}
       @if (copy.canRejoin) {
-        <button dialogAction type="button" class="btn" (click)="ref.close('ok')">{{ removal.reason === 'ended' ? 'Not now' : 'OK' }}</button>
-        <button dialogAction type="button" class="btn btn--primary" (click)="ref.close('rejoin')">Rejoin {{ removal.roomCode }}</button>
+        <ng-container ngProjectAs="[dialogAction]">
+          <button type="button" class="btn" (click)="ref.close('ok')">{{ removal.reason === 'ended' ? 'Not now' : 'OK' }}</button>
+          <button type="button" class="btn btn--primary" (click)="ref.close('rejoin')">Rejoin {{ removal.roomCode }}</button>
+        </ng-container>
       } @else {
         <button dialogAction type="button" class="btn btn--primary" (click)="ref.close('ok')">OK</button>
       }
