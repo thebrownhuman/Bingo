@@ -1,6 +1,8 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { BROWSER_WINDOW } from '../../core/browser-window';
 import { PartyStatus } from '../../core/models';
+import { FakeWindow, fakeWindow } from '../../core/testing/fake-window';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { RoomMenuComponent } from './room-menu.component';
 
@@ -19,6 +21,13 @@ class Host {
 
 describe('RoomMenuComponent', () => {
   let fixture: ComponentFixture<Host>;
+  /** No `navigator.vibrate` unless a test gives it one, so Vibration stays hidden. */
+  let browser: FakeWindow;
+
+  beforeEach(() => {
+    browser = fakeWindow();
+    TestBed.configureTestingModule({ providers: [{ provide: BROWSER_WINDOW, useFactory: () => browser.win }] });
+  });
 
   function open(phase: PartyStatus, isHost = false, hasQuit = false): HTMLButtonElement[] {
     fixture = TestBed.createComponent(Host);
@@ -97,5 +106,34 @@ describe('RoomMenuComponent', () => {
     const items = open('finished');
     expect(items[1].getAttribute('role')).toBe('menuitemcheckbox');
     expect(items[2].getAttribute('role')).toBe('menuitemcheckbox');
+  });
+
+  it('adds Vibration next to Sounds where the phone can vibrate, on by default', () => {
+    browser = fakeWindow({ vibrate: () => true });
+    const items = open('setup');
+    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Vibration', 'Dark mode', 'Leave party']);
+    expect(items[3].getAttribute('role')).toBe('menuitemcheckbox');
+    expect(items[3].getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('turns vibration off and on, and remembers the choice', () => {
+    browser = fakeWindow({ vibrate: () => true });
+    open('in_progress');
+    const vibration = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.cdk-overlay-container .menu__item'))
+        .find((b) => b.textContent?.includes('Vibration'))!;
+    vibration().click();
+    fixture.detectChanges();
+    expect(browser.store.get('bingo-party-vibrate')).toBe('0');
+    fixture.nativeElement.querySelector('[aria-label="Room menu"]').click();
+    fixture.detectChanges();
+    expect(vibration().getAttribute('aria-checked')).toBe('false');
+    vibration().click();
+    fixture.detectChanges();
+    expect(browser.store.get('bingo-party-vibrate')).toBe('1');
+  });
+
+  it('keeps Vibration out of the menu where the browser cannot vibrate (iPhone)', () => {
+    expect(labels(open('setup'))).not.toContain('Vibration');
   });
 });

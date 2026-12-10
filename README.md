@@ -29,6 +29,15 @@ design export the visual language was pulled from.
   instead of the default 12-hour one. No password is ever stored on the device; older
   builds that saved the password in `localStorage` have it wiped on startup.
 
+## On a phone
+
+Bingo Party installs to a phone's home screen and opens full screen like an app, with no
+app store: **Install app** in the lobby (or the browser menu) on Android, **Share → Add to
+Home Screen** on iPhone. It plays sounds, buzzes on your turn and on a win (Android), keeps
+the screen on during a game, opens offline, and offers new versions with a toast instead of
+reloading mid-game. Sounds and Vibration are toggles in the room menu. Installing needs
+HTTPS (or `localhost`). Details, limits and how it is built: [docs/PHONE-APP.md](docs/PHONE-APP.md).
+
 ## Local development
 
 **Backend** (Node 22+):
@@ -74,7 +83,8 @@ browser context per player: tap-to-swap and ready, a win, co-winners on the same
 call, the 8-seat cap, kicks, "End game", a dropped player going away and being
 auto-called (and still winning on return), host hand-over, the pause with
 nobody online, invite links, reload, leaving, the admin panel, the forced
-password change after an admin reset, and the dark theme. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
+password change after an admin reset, the dark theme, the app manifest, and the
+Sounds and Vibration switches. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
 
 ```bash
 cd server && npm install && cd ../client && npm install && cd ../e2e

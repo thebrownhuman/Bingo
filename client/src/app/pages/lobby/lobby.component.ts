@@ -10,6 +10,8 @@ import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.s
 import { MAX_PLAYERS, MIN_PLAYERS } from '../../core/models';
 import { newPasswordError, passwordBytes, PASSWORD_MAX_BYTES } from '../../core/password-rules';
 import { openHowToPlay } from '../../components/how-to-play/how-to-play.component';
+import { InstallAppComponent } from '../../components/install-app/install-app.component';
+import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { PasswordRulesComponent } from '../../components/shared/password-rules.component';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { ToastService } from '../../ui/toast.service';
@@ -37,6 +39,8 @@ export const DEFAULT_SEATS = 6;
     IconComponent,
     GameStatsComponent,
     GameListComponent,
+    InstallAppComponent,
+    ConnectionBannerComponent,
   ],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -55,6 +59,7 @@ export const DEFAULT_SEATS = 6;
         <app-avatar size="sm" [name]="displayName" />
       </button>
     </header>
+    <app-connection-banner />
 
     <main class="main lobby">
       <div class="lobby__hello">
@@ -77,7 +82,7 @@ export const DEFAULT_SEATS = 6;
 
       <section class="card lobby__create" aria-labelledby="ch">
         <h2 class="card__title" id="ch">Host a party</h2>
-        <p class="card__sub">You get a room code to share. Everyone joins on the same Wi-Fi.</p>
+        <p class="card__sub">You get a room code to share. Friends join with the code or link.</p>
         <div class="seats">
           <div class="seats__t">
             <span class="field__label" id="seats-l">Seats</span>
@@ -115,6 +120,8 @@ export const DEFAULT_SEATS = 6;
         </app-field>
         <button type="submit" class="btn btn--block js-join" [busy]="busy() === 'join'" [disabled]="inParty()"><svg icon="arrow" />Join</button>
       </form>
+
+      <app-install-app />
 
       @if (profile(); as p) {
         @if (p.gamesPlayed > 0) {
