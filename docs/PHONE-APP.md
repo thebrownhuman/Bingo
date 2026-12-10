@@ -1,0 +1,72 @@
+# Bingo Party on a phone
+
+Bingo Party is a web app that can be added to a phone's home screen. It then
+opens full screen from its own icon, like an installed app, with no app store
+and nothing to download.
+
+## Adding it to the home screen
+
+**Android (Chrome, Edge, Samsung Internet)**
+
+1. Open the Bingo Party link and sign in.
+2. Tap **Install app** on the lobby card "Play it like an app".
+   If the card is not there, use the browser menu (⋮) → **Install app** or
+   **Add to Home screen**.
+
+**iPhone and iPad (Safari)**
+
+1. Open the Bingo Party link in Safari.
+2. Tap **Share**, then **Add to Home Screen**.
+
+The lobby shows this as a hint on iPhone/iPad until it is dismissed (×).
+
+Both the card and the hint are hidden once the app runs from the home screen.
+
+The browser only offers installing when the site is served over HTTPS (or
+from `localhost`); a plain `http://` address on the local network can still be
+used in the browser, but it will not install.
+
+## What it does on the phone
+
+| Feature | Where | Notes |
+| --- | --- | --- |
+| Sounds | All browsers | Number called, your turn, line, win/lose, someone joins your room. Synthesized, no audio files. On by default; the room menu's **Sounds** toggle turns them off (remembered on the device). Phones only allow sound after the first tap on the page. |
+| Vibration | Android | A buzz when your turn comes up and a short rhythm when you win. On by default, kept apart from the sound setting. iPhone Safari has no vibration API, so it never vibrates. |
+| Screen stays on | Chrome/Edge on Android, Safari 16.4+ on iPhone | While a game is in progress on screen. Released when the game ends or you leave the room. If the browser refuses (battery saver), the screen sleeps as usual. |
+| Offline | All browsers with service workers | The app shell, fonts and icons are cached, so the app opens without a network and says "You're offline". Playing needs the server, so the board comes back once the connection does; turns missed meanwhile are called for you. |
+| Updates | All browsers with service workers | A new version is downloaded in the background and a **New version available — Reload** toast appears. It never reloads by itself, and it waits until a game in progress has ended. |
+
+## How it is built
+
+- `client/public/manifest.webmanifest`: name, `/bingo/` start URL and scope,
+  standalone display, Tabletop colours, icons (any + maskable).
+- Icons come from `client/scripts/make-icons.mjs` (`node scripts/make-icons.mjs`
+  in `client/`): one red ball mark, rasterized to the PNG sizes, the favicon
+  and an SVG. Nothing is downloaded.
+- Service worker: `@angular/service-worker`, production builds only
+  (`client/ngsw-config.json`). It never caches `/bingo/api/` or
+  `/bingo/socket.io/`.
+- nginx serves `ngsw-worker.js`, `ngsw.json` and the manifest with
+  `Cache-Control: no-cache` (the manifest as `application/manifest+json`), so
+  updates are seen at once. The CSP adds only `worker-src 'self'` and
+  `manifest-src 'self'`.
+- Phone features live in `client/src/app/core/`: `install-prompt.service.ts`,
+  `haptics.service.ts`, `wake-lock.service.ts`, `network.service.ts`,
+  `app-update.service.ts`, and `game-effects.service.ts`, which watches the
+  room state and drives the wake lock, vibration and join chime.
+
+## Trying it locally
+
+```powershell
+docker compose up -d --build
+```
+
+Then open `http://localhost:4011/bingo/`. `localhost` counts as a secure
+origin, so the service worker and the install prompt work there on a desktop
+browser. To install on a real phone, serve the app over HTTPS.
+
+## Limits
+
+- iPhone: no install button (Apple offers none), no vibration.
+- Sound and vibration need one tap on the page first; this is a browser rule.
+- The service worker is off under `ng serve`; use a production build to try it.
