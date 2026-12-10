@@ -28,8 +28,8 @@ interface Fixtures {
 }
 
 export const test = base.extend<Fixtures>({
-  playerContext: async ({ baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent }, use) => {
-    await use({ baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent });
+  playerContext: async ({ baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, colorScheme }, use) => {
+    await use({ baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, colorScheme });
   },
 
   newGuest: async ({ browser, playerContext }, use) => {

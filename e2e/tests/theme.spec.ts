@@ -1,13 +1,14 @@
 import { expect, test } from '../support/fixtures';
 
+// Start from a light system theme, so the first state is known.
+test.use({ colorScheme: 'light' });
+
 test('the dark theme toggle sticks across a reload', async ({ players }) => {
   const [ava] = await players(1);
   const { page } = ava;
   const html = page.locator('html');
   const toggle = page.getByRole('button', { name: 'Switch light or dark theme' });
 
-  // Start from light, whatever the system prefers.
-  if ((await html.getAttribute('data-theme')) === 'dark') await toggle.click();
   await expect(html).toHaveAttribute('data-theme', 'light');
 
   await toggle.click();

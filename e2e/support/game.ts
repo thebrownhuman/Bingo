@@ -221,13 +221,19 @@ export async function openRoomMenu(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Room menu' }).click();
 }
 
+/** Width at which the game shows the host buttons beside the board (`@container app (min-width:880px)` in app.css). */
+const WIDE_LAYOUT_PX = 880;
+
 /**
  * A host control in game. Wide screens show "Remove a player" and "End game"
- * buttons beside the board; phones keep them in the room menu.
+ * buttons beside the board; phones keep them in the room menu. The layout is
+ * picked from the viewport, not from whether the button is on screen yet.
  */
 export async function hostAction(page: Page, action: 'end' | 'remove'): Promise<void> {
-  const button = action === 'end' ? page.locator('.js-end') : page.getByRole('button', { name: 'Remove a player', exact: true });
-  if (await button.isVisible()) return button.click();
+  if ((page.viewportSize()?.width ?? 0) >= WIDE_LAYOUT_PX) {
+    const button = action === 'end' ? page.locator('.js-end') : page.getByRole('button', { name: 'Remove a player', exact: true });
+    return button.click();
+  }
   await openRoomMenu(page);
   await page.getByRole('menuitem', { name: action === 'end' ? 'End game for everyone' : 'Remove a player…' }).click();
 }

@@ -6,10 +6,16 @@ test('a party holds at most 8 players and refuses a 9th', async ({ players }) =>
   const [host, ...rest] = all;
   const ninth = rest.pop()!;
 
-  // The seat stepper stops at 8.
+  // The seat stepper stops at 8. Step by the value shown, not by the button's
+  // enabled state: that can lag a click on a slow machine.
   const more = ninth.page.getByRole('button', { name: 'More seats' });
-  while (await more.isEnabled()) await more.click();
-  await expect(ninth.page.locator('.stepper .num')).toHaveText('8');
+  const num = ninth.page.locator('.stepper .num');
+  for (let n = Number(await num.innerText()); n < 8; n++) {
+    await more.click();
+    await expect(num).toHaveText(String(n + 1));
+  }
+  await expect(more).toBeDisabled();
+  await expect(num).toHaveText('8');
 
   await gatherParty(host, rest, 8); // asserts "8 of 8 seats filled"
 
