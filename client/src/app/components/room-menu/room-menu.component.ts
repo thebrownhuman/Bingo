@@ -1,6 +1,7 @@
 import { CdkMenu, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
+import { HapticsService } from '../../core/haptics.service';
 import { PartyStatus } from '../../core/models';
 import { SoundService } from '../../core/sound.service';
 import { ThemeService } from '../../core/theme.service';
@@ -11,8 +12,8 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
 
 /**
  * The room's "⋯" menu (CDK Menu: arrow keys, Esc, focus return). Holds the
- * settings that used to float as buttons (sounds, dark mode), how to play,
- * and the room actions for the current phase. The page owns what each
+ * settings that used to float as buttons (sounds, vibration where the phone
+ * can, dark mode), how to play, and the room actions for the current phase. The page owns what each
  * action does.
  */
 @Component({
@@ -40,6 +41,14 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <span class="switch"><span>Sounds</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="!sound.muted()" /></span>
         </button>
+        @if (haptics.supported) {
+          <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="haptics.enabled()"
+                  (cdkMenuItemTriggered)="haptics.toggle()">
+            <svg icon="vibrate"></svg>
+            <span class="switch"><span>Vibration</span><input type="checkbox" role="presentation" tabindex="-1"
+                  aria-hidden="true" [checked]="haptics.enabled()" /></span>
+          </button>
+        }
         <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="theme.mode() === 'dark'"
                 (cdkMenuItemTriggered)="theme.toggle()">
           <svg icon="moon"></svg>
@@ -77,6 +86,8 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
 })
 export class RoomMenuComponent {
   protected readonly sound = inject(SoundService);
+  /** Its own switch, shown only where the browser can vibrate (not iPhone). */
+  protected readonly haptics = inject(HapticsService);
   protected readonly theme = inject(ThemeService);
   private readonly dialogs = inject(AppDialog);
   /** A tap on a menu item can come back as a click on the board under it. */

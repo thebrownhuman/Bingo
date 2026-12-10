@@ -31,7 +31,7 @@ used in the browser, but it will not install.
 | Feature | Where | Notes |
 | --- | --- | --- |
 | Sounds | All browsers | Number called, your turn, line, win/lose, someone joins your room. Synthesized, no audio files. On by default; the room menu's **Sounds** toggle turns them off (remembered on the device). Phones only allow sound after the first tap on the page. |
-| Vibration | Android | A buzz when your turn comes up and a short rhythm when you win. On by default, kept apart from the sound setting. iPhone Safari has no vibration API, so it never vibrates. |
+| Vibration | Android | A buzz when your turn comes up and a short rhythm when you win. On by default; the room menu's **Vibration** toggle, next to Sounds, turns it off (remembered on the device, apart from the sound setting). iPhone Safari has no vibration API, so it never vibrates and the toggle is hidden. |
 | Screen stays on | Chrome/Edge on Android, Safari 16.4+ on iPhone | While a game is in progress on screen. Released when the game ends or you leave the room. If the browser refuses (battery saver), the screen sleeps as usual. |
 | Offline | All browsers with service workers | The app shell, fonts and icons are cached, so the app opens without a network and says "You're offline". Playing needs the server, so the board comes back once the connection does; turns missed meanwhile are called for you. |
 | Updates | All browsers with service workers | A new version is downloaded in the background and a **New version available — Reload** toast appears. It never reloads by itself, and it waits until a game in progress has ended. |
