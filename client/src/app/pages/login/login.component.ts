@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
+import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { FlashService } from '../../core/flash.service';
 import { safeRedirect } from '../../core/invite';
 import { ThemeService } from '../../core/theme.service';
@@ -17,7 +18,7 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
 
 @Component({
   selector: 'app-login',
-  imports: [FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent],
+  imports: [FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -31,6 +32,7 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
         <svg icon="moon" />
       </button>
     </header>
+    <app-connection-banner />
     <main class="main auth">
       <section class="auth__hero">
         <div class="logo" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span><span>G</span><span>O</span></div>
@@ -109,9 +111,12 @@ export class LoginComponent {
       await this.auth.login(this.username.trim(), this.password, this.rememberMe);
       this.router.navigateByUrl(this.redirect ?? '/lobby');
     } catch (err) {
+      const unreachable = (err as { status?: number })?.status === 0;
       const message =
         (err as { error?: { error?: { message?: string } } })?.error?.error?.message ??
-        "Couldn't sign in. Check your username and password.";
+        (unreachable
+          ? "Couldn't reach Bingo Party. Check your connection and try again."
+          : "Couldn't sign in. Check your username and password.");
       this.errorMessage.set(message);
     } finally {
       this.loading.set(false);

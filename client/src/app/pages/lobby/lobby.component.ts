@@ -10,6 +10,7 @@ import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.s
 import { MAX_PLAYERS, MIN_PLAYERS } from '../../core/models';
 import { newPasswordError, passwordBytes, PASSWORD_MAX_BYTES } from '../../core/password-rules';
 import { openHowToPlay } from '../../components/how-to-play/how-to-play.component';
+import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { PasswordRulesComponent } from '../../components/shared/password-rules.component';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { ToastService } from '../../ui/toast.service';
@@ -37,6 +38,7 @@ export const DEFAULT_SEATS = 6;
     IconComponent,
     GameStatsComponent,
     GameListComponent,
+    ConnectionBannerComponent,
   ],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -55,6 +57,7 @@ export const DEFAULT_SEATS = 6;
         <app-avatar size="sm" [name]="displayName" />
       </button>
     </header>
+    <app-connection-banner />
 
     <main class="main lobby">
       <div class="lobby__hello">

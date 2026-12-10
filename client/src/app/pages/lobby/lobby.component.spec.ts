@@ -15,6 +15,7 @@ import { ToastService } from '../../ui/toast.service';
 class FakeSocket {
   readonly state = signal<PublicPartyState | null>(null);
   readonly liveRoomCode = signal<string | null>(null);
+  readonly reconnecting = signal(false);
   readonly connect = jasmine.createSpy('connect');
   readonly disconnect = jasmine.createSpy('disconnect');
   readonly createParty = jasmine.createSpy('createParty').and.resolveTo({ ok: true, roomCode: 'Q7RM' });
