@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures';
 import { createParty } from '../support/game';
 
@@ -20,12 +20,29 @@ test('the app manifest is linked and served, with its icons', async ({ page }) =
   }
 });
 
-/** A switch in the room menu, opening the menu first if picking an item closed it. */
-async function menuSwitch(page: Page, name: string) {
-  if (!(await page.getByRole('menu', { name: 'Room menu' }).isVisible())) {
-    await page.getByRole('button', { name: 'Room menu' }).click();
-  }
-  return page.getByRole('menuitemcheckbox', { name });
+const roomMenu = (page: Page) => page.getByRole('menu', { name: 'Room menu' });
+
+/** Opens the room menu (it must be closed) and returns one of its switches. */
+async function openSwitch(page: Page, name: string): Promise<Locator> {
+  await expect(roomMenu(page)).toBeHidden();
+  await page.getByRole('button', { name: 'Room menu' }).click();
+  await expect(roomMenu(page)).toBeVisible();
+  return roomMenu(page).getByRole('menuitemcheckbox', { name });
+}
+
+/** Checks a switch, then closes the menu with Escape. */
+async function expectSwitch(page: Page, name: string, on: boolean): Promise<void> {
+  const item = await openSwitch(page, name);
+  if (on) await expect(item).toBeChecked();
+  else await expect(item).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(roomMenu(page)).toBeHidden();
+}
+
+/** Flips a switch. A click on a CDK menu item closes the menu. */
+async function flip(page: Page, name: string): Promise<void> {
+  await (await openSwitch(page, name)).click();
+  await expect(roomMenu(page)).toBeHidden();
 }
 
 test('the Sounds and Vibration switches stay off after a reload', async ({ players }) => {
@@ -36,20 +53,18 @@ test('the Sounds and Vibration switches stay off after a reload', async ({ playe
   expect(await page.evaluate(() => typeof navigator.vibrate === 'function')).toBe(true);
 
   for (const name of ['Sounds', 'Vibration']) {
-    const item = await menuSwitch(page, name);
-    await expect(item).toBeChecked();
-    await item.click();
-    await expect(await menuSwitch(page, name)).not.toBeChecked();
+    await expectSwitch(page, name, true);
+    await flip(page, name);
+    await expectSwitch(page, name, false);
   }
 
-  await page.keyboard.press('Escape');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Arrange your board' })).toBeVisible();
-  await expect(await menuSwitch(page, 'Sounds')).not.toBeChecked();
-  await expect(await menuSwitch(page, 'Vibration')).not.toBeChecked();
+  await expectSwitch(page, 'Sounds', false);
+  await expectSwitch(page, 'Vibration', false);
 
   // And back on, so the other switch is not just stuck.
-  await (await menuSwitch(page, 'Vibration')).click();
-  await expect(await menuSwitch(page, 'Vibration')).toBeChecked();
-  await expect(await menuSwitch(page, 'Sounds')).not.toBeChecked();
+  await flip(page, 'Vibration');
+  await expectSwitch(page, 'Vibration', true);
+  await expectSwitch(page, 'Sounds', false);
 });
