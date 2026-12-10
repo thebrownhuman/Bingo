@@ -6,6 +6,7 @@ import { GameRoomComponent } from './game-room.component';
 import { AuthService } from '../../core/auth.service';
 import { GameEnded, SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
+import { ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { GHOST_CLICK_MS, OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -98,6 +99,7 @@ describe('GameRoomComponent', () => {
           provide: SoundService,
           useValue: { muted: signal(false), toggleMute() {}, yourTurn() {}, numberCalled() {}, lineCompleted() {}, win() {}, lose() {} },
         },
+        { provide: ConfettiService, useValue: { celebrate: () => () => undefined } },
       ],
     }).compileComponents();
     TestBed.inject(AuthService).current.set({

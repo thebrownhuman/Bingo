@@ -15,6 +15,8 @@ export interface FakeWindowOptions {
   vibrate?: (pattern: number[]) => boolean;
   wakeLock?: { request(type: 'screen'): Promise<unknown> };
   storage?: Record<string, string>;
+  /** `(prefers-reduced-motion: reduce)` matches. */
+  reducedMotion?: boolean;
 }
 
 export interface FakeWindow {
@@ -52,7 +54,14 @@ export function fakeWindow(options: FakeWindowOptions = {}): FakeWindow {
   win['navigator'] = navigator;
   win['location'] = { reload };
   win['matchMedia'] = (query: string) =>
-    query === displayMode.media ? displayMode : { matches: false, media: query, addEventListener() {}, removeEventListener() {} };
+    query === displayMode.media
+      ? displayMode
+      : {
+          matches: /prefers-reduced-motion/.test(query) && !!options.reducedMotion,
+          media: query,
+          addEventListener() {},
+          removeEventListener() {},
+        };
   win['localStorage'] = {
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => void store.set(key, String(value)),
