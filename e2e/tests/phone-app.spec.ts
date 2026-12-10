@@ -45,14 +45,16 @@ async function flip(page: Page, name: string): Promise<void> {
   await expect(roomMenu(page)).toBeHidden();
 }
 
-test('the Sounds and Vibration switches stay off after a reload', async ({ players }) => {
+test('the Sounds, Voice and Vibration switches stay off after a reload', async ({ players }) => {
   const [ava] = await players(1);
   const { page } = ava;
   await createParty(page);
   // Vibration is offered only where the browser can vibrate (Chrome can; iPhone Safari can't).
   expect(await page.evaluate(() => typeof navigator.vibrate === 'function')).toBe(true);
+  // Voice is offered only where the browser can speak (Chrome and iPhone Safari both can).
+  expect(await page.evaluate(() => 'speechSynthesis' in window)).toBe(true);
 
-  for (const name of ['Sounds', 'Vibration']) {
+  for (const name of ['Sounds', 'Voice', 'Vibration']) {
     await expectSwitch(page, name, true);
     await flip(page, name);
     await expectSwitch(page, name, false);
@@ -61,10 +63,13 @@ test('the Sounds and Vibration switches stay off after a reload', async ({ playe
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Arrange your board' })).toBeVisible();
   await expectSwitch(page, 'Sounds', false);
+  await expectSwitch(page, 'Voice', false);
   await expectSwitch(page, 'Vibration', false);
 
-  // And back on, so the other switch is not just stuck.
+  // And back on, so the switches are not just stuck.
+  await flip(page, 'Voice');
   await flip(page, 'Vibration');
+  await expectSwitch(page, 'Voice', true);
   await expectSwitch(page, 'Vibration', true);
   await expectSwitch(page, 'Sounds', false);
 });

@@ -5,6 +5,7 @@ import { HapticsService } from '../../core/haptics.service';
 import { PartyStatus } from '../../core/models';
 import { SoundService } from '../../core/sound.service';
 import { ThemeService } from '../../core/theme.service';
+import { VoiceService } from '../../core/voice.service';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { IconComponent } from '../../ui/icon.component';
@@ -12,8 +13,8 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
 
 /**
  * The room's "⋯" menu (CDK Menu: arrow keys, Esc, focus return). Holds the
- * settings that used to float as buttons (sounds, vibration where the phone
- * can, dark mode), how to play, and the room actions for the current phase. The page owns what each
+ * settings that used to float as buttons (sounds, spoken calls and vibration
+ * where the browser can, dark mode), how to play, and the room actions for the current phase. The page owns what each
  * action does.
  */
 @Component({
@@ -41,6 +42,14 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <span class="switch"><span>Sounds</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="!sound.muted()" /></span>
         </button>
+        @if (voice.supported) {
+          <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="voice.enabled()"
+                  (cdkMenuItemTriggered)="voice.toggle()">
+            <svg icon="voice"></svg>
+            <span class="switch"><span>Voice</span><input type="checkbox" role="presentation" tabindex="-1"
+                  aria-hidden="true" [checked]="voice.enabled()" /></span>
+          </button>
+        }
         @if (haptics.supported) {
           <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="haptics.enabled()"
                   (cdkMenuItemTriggered)="haptics.toggle()">
@@ -86,6 +95,8 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
 })
 export class RoomMenuComponent {
   protected readonly sound = inject(SoundService);
+  /** Spoken calls: its own switch, shown only where the browser can speak. */
+  protected readonly voice = inject(VoiceService);
   /** Its own switch, shown only where the browser can vibrate (not iPhone). */
   protected readonly haptics = inject(HapticsService);
   protected readonly theme = inject(ThemeService);
