@@ -29,6 +29,15 @@ design export the visual language was pulled from.
   instead of the default 12-hour one. No password is ever stored on the device; older
   builds that saved the password in `localStorage` have it wiped on startup.
 
+## On a phone
+
+Bingo Party installs to a phone's home screen and opens full screen like an app, with no
+app store: **Install app** in the lobby (or the browser menu) on Android, **Share → Add to
+Home Screen** on iPhone. It plays sounds, buzzes on your turn and on a win (Android), keeps
+the screen on during a game, opens offline, and offers new versions with a toast instead of
+reloading mid-game. Sounds and Vibration are toggles in the room menu. Installing needs
+HTTPS (or `localhost`). Details, limits and how it is built: [docs/PHONE-APP.md](docs/PHONE-APP.md).
+
 ## Local development
 
 **Backend** (Node 22+):
