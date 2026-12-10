@@ -10,10 +10,14 @@
  *   METRICS_PORT      sidecar port on 127.0.0.1 (default PORT + 1)
  *   LOAD_TIMING       optional JSON passed to configureTiming (smoke runs only)
  *   LOAD_TRACK_TIMERS "0" turns off timer call-site tracking
- *   LOAD_PATCH_BYID   "1" measures the suggested userStore.byId fix (index, not a full scan)
+ *   LOAD_PATCH_BYID   "1" measures the suggested userStore.byId fix (index, not a full scan;
+ *                     only meaningful for the old disk-backed store)
+ *   LOAD_STALL        fault injection, e.g. "120,300:10000" blocks the event loop
+ *                     for 10 s at 120 s and 300 s uptime, to replay a long stall
  * Run with --expose-gc so POST /gc works.
  *
  * Sidecar endpoints: GET /metrics, GET /parties, GET /timing, GET /errors,
+ * GET /invariants,
  * POST /gc, POST /heapsnapshot.
  */
 const http = require('http');
@@ -243,6 +247,9 @@ function sample() {
     parties: partySummary(),
     errors: { error: errorCount, warn: warnCount },
     userStore: stores,
+    userStoreWrites: typeof userStore.writeStats === 'function' ? userStore.writeStats() : null,
+    invariantViolations: seenViolations.size,
+    stalls: { count: stalls.count, maxMs: Math.round(stalls.maxMs), list: stalls.list.slice(-10) },
     patchById: PATCH_BYID,
   };
 }
@@ -257,6 +264,7 @@ function startSidecar() {
     try {
       if (req.method === 'GET' && req.url === '/metrics') return json(res, 200, sample());
       if (req.method === 'GET' && req.url === '/timing') return json(res, 200, { ...timing });
+      if (req.method === 'GET' && req.url === '/invariants') return json(res, 200, { count: seenViolations.size, violations: invariantViolations });
       if (req.method === 'GET' && req.url === '/errors') return json(res, 200, { errorCount, warnCount, lines: errorLines });
       if (req.method === 'GET' && req.url === '/parties') {
         return json(
@@ -292,9 +300,81 @@ function startSidecar() {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Invariant probe: a user may be a live (not quit) player in at most one
+// party that hasn't finished. Checked every second; each distinct violation
+// is logged once with a snapshot of the rooms involved.
+// ---------------------------------------------------------------------------
+const invariantViolations = [];
+const seenViolations = new Set();
+function checkInvariants() {
+  const live = new Map();
+  for (const party of partyStore.all()) {
+    if (party.status === 'finished') continue;
+    for (const [userId, player] of party.players) {
+      if (player.quit) continue;
+      if (!live.has(userId)) live.set(userId, []);
+      live.get(userId).push(party);
+    }
+  }
+  for (const [userId, parties] of live) {
+    if (parties.length < 2) continue;
+    const key = `${userId}|${parties.map((p) => p.roomCode).sort().join(',')}`;
+    if (seenViolations.has(key)) continue;
+    seenViolations.add(key);
+    const rooms = parties.map((p) => ({
+      roomCode: p.roomCode,
+      status: p.status,
+      admin: p.adminUserId,
+      players: [...p.players.values()].map((pl) => `${pl.userId}${pl.connected ? '' : '/off'}${pl.away ? '/away' : ''}${pl.quit ? '/quit' : ''}`),
+    }));
+    const entry = { at: new Date().toISOString(), uptimeSec: Math.round(process.uptime()), userId, rooms };
+    if (invariantViolations.length < 50) invariantViolations.push(entry);
+    console.log(`[invariant] user live in two parties: ${JSON.stringify(entry)}`);
+  }
+}
+setInterval(checkInvariants, 1000).unref();
+
+// Stall detector: a 100 ms ticker. A tick more than 1 s late means the event
+// loop was blocked that long. monitorEventLoopDelay alone can miss a single
+// long block that ends just before a sample is taken.
+const STALL_TICK_MS = 100;
+const stalls = { count: 0, maxMs: 0, list: [] };
+let lastTick = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  const lateMs = now - lastTick - STALL_TICK_MS;
+  lastTick = now;
+  if (lateMs <= 1000) return;
+  stalls.count += 1;
+  stalls.maxMs = Math.max(stalls.maxMs, lateMs);
+  if (stalls.list.length < 50) stalls.list.push({ uptimeSec: Math.round(process.uptime()), ms: Math.round(lateMs) });
+  console.log(`[harness] event loop stalled for ${Math.round(lateMs)} ms`);
+}, STALL_TICK_MS).unref();
+
+const STALL = (() => {
+  const raw = process.env.LOAD_STALL;
+  if (!raw) return null;
+  const [times, ms] = raw.split(':');
+  return { at: times.split(',').map(Number).filter((n) => n > 0), ms: Number(ms) || 10_000 };
+})();
+function scheduleStalls() {
+  if (!STALL) return;
+  for (const t of STALL.at) {
+    setTimeout(() => {
+      console.log(`[harness] injected stall: blocking the event loop for ${STALL.ms} ms at ${Math.round(process.uptime())} s`);
+      const until = Date.now() + STALL.ms;
+      while (Date.now() < until) {
+        // busy wait: fault injection
+      }
+    }, Math.max(0, t * 1000 - process.uptime() * 1000)).unref();
+  }
+}
+
 startServer(PORT).then((server) => {
   installProcessHandlers(server);
   io = server.io;
+  scheduleStalls();
   console.log(`[harness] Bingo Party server listening on port ${server.port}`);
   console.log(`[harness] timing ${JSON.stringify(timing)} patchById=${PATCH_BYID}`);
   startSidecar();

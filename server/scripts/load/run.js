@@ -9,6 +9,7 @@
  *   node scripts/load/run.js --rooms 8 --duration 90 --fast-timers  (smoke)
  *   --accounts 1100   make sure at least this many bot accounts (player files) exist
  *   --patch-byid      measure the suggested userStore.byId fix (harness monkeypatch)
+ *   --inject-stall T1,T2:MS  block the server's event loop for MS ms at T1, T2 s uptime (fault injection)
  *
  * What it does:
  *   1. Seeds the admin into a private players dir (state dir), then boots the
@@ -95,6 +96,7 @@ function parseArgs(argv) {
       case '--sample': opts.sampleSec = Number(next()); break;
       case '--accounts': opts.accounts = Number(next()); break;
       case '--patch-byid': opts.patchById = true; break;
+      case '--inject-stall': opts.injectStall = next(); break;
       default:
         throw new Error(`Unknown option ${arg}`);
     }
@@ -392,6 +394,8 @@ function startHarness(opts, secrets, playersDir, runDir) {
     BINGO_PLAYERS_DIR: playersDir,
     LOAD_SNAPSHOT_DIR: runDir,
   };
+  if (opts.injectStall) env.LOAD_STALL = opts.injectStall;
+  else delete env.LOAD_STALL;
   if (opts.patchById) env.LOAD_PATCH_BYID = '1';
   else delete env.LOAD_PATCH_BYID;
   if (opts.fastTimers) env.LOAD_TIMING = JSON.stringify(FAST_TIMING);
@@ -637,6 +641,8 @@ async function main() {
     timeline.write(JSON.stringify({ phase: 'final', ...final }) + '\n');
     const leftParties = (await metricsApi.req('GET', '/parties')).data;
     const errors = (await metricsApi.req('GET', '/errors')).data;
+    const invariantsRes = await metricsApi.req('GET', '/invariants');
+    const invariants = invariantsRes.data && typeof invariantsRes.data.count === 'number' ? invariantsRes.data : null;
     timeline.end();
 
     // Merge worker stats.
@@ -775,6 +781,8 @@ async function main() {
         workersStarted: workers.length,
       },
       serverErrors: { errorCount: errors.errorCount, warnCount: errors.warnCount, lines: errors.lines.slice(-40) },
+      invariants,
+      stalls: final.stalls || null,
     };
 
     const checks = [
@@ -791,6 +799,8 @@ async function main() {
       ['timers back to baseline', final.trackedTimers == null || final.trackedTimers <= baseline.trackedTimers],
       ['no server errors or warnings logged', errors.errorCount === 0 && errors.warnCount === 0],
       ['server stayed up', server.exitCode === null],
+      ['server invariant: at most one live party per user', !invariants || invariants.count === 0],
+      ['no event-loop stall over 1 s', !final.stalls || final.stalls.count === 0],
     ];
     if (rateLimit) {
       checks.push(['event flood rate-limited (20 burst)', rateLimit.eventFlood.pass]);
@@ -878,6 +888,8 @@ function renderMarkdown(s) {
   if (s.history.mismatches.length || s.history.duplicates.length) lines.push('', '## History problems', '', '```', JSON.stringify({ mismatches: s.history.mismatches, duplicates: s.history.duplicates }, null, 1), '```');
   if (s.cleanup.lateCloseCount || s.cleanup.partiesLeft) lines.push('', '## Cleanup problems', '', '```', JSON.stringify(s.cleanup, null, 1), '```');
   if (s.serverErrors.errorCount || s.serverErrors.warnCount) lines.push('', '## Server log errors', '', '```', s.serverErrors.lines.join('\n'), '```');
+  if (s.invariants && s.invariants.count) lines.push('', '## Server invariant violations', '', '```', JSON.stringify(s.invariants.violations, null, 1), '```');
+  if (s.stalls && s.stalls.count) lines.push('', `## Event-loop stalls over 1 s: ${s.stalls.count} (max ${s.stalls.maxMs} ms)`, '', '```', JSON.stringify(s.stalls.list), '```');
   lines.push('', '## Heap after forced GC over time', '', '| t (s) | heap MB | RSS MB | parties | sockets |', '|---|---|---|---|---|');
   for (const g of s.server.heapAfterGc) lines.push(`| ${g.t} | ${g.heapMB} | ${g.rssMB} | ${g.parties} | ${g.sockets} |`);
   lines.push('');

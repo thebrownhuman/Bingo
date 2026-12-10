@@ -84,6 +84,7 @@ function errorDetail(event, error, bot) {
     stateRoom: s ? s.roomCode : null,
     stateStatus: s ? s.status : null,
     removed: bot.removed.slice(-2),
+    trace: bot.traceLog.slice(),
     at: new Date().toISOString(),
   });
 }
@@ -140,6 +141,8 @@ class Bot {
     this.removed = [];
     this.ended = [];
     this.resumes = [];
+    this.traceLog = [];
+    this.goneRoom = null;
     this.kickedEvents = 0;
     this.turnKey = null;
     this.turnRetries = 0;
@@ -200,7 +203,10 @@ class Bot {
         resolve();
       };
       const timer = setTimeout(() => done(new Error('connect timeout')), 25_000);
-      const onReady = () => done();
+      const onReady = () => {
+        this.trace('connected');
+        done();
+      };
       const onErr = (e) => done(new Error(`connect_error: ${e && e.message}`));
       const onConflict = () => {
         inc(stats.counts, 'sessionConflicts');
@@ -212,11 +218,22 @@ class Bot {
     });
   }
 
+  trace(ev) {
+    this.traceLog.push(`${new Date().toISOString().slice(14, 23)} ${ev}`);
+    if (this.traceLog.length > 14) this.traceLog.shift();
+  }
+
   wire(socket) {
     socket.on('state', (s) => {
       if (socket === this.socket) this.onState(s);
     });
     socket.on('party:removed', (e) => {
+      this.trace(`removed ${e && e.roomCode} ${e && e.reason}`);
+      // Like the real client, a bot removed from a room stops acting on that room's last state.
+      if (e && this.state && e.roomCode === this.state.roomCode) {
+        this.goneRoom = e.roomCode;
+        this.turnKey = null;
+      }
       this.removed.push({ ...(e || {}), at: Date.now() });
       this.poke();
     });
@@ -229,6 +246,7 @@ class Bot {
       this.poke();
     });
     socket.on('party:resume', (e) => {
+      this.trace(`resume ${e && e.roomCode}`);
       this.resumes.push({ ...(e || {}), at: Date.now() });
       this.poke();
     });
@@ -258,6 +276,7 @@ class Bot {
 
   /** Socket closes, like a phone losing signal: the server sees "disconnecting" at once. */
   drop() {
+    this.trace('drop');
     this.lastDropAt = Date.now();
     this.expectDisconnect = true;
     this.dropped = true;
@@ -399,7 +418,9 @@ class Bot {
 
   onState(s) {
     const recvAt = Date.now();
+    this.trace(`state ${s.roomCode} ${s.status} calls=${s.calls.length}${s.currentTurnUserId === this.id ? ' my-turn' : ''} room=${this.room && this.room.code}`);
     inc(stats.counts, 'statesReceived');
+    if (s.roomCode === this.goneRoom) this.goneRoom = null; // a fresh state means it is back in
     const prev = this.state && this.state.roomCode === s.roomCode ? this.state : null;
     const wasContinuous = this.continuous;
     this.state = s;
@@ -416,7 +437,7 @@ class Bot {
 
   maybeCall() {
     const s = this.state;
-    if (!s || !this.room || s.roomCode !== this.room.code || !this.connected || this.frozen) return;
+    if (!s || !this.room || s.roomCode !== this.room.code || s.roomCode === this.goneRoom || !this.connected || this.frozen) return;
     if (s.status !== 'in_progress' || s.currentTurnUserId !== this.id) return;
     const me = player(s, this.id);
     if (!me || me.quit) return;
@@ -437,10 +458,13 @@ class Bot {
     const s = this.state;
     if (!s || `${s.roomCode}|${s.calls.length}` !== key || s.status !== 'in_progress' || s.currentTurnUserId !== this.id) return;
     if (!this.connected || this.frozen) return;
+    // The think delay can outlive the room: kicked or closed meanwhile, or the slot already moved on to its next party.
+    if (s.roomCode === this.goneRoom || !this.room || this.room.code !== s.roomCode) return;
     const called = new Set(s.calledNumbers);
     const options = allNumbers().filter((n) => !called.has(n));
     const number = options[Math.floor(Math.random() * options.length)];
     const room = this.room;
+    this.trace(`call ${s.roomCode} #${number} room=${room && room.code}`);
     const res = await this.emitAck('game:call', { roomCode: s.roomCode, number });
     if (res.ok) {
       // Epoch at ack time: another bot can see the new game and call before the host's game:start ack is handled.
@@ -1061,7 +1085,9 @@ function pickWeighted(weights) {
 
 function makePlan(slot, cycle) {
   let scenario;
+  const forced = cfg.scenarios && !['all', 'plain'].includes(cfg.scenarios) ? cfg.scenarios.split(',') : null;
   if (cfg.scenarios === 'plain') scenario = 'plain';
+  else if (forced) scenario = forced[(slot.index + cycle) % forced.length];
   else if (cycle === 0) scenario = SCENARIO_ORDER[slot.index % SCENARIO_ORDER.length];
   else {
     const weights = { ...LATER_WEIGHTS };
