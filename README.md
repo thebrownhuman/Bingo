@@ -83,7 +83,8 @@ browser context per player: tap-to-swap and ready, a win, co-winners on the same
 call, the 8-seat cap, kicks, "End game", a dropped player going away and being
 auto-called (and still winning on return), host hand-over, the pause with
 nobody online, invite links, reload, leaving, the admin panel, the forced
-password change after an admin reset, and the dark theme. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
+password change after an admin reset, the dark theme, the app manifest, and the
+Sounds and Vibration switches. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
 
 ```bash
 cd server && npm install && cd ../client && npm install && cd ../e2e
