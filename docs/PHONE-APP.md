@@ -45,7 +45,9 @@ used in the browser, but it will not install.
   and an SVG. Nothing is downloaded.
 - Service worker: `@angular/service-worker`, production builds only
   (`client/ngsw-config.json`). It never caches `/bingo/api/` or
-  `/bingo/socket.io/`.
+  `/bingo/socket.io/`. Its `navigationUrls` are matched against the path
+  inside the worker's scope (`/login`, not `/bingo/login`), so they are
+  written without `/bingo`.
 - nginx serves `ngsw-worker.js`, `ngsw.json` and the manifest with
   `Cache-Control: no-cache` (the manifest as `application/manifest+json`), so
   updates are seen at once. The CSP adds only `worker-src 'self'` and

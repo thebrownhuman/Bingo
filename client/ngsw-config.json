@@ -27,12 +27,12 @@
     }
   ],
   "navigationUrls": [
-    "/bingo/**",
-    "!/bingo/**/*.*",
-    "!/bingo/**/*__*",
-    "!/bingo/**/*__*/**",
-    "!/bingo/api/**",
-    "!/bingo/socket.io/**"
+    "/**",
+    "!/**/*.*",
+    "!/**/*__*",
+    "!/**/*__*/**",
+    "!/api/**",
+    "!/socket.io/**"
   ],
   "navigationRequestStrategy": "performance"
 }
