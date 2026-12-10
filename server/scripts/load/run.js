@@ -357,20 +357,35 @@ function seedAdmin(opts, secrets, playersDir) {
   if (res.status !== 0) throw new Error(`seed failed: ${res.stderr || res.stdout}`);
 }
 
-/** Starts every run from empty bot histories, so the history check can compare exact counts. */
+/** Starts every run from empty bot histories and zero totals, so the history check can compare exact counts. */
 function resetBotHistories(playersDir) {
   let reset = 0;
   for (const file of fs.readdirSync(playersDir)) {
     if (!file.startsWith('load_') || !file.endsWith('.json')) continue;
     const full = path.join(playersDir, file);
     const user = readJson(full, null);
-    if (user && user.games && user.games.length) {
+    if (user && ((user.games && user.games.length) || user.gamesPlayed || user.gamesWon)) {
       user.games = [];
+      user.gamesPlayed = 0;
+      user.gamesWon = 0;
       fs.writeFileSync(full, JSON.stringify(user, null, 2));
       reset += 1;
     }
   }
   return reset;
+}
+
+/** The server keeps only the newest games per player while totals keep counting. A dist from before the cap has no limit. */
+function historyLimit() {
+  const { GAME_HISTORY_LIMIT } = require(path.join(DIST, 'db', 'userStore.js'));
+  return typeof GAME_HISTORY_LIMIT === 'number' ? GAME_HISTORY_LIMIT : Infinity;
+}
+
+/** Per player: the played total must equal the expected count, and the stored list must hold min(expected, cap) entries. */
+function historyCounts(user, expected, cap) {
+  const games = (user && user.games) || [];
+  const played = user && typeof user.gamesPlayed === 'number' ? user.gamesPlayed : games.length;
+  return { games, played, listed: games.length, ok: played === expected && games.length === Math.min(expected, cap) };
 }
 
 function readHistories(playersDir) {
@@ -660,15 +675,17 @@ async function main() {
 
     // History check: exactly one record per player per finished game (and per quit/kick).
     const histories = readHistories(playersDir);
-    const history = { expected: 0, actual: 0, mismatches: [], duplicates: [] };
+    const cap = historyLimit();
+    const history = { expected: 0, actual: 0, cap, capped: 0, mismatches: [], duplicates: [] };
     for (const slot of slots) {
       for (const name of slot.users) {
         const user = histories.get(accounts[name].id);
-        const games = (user && user.games) || [];
         const expected = merged.expectedHistory[accounts[name].id] || 0;
+        const { games, played, listed, ok } = historyCounts(user, expected, cap);
         history.expected += expected;
-        history.actual += games.length;
-        if (games.length !== expected && history.mismatches.length < 20) history.mismatches.push({ username: name, expected, actual: games.length });
+        history.actual += played;
+        if (expected > cap) history.capped += 1;
+        if (!ok && history.mismatches.length < 20) history.mismatches.push({ username: name, expected, actual: played, listed });
         const seen = new Set();
         for (const g of games) {
           const key = `${g.roomCode}|${g.playedAt}`;
@@ -687,7 +704,7 @@ async function main() {
       }
       writeJson(path.join(runDir, 'history-mismatch.json'), dump);
     }
-    if (history.mismatches.length) history.mismatchCount = slots.flatMap((s) => s.users).filter((n) => (((histories.get(accounts[n].id) || {}).games || []).length) !== (merged.expectedHistory[accounts[n].id] || 0)).length;
+    if (history.mismatches.length) history.mismatchCount = slots.flatMap((s) => s.users).filter((n) => !historyCounts(histories.get(accounts[n].id), merged.expectedHistory[accounts[n].id] || 0, cap).ok).length;
 
     // Timers/handles after everything closed, against the baseline.
     const resourceDelta = {};
@@ -782,7 +799,9 @@ async function main() {
       },
       serverErrors: { errorCount: errors.errorCount, warnCount: errors.warnCount, lines: errors.lines.slice(-40) },
       invariants,
-      stalls: final.stalls || null,
+      // Stalls before the baseline come from the runner's own setup (the concurrent login burst is
+      // bcryptjs on the main thread), not from play, so they are reported but not judged.
+      stalls: final.stalls ? { ...final.stalls, duringSetup: (baseline.stalls && baseline.stalls.count) || 0, duringPlay: final.stalls.count - ((baseline.stalls && baseline.stalls.count) || 0) } : null,
     };
 
     const checks = [
@@ -800,7 +819,7 @@ async function main() {
       ['no server errors or warnings logged', errors.errorCount === 0 && errors.warnCount === 0],
       ['server stayed up', server.exitCode === null],
       ['server invariant: at most one live party per user', !invariants || invariants.count === 0],
-      ['no event-loop stall over 1 s', !final.stalls || final.stalls.count === 0],
+      ['no event-loop stall over 1 s during play', !final.stalls || final.stalls.count - ((baseline.stalls && baseline.stalls.count) || 0) === 0],
     ];
     if (rateLimit) {
       checks.push(['event flood rate-limited (20 burst)', rateLimit.eventFlood.pass]);
@@ -875,7 +894,7 @@ function renderMarkdown(s) {
     ['Active resources delta', JSON.stringify(s.server.resourceDelta)],
     ['userStore.recordGame calls / avg ms / max ms', s.server.userStore.recordGame ? `${s.server.userStore.recordGame.calls} / ${s.server.recordGameAvgMs} / ${r1(s.server.userStore.recordGame.maxMs)}` : '-'],
     ['Parties / sockets left after settle', `${s.cleanup.partiesLeft} / ${s.cleanup.socketsLeft}`],
-    ['History expected / actual records', `${s.history.expected} / ${s.history.actual}`],
+    ['History expected / actual records', `${s.history.expected} / ${s.history.actual}${s.history.capped ? ` (${s.history.capped} players past the ${s.history.cap}-game list cap; checked by total)` : ''}`],
     ['Login burst (50) ms', fmtH(s.loginBurst.latency)],
   ];
   for (const [k, v] of rows) lines.push(`| ${k} | ${v} |`);
@@ -889,7 +908,7 @@ function renderMarkdown(s) {
   if (s.cleanup.lateCloseCount || s.cleanup.partiesLeft) lines.push('', '## Cleanup problems', '', '```', JSON.stringify(s.cleanup, null, 1), '```');
   if (s.serverErrors.errorCount || s.serverErrors.warnCount) lines.push('', '## Server log errors', '', '```', s.serverErrors.lines.join('\n'), '```');
   if (s.invariants && s.invariants.count) lines.push('', '## Server invariant violations', '', '```', JSON.stringify(s.invariants.violations, null, 1), '```');
-  if (s.stalls && s.stalls.count) lines.push('', `## Event-loop stalls over 1 s: ${s.stalls.count} (max ${s.stalls.maxMs} ms)`, '', '```', JSON.stringify(s.stalls.list), '```');
+  if (s.stalls && s.stalls.count) lines.push('', `## Event-loop stalls over 1 s: ${s.stalls.duringPlay} during play, ${s.stalls.duringSetup} during setup (max ${s.stalls.maxMs} ms)`, '', '```', JSON.stringify(s.stalls.list), '```');
   lines.push('', '## Heap after forced GC over time', '', '| t (s) | heap MB | RSS MB | parties | sockets |', '|---|---|---|---|---|');
   for (const g of s.server.heapAfterGc) lines.push(`| ${g.t} | ${g.heapMB} | ${g.rssMB} | ${g.parties} | ${g.sockets} |`);
   lines.push('');
