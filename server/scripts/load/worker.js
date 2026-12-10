@@ -258,6 +258,7 @@ class Bot {
 
   /** Socket closes, like a phone losing signal: the server sees "disconnecting" at once. */
   drop() {
+    this.lastDropAt = Date.now();
     this.expectDisconnect = true;
     this.dropped = true;
     this.turnKey = null;
@@ -440,16 +441,18 @@ class Bot {
     const options = allNumbers().filter((n) => !called.has(n));
     const number = options[Math.floor(Math.random() * options.length)];
     const room = this.room;
-    const epoch = room.epochId;
     const res = await this.emitAck('game:call', { roomCode: s.roomCode, number });
     if (res.ok) {
-      room.acked.push({ userId: this.id, number, epoch });
+      // Epoch at ack time: another bot can see the new game and call before the host's game:start ack is handled.
+      room.acked.push({ userId: this.id, number, epoch: room.epochId });
       inc(stats.counts, 'callsAcked');
       return;
     }
     // A victim whose think timer fires just as it quits or is kicked gets "not in this game": expected.
     const victimRace = res.error === 'You are not in this game.' && room.victim === this && room.plan && ['quit', 'kick-game'].includes(room.plan.scenario);
+    const staleAfterRemoval = res.error === 'Room not found.' && this.removed.some((e) => e.roomCode === s.roomCode);
     if (RACE_ERRORS.has(res.error) || victimRace) inc(stats.races, res.error);
+    else if (staleAfterRemoval) inc(stats.races, 'game:call on stale state after removal');
     else if (res.error !== '__not_connected') {
       inc(stats.errors, `game:call: ${res.error}`);
       errorDetail('game:call', res.error, this);
@@ -690,7 +693,15 @@ class Room {
     }
     for (const c of calls) {
       if (c.auto) continue;
-      if (!mine.some((a) => a.number === c.number && a.userId === c.byUserId)) anomaly('manual-call-without-ack', `${this.code} ${c.byUserId} #${c.number}`);
+      if (mine.some((a) => a.number === c.number && a.userId === c.byUserId)) continue;
+      const b = this.byId.get(c.byUserId);
+      // The server took the call, then the caller's socket was dropped before the ack came back.
+      if (b && b.lastDropAt && Math.abs(b.lastDropAt - c.at) < 2_000) {
+        inc(stats.races, 'call taken, ack lost to socket drop');
+        continue;
+      }
+      const idx = calls.indexOf(c) + 1;
+      anomaly('manual-call-without-ack', `${this.code} ${b ? b.name : c.byUserId} #${c.number} call ${idx}/${calls.length} scenario=${this.plan && this.plan.scenario} speed=${this.plan && this.plan.speed} victim=${this.victim === b} lastDrop=${b && b.lastDropAt ? b.lastDropAt - c.at : 'none'}ms`);
     }
     this.acked = this.acked.filter((a) => a.epoch !== this.epochId);
   }
@@ -870,7 +881,12 @@ class Room {
       case 'kick-game': {
         const host = this.hostBot();
         if (host === v) return;
-        if (!host.check('party:kick', await host.emitAck('party:kick', { roomCode: code, targetUserId: v.id }))) return;
+        const kick = await host.emitAck('party:kick', { roomCode: code, targetUserId: v.id });
+        if (!kick.ok && kick.error === 'There is nobody to remove right now.' && !inProgress()) {
+          inc(stats.races, 'party:kick after game finished');
+          return;
+        }
+        if (!host.check('party:kick', kick)) return;
         inc(stats.counts, 'kicks');
         await v.waitUntil(() => v.removed.some((e) => e.roomCode === code && e.reason === 'kicked'), 5_000, 'kick notice (game)');
         return;
@@ -878,7 +894,13 @@ class Room {
       case 'end': {
         const host = this.hostBot();
         this.endRequested = true;
-        if (!host.check('game:end', await host.emitAck('game:end', { roomCode: code }))) {
+        const end = await host.emitAck('game:end', { roomCode: code });
+        if (!end.ok && end.error === 'There is no game in progress to end.' && !inProgress()) {
+          inc(stats.races, 'game:end after game finished');
+          this.endRequested = false;
+          return;
+        }
+        if (!host.check('game:end', end)) {
           this.endRequested = false;
           return;
         }
