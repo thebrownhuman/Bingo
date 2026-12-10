@@ -204,7 +204,14 @@ function andList(items: string[]): string {
                     <h2 class="card__title" id="ready-h">Who's ready</h2>
                     <span class="chip">{{ readyCount() }} of {{ s.players.length }}</span>
                   </div>
-                  <app-player-list [players]="s.players" [adminUserId]="s.adminUserId" [meId]="meId()" status="setup" />
+                  <app-player-list
+                    [players]="s.players"
+                    [adminUserId]="s.adminUserId"
+                    [meId]="meId()"
+                    status="setup"
+                    [showKick]="isHost()"
+                    (kick)="confirmKick($event)"
+                  />
                 </section>
                 <app-room-invite [code]="s.roomCode" />
               </aside>

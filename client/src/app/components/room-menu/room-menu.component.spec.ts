@@ -66,8 +66,20 @@ describe('RoomMenuComponent', () => {
     expect(fixture.componentInstance.events).toEqual(['remove', 'end', 'quit']);
   });
 
+  it('gives the host Remove a player during setup, without End game', () => {
+    const items = open('setup', true);
+    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Remove a player…', 'Leave party']);
+    items[4].click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.events).toEqual(['remove']);
+  });
+
   it('hides host tools from guests and Quit from players who already quit', () => {
     expect(labels(open('in_progress', false, true))).toEqual(['How to play', 'Sounds', 'Dark mode']);
+  });
+
+  it('hides host tools once the game is over', () => {
+    expect(labels(open('finished', true))).toEqual(['How to play', 'Sounds', 'Dark mode', 'Leave party']);
   });
 
   it('reports its close so the closing tap cannot land on the board below', () => {

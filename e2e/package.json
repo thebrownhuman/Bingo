@@ -1,0 +1,21 @@
+{
+  "name": "bingo-party-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser end-to-end tests for Bingo Party (Playwright).",
+  "scripts": {
+    "test": "playwright test",
+    "test:desktop": "playwright test --project=desktop",
+    "test:phone": "playwright test --project=phone",
+    "report": "playwright show-report",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.0.0",
+    "typescript": "~5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
