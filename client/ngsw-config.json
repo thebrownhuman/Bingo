@@ -1,0 +1,38 @@
+{
+  "$schema": "./node_modules/@angular/service-worker/config/schema.json",
+  "index": "/index.html",
+  "assetGroups": [
+    {
+      "name": "shell",
+      "installMode": "prefetch",
+      "updateMode": "prefetch",
+      "resources": {
+        "files": [
+          "/index.html",
+          "/manifest.webmanifest",
+          "/favicon.ico",
+          "/*.css",
+          "/*.js",
+          "/fonts/*.woff2"
+        ]
+      }
+    },
+    {
+      "name": "icons",
+      "installMode": "lazy",
+      "updateMode": "prefetch",
+      "resources": {
+        "files": ["/icons/**"]
+      }
+    }
+  ],
+  "navigationUrls": [
+    "/bingo/**",
+    "!/bingo/**/*.*",
+    "!/bingo/**/*__*",
+    "!/bingo/**/*__*/**",
+    "!/bingo/api/**",
+    "!/bingo/socket.io/**"
+  ],
+  "navigationRequestStrategy": "performance"
+}
