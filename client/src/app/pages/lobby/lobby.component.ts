@@ -10,6 +10,7 @@ import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.s
 import { MAX_PLAYERS, MIN_PLAYERS } from '../../core/models';
 import { newPasswordError, passwordBytes, PASSWORD_MAX_BYTES } from '../../core/password-rules';
 import { openHowToPlay } from '../../components/how-to-play/how-to-play.component';
+import { InstallAppComponent } from '../../components/install-app/install-app.component';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { PasswordRulesComponent } from '../../components/shared/password-rules.component';
 import { AppDialog } from '../../ui/app-dialog.service';
@@ -38,6 +39,7 @@ export const DEFAULT_SEATS = 6;
     IconComponent,
     GameStatsComponent,
     GameListComponent,
+    InstallAppComponent,
     ConnectionBannerComponent,
   ],
   host: { style: 'display:contents' },
@@ -118,6 +120,8 @@ export const DEFAULT_SEATS = 6;
         </app-field>
         <button type="submit" class="btn btn--block js-join" [busy]="busy() === 'join'" [disabled]="inParty()"><svg icon="arrow" />Join</button>
       </form>
+
+      <app-install-app />
 
       @if (profile(); as p) {
         @if (p.gamesPlayed > 0) {
