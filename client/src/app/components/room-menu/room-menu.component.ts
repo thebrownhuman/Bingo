@@ -46,15 +46,17 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <span class="switch"><span>Dark mode</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="theme.mode() === 'dark'" /></span>
         </button>
-        @if (phase() === 'in_progress' && isHost()) {
+        @if (isHost() && phase() !== 'finished') {
           <div class="menu__sep" role="separator"></div>
           <p class="menu__label eyebrow" aria-hidden="true">Host</p>
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="removePlayer.emit()">
             <svg icon="user-x"></svg>Remove a player…
           </button>
-          <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="endGame.emit()">
-            <svg icon="stop"></svg>End game for everyone
-          </button>
+          @if (phase() === 'in_progress') {
+            <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="endGame.emit()">
+              <svg icon="stop"></svg>End game for everyone
+            </button>
+          }
         }
         @if (phase() === 'in_progress' && !hasQuit()) {
           <div class="menu__sep" role="separator"></div>

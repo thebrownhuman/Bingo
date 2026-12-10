@@ -1,0 +1,268 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { Player } from './fixtures';
+
+/*
+ * Helpers that play the game through the UI, the way a player would.
+ *
+ * The client drops board taps that land within ~450 ms after a dialog, menu
+ * or toast closes (its mobile ghost-click guard), so every tap that matters
+ * is retried with `toPass` until its effect shows up, rather than slept on.
+ */
+
+const TAP_RETRY = { timeout: 20_000, intervals: [250, 500, 750] };
+
+// ---------------------------------------------------------------- lobby
+
+/** Sets the seat count, creates a party and returns its room code. */
+export async function createParty(page: Page, seats = 6): Promise<string> {
+  const num = page.locator('.stepper .num');
+  for (let i = 0; i < 8; i++) {
+    const now = Number(await num.textContent());
+    if (now === seats) break;
+    await page.getByRole('button', { name: now < seats ? 'More seats' : 'Fewer seats' }).click();
+    await expect(num).not.toHaveText(String(now));
+  }
+  await expect(num).toHaveText(String(seats));
+  await page.getByRole('button', { name: 'Create party' }).click();
+  await expect(page).toHaveURL(/\/room\/[A-Z0-9]{4}$/);
+  return page.url().split('/').pop()!;
+}
+
+export function roomCodeField(page: Page): Locator {
+  return page.getByLabel('Room code');
+}
+
+/** Joins a party by code from the lobby. */
+export async function joinParty(page: Page, code: string): Promise<void> {
+  await roomCodeField(page).fill(code);
+  await page.getByRole('button', { name: 'Join', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/room/${code}$`));
+  await expect(page.getByRole('heading', { name: 'Arrange your board' })).toBeVisible();
+}
+
+/** Host creates a party and everyone else joins it. Returns the room code. */
+export async function gatherParty(host: Player, others: Player[], seats = 6): Promise<string> {
+  const code = await createParty(host.page, seats);
+  for (const p of others) await joinParty(p.page, code);
+  await expect(seatsPill(host.page)).toHaveAccessibleName(`Players: ${others.length + 1} of ${seats} seats filled`);
+  return code;
+}
+
+export function seatsPill(page: Page): Locator {
+  return page.getByRole('button', { name: /^Players: \d+ of \d+ seats filled$/ });
+}
+
+// ---------------------------------------------------------------- board setup
+
+/** The 25 numbers on the setup board, by cell index (row by row). */
+export async function setupBoard(page: Page): Promise<number[]> {
+  const cells = page.locator('.board--setup [data-index]');
+  await expect(cells).toHaveCount(25);
+  return cells.evaluateAll((els) =>
+    els
+      .map((el) => [Number(el.getAttribute('data-index')), Number(el.textContent!.trim())] as const)
+      .sort((a, b) => a[0] - b[0])
+      .map(([, n]) => n),
+  );
+}
+
+function setupCell(page: Page, index: number): Locator {
+  return page.locator(`.board--setup [data-index="${index}"]`);
+}
+
+/** Puts `value` on cell `target` with tap-to-swap: tap one cell, then the other. */
+export async function placeNumber(page: Page, target: number, value: number): Promise<void> {
+  await expect(async () => {
+    const board = await setupBoard(page);
+    if (board[target] === value) return;
+    const from = board.indexOf(value);
+    const pressed = page.locator('.board--setup [data-index][aria-pressed="true"]');
+    const selected = (await pressed.count()) ? Number(await pressed.first().getAttribute('data-index')) : null;
+    if (selected !== null && selected !== target && selected !== from) {
+      await setupCell(page, selected).click(); // tapping the selected cell again clears it
+      await expect(setupCell(page, selected)).toHaveAttribute('aria-pressed', 'false', { timeout: 1000 });
+    }
+    if (selected !== target && selected !== from) {
+      await setupCell(page, target).click();
+      await expect(setupCell(page, target)).toHaveAttribute('aria-pressed', 'true', { timeout: 1000 });
+      // The swap bar names the picked number: "Swap N with…".
+      await expect(page.locator('.swapbar__n')).toHaveText(String(board[target]), { timeout: 1000 });
+    }
+    await setupCell(page, selected === from ? target : from).click();
+    await expect(setupCell(page, target)).toHaveText(String(value), { timeout: 1000 });
+  }).toPass(TAP_RETRY);
+  await expect(page.locator('.board--setup [aria-pressed="true"]')).toHaveCount(0);
+}
+
+/** Moves numbers so that `layout[index] === value` for every entry given. */
+export async function arrange(page: Page, wanted: ReadonlyArray<readonly [index: number, value: number]>): Promise<void> {
+  for (const [index, value] of wanted) await placeNumber(page, index, value);
+  const board = await setupBoard(page);
+  for (const [index, value] of wanted) expect(board[index], `cell ${index}`).toBe(value);
+}
+
+/** Taps "I'm ready" and waits for the room view (the arrange board goes away). */
+export async function markReady(page: Page): Promise<void> {
+  await page.getByRole('button', { name: "I'm ready" }).click();
+  await expect(page.locator('main.room')).toBeVisible();
+  await expect(page.locator('.board--setup')).toHaveCount(0);
+}
+
+/** Host starts the game once everyone is ready; waits until every player sees a board. */
+export async function startGame(host: Player, everyone: Player[]): Promise<void> {
+  const start = host.page.locator('.js-start');
+  await expect(start).toHaveText(/Start game/);
+  await expect(start).toBeEnabled();
+  await start.click();
+  await Promise.all(everyone.map((p) => expect(gameBoard(p.page)).toBeVisible()));
+}
+
+// ---------------------------------------------------------------- board rigging
+//
+// Bingo needs 5 complete lines (rows, columns, diagonals). Lines W = rows 0
+// and 4 plus columns 0, 2 and 4 cover the 19 cells in WIN_CELLS. A board
+// whose numbers on the six OTHER_CELLS are the "M" set completes exactly
+// those 5 lines at the moment the last of the other 19 numbers (the "S" set)
+// is called, and no line earlier than that: every other line holds an OTHER
+// cell. A board with the M numbers on BLOCK_CELLS has an M number in every
+// one of the 12 lines, so it has no line at all while only S is called.
+
+export const WIN_CELLS = [0, 1, 2, 3, 4, 5, 7, 9, 10, 12, 14, 15, 17, 19, 20, 21, 22, 23, 24];
+export const OTHER_CELLS = [6, 8, 11, 13, 16, 18];
+export const BLOCK_CELLS = [0, 6, 12, 18, 24, 4];
+
+/** The plan for one game, read from a reference board. */
+export interface Rig {
+  /** Numbers to call, in order; the last one completes everyone's 5 lines. */
+  calls: number[];
+  /** The six numbers that must not be called. */
+  spare: number[];
+  /** Layout entries that make a board win exactly on the last call. */
+  winner: Array<[number, number]>;
+  /** Layout entries that keep a board at 0 lines throughout. */
+  blocked: Array<[number, number]>;
+}
+
+export function rigFrom(reference: number[]): Rig {
+  const spare = OTHER_CELLS.map((i) => reference[i]);
+  return {
+    calls: WIN_CELLS.map((i) => reference[i]),
+    spare,
+    winner: OTHER_CELLS.map((i, k) => [i, spare[k]]),
+    blocked: BLOCK_CELLS.map((i, k) => [i, spare[k]]),
+  };
+}
+
+// ---------------------------------------------------------------- playing
+
+export function gameBoard(page: Page): Locator {
+  return page.locator('.board[role="grid"]');
+}
+
+export function overHeading(page: Page): Locator {
+  return page.locator('#over-heading');
+}
+
+/** "N of 5 lines" over the board. */
+export function linesCount(page: Page): Locator {
+  return page.locator('.board-head b');
+}
+
+function calledCell(page: Page, n: number): Locator {
+  return page.getByRole('button', { name: `${n}, called`, exact: true });
+}
+
+/** The player whose board currently offers numbers to call. */
+export async function turnHolder(players: Player[], timeout = 15_000): Promise<Player> {
+  let holder: Player | undefined;
+  await expect(async () => {
+    const open = await Promise.all(players.map((p) => p.page.locator('.board .cell.is-open').count()));
+    const at = open.findIndex((n) => n > 0);
+    expect(at, 'one player can call').toBeGreaterThanOrEqual(0);
+    holder = players[at];
+  }).toPass({ timeout, intervals: [100, 250, 500] });
+  return holder!;
+}
+
+/** Waits until a page shows `n` as called, or the game-over screen. */
+export async function expectCalled(page: Page, n: number, timeout = 10_000): Promise<void> {
+  await expect(calledCell(page, n).or(overHeading(page))).toBeVisible({ timeout });
+}
+
+/** `caller` taps "Call n" (retried past dropped taps); waits for every watcher to see it. */
+export async function callNumber(caller: Player, n: number, watchers: Player[] = [caller]): Promise<void> {
+  await expect(async () => {
+    const cell = caller.page.getByRole('button', { name: `Call ${n}`, exact: true });
+    if (await cell.count()) await cell.click({ timeout: 2000 });
+    await expectCalled(caller.page, n, 2000);
+  }).toPass(TAP_RETRY);
+  await Promise.all(watchers.map((w) => expectCalled(w.page, n)));
+}
+
+/** Calls each number in turn order: whoever holds the turn calls the next one. */
+export async function playCalls(players: Player[], numbers: number[], watchers: Player[] = players): Promise<void> {
+  for (const n of numbers) {
+    const holder = await turnHolder(players);
+    await callNumber(holder, n, watchers);
+  }
+}
+
+/** Numbers called so far, as one page shows them on its own board. */
+export async function calledOnBoard(page: Page): Promise<number[]> {
+  const labels = await gameBoard(page).getByRole('button', { name: /^\d+, called$/ }).evaluateAll((els) =>
+    els.map((el) => Number.parseInt(el.getAttribute('aria-label')!, 10)),
+  );
+  return labels.sort((a, b) => a - b);
+}
+
+// ---------------------------------------------------------------- room menu & dialogs
+
+export async function openRoomMenu(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Room menu' }).click();
+}
+
+/** Width at which the game shows the host buttons beside the board (`@container app (min-width:880px)` in app.css). */
+const WIDE_LAYOUT_PX = 880;
+
+/**
+ * A host control in game. Wide screens show "Remove a player" and "End game"
+ * buttons beside the board; phones keep them in the room menu. The layout is
+ * picked from the viewport, not from whether the button is on screen yet.
+ */
+export async function hostAction(page: Page, action: 'end' | 'remove'): Promise<void> {
+  if ((page.viewportSize()?.width ?? 0) >= WIDE_LAYOUT_PX) {
+    const button = action === 'end' ? page.locator('.js-end') : page.getByRole('button', { name: 'Remove a player', exact: true });
+    return button.click();
+  }
+  await openRoomMenu(page);
+  await page.getByRole('menuitem', { name: action === 'end' ? 'End game for everyone' : 'Remove a player…' }).click();
+}
+
+export function confirmButton(page: Page): Locator {
+  return page.locator('.js-confirm');
+}
+
+/** The question on a destructive confirm (remove, end game, leave), which opens as an alertdialog. */
+export function confirmDialog(page: Page, text: string): Locator {
+  return page.getByRole('alertdialog').getByText(text, { exact: true });
+}
+
+/** The in-game turn banner ("Your turn", "Ben's turn", "Ava is away", "Game paused"). */
+export function turnBanner(page: Page): Locator {
+  return page.getByRole('region', { name: 'Turn' });
+}
+
+/** The latest-call line over the called numbers, e.g. "16 auto-called for Ava". */
+export function latestCall(page: Page): Locator {
+  return page.getByRole('region', { name: 'Called numbers' }).locator('p').first();
+}
+
+/** The players' strip button for one player (in game). */
+export function stripEntry(page: Page, name: string): Locator {
+  return page.locator('app-players-strip').getByRole('button', { name: new RegExp(`^${name}( \\(you\\))?(, host)?\\.`) });
+}
+
+/** A toast whose title (and detail, which shares its paragraph) contains `text`. */
+export function toast(page: Page, text: string | RegExp): Locator {
+  return page.getByRole('region', { name: 'Notifications' }).locator('.toast__t').filter({ hasText: text });
+}

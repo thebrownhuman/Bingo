@@ -63,7 +63,37 @@ npm start      # http://localhost:4200/bingo/
 Tests: `cd server && npm test` (Vitest) and
 `cd client && npx ng test --watch=false --browsers=ChromeHeadless` (Karma). CI
 (`.github/workflows/ci.yml`) runs the server typecheck + tests, the client unit tests
-and the client production build on every push and PR.
+and the client production build on every push and PR, plus the end-to-end suite
+below and a Docker smoke test (`docker compose build`/`up`, both healthchecks,
+then `/healthz`, `/bingo/` and `/bingo/api/health` on port 4011).
+
+### End-to-end tests
+
+`e2e/` holds a Playwright suite that plays real games in the browser, one
+browser context per player: tap-to-swap and ready, a win, co-winners on the same
+call, the 8-seat cap, kicks, "End game", a dropped player going away and being
+auto-called (and still winning on return), host hand-over, the pause with
+nobody online, invite links, reload, leaving, the admin panel, the forced
+password change after an admin reset, and the dark theme. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
+
+```bash
+cd server && npm install && cd ../client && npm install && cd ../e2e
+npm install
+npm test               # both viewports; or npm run test:desktop / test:phone
+npm run report         # open the last HTML report (traces for failed tests)
+```
+
+The suite starts its own servers and never touches your dev setup: the API on
+port 3100 (from source, seeded into a throwaway `e2e/.data/` folder) and
+`ng serve` on port 4300 with its own proxy config (`e2e/proxy.conf.mjs`).
+Locally it drives your installed Google Chrome (`E2E_CHANNEL` picks another
+channel); CI uses Playwright's Chromium. Test accounts are made through the
+admin API, which also takes them through the forced password change; the
+harness clears that flag on the seeded accounts so they sign straight in. The
+admin-panel test needs its project's admin account to itself (one live
+session per account), so don't run it with `--repeat-each`. The presence tests wait out the server's real 30-second disconnect
+grace, so the run takes about two minutes. The 5-minute abandoned-game timeout
+is not covered (it has no test hook).
 
 ## Docker deploy
 

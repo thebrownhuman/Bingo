@@ -239,7 +239,7 @@ export interface PlayersDialogData {
             [meId]="data.meId"
             [status]="s.status"
             [currentTurnUserId]="s.currentTurnUserId"
-            [showKick]="data.isHost() && s.status === 'in_progress'"
+            [showKick]="data.isHost() && s.status !== 'finished'"
             (kick)="data.kick($event)"
           />
         }
