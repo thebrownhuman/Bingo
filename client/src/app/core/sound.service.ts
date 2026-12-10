@@ -13,6 +13,9 @@ interface Note {
 
 type AudioContextCtor = new () => AudioContext;
 
+/** Overall level: the notes peak at about 0.25 x this, a modest volume. */
+const MASTER_VOLUME = 0.6;
+
 /**
  * Game sound effects synthesized with the Web Audio API (no asset files).
  *
@@ -20,12 +23,13 @@ type AudioContextCtor = new () => AudioContext;
  *   blocked, or muted it silently does nothing.
  * - Mobile browsers only allow audio after a user gesture, so the context is
  *   created/resumed on the first pointer/key/touch event on the page.
- * - The mute flag is a signal, persisted to localStorage.
+ * - The mute flag is a signal, persisted to localStorage. Sounds are on by
+ *   default. Vibration has its own toggle (HapticsService).
  */
 @Injectable({ providedIn: 'root' })
 export class SoundService {
   private readonly _muted = signal<boolean>(readMuted());
-  /** True when sounds (and vibration) are off. */
+  /** True when sounds are off. */
   readonly muted = this._muted.asReadonly();
 
   private ctx: AudioContext | null = null;
@@ -51,13 +55,20 @@ export class SoundService {
     }
   }
 
-  /** Two-note rising chime + short vibration: it's your turn. */
+  /** Two-note rising chime: it's your turn. */
   yourTurn(): void {
     this.play([
       { freq: 659.25, at: 0, dur: 0.14, type: 'triangle' },
       { freq: 987.77, at: 0.12, dur: 0.22, type: 'triangle' },
     ]);
-    this.vibrate([60]);
+  }
+
+  /** Soft two-step pop: someone joined the room. */
+  playerJoined(): void {
+    this.play([
+      { freq: 587.33, at: 0, dur: 0.08, type: 'sine', gain: 0.45 },
+      { freq: 880, at: 0.07, dur: 0.12, type: 'sine', gain: 0.45 },
+    ]);
   }
 
   /** Soft blip: a number was called. */
@@ -83,7 +94,6 @@ export class SoundService {
       { freq: 1046.5, at: 0.39, dur: 0.5, type: 'triangle' },
       { freq: 783.99, at: 0.39, dur: 0.5, type: 'triangle', gain: 0.5 },
     ]);
-    this.vibrate([40, 60, 40]);
   }
 
   /** Gentle descending tones: someone else won. */
@@ -123,17 +133,6 @@ export class SoundService {
     }
   }
 
-  private vibrate(pattern: number[]): void {
-    if (this._muted()) return;
-    try {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(pattern);
-      }
-    } catch {
-      /* unsupported / blocked */
-    }
-  }
-
   private ensureContext(): AudioContext | null {
     if (this.ctx || this.unavailable) return this.ctx;
     try {
@@ -145,7 +144,7 @@ export class SoundService {
       }
       this.ctx = new Ctor();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.8;
+      this.master.gain.value = MASTER_VOLUME;
       this.master.connect(this.ctx.destination);
       // iOS suspends/interrupts the context when the app is backgrounded or a
       // call comes in; the next tap has to resume it again.
