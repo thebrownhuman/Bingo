@@ -30,18 +30,30 @@ describe('P0 #5: atomic player file writes', () => {
     expect(from).toMatch(/\.tmp$/);
     expect(path.resolve(to)).toBe(path.resolve(dir, 'alice.json'));
     expect(fs.readdirSync(dir)).toEqual(['alice.json']);
-    expect(userStore.byUsername('alice')).toEqual(alice);
+    expect(userStore.byUsername('alice')).toEqual({ ...alice, gamesPlayed: 0, gamesWon: 0 });
     rename.mockRestore();
   });
 
-  it('a failed write leaves the previous file intact and no temp file behind', () => {
+  it('a failed account save throws, leaves the previous file intact and no temp file behind', () => {
     userStore.upsert(alice);
     const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
       throw new Error('EIO');
     });
-    expect(() => userStore.recordGame('id-alice', { roomCode: 'ABCD', playedAt: 'now', opponents: [], won: true })).toThrow('EIO');
+    expect(() => userStore.upsert({ ...alice, displayName: 'Changed' })).toThrow('EIO');
     rename.mockRestore();
     expect(fs.readdirSync(dir)).toEqual(['alice.json']);
-    expect(userStore.byUsername('alice')!.games).toEqual([]);
+    expect(userStore.byUsername('alice')!.displayName).toBe('Alice');
+  });
+
+  it('a failed game-end save leaves the previous file intact and no temp file behind', async () => {
+    userStore.upsert(alice);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('EIO'));
+    userStore.recordGame('id-alice', { roomCode: 'ABCD', playedAt: 'now', opponents: [], won: true });
+    await userStore.flush();
+    rename.mockRestore();
+    errors.mockRestore();
+    expect(fs.readdirSync(dir)).toEqual(['alice.json']);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'alice.json'), 'utf-8')).games).toEqual([]);
   });
 });

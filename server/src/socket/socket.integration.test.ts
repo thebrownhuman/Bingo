@@ -5,6 +5,7 @@ const { tokenVersions } = vi.hoisted(() => ({ tokenVersions: new Map<string, num
 vi.mock('../db/userStore', () => ({
   userStore: {
     recordGame: vi.fn(),
+    flush: async () => undefined,
     // Every username "exists"; the socket handshake loads it to check tv.
     byUsername: (username: string) => ({
       id: username,
