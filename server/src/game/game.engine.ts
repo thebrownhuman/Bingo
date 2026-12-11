@@ -319,6 +319,21 @@ function settleAccountName(party: PartyState, displayName: string): string {
   return freeName(party, displayName);
 }
 
+/**
+ * The seat name for a guest taking a new seat under its pass name. A guest
+ * can't show a name another guest or a bot already shows, so it can't pass
+ * as them. A clash with accounts only is a pass that was fine when minted (an
+ * account took the name since, and the guest's seat lapsed in setup): that
+ * guest gets "<name> (guest)" instead of being locked out of its own room.
+ * A fresh pass under a taken name is refused at minting (HTTP 409) anyway.
+ */
+function guestNameFor(party: PartyState, displayName: string): string {
+  const clashes = [...party.players.values()].filter((p) => sameDisplayName(p.displayName, displayName));
+  if (clashes.length === 0) return displayName;
+  if (clashes.some((p) => isGuestSeat(p) || isBotSeat(p))) throw new GameError(GUEST_NAME_TAKEN_ERROR);
+  return freeName(party, `${displayName} (guest)`);
+}
+
 export const gameEngine = {
   createParty(
     adminUserId: string,
@@ -354,10 +369,10 @@ export const gameEngine = {
     // and by its browser, so a fresh pass from the same browser can't sneak back.
     if (guest && this.isKickedGuest(party, userId, options.deviceKey ?? null)) throw new GameError(GUEST_KICKED_ERROR);
     if (!existing && party.players.size >= party.maxPlayers) throw new GameError(JOIN_ERROR);
+    let guestSeatName = displayName;
     if (!existing && guest) {
-      // A guest can't take a name someone in the room already shows, so they can't pass as them.
-      if (nameTaken(party, displayName)) throw new GameError(GUEST_NAME_TAKEN_ERROR);
       if (isBotStyleName(displayName)) throw new GameError(GUEST_BOT_NAME_ERROR);
+      guestSeatName = guestNameFor(party, displayName);
     }
     this.leaveFinishedParties(userId, party.roomCode);
     if (existing) {
@@ -365,7 +380,7 @@ export const gameEngine = {
       touchActivity(party, userId);
       return party;
     }
-    const seatName = guest || botLevel !== null ? displayName : settleAccountName(party, displayName);
+    const seatName = guest ? guestSeatName : botLevel !== null ? displayName : settleAccountName(party, displayName);
     const player: PlayerState = {
       userId,
       displayName: seatName,
@@ -383,6 +398,13 @@ export const gameEngine = {
       deviceKey: guest ? (options.deviceKey ?? null) : null,
     };
     party.players.set(userId, player);
+    if (guest && seatName !== displayName) {
+      emitNotice(
+        party.roomCode,
+        `Someone with an account here already uses "${displayName}", so you show as "${seatName}" in this room.`,
+        [userId]
+      );
+    }
     touchActivity(party, userId);
     return party;
   },
@@ -565,7 +587,14 @@ export const gameEngine = {
         botDriver.attach(party.roomCode, player.userId, player.bot.level);
       } catch (err) {
         console.warn(`[game] bot ${player.userId} could not stay in ${party.roomCode}:`, (err as Error).message);
-        if (party.players.delete(player.userId)) notifyRemoved(party.roomCode, player.userId, reason);
+        if (party.players.delete(player.userId)) {
+          notifyRemoved(party.roomCode, player.userId, reason);
+          emitNotice(
+            party.roomCode,
+            `${player.displayName} couldn't stay: practice bots are busy right now. Add one again later.`,
+            null
+          );
+        }
       }
     }
   },

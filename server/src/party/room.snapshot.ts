@@ -105,7 +105,7 @@ const ROLES: readonly Role[] = ['super_admin', 'admin', 'player'];
 const MAX_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 200;
 const MAX_PLAYERS_LIMIT = 8;
-/** A room keeps at most this many kicked guest ids / device keys (kicks are host actions, so this is generous). */
+/** A stored device key: the first 32 hex characters of a sha256 (see `deviceKey` in guest.identity.ts). */
 const DEVICE_KEY_PATTERN = /^[0-9a-f]{32}$/;
 
 function isEpochMs(n: unknown): n is number {

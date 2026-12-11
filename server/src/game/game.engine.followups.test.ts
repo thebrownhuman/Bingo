@@ -134,10 +134,36 @@ describe('a kicked guest stays out of the room', () => {
 });
 
 describe('names never clash', () => {
-  it('a guest cannot take a seated name, any case or spacing', () => {
-    const party = hostParty('host', 'Sam');
+  it("a guest cannot take another guest's name, any case or spacing", () => {
+    const party = hostParty();
+    addGuest(party, 'Sam');
     expect(() => addGuest(party, 'sam')).toThrow(GUEST_NAME_TAKEN_ERROR);
     expect(() => addGuest(party, '  SAM ')).toThrow(GUEST_NAME_TAKEN_ERROR);
+  });
+
+  it('a pass whose name only an account took since is seated as "(guest)" and told, not locked out', () => {
+    const party = hostParty('host', 'Sam');
+    const guestId = addGuest(party, 'sam');
+    expect(party.players.get(guestId)!.displayName).toBe('sam (guest)');
+    expect(notices).toHaveBeenCalledWith(party.roomCode, expect.stringContaining('"sam (guest)"'), [guestId]);
+    const lower = names(party).map((n) => n.trim().toLowerCase());
+    expect(new Set(lower).size).toBe(lower.length);
+  });
+
+  it('a renamed guest whose seat lapsed in setup rejoins on the same pass as "(guest)"', () => {
+    const party = hostParty();
+    const guestId = addGuest(party, 'Sam');
+    gameEngine.joinParty(party.roomCode, 'sam-account', 'Sam', 'player');
+    expect(party.players.get(guestId)!.displayName).toBe('Sam (guest)');
+    gameEngine.leaveParty(party.roomCode, guestId);
+    expect(party.players.has(guestId)).toBe(false);
+    notices.mockReset();
+
+    // Same pass, same pass name "Sam": taken by the account, so the seat is "Sam (guest)" again.
+    gameEngine.joinParty(party.roomCode, guestId, 'Sam', 'player', { guest: true });
+    expect(party.players.get(guestId)!.displayName).toBe('Sam (guest)');
+    expect(notices).toHaveBeenCalledWith(party.roomCode, expect.stringContaining('"Sam (guest)"'), [guestId]);
+    expect(party.players.get('sam-account')!.displayName).toBe('Sam');
   });
 
   it('a guest cannot pick a bot-style name', () => {
@@ -316,6 +342,36 @@ describe('bots stay for the rematch', () => {
     expect(playing.has(`${party.roomCode}:${easy}`)).toBe(true);
     expect(playing.has(`${party.roomCode}:${hard}`)).toBe(true);
     expect(removed).not.toHaveBeenCalled();
+  });
+
+  it('a bot that cannot get a pool slot back leaves, and the room is told why', () => {
+    const party = hostParty();
+    const kept = gameEngine.addBot(party.roomCode, 'host', 'easy').botUserId;
+    const dropped = gameEngine.addBot(party.roomCode, 'host', 'hard').botUserId;
+    start(party);
+    for (let n = 1; party.status === 'in_progress'; n++) {
+      gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+    }
+    playing.clear();
+    notices.mockReset();
+    const capacity = vi
+      .spyOn(driver, 'assertCapacity')
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error('All practice bots are busy right now.');
+      });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    gameEngine.restartGame(party.roomCode, 'host');
+    capacity.mockRestore();
+
+    expect(party.players.has(kept)).toBe(true);
+    expect(party.players.has(dropped)).toBe(false);
+    expect(removed).toHaveBeenCalledWith(party.roomCode, dropped, expect.anything());
+    expect(notices).toHaveBeenCalledWith(
+      party.roomCode,
+      "Bot 2 couldn't stay: practice bots are busy right now. Add one again later.",
+      null
+    );
   });
 
   it('a bot the host kicked mid-game does not come back', () => {

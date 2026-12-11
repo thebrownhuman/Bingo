@@ -77,9 +77,12 @@ describe('guest seats', () => {
     expect(partyStore.all()).toHaveLength(0);
   });
 
-  it("a guest can't take a name already shown in the room (case and spacing ignored)", () => {
+  it("a guest can't take another guest's name (case and spacing ignored); an account's name gets \"(guest)\"", () => {
     const party = hostParty('alice');
-    expect(() => gameEngine.joinParty(party.roomCode, newGuestId(), 'alice', 'player', { guest: true })).toThrow(GUEST_NAME_TAKEN_ERROR);
+    // A pass under an account's name (minting refuses that, so the account came in since) is told apart, not refused.
+    const late = newGuestId();
+    gameEngine.joinParty(party.roomCode, late, 'alice', 'player', { guest: true });
+    expect(party.players.get(late)!.displayName).toBe('alice (guest)');
     addGuest(party, 'Big  Bob');
     expect(() => gameEngine.joinParty(party.roomCode, newGuestId(), 'big bob', 'player', { guest: true })).toThrow(GUEST_NAME_TAKEN_ERROR);
   });

@@ -65,10 +65,10 @@ export function deviceKey(deviceId: unknown): string | null {
 
 /** Someone in the room already goes by this name. */
 export const GUEST_NAME_TAKEN_ERROR = 'Someone in this room already uses that name. Pick another.';
-/** A guest asked for a "Bot <n>" name. */
 /** How many kicked guests (and browsers) a room remembers; the oldest are forgotten first. */
 export const MAX_KICKED_GUESTS = 200;
 
+/** A guest asked for a "Bot <n>" name. */
 export const GUEST_BOT_NAME_ERROR = 'Names like "Bot 1" are kept for practice bots. Pick another.';
 /** A guest the host kicked tries to come back to the same room. */
 export const GUEST_KICKED_ERROR = 'The host removed you from this room, so you can\'t join it again.';
