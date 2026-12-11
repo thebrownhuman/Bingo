@@ -10,6 +10,12 @@ import { PartyState } from '../types';
 import { LoopDelaySource, STALL_CREDIT_THRESHOLD_MS, StallDetector, creditStall, startPresenceWatchdog } from './presenceWatchdog';
 
 const INTERVAL_MS = 1_000;
+/**
+ * The detector reads a monotonic clock. Under fake timers the faked Date
+ * stands in for it: advancing timers or "stalling" moves both together, the
+ * way a real stall moves both clocks.
+ */
+const monotonic = () => Date.now();
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
 
 function startedParty(userIds: string[]): PartyState {
@@ -67,7 +73,7 @@ afterEach(() => {
 
 describe('StallDetector', () => {
   it('reports nothing for ticks on time or a little late', () => {
-    const detector = new StallDetector(INTERVAL_MS);
+    const detector = new StallDetector(INTERVAL_MS, null, monotonic);
     vi.advanceTimersByTime(INTERVAL_MS);
     expect(detector.sample()).toBe(0);
     vi.advanceTimersByTime(INTERVAL_MS + STALL_CREDIT_THRESHOLD_MS - 1);
@@ -75,16 +81,34 @@ describe('StallDetector', () => {
   });
 
   it('reports how late a tick ran', () => {
-    const detector = new StallDetector(INTERVAL_MS);
+    const detector = new StallDetector(INTERVAL_MS, null, monotonic);
     vi.advanceTimersByTime(INTERVAL_MS + 8_000);
     expect(detector.sample()).toBe(8_000);
     vi.advanceTimersByTime(INTERVAL_MS);
     expect(detector.sample()).toBe(0);
   });
 
+  it('ignores a wall-clock step: only the monotonic clock counts', () => {
+    let mono = 0;
+    const detector = new StallDetector(INTERVAL_MS, null, () => mono);
+    // NTP jumps the wall clock 30 s ahead; the monotonic clock moves one tick.
+    vi.setSystemTime(Date.now() + 30_000);
+    mono += INTERVAL_MS;
+    expect(detector.sample()).toBe(0);
+    mono += INTERVAL_MS + 5_000;
+    expect(detector.sample()).toBe(5_000);
+  });
+
+  it('defaults to performance.now, not Date.now', () => {
+    const detector = new StallDetector(INTERVAL_MS);
+    vi.setSystemTime(Date.now() + 60_000);
+    // performance is not faked here: the jump in Date is invisible to the detector.
+    expect(detector.sample()).toBe(0);
+  });
+
   it('reports a stall the event-loop delay histogram saw even when the tick was on time', () => {
     const delay = fakeLoopDelay();
-    const detector = new StallDetector(INTERVAL_MS, delay);
+    const detector = new StallDetector(INTERVAL_MS, delay, monotonic);
     vi.advanceTimersByTime(INTERVAL_MS);
     delay.set(7_500);
     expect(detector.sample()).toBe(7_500);
@@ -108,7 +132,7 @@ describe('creditStall', () => {
 
 describe('presence watchdog across an event-loop stall', () => {
   it('a 10 s stall does not mark anyone disconnected, away or auto-called', () => {
-    stopWatchdog = startPresenceWatchdog(INTERVAL_MS, { loopDelay: null, log: (m) => logs.push(m) });
+    stopWatchdog = startPresenceWatchdog(INTERVAL_MS, { loopDelay: null, monotonicNow: monotonic, log: (m) => logs.push(m) });
     const party = startedParty(['a', 'b', 'c']);
     const calledBefore = party.calledNumbers.length;
 
@@ -148,7 +172,7 @@ describe('presence watchdog across an event-loop stall', () => {
 
   it('a stall seen only by the loop-delay histogram is credited too', () => {
     const delay = fakeLoopDelay();
-    stopWatchdog = startPresenceWatchdog(INTERVAL_MS, { loopDelay: delay, log: (m) => logs.push(m) });
+    stopWatchdog = startPresenceWatchdog(INTERVAL_MS, { loopDelay: delay, monotonicNow: monotonic, log: (m) => logs.push(m) });
     const party = startedParty(['a', 'b']);
     vi.advanceTimersByTime(2_000);
     pingAll(party);
@@ -163,7 +187,7 @@ describe('presence watchdog across an event-loop stall', () => {
   });
 
   it('a player who really went silent is still marked disconnected, then away, only later by the stall', () => {
-    stopWatchdog = startPresenceWatchdog(INTERVAL_MS, { loopDelay: null, log: (m) => logs.push(m) });
+    stopWatchdog = startPresenceWatchdog(INTERVAL_MS, { loopDelay: null, monotonicNow: monotonic, log: (m) => logs.push(m) });
     const party = startedParty(['a', 'b']);
     vi.advanceTimersByTime(2_000);
     pingAll(party);
@@ -191,7 +215,7 @@ describe('presence watchdog across an event-loop stall', () => {
   it('stops cleanly: no tick runs after stop', () => {
     const delay = fakeLoopDelay();
     const stopSpy = vi.spyOn(delay, 'stop');
-    const stop = startPresenceWatchdog(INTERVAL_MS, { loopDelay: delay, log: (m) => logs.push(m) });
+    const stop = startPresenceWatchdog(INTERVAL_MS, { loopDelay: delay, monotonicNow: monotonic, log: (m) => logs.push(m) });
     stop();
     expect(stopSpy).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);

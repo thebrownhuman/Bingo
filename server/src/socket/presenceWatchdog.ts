@@ -1,4 +1,4 @@
-import { monitorEventLoopDelay } from 'perf_hooks';
+import { monitorEventLoopDelay, performance } from 'perf_hooks';
 import { gameEngine, timing } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 
@@ -27,7 +27,9 @@ export function eventLoopDelaySource(resolutionMs = 20): LoopDelaySource {
 /**
  * Measures time the server itself lost to an event-loop stall (GC, a slow
  * disk call, a CPU burst) between watchdog ticks: how late the tick ran, or
- * the worst loop delay seen, whichever is larger.
+ * the worst loop delay seen, whichever is larger. The gap is read from a
+ * monotonic clock, so a wall-clock step (NTP, a manual change) never reads
+ * as a stall.
  */
 export class StallDetector {
   private lastTick: number;
@@ -35,7 +37,7 @@ export class StallDetector {
   constructor(
     private readonly intervalMs: number,
     private readonly loopDelay: LoopDelaySource | null = null,
-    private readonly now: () => number = () => Date.now()
+    private readonly now: () => number = () => performance.now()
   ) {
     this.lastTick = now();
   }
@@ -77,6 +79,8 @@ export function creditStall(lostMs: number, now: number = Date.now()): void {
 export interface PresenceWatchdogOptions {
   /** Defaults to a real monitorEventLoopDelay histogram; tests pass a fake or null. */
   loopDelay?: LoopDelaySource | null;
+  /** Monotonic clock for the tick gap. Defaults to performance.now; fake-timer tests pass their own. */
+  monotonicNow?: () => number;
   log?: (message: string) => void;
 }
 
@@ -94,7 +98,7 @@ export interface PresenceWatchdogOptions {
 export function startPresenceWatchdog(intervalMs: number, options: PresenceWatchdogOptions = {}): () => void {
   const loopDelay = options.loopDelay === undefined ? eventLoopDelaySource() : options.loopDelay;
   const log = options.log ?? ((message: string) => console.warn(message));
-  const stalls = new StallDetector(intervalMs, loopDelay);
+  const stalls = new StallDetector(intervalMs, loopDelay, options.monotonicNow);
   const timer = setInterval(() => {
     try {
       const lost = stalls.sample();
