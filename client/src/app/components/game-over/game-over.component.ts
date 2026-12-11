@@ -2,12 +2,15 @@ import {
   AfterViewInit,
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   computed,
+  inject,
   input,
   output,
   viewChild,
 } from '@angular/core';
+import { ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer } from '../../core/models';
 import { LINES_TO_WIN, presenceOf } from '../../core/game-rules';
 import { AvatarComponent } from '../../ui/avatar.component';
@@ -25,7 +28,10 @@ export interface Standing {
   detail: string;
 }
 
-/** Fixed decorative confetti (prototype positions); hidden under reduced motion by the stylesheet. */
+/**
+ * Still paper confetti around the winner (prototype positions). Shown only
+ * under reduced motion (by the stylesheet), where the canvas burst is skipped.
+ */
 const CONFETTI = [
   { left: 8, top: 30, r: 20, c: 1 },
   { left: 18, top: 90, r: -30, c: 3 },
@@ -45,6 +51,7 @@ const CONFETTI = [
   template: `
     <main class="main over" aria-labelledby="over-heading">
       @if (winners().length) {
+        <canvas class="burst" aria-hidden="true" #burst></canvas>
         <div class="confetti" aria-hidden="true">
           @for (c of confetti; track $index) {
             <i [style.left.%]="c.left" [style.top.px]="c.top" [style.--r]="c.r" [style.--c]="c.c"></i>
@@ -113,6 +120,14 @@ export class GameOverComponent implements AfterViewInit {
 
   readonly confetti = CONFETTI;
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
+  private readonly burst = viewChild<ElementRef<HTMLCanvasElement>>('burst');
+  private readonly bursts = inject(ConfettiService);
+  private stopBurst: (() => void) | null = null;
+
+  constructor() {
+    // Leaving the room or starting a new round removes this screen: stop the animation with it.
+    inject(DestroyRef).onDestroy(() => this.stopBurst?.());
+  }
 
   readonly winners = computed(() => {
     const ids = new Set(this.winnerUserIds());
@@ -193,6 +208,9 @@ export class GameOverComponent implements AfterViewInit {
   ngAfterViewInit(): void {
     // Move focus to the result so screen-reader and keyboard users land on it.
     this.heading()?.nativeElement.focus({ preventScroll: true });
+    // A big burst for the winner(s), co-winners included; a small one for everyone else.
+    const canvas = this.burst()?.nativeElement;
+    if (canvas) this.stopBurst = this.bursts.celebrate(canvas, this.iWon() ? 'big' : 'light');
   }
 }
 
