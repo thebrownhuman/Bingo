@@ -6,13 +6,15 @@ import path from 'node:path';
  */
 export const API_PORT = Number(process.env.E2E_API_PORT ?? 3100);
 export const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 4300);
+/** Test-only restart hook of the e2e server (scripts/start-server.cjs), on localhost. */
+export const CONTROL_PORT = Number(process.env.E2E_CONTROL_PORT ?? 3101);
 
 /** The Angular dev server, served under /bingo/ like production. */
 export const BASE_URL = `http://localhost:${WEB_PORT}/bingo/`;
 /** The API server itself; tests call it directly for setup only. */
 export const API_URL = `http://localhost:${API_PORT}`;
 
-/** Everything the e2e server writes (player files) lives here and is wiped on each start. */
+/** Everything the e2e server writes (player and room files) lives here and is wiped on each start. */
 export const DATA_DIR = path.join(__dirname, '..', '.data');
 /** Written by global setup: the seed admin's working password and token. */
 export const ADMIN_STATE_FILE = path.join(DATA_DIR, 'admin.json');

@@ -4,6 +4,7 @@ import {
   API_PORT,
   API_URL,
   BASE_URL,
+  CONTROL_PORT,
   DATA_DIR,
   E2E_JWT_SECRET,
   SEED_ADMIN_PASSWORD,
@@ -12,6 +13,7 @@ import {
 } from './support/env';
 
 const CI = !!process.env.CI;
+const RESTART_SPEC = /restart\.spec\.ts$/;
 
 /** The installed Google Chrome locally; on CI the Chromium from `npx playwright install chromium`. */
 const channel = CI ? undefined : (process.env.E2E_CHANNEL ?? 'chrome');
@@ -38,10 +40,12 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
+      testIgnore: RESTART_SPEC,
       use: { viewport: { width: 1280, height: 800 } },
     },
     {
       name: 'phone',
+      testIgnore: RESTART_SPEC,
       use: {
         viewport: { width: 390, height: 844 },
         deviceScaleFactor: 3,
@@ -50,6 +54,13 @@ export default defineConfig({
         userAgent:
           'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
       },
+    },
+    {
+      // Restarts the shared server, so it runs on its own once every other test is done.
+      name: 'restart',
+      testMatch: RESTART_SPEC,
+      dependencies: ['desktop', 'phone'],
+      use: { viewport: { width: 1280, height: 800 } },
     },
   ],
   webServer: [
@@ -62,6 +73,7 @@ export default defineConfig({
       env: {
         PORT: String(API_PORT),
         E2E_DATA_DIR: DATA_DIR,
+        E2E_CONTROL_PORT: String(CONTROL_PORT),
         JWT_SECRET: E2E_JWT_SECRET,
         SEED_ADMIN_PASSWORD,
         SEED_PLAYER_PASSWORD,

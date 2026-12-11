@@ -9,7 +9,11 @@
  * 4. Clears the forced password change the seed sets on every account, so
  *    these accounts sign straight in to the lobby. (Accounts the tests create
  *    or reset through the admin API keep the flag, as in production.)
- * 5. Starts the server on PORT.
+ * 5. Starts the server on PORT, saving live rooms under E2E_DATA_DIR/rooms.
+ * 6. If E2E_CONTROL_PORT is set, listens there on localhost for
+ *    POST /restart (add ?dropRooms=1 to delete the saved rooms first): the
+ *    server closes the way it does on SIGTERM and starts again on the same
+ *    port, so restart.spec.ts can check that parties survive a restart.
  *
  * Playwright's webServer passes every value in through env (see playwright.config.ts).
  */
@@ -25,6 +29,7 @@ if (!dataDir) throw new Error('E2E_DATA_DIR is not set');
 fs.rmSync(dataDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(dataDir, 'players'), { recursive: true });
 process.env.BINGO_PLAYERS_DIR = path.join(dataDir, 'players');
+process.env.BINGO_ROOMS_DIR = path.join(dataDir, 'rooms');
 
 // Transpile the server's TypeScript on the fly with its own ts-node.
 const serverRequire = createRequire(path.join(serverDir, 'package.json'));
@@ -48,4 +53,45 @@ for (const user of userStore.all()) {
 }
 console.log('[seed] Cleared the forced password change on the seeded accounts');
 
-serverRequire('./src/index.ts');
+const http = require('node:http');
+const { startServer } = serverRequire('./src/app.ts');
+const { installProcessHandlers } = serverRequire('./src/process.handlers.ts');
+const { roomsDirFromEnv } = serverRequire('./src/party/room.persistence.ts');
+
+const port = Number(process.env.PORT) || 3000;
+const roomsDir = roomsDirFromEnv();
+let server;
+
+async function start() {
+  server = await startServer(port, { roomsDir });
+  console.log(`Bingo Party server listening on port ${server.port}`);
+}
+
+/** Test-only: a restart in this process, through the same close and boot paths a redeploy takes. */
+async function restart(dropRooms) {
+  await server.close();
+  if (dropRooms) fs.rmSync(roomsDir, { recursive: true, force: true });
+  await start();
+}
+
+start().then(() => {
+  installProcessHandlers({ close: () => server.close() });
+  const controlPort = Number(process.env.E2E_CONTROL_PORT);
+  if (!controlPort) return;
+  http
+    .createServer((req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      if (req.method !== 'POST' || url.pathname !== '/restart') {
+        res.writeHead(404).end();
+        return;
+      }
+      restart(url.searchParams.get('dropRooms') === '1').then(
+        () => res.writeHead(204).end(),
+        (err) => {
+          console.error('[e2e] restart failed:', err);
+          res.writeHead(500).end(String(err));
+        },
+      );
+    })
+    .listen(controlPort, '127.0.0.1', () => console.log(`[e2e] restart control on port ${controlPort}`));
+});
