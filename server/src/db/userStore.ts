@@ -77,6 +77,11 @@ interface Writer {
   queuedSave: Promise<void> | null;
 }
 const writers = new Map<string, Writer>();
+/**
+ * Goes up on every change a ranking built from the store could notice: a
+ * game recorded, an account saved (display name) or removed. See `version()`.
+ */
+let storeVersion = 0;
 const ignore = (): void => undefined;
 const writeStats = { started: 0, coalesced: 0, failed: 0 };
 let tmpSeq = 0;
@@ -269,7 +274,39 @@ function settleTokenVersion(next: User, current: User | undefined, options: Upse
   next.tokenVersion = Math.max(next.tokenVersion, options.revokeSessions ? stored + 1 : stored);
 }
 
+/** What a ranking needs of one account. Built per player, so nothing is cloned wholesale. */
+export interface HistorySummary {
+  userId: string;
+  displayName: string;
+  /** Every finished game, even those the history cap dropped. */
+  gamesPlayed: number;
+  /** Games won, counted the same way. */
+  gamesWon: number;
+  /** The kept history, newest first: when each game ended and whether this player won it. */
+  results: { at: number; won: boolean }[];
+}
+
 export const userStore = {
+  /** Changes whenever a game is recorded or an account is saved or removed: a cheap way to tell a derived cache is stale. */
+  version(): number {
+    return storeVersion;
+  },
+  /**
+   * Walks every account, one compact summary at a time, so a caller can stop
+   * and give the event loop back between accounts instead of paying for a
+   * copy of every history up front.
+   */
+  *summaries(): Generator<HistorySummary> {
+    for (const user of cache().values()) {
+      yield {
+        userId: user.id,
+        displayName: user.displayName,
+        gamesPlayed: user.gamesPlayed ?? user.games.length,
+        gamesWon: user.gamesWon ?? user.games.filter((g) => g.won).length,
+        results: user.games.map((g) => ({ at: Date.parse(g.playedAt), won: g.won })),
+      };
+    }
+  },
   all(): User[] {
     return [...cache().values()].map(copy);
   },
@@ -330,6 +367,7 @@ export const userStore = {
       // Games that ended during the write stay in memory; the save they queued runs next and writes them.
       keepHistory(next, cache().get(key));
       remember(next);
+      storeVersion += 1;
       return copy(next);
     });
   },
@@ -344,6 +382,7 @@ export const userStore = {
     keyById.delete(id);
     removedKeys.add(key);
     removedIds.add(id);
+    storeVersion += 1;
     return true;
   },
   /**
@@ -360,6 +399,7 @@ export const userStore = {
     if (user.games.length > GAME_HISTORY_LIMIT) user.games.length = GAME_HISTORY_LIMIT;
     user.gamesPlayed = (user.gamesPlayed ?? 0) + 1;
     if (record.won) user.gamesWon = (user.gamesWon ?? 0) + 1;
+    storeVersion += 1;
     void scheduleWrite(key);
   },
   /** Resolves once every queued save has finished (or failed). */
