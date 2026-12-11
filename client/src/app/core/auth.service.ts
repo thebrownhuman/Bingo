@@ -76,6 +76,12 @@ export class AuthService {
   }
 
   logout(): void {
+    // Best effort, in the background: this device stops getting this account's
+    // push alerts. Loaded on demand, so the first bundle stays small.
+    if (this.current() && !this.isGuest) {
+      const token = this.token;
+      import('./push-forget').then((m) => m.forgetPushDevice(token)).catch(() => undefined);
+    }
     this.current.set(null);
     localStorage.removeItem(STORAGE_KEY);
   }

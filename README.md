@@ -447,6 +447,44 @@ ssh homelab
 # `docker compose -p bingo up -d --wait --no-build`.
 ```
 
+### 8. Push alerts (optional)
+
+Players can turn on **Turn alerts** in the room menu (next to Dark mode). Off by
+default, and only for signed-in accounts (never guests or bots). Alerts:
+
+- **Your turn**: when it is your turn and the app is in the background, closed, or
+  you are offline. At most one per turn; away players are skipped (they are auto-called).
+- **Game started**: when the host starts a game you are seated in and you are not looking.
+- **Guest joined** (host only): when someone takes a seat with an invite link.
+
+One alert per room replaces the last; tapping it opens `/bingo/room/<CODE>`. The
+feature is off until the server has VAPID keys: with them unset, `/bingo/api/push/key` says
+disabled and the app hides the switch. Generate the keys **on the server host only**:
+the private key never goes into the repo, a chat or a ticket.
+
+```bash
+ssh homelab
+cd ~/apps/bingo
+docker compose -p bingo exec server npx web-push generate-vapid-keys
+# copy the two printed keys into .env (do not paste them anywhere else):
+#   VAPID_PUBLIC_KEY=<Public Key>
+#   VAPID_PRIVATE_KEY=<Private Key>
+#   VAPID_SUBJECT=mailto:you@example.com   (or an https:// URL you own)
+docker compose -p bingo up -d --wait   # recreates the server with the keys
+curl -s https://bingo.shivanshmishra.in/bingo/api/push/key   # {"enabled":true,...}
+```
+
+`.env` is copied across deploys (step 7), so this is a one-time step. Changing the keys
+later invalidates every saved device; players flip the switch again. Subscriptions are
+stored per account in `data/push/<userId>.json` (`BINGO_PUSH_DIR` overrides), so
+backups (step 4) cover them. At most 5 devices per account; a device the push service
+reports gone (404/410) is dropped, and all of an account's devices are dropped when
+its sessions are revoked (password change, admin reset, account delete).
+
+On iPhone, alerts need iOS 16.4 or later and the app added to the Home Screen; Safari
+tabs cannot receive them, and the switch says so. If notifications are blocked in the
+browser, the switch explains how to allow them.
+
 ## Implementation notes
 
 The UI has no component library. It is plain Angular (standalone components,

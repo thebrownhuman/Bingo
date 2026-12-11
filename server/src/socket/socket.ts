@@ -11,6 +11,8 @@ import { RATE_LIMIT_ERROR, newEventBucket, tryTakeBotAction, tryTakeJoin } from 
 import { guestTokens, GuestPass } from '../guest/guest.token';
 import { GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } from '../guest/guest.identity';
 import { BOT_LEVEL_ERROR, GUEST_BOT_ERROR, isBotId, isBotLevel } from '../bot/bot.identity';
+import { PushAlerts } from '../push/push.alerts';
+import { PushAlert, pushService } from '../push/push.service';
 
 /** How often to scan every party for players whose heartbeat has gone stale. Kept well under the heartbeat timeout so "away" shows up within about a second of actually going stale. */
 const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
@@ -18,6 +20,8 @@ const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
 export interface SocketOptions {
   /** Defaults to PRESENCE_WATCHDOG_INTERVAL_MS; tests run it faster alongside shortened timeouts. */
   presenceWatchdogIntervalMs?: number;
+  /** Where push alerts go; defaults to pushService (a no-op while push is off). Tests pass a spy. */
+  pushSend?: (userId: string, alert: PushAlert) => void;
 }
 
 interface AuthedSocket extends Socket {
@@ -28,6 +32,8 @@ interface AuthedSocket extends Socket {
   revoked?: boolean;
   /** Set when this socket signed in with a guest pass: the one room it may be in. */
   guestPass?: GuestPass;
+  /** The page reported itself hidden (tab in the background, screen off) in its last presence ping. */
+  pageHidden?: boolean;
 }
 
 /** Message and `data.code` on a refused handshake for a guest pass whose room is gone (closed, or a new room reused the code). */
@@ -171,6 +177,28 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   // Every change goes out through the engine (publishStateChange), which
   // calls this first and then its observers, the practice bots.
   gameEngine.onStateChange((party) => broadcastState(io, party));
+
+  // Push alerts for players who aren't looking: the account's active socket
+  // is gone or its page said it is hidden.
+  const pushSend = options.pushSend ?? ((userId: string, alert: PushAlert) => pushService.sendToUser(userId, alert));
+  const pushAlerts = new PushAlerts({
+    send: (userId, alert) => {
+      try {
+        pushSend(userId, alert);
+      } catch (err) {
+        console.error('[push] alert failed:', err);
+      }
+    },
+    isLooking: (userId) => {
+      const socketId = sessionRegistry.activeSocketId(userId);
+      const socket = socketId ? (io.sockets.sockets.get(socketId) as AuthedSocket | undefined) : undefined;
+      return !!socket && socket.connected && !socket.pageHidden;
+    },
+  });
+  const stopPushAlerts = gameEngine.subscribe({
+    stateChange: (party) => pushAlerts.onStateChange(party),
+    partyClosed: (roomCode) => pushAlerts.forget(roomCode),
+  });
   // Only reachable once nobody is left to take over as host, but a player
   // still inside their disconnect grace may be listening.
   gameEngine.onPartyClosed((roomCode) => {
@@ -444,12 +472,15 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         return;
       }
       const reattach = detachFromFinishedParties(payload.roomCode);
+      // A seated guest reopening the invite link rejoins the same seat: no second host alert.
+      const newGuestSeat = !!guestPass && !partyStore.get(payload.roomCode)?.players.has(user.userId);
       try {
         const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role, { guest: !!guestPass });
         leaveOtherPartyRooms(party.roomCode);
         socket.join(roomOf(party.roomCode));
         ack({ ok: true, roomCode: party.roomCode });
         gameEngine.publishStateChange(party);
+        if (newGuestSeat) pushAlerts.onGuestJoined(party, user.displayName);
       } catch (err) {
         reattach();
         ack({ ok: false, error: errorMessage(err) });
@@ -514,12 +545,16 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * party's room yet (page reloaded onto the lobby) is put back in, so it
      * keeps receiving state and its own disconnect is noticed.
      */
-    onActiveSession('presence:ping', (payload: { roomCode?: unknown }) => {
+    onActiveSession('presence:ping', (payload: { roomCode?: unknown; hidden?: unknown }) => {
       const roomCode = typeof payload.roomCode === 'string' ? payload.roomCode : undefined;
+      const wasHidden = socket.pageHidden === true;
+      // Only an explicit true counts: older clients never send it.
+      socket.pageHidden = payload.hidden === true;
       const changed = gameEngine.heartbeat(roomCode, user.userId);
       if (changed) gameEngine.publishStateChange(changed);
 
       const live = gameEngine.findLiveParty(user.userId);
+      if (socket.pageHidden && !wasHidden && !guestPass) pushAlerts.onStoppedLooking(live, user.userId);
       if (live && !socket.rooms.has(roomOf(live.roomCode))) {
         socket.join(roomOf(live.roomCode));
         socket.emit('state', gameEngine.toPublicState(live, user.userId));
@@ -664,5 +699,6 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   return () => {
     clearInterval(watchdog);
     stopRevocations();
+    stopPushAlerts();
   };
 }

@@ -1,8 +1,9 @@
 import { CdkMenu, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
-import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, inject, input, output } from '@angular/core';
 import { HapticsService } from '../../core/haptics.service';
 import { PartyStatus } from '../../core/models';
+import { PushAlertsService } from '../../core/push-alerts.service';
 import { SoundService } from '../../core/sound.service';
 import { ThemeService } from '../../core/theme.service';
 import { VoiceService } from '../../core/voice.service';
@@ -14,7 +15,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
 /**
  * The room's "⋯" menu (CDK Menu: arrow keys, Esc, focus return). Holds the
  * settings that used to float as buttons (sounds, spoken calls and vibration
- * where the browser can, dark mode), how to play, and the room actions for the current phase. The page owns what each
+ * where the browser can, turn alerts, dark mode), how to play, and the room actions for the current phase. The page owns what each
  * action does.
  */
 @Component({
@@ -58,6 +59,21 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
                   aria-hidden="true" [checked]="haptics.enabled()" /></span>
           </button>
         }
+        @if (push.visible()) {
+          <button type="button" class="menu__item js-menu-alerts" cdkMenuItemCheckbox
+                  [cdkMenuItemChecked]="push.state() === 'on'" [cdkMenuItemDisabled]="!push.actionable()"
+                  (cdkMenuItemTriggered)="push.toggle()">
+            <svg icon="bell"></svg>
+            <span class="switch"><span class="alerts">Turn alerts
+              @if (pushHint(); as hint) {<small class="alerts__hint" role="status">{{ hint }}</small>}
+              </span>
+              @if (push.actionable() || push.state() === 'busy') {
+                <input type="checkbox" role="presentation" tabindex="-1" aria-hidden="true"
+                       [checked]="push.state() === 'on'" [disabled]="push.state() === 'busy'" />
+              }
+            </span>
+          </button>
+        }
         <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="theme.mode() === 'dark'"
                 (cdkMenuItemTriggered)="theme.toggle()">
           <svg icon="moon"></svg>
@@ -96,15 +112,21 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
       </div>
     </ng-template>
   `,
+  styles: `
+    .alerts{display:flex;flex-direction:column;gap:2px}
+    .alerts__hint{font-weight:500;font-size:var(--fs-xs);line-height:1.3;color:var(--ink-2)}
+  `,
   host: { style: 'display:contents' },
 })
-export class RoomMenuComponent {
+export class RoomMenuComponent implements OnInit {
   protected readonly sound = inject(SoundService);
   /** Spoken calls: its own switch, shown only where the browser can speak. */
   protected readonly voice = inject(VoiceService);
   /** Its own switch, shown only where the browser can vibrate (not iPhone). */
   protected readonly haptics = inject(HapticsService);
   protected readonly theme = inject(ThemeService);
+  /** Opt-in push alerts: shown only for accounts on a server with push keys. */
+  protected readonly push = inject(PushAlertsService);
   private readonly dialogs = inject(AppDialog);
   /** A tap on a menu item can come back as a click on the board under it. */
   protected readonly closeGuard = inject(OverlayCloseGuard);
@@ -128,6 +150,26 @@ export class RoomMenuComponent {
     { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 8 },
     { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -8 },
   ];
+
+  ngOnInit(): void {
+    void this.push.load();
+  }
+
+  /** The line under "Turn alerts": why it can't be turned on, or what went wrong. */
+  protected pushHint(): string | null {
+    switch (this.push.state()) {
+      case 'unsupported':
+        return "This browser can't show alerts.";
+      case 'ios-install':
+        return 'On iPhone, add the app to your Home Screen first (iOS 16.4 or later).';
+      case 'blocked':
+        return 'Blocked in your browser settings. Allow notifications for this site to turn on.';
+      case 'off':
+        return this.push.error() ?? 'When it\'s your turn and the app is in the background.';
+      default:
+        return null;
+    }
+  }
 
   protected howTo(): void {
     openHowToPlay(this.dialogs);

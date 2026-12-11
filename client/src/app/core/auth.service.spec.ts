@@ -131,3 +131,50 @@ describe('AuthService (guest passes)', () => {
     expect(auth.guestRoomCode).toBeNull();
   });
 });
+
+describe('AuthService (logout forgets push alerts)', () => {
+  let auth: AuthService;
+  let backend: HttpTestingController;
+  let getRegistration: jasmine.Spy;
+
+  beforeEach(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    auth = TestBed.inject(AuthService);
+    backend = TestBed.inject(HttpTestingController);
+    // No registration: the helper looks, finds no subscription and stops.
+    getRegistration = spyOn(navigator.serviceWorker, 'getRegistration').and.resolveTo(undefined);
+  });
+
+  afterEach(() => {
+    backend.verify();
+    localStorage.removeItem(STORAGE_KEY);
+  });
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 50 && !getRegistration.calls.any(); i++) await new Promise((r) => setTimeout(r, 10));
+  }
+
+  it('an account sign-out clears the session at once and, in the background, looks for this device\'s subscription', async () => {
+    const done = auth.login('priya', 'pw');
+    backend.expectOne((r) => r.url.endsWith('/api/auth/login')).flush({ token: fakeToken('a'), user: USER });
+    await done;
+    auth.logout();
+    expect(auth.current()).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    await settle();
+    expect(getRegistration).toHaveBeenCalled();
+  });
+
+  it('a guest sign-out (never subscribed) and signing out twice do not', async () => {
+    const done = auth.joinAsGuest('7K4P', 'Visitor');
+    backend
+      .expectOne((r) => r.url.endsWith('/api/guest/join'))
+      .flush({ token: fakeToken('g'), user: { ...USER, userId: 'guest-1', guest: true, roomCode: '7K4P' } });
+    await done;
+    auth.logout();
+    auth.logout();
+    await settle();
+    expect(getRegistration).not.toHaveBeenCalled();
+  });
+});

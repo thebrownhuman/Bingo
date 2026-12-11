@@ -6,6 +6,10 @@ import { authRouter } from './auth/auth.routes';
 import { adminRouter } from './admin/admin.routes';
 import { playersRouter } from './players/players.routes';
 import { guestRouter } from './guest/guest.routes';
+import { pushRouter } from './push/push.routes';
+import { pushService } from './push/push.service';
+import { pushStore } from './push/push.store';
+import { onSessionsRevoked } from './auth/sessionRevocation';
 import { userStore } from './db/userStore';
 import { registerSocketHandlers, SocketOptions } from './socket/socket';
 import { allowedOriginsFromEnv, corsDelegate, requestOriginAllowed } from './security/origins';
@@ -69,6 +73,8 @@ export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
   app.use('/api/players', playersRouter);
   // Signed-out route: mints a guest pass for one room (see guest.routes.ts).
   app.use('/api/guest', guestRouter);
+  // Opt-in Web Push alerts (off unless the VAPID_* env vars are set).
+  app.use('/api/push', pushRouter);
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   return app;
 }
@@ -76,6 +82,13 @@ export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
 /** Builds the HTTP + Socket.IO server without listening, so tests can boot it on an ephemeral port. */
 export function createBingoServer(options: ServerOptions = {}): BingoServer {
   const allowedOrigins = options.allowedOrigins ?? allowedOriginsFromEnv();
+  pushService.configure();
+  // Signed out everywhere (password change or reset, account deleted): stop
+  // alerting that account's devices. A device still signed in subscribes
+  // again the next time the app starts.
+  const stopPushRevocations = onSessionsRevoked((userId) => {
+    void pushStore.removeAll(userId).catch(() => undefined);
+  });
   const httpServer = createServer(createApp(allowedOrigins));
   // Every legitimate event is a few hundred bytes (a 25-number board at most);
   // cap frames well below socket.io's 1 MB default so nobody can push huge payloads.
@@ -104,6 +117,7 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
     close: () =>
       (closing ??= (async () => {
         stopSocketHandlers();
+        stopPushRevocations();
         // Bots stop first: their seats stay in the rooms (and the snapshots).
         bots.shutdown();
         // io.close also closes the attached HTTP server. It drops every socket
@@ -121,6 +135,7 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
         await ioClosed;
         // Then let game-end saves still in flight finish.
         await userStore.flush().catch(() => undefined);
+        await pushStore.flush().catch(() => undefined);
       })()),
     restoreRooms: async () => {
       if (!persistence) return 0;
