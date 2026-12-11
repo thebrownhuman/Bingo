@@ -68,6 +68,12 @@ export interface PublicPartyState {
   yourLayout: (number | null)[];
   /** A bot is (or was) in this game: practice, so nothing is recorded. Missing from older servers. */
   practice?: boolean;
+  /**
+   * The host left and no account was left to take over: the game plays on to
+   * the end with no host (`adminUserId` is ''), and there is no rematch.
+   * Missing from older servers.
+   */
+  hostLeft?: boolean;
 }
 
 export interface AuthUser {

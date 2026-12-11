@@ -14,6 +14,7 @@ import {
   isPasswordChangeConnectError,
   RemovalReason,
   removalMessage,
+  safeLocalStorage,
   shouldAcceptState,
   toRemovalReason,
 } from './socket-utils';
@@ -30,18 +31,16 @@ export interface PartyRemoval {
   hostName: string | null;
 }
 
+/** A short message from the server about our room (`party:notice`), e.g. we were renamed or the idle bots left. */
+export interface PartyNotice {
+  roomCode: string;
+  message: string;
+}
+
 /** The host ended the game in progress (`game:ended`): the room is back in setup. */
 export interface GameEnded {
   roomCode: string;
   byUserId: string;
-}
-
-function safeLocalStorage(): Storage | null {
-  try {
-    return localStorage;
-  } catch {
-    return null;
-  }
 }
 
 @Injectable({ providedIn: 'root' })
@@ -67,6 +66,8 @@ export class SocketService {
   readonly removed = signal<PartyRemoval | null>(null);
   /** Last `game:ended` for the room on screen; the room page announces it, then acknowledges. */
   readonly gameEnded = signal<GameEnded | null>(null);
+  /** The latest `party:notice` for the room on screen, until acknowledged. */
+  readonly notice = signal<PartyNotice | null>(null);
   /** Set when the server tells us this account is still a live participant in a party that hasn't finished — lets the app jump straight back into that room instead of the lobby. */
   readonly resumeRoomCode = signal<string | null>(null);
   /**
@@ -161,6 +162,11 @@ export class SocketService {
       if (typeof payload?.roomCode !== 'string' || typeof payload.byUserId !== 'string') return;
       if (!shouldAcceptState(payload.roomCode, this.activeRoomCode, this.departedRoomCode)) return;
       this.gameEnded.set({ roomCode: payload.roomCode.toUpperCase(), byUserId: payload.byUserId });
+    });
+    socket.on('party:notice', (payload?: { roomCode?: string; message?: string }) => {
+      if (typeof payload?.roomCode !== 'string' || typeof payload.message !== 'string') return;
+      if (!shouldAcceptState(payload.roomCode, this.activeRoomCode, this.departedRoomCode)) return;
+      this.notice.set({ roomCode: payload.roomCode.toUpperCase(), message: payload.message });
     });
     socket.on('party:resume', (payload: { roomCode: string }) => {
       this.liveRoomCode.set(payload.roomCode);
@@ -299,6 +305,10 @@ export class SocketService {
   /** Call after announcing `game:ended` so it only shows once. */
   acknowledgeGameEnded(): void {
     this.gameEnded.set(null);
+  }
+
+  acknowledgeNotice(): void {
+    this.notice.set(null);
   }
 
   /** This tab's live socket id, if connected (lets a password change keep this socket). */

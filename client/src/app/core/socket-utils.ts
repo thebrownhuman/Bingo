@@ -116,11 +116,21 @@ function randomUuid(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/** localStorage, or null where the browser blocks it. */
+export function safeLocalStorage(): Storage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Stable per-browser id sent in the socket handshake, so the server can tell
  * "same device reconnecting" (silent takeover) from "another device". Made
  * once and kept in localStorage; if storage is unavailable, a fresh id per
- * page load is the best we can do.
+ * page load is the best we can do. The guest pass request sends it too, so
+ * the server can keep a guest the host kicked from coming back on a new pass.
  */
 export function getOrCreateDeviceId(storage: Pick<Storage, 'getItem' | 'setItem'> | null): string {
   try {

@@ -107,7 +107,8 @@ describe('AuthService (guest passes)', () => {
     const done = auth.joinAsGuest('7K4P', 'Visitor');
     const req = backend.expectOne((r) => r.url.endsWith('/api/guest/join'));
     expect(req.request.method).toBe('POST');
-    expect(req.request.body).toEqual({ roomCode: '7K4P', displayName: 'Visitor' });
+    expect(req.request.body).toEqual({ roomCode: '7K4P', displayName: 'Visitor', deviceId: localStorage.getItem('bingo-device-id')! });
+    expect(req.request.body.deviceId).toMatch(/^[0-9a-f-]{36}$/);
     expect(req.request.headers.has('Authorization')).toBeFalse();
     req.flush({ token: fakeToken('guest'), expiresAt: Date.now() + 3600_000, user: GUEST });
     await done;
