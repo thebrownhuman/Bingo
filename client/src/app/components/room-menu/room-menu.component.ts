@@ -1,6 +1,8 @@
 import { CdkMenu, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, OnInit, inject, input, output } from '@angular/core';
+import { Router } from '@angular/router';
+import { AuthService } from '../../core/auth.service';
 import { HapticsService } from '../../core/haptics.service';
 import { PartyStatus } from '../../core/models';
 import { PushAlertsService } from '../../core/push-alerts.service';
@@ -15,7 +17,8 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
 /**
  * The room's "⋯" menu (CDK Menu: arrow keys, Esc, focus return). Holds the
  * settings that used to float as buttons (sounds, spoken calls and vibration
- * where the browser can, turn alerts, dark mode), how to play, and the room actions for the current phase. The page owns what each
+ * where the browser can, turn alerts, dark mode), how to play, the leaderboard
+ * once a game is over (accounts only), and the room actions for the current phase. The page owns what each
  * action does.
  */
 @Component({
@@ -32,6 +35,11 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
         <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="howTo()">
           <svg icon="help"></svg>How to play
         </button>
+        @if (phase() === 'finished' && !auth.isGuest) {
+          <button type="button" class="menu__item js-menu-leaderboard" cdkMenuItem (cdkMenuItemTriggered)="leaderboard()">
+            <svg icon="trophy"></svg>Leaderboard
+          </button>
+        }
         @if (phase() === 'setup') {
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="invite.emit()">
             <svg icon="qr"></svg>Show invite code
@@ -128,6 +136,9 @@ export class RoomMenuComponent implements OnInit {
   /** Opt-in push alerts: shown only for accounts on a server with push keys. */
   protected readonly push = inject(PushAlertsService);
   private readonly dialogs = inject(AppDialog);
+  /** Guests have no account and no place on the leaderboard (and leaving their room ends the guest pass). */
+  protected readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
   /** A tap on a menu item can come back as a click on the board under it. */
   protected readonly closeGuard = inject(OverlayCloseGuard);
 
@@ -169,6 +180,11 @@ export class RoomMenuComponent implements OnInit {
       default:
         return null;
     }
+  }
+
+  /** After a game: see the friends leaderboard. The finished room stays open to come back to. */
+  protected leaderboard(): void {
+    void this.router.navigate(['/leaderboard']);
   }
 
   protected howTo(): void {

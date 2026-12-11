@@ -21,6 +21,13 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./pages/lobby/lobby.component').then((m) => m.LobbyComponent),
   },
+  // Friends leaderboard, from the lobby and a finished room's menu. Its own
+  // chunk: the initial bundle has almost no room left under its budget.
+  {
+    path: 'leaderboard',
+    canActivate: [authGuard],
+    loadComponent: () => import('./pages/leaderboard/leaderboard.component').then((m) => m.LeaderboardComponent),
+  },
   {
     path: 'room/:code',
     canActivate: [authGuard],

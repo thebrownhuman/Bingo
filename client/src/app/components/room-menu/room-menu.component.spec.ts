@@ -1,5 +1,7 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
+import { AuthService } from '../../core/auth.service';
 import { BROWSER_WINDOW } from '../../core/browser-window';
 import { PartyStatus } from '../../core/models';
 import { FakeWindow, fakeWindow } from '../../core/testing/fake-window';
@@ -98,7 +100,29 @@ describe('RoomMenuComponent', () => {
   });
 
   it('hides host tools once the game is over', () => {
-    expect(labels(open('finished', true))).toEqual(['How to play', 'Sounds', 'Dark mode', 'Leave party']);
+    expect(labels(open('finished', true))).toEqual(['How to play', 'Leaderboard', 'Sounds', 'Dark mode', 'Leave party']);
+  });
+
+  it('offers the leaderboard only once the game is over, and opens it', () => {
+    expect(labels(open('in_progress'))).not.toContain('Leaderboard');
+    fixture.destroy();
+    expect(labels(open('setup'))).not.toContain('Leaderboard');
+    fixture.destroy();
+    const router = TestBed.inject(Router);
+    const navigate = spyOn(router, 'navigate').and.resolveTo(true);
+    const items = open('finished');
+    items.find((b) => b.classList.contains('js-menu-leaderboard'))!.click();
+    fixture.detectChanges();
+    expect(navigate).toHaveBeenCalledWith(['/leaderboard']);
+  });
+
+  it('never offers the leaderboard to a guest, whose pass ends if they leave the room', () => {
+    TestBed.inject(AuthService).current.set({
+      token: 'g',
+      user: { userId: 'guest-1', username: '', displayName: 'Visitor', role: 'player', guest: true, roomCode: 'AB12' },
+    });
+    expect(labels(open('finished'))).not.toContain('Leaderboard');
+    TestBed.inject(AuthService).current.set(null);
   });
 
   it('reports its close so the closing tap cannot land on the board below', () => {
@@ -113,7 +137,7 @@ describe('RoomMenuComponent', () => {
   });
 
   it('shows sound and theme as checkable items', () => {
-    const items = open('finished');
+    const items = open('in_progress');
     expect(items[1].getAttribute('role')).toBe('menuitemcheckbox');
     expect(items[2].getAttribute('role')).toBe('menuitemcheckbox');
   });
