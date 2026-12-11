@@ -9,7 +9,12 @@ test('an invite link takes a signed-out player through sign-in into the room', a
 
   const { page } = await newGuest();
   await page.goto(`join/${code}`);
+  // Signed out, the invite link offers sign-in or joining as a guest.
+  await expect(page.getByRole('heading', { name: 'Join as a guest' })).toBeVisible();
+  await page.getByRole('link', { name: 'Sign in with an account' }).click();
   await expect(page).toHaveURL(/\/login\?redirect=/);
+  // The plain sign-in screen never offers a guest way in.
+  await expect(page.getByRole('button', { name: 'Join as guest' })).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: `Sign in to join room ${code}` })).toBeVisible();
 
   await signIn(page, guest);
