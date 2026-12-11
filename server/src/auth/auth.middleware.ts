@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { authService, TokenPayload } from './auth.service';
+import { guestTokens } from '../guest/guest.token';
 
 export interface AuthedRequest extends Request {
   user?: TokenPayload;
@@ -16,6 +17,10 @@ export const SESSION_REVOKED_CODE = 'session_revoked';
 export const PASSWORD_CHANGE_REQUIRED_MESSAGE = 'Password change required.';
 export const PASSWORD_CHANGE_REQUIRED_CODE = 'password_change_required';
 
+/** Message and code on the 403 for a guest pass: no REST route takes one (guests only play, over the socket). */
+export const GUEST_FORBIDDEN_MESSAGE = "Guests can't do that. Sign in with an account.";
+export const GUEST_FORBIDDEN_CODE = 'guest_forbidden';
+
 /** Checks the bearer token and fills in `req.user`. Sends the 401 and returns false when it is missing or refused. */
 function authenticateRequest(req: AuthedRequest, res: Response): boolean {
   const header = req.headers.authorization;
@@ -26,6 +31,13 @@ function authenticateRequest(req: AuthedRequest, res: Response): boolean {
   }
   const result = authService.authenticate(token);
   if (!result.ok) {
+    // A guest pass never authenticates as an account (separate key and type),
+    // so every route below refuses it. Say so plainly rather than "expired",
+    // and with a 403 so the client doesn't treat it as a dead session.
+    if (guestTokens.verify(token)) {
+      res.status(403).json({ error: { message: GUEST_FORBIDDEN_MESSAGE, code: GUEST_FORBIDDEN_CODE } });
+      return false;
+    }
     if (result.reason === 'revoked') {
       res.status(401).json({ error: { message: 'You were signed out. Sign in again.', code: SESSION_REVOKED_CODE } });
     } else {

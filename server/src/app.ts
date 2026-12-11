@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { authRouter } from './auth/auth.routes';
 import { adminRouter } from './admin/admin.routes';
 import { playersRouter } from './players/players.routes';
+import { guestRouter } from './guest/guest.routes';
 import { userStore } from './db/userStore';
 import { registerSocketHandlers, SocketOptions } from './socket/socket';
 import { allowedOriginsFromEnv, corsDelegate, requestOriginAllowed } from './security/origins';
@@ -61,6 +62,8 @@ export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
   app.use('/api/auth', authRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/players', playersRouter);
+  // Signed-out route: mints a guest pass for one room (see guest.routes.ts).
+  app.use('/api/guest', guestRouter);
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   return app;
 }
