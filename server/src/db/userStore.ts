@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { GameRecord, User } from '../types';
+import { GameRecord, RecentResult, User } from '../types';
 import { isValidUsername } from './username';
 
 // One JSON file per player, named after their username, kept outside src/ so
@@ -18,6 +18,18 @@ const PLAYERS_DIR = process.env.BINGO_PLAYERS_DIR || path.join(__dirname, '..', 
  * counting past the cap (`gamesPlayed`, `gamesWon`).
  */
 export const GAME_HISTORY_LIMIT = 200;
+
+/**
+ * How far back each player's `recent` results go: the longest leaderboard
+ * window (30 days) plus a day of slack. Older ones are dropped when a game
+ * is recorded or the file is loaded.
+ */
+export const RECENT_RESULTS_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
+/**
+ * Hard cap on `recent`, so the file can't grow without bound: 5000 games in
+ * 31 days is over 160 a day, far beyond real play. About 20 bytes each.
+ */
+export const RECENT_RESULTS_LIMIT = 5000;
 
 /**
  * The players, loaded from disk once and then kept in memory: every read is
@@ -113,8 +125,39 @@ function normalize(user: User): User {
   // Totals are counted before the cap, so a long history trimmed on load keeps its real counts.
   if (typeof user.gamesPlayed !== 'number') user.gamesPlayed = user.games.length;
   if (typeof user.gamesWon !== 'number') user.gamesWon = user.games.filter((g) => g.won).length;
+  // Seeded before the cap below, so a long history written before either keeps every recent game.
+  user.recent = recentResults(user);
   if (user.games.length > GAME_HISTORY_LIMIT) user.games = user.games.slice(0, GAME_HISTORY_LIMIT);
   return user;
+}
+
+/** A game's end time in epoch ms; a missing or unreadable one counts as now. */
+function endedAt(record: GameRecord): number {
+  const at = Date.parse(record.playedAt);
+  return Number.isFinite(at) ? at : Date.now();
+}
+
+/**
+ * The account's `recent` results, cleaned up: taken from the kept history
+ * when the file has none (written before the field existed), malformed
+ * entries dropped, newest first, pruned to the window and the cap.
+ */
+function recentResults(user: User): RecentResult[] {
+  const source: RecentResult[] = Array.isArray(user.recent)
+    ? user.recent
+        .filter((r): r is RecentResult => Array.isArray(r) && Number.isFinite(r[0]))
+        .map(([at, won]) => [at, won ? 1 : 0])
+    : user.games.map((g) => [Date.parse(g.playedAt), g.won ? 1 : 0] as RecentResult).filter(([at]) => Number.isFinite(at));
+  source.sort((a, b) => b[0] - a[0]);
+  return pruneRecent(source);
+}
+
+/** Drops results older than the window, then any past the cap. `recent` is newest first, so both go from the end. */
+function pruneRecent(recent: RecentResult[]): RecentResult[] {
+  const cutoff = Date.now() - RECENT_RESULTS_WINDOW_MS;
+  while (recent.length && recent[recent.length - 1][0] < cutoff) recent.pop();
+  if (recent.length > RECENT_RESULTS_LIMIT) recent.length = RECENT_RESULTS_LIMIT;
+  return recent;
 }
 
 function readFile(filePath: string): User | undefined {
@@ -256,6 +299,7 @@ function keepHistory(next: User, current: User | undefined): void {
   next.games = current.games;
   next.gamesPlayed = current.gamesPlayed;
   next.gamesWon = current.gamesWon;
+  next.recent = current.recent;
 }
 
 /** Throws if `next` may not replace `current`, the account stored under its username right now. */
@@ -282,8 +326,10 @@ export interface HistorySummary {
   gamesPlayed: number;
   /** Games won, counted the same way. */
   gamesWon: number;
-  /** The kept history, newest first: when each game ended and whether this player won it. */
+  /** The kept history (capped at GAME_HISTORY_LIMIT), newest first: when each game ended and whether this player won it. */
   results: { at: number; won: boolean }[];
+  /** Every game of the last RECENT_RESULTS_WINDOW_MS (up to RECENT_RESULTS_LIMIT), newest first, the same shape: what week and month boards count. */
+  recent: { at: number; won: boolean }[];
 }
 
 export const userStore = {
@@ -304,6 +350,7 @@ export const userStore = {
         gamesPlayed: user.gamesPlayed ?? user.games.length,
         gamesWon: user.gamesWon ?? user.games.filter((g) => g.won).length,
         results: user.games.map((g) => ({ at: Date.parse(g.playedAt), won: g.won })),
+        recent: (user.recent ?? []).map(([at, won]) => ({ at, won: won === 1 })),
       };
     }
   },
@@ -387,7 +434,9 @@ export const userStore = {
   },
   /**
    * Adds a finished game to the front of a player's history (capped at
-   * GAME_HISTORY_LIMIT) and saves it in the background. Never throws and
+   * GAME_HISTORY_LIMIT) and of their recent results (pruned to
+   * RECENT_RESULTS_WINDOW_MS and RECENT_RESULTS_LIMIT), and saves it in the
+   * background. Never throws and
    * never blocks on disk: it runs at game end, inside socket handlers and
    * timers that every room shares.
    */
@@ -397,6 +446,9 @@ export const userStore = {
     const [key, user] = entry;
     user.games.unshift(record);
     if (user.games.length > GAME_HISTORY_LIMIT) user.games.length = GAME_HISTORY_LIMIT;
+    const recent = user.recent ?? [];
+    recent.unshift([endedAt(record), record.won ? 1 : 0]);
+    user.recent = pruneRecent(recent);
     user.gamesPlayed = (user.gamesPlayed ?? 0) + 1;
     if (record.won) user.gamesWon = (user.gamesWon ?? 0) + 1;
     storeVersion += 1;

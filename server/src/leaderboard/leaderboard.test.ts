@@ -139,6 +139,21 @@ describe('ranking', () => {
     ]);
   });
 
+  it('ranks on the exact win rate, even when the rates round to the same number', async () => {
+    const viewer = await addUser('Viewer');
+    // 5000/10001 = 0.49995… and 5000/10000 = 0.5 both show as 0.5; more games must not win the tie-break.
+    const summary = (userId: string, gamesPlayed: number) => ({ userId, displayName: userId, gamesPlayed, gamesWon: 5000, results: [], recent: [] });
+    vi.spyOn(userStore, 'summaries').mockImplementation(function* () {
+      yield summary('More games', 10_001);
+      yield summary('Better rate', 10_000);
+    });
+    const rows = (await board('all', viewer)).rows;
+    expect(rows.map((r) => [r.displayName, r.rank, r.winRate])).toEqual([
+      ['Better rate', 1, 0.5],
+      ['More games', 2, 0.5],
+    ]);
+  });
+
   it('reports the current win streak, counting back from the newest game', async () => {
     const a = await addUser('Streaky');
     const b = await addUser('Cold');
@@ -193,6 +208,20 @@ describe('periods', () => {
     expect(week).toMatchObject({ games: 3, wins: 2, streak: 0 });
     const all = (await board('all', a)).rows[0];
     expect(all).toMatchObject({ games: 5, wins: 3 });
+  });
+
+  it('counts every game of the week and month past the history cap', async () => {
+    const a = await addUser('Marathon');
+    const b = await addUser('Steady');
+    const limit = (await import('../db/userStore')).GAME_HISTORY_LIMIT;
+    // 60 wins older than the newest 200 games, still inside the week.
+    play(a, 'W'.repeat(60) + 'L'.repeat(limit), { daysAgo: 2 });
+    play(b, 'W'.repeat(50));
+    for (const period of ['week', 'month'] as const) {
+      const rows = (await board(period, a)).rows;
+      expect(names(rows)).toEqual(['Marathon', 'Steady']);
+      expect(rows[0]).toMatchObject({ games: limit + 60, wins: 60, streak: 0 });
+    }
   });
 
   it('keeps counting totals past the history cap for all time', async () => {
@@ -320,7 +349,7 @@ describe('load', () => {
     const results = Array.from({ length: 200 }, (_, i) => ({ at: Date.now() - i, won: i % 3 === 0 }));
     vi.spyOn(userStore, 'summaries').mockImplementation(function* () {
       for (let i = 0; i < 20_000; i++) {
-        yield { userId: `u${i}`, displayName: `P${i}`, gamesPlayed: 200, gamesWon: 67, results };
+        yield { userId: `u${i}`, displayName: `P${i}`, gamesPlayed: 200, gamesWon: 67, results, recent: results };
       }
     });
     let turns = 0;

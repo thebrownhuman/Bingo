@@ -37,8 +37,11 @@ export interface LeaderboardResponse {
   me: LeaderboardRow | null;
 }
 
-/** A ranked row plus the account it belongs to; the id never leaves the server. */
-type Ranked = Omit<LeaderboardRow, 'you'> & { userId: string };
+/**
+ * A ranked row plus the account it belongs to; the id never leaves the server.
+ * No win rate: it is ranked on exactly (see `rank`) and rounded only in the row sent.
+ */
+type Ranked = Omit<LeaderboardRow, 'you' | 'winRate'> & { userId: string };
 
 interface CacheEntry {
   version: number;
@@ -57,7 +60,8 @@ function tally(summary: HistorySummary, since: number | null): Pick<Ranked, 'gam
   let wins: number;
   let streak = 0;
   let streakOpen = true;
-  const inPeriod = since === null ? summary.results : summary.results.filter((r) => r.at >= since);
+  // Week and month count from `recent`, which holds every game of the window; `results` stops at the history cap.
+  const inPeriod = since === null ? summary.results : summary.recent.filter((r) => r.at >= since);
   for (const r of inPeriod) {
     if (streakOpen && r.won) streak += 1;
     else streakOpen = false;
@@ -73,12 +77,21 @@ function tally(summary: HistorySummary, since: number | null): Pick<Ranked, 'gam
   return games > 0 ? { games, wins, streak } : null;
 }
 
+/**
+ * Compares win rates exactly, by cross-multiplying (no division, no rounding):
+ * below 0 when `a` has the higher rate. Rates closer than the rounding in the
+ * row sent still order right. Every ranked player has at least one game.
+ */
+function byWinRate(a: Pick<Ranked, 'wins' | 'games'>, b: Pick<Ranked, 'wins' | 'games'>): number {
+  return b.wins * a.games - a.wins * b.games;
+}
+
 /** Wins, then win rate, then games played; a full tie shares a rank (1, 1, 3) and is listed by name. */
 function rank(entries: Omit<Ranked, 'rank'>[]): Ranked[] {
   entries.sort(
     (a, b) =>
       b.wins - a.wins ||
-      b.winRate - a.winRate ||
+      byWinRate(a, b) ||
       b.games - a.games ||
       a.displayName.localeCompare(b.displayName) ||
       a.userId.localeCompare(b.userId)
@@ -86,7 +99,7 @@ function rank(entries: Omit<Ranked, 'rank'>[]): Ranked[] {
   const out: Ranked[] = [];
   entries.forEach((entry, i) => {
     const prev = out[i - 1];
-    const tied = prev && prev.wins === entry.wins && prev.winRate === entry.winRate && prev.games === entry.games;
+    const tied = prev && prev.wins === entry.wins && byWinRate(prev, entry) === 0 && prev.games === entry.games;
     out.push({ ...entry, rank: tied ? prev.rank : i + 1 });
   });
   return out;
@@ -101,12 +114,7 @@ async function compute(period: LeaderboardPeriod, version: number): Promise<Cach
   for (const summary of userStore.summaries()) {
     const t = tally(summary, since);
     if (t) {
-      entries.push({
-        userId: summary.userId,
-        displayName: summary.displayName,
-        ...t,
-        winRate: Math.round((t.wins / t.games) * 10_000) / 10_000,
-      });
+      entries.push({ userId: summary.userId, displayName: summary.displayName, ...t });
     }
     if (Date.now() - sliceStart >= SLICE_MS) {
       await yieldToEventLoop();
@@ -152,7 +160,8 @@ function publicRow(r: Ranked, viewerId: string): LeaderboardRow {
     displayName: r.displayName,
     games: r.games,
     wins: r.wins,
-    winRate: r.winRate,
+    // Rounded for display only; the ranking used the exact rate.
+    winRate: Math.round((r.wins / r.games) * 10_000) / 10_000,
     streak: r.streak,
     you: r.userId === viewerId,
   };

@@ -76,6 +76,89 @@ describe('game history cap', () => {
   });
 });
 
+describe('recent results (week and month leaderboards)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const at = (daysAgo: number, n = 0): string => new Date(Date.now() - daysAgo * DAY + n).toISOString();
+  const dated = (n: number, playedAt: string, won = false): GameRecord => ({ ...game(n, won), playedAt });
+
+  it('keeps every game of the window, past the history cap, newest first', async () => {
+    const { userStore, GAME_HISTORY_LIMIT } = store;
+    await userStore.upsert(alice());
+    const total = GAME_HISTORY_LIMIT + 50;
+    for (let n = 0; n < total; n++) userStore.recordGame('id-alice', dated(n, at(0, n), n % 2 === 0));
+    const user = userStore.byId('id-alice')!;
+    expect(user.games).toHaveLength(GAME_HISTORY_LIMIT);
+    expect(user.recent).toHaveLength(total);
+    expect(user.recent!.filter(([, won]) => won === 1)).toHaveLength(total / 2);
+    expect(user.recent![0][0]).toBeGreaterThan(user.recent![total - 1][0]);
+    await userStore.flush();
+    expect(onDisk().recent).toHaveLength(total);
+  });
+
+  it('drops results older than the window when a game is recorded', async () => {
+    const { userStore, RECENT_RESULTS_WINDOW_MS } = store;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await userStore.upsert(alice());
+      userStore.recordGame('id-alice', dated(1, at(0), true));
+      userStore.recordGame('id-alice', dated(2, at(0, 1)));
+      vi.setSystemTime(Date.now() + RECENT_RESULTS_WINDOW_MS + DAY);
+      userStore.recordGame('id-alice', dated(3, at(0), true));
+      const user = userStore.byId('id-alice')!;
+      expect(user.recent).toEqual([[Date.parse(user.games[0].playedAt), 1]]);
+      expect(user.games).toHaveLength(3);
+      expect(user.gamesPlayed).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never keeps more than the hard cap, dropping the oldest', async () => {
+    const { userStore, RECENT_RESULTS_LIMIT } = store;
+    await userStore.upsert(alice());
+    const start = Date.now() - DAY;
+    const total = RECENT_RESULTS_LIMIT + 5;
+    for (let n = 0; n < total; n++) userStore.recordGame('id-alice', dated(n, new Date(start + n).toISOString()));
+    const user = userStore.byId('id-alice')!;
+    expect(user.recent).toHaveLength(RECENT_RESULTS_LIMIT);
+    expect(user.recent![0][0]).toBe(start + total - 1);
+    expect(user.recent![RECENT_RESULTS_LIMIT - 1][0]).toBe(start + 5);
+  });
+
+  it('seeds a file written before the field from its whole history, keeping only the window', async () => {
+    // 250 games in the window (more than the cap) and 5 older ones; no `recent` field.
+    const fresh = Array.from({ length: 250 }, (_, i) => dated(255 - i, at(1, -i), i < 100));
+    const old = Array.from({ length: 5 }, (_, i) => dated(5 - i, at(40 + i), true));
+    fs.writeFileSync(path.join(dir, 'alice.json'), JSON.stringify({ ...alice(), games: [...fresh, ...old] }));
+    const user = store.userStore.byUsername('alice')!;
+    expect(user.games).toHaveLength(200);
+    expect(user.recent).toHaveLength(250);
+    expect(user.recent!.filter(([, won]) => won === 1)).toHaveLength(100);
+    expect(user.recent![0][0]).toBe(Date.parse(fresh[0].playedAt));
+  });
+
+  it('prunes and cleans a stored list on load', async () => {
+    const recent = [[Date.now() - DAY, 1], ['bad', 1], [Date.now(), 0], [Date.now() - 40 * DAY, 1], null];
+    fs.writeFileSync(path.join(dir, 'alice.json'), JSON.stringify({ ...alice(), recent }));
+    const user = store.userStore.byUsername('alice')!;
+    expect(user.recent).toEqual([recent[2], recent[0]]);
+  });
+
+  it('an account save keeps the stored results, whatever the saved copy holds', async () => {
+    const { userStore } = store;
+    await userStore.upsert(alice());
+    userStore.recordGame('id-alice', dated(1, at(0), true));
+    userStore.recordGame('id-alice', dated(2, at(0, 1)));
+    const before = userStore.byId('id-alice')!.recent;
+    expect(before).toHaveLength(2);
+    await userStore.upsert({ ...alice(), displayName: 'Alicia', recent: [] });
+    expect(userStore.byId('id-alice')!.recent).toEqual(before);
+    await userStore.flush();
+    expect(onDisk().recent).toEqual(before);
+    expect(onDisk().displayName).toBe('Alicia');
+  });
+});
+
 describe('background game-end saves', () => {
   it('recordGame returns without touching the disk on the event loop', async () => {
     const { userStore } = store;
