@@ -67,6 +67,11 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
         @if (isHost() && phase() !== 'finished') {
           <div class="menu__sep" role="separator"></div>
           <p class="menu__label eyebrow" aria-hidden="true">Host</p>
+          @if (canAddBot()) {
+            <button type="button" class="menu__item js-menu-add-bot" cdkMenuItem (cdkMenuItemTriggered)="addBot.emit()">
+              <svg icon="bolt"></svg>Add a bot…
+            </button>
+          }
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="removePlayer.emit()">
             <svg icon="user-x"></svg>Remove a player…
           </button>
@@ -108,9 +113,12 @@ export class RoomMenuComponent {
   readonly isHost = input(false);
   /** Quit players are watching: no Quit item. */
   readonly hasQuit = input(false);
+  /** Host in setup with a free seat: "Add a bot…" (the setup cards' Add bot is off screen while a phone arranges). */
+  readonly canAddBot = input(false);
 
   readonly invite = output<void>();
   readonly removePlayer = output<void>();
+  readonly addBot = output<void>();
   readonly endGame = output<void>();
   readonly quit = output<void>();
   readonly leave = output<void>();

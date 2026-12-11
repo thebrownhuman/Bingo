@@ -8,14 +8,15 @@ import { RoomMenuComponent } from './room-menu.component';
 
 @Component({
   imports: [RoomMenuComponent],
-  template: `<app-room-menu [phase]="phase()" [isHost]="isHost()" [hasQuit]="hasQuit()"
-    (invite)="events.push('invite')" (removePlayer)="events.push('remove')" (endGame)="events.push('end')"
+  template: `<app-room-menu [phase]="phase()" [isHost]="isHost()" [hasQuit]="hasQuit()" [canAddBot]="canAddBot()"
+    (invite)="events.push('invite')" (addBot)="events.push('bot')" (removePlayer)="events.push('remove')" (endGame)="events.push('end')"
     (quit)="events.push('quit')" (leave)="events.push('leave')" />`,
 })
 class Host {
   readonly phase = signal<PartyStatus>('setup');
   readonly isHost = signal(false);
   readonly hasQuit = signal(false);
+  readonly canAddBot = signal(false);
   readonly events: string[] = [];
 }
 
@@ -29,8 +30,9 @@ describe('RoomMenuComponent', () => {
     TestBed.configureTestingModule({ providers: [{ provide: BROWSER_WINDOW, useFactory: () => browser.win }] });
   });
 
-  function open(phase: PartyStatus, isHost = false, hasQuit = false): HTMLButtonElement[] {
+  function open(phase: PartyStatus, isHost = false, hasQuit = false, canAddBot = false): HTMLButtonElement[] {
     fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.canAddBot.set(canAddBot);
     fixture.componentInstance.phase.set(phase);
     fixture.componentInstance.isHost.set(isHost);
     fixture.componentInstance.hasQuit.set(hasQuit);
@@ -81,6 +83,14 @@ describe('RoomMenuComponent', () => {
     items[4].click();
     fixture.detectChanges();
     expect(fixture.componentInstance.events).toEqual(['remove']);
+  });
+
+  it('gives the host Add a bot when a seat is free in setup', () => {
+    const items = open('setup', true, false, true);
+    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Add a bot…', 'Remove a player…', 'Leave party']);
+    items[4].click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.events).toEqual(['bot']);
   });
 
   it('hides host tools from guests and Quit from players who already quit', () => {
