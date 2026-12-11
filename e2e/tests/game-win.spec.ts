@@ -26,9 +26,11 @@ function burstFired(page: Page): Promise<boolean> {
 test('two players: tap-to-swap, ready up, play to a single winner', async ({ players }) => {
   const [ava, ben] = await players(2);
   // Play under the production CSP, watching for anything it refuses (confetti, sounds, speech).
+  // Voice is off by default, so both turn it on to have the calls spoken here too.
   const violations = [ava, ben].map((p) => cspViolations(p.page));
   for (const p of [ava, ben]) {
     await enforceProductionCsp(p.context);
+    await p.page.evaluate(() => localStorage.setItem('bingo-party-voice', '1'));
     await p.page.reload();
     await expect(p.page.getByRole('heading', { name: 'Ready for a game?' })).toBeVisible();
   }
