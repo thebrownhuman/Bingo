@@ -15,6 +15,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set a strong JWT_SECRET in a .env file next to this compose file}
       # Optional extra browser origins (comma separated); empty = same-origin only.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      # Optional Web Push alerts; all three empty = feature off (see README "Push alerts").
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
     volumes:
       - bingo-data:/app/data
     logging: *default-logging
