@@ -7,6 +7,7 @@ import { newPasswordError } from './passwordRules';
 import { notifySessionsRevoked } from './sessionRevocation';
 import { asyncRoute } from './asyncRoute';
 import { passwordHasher } from './passwordHasher';
+import { PASSWORD_JOBS_LIMIT_MESSAGE, passwordJobLimiter } from './passwordJobLimiter';
 
 export const authRouter = Router();
 
@@ -17,6 +18,20 @@ function refuseIfRateLimited(res: Response, ip: string, username: string): boole
   res.setHeader('Retry-After', String(Math.ceil(limit.retryAfterMs / 1000)));
   res.status(429).json({ error: { message: LoginRateLimiter.message(limit.retryAfterMs) } });
   return true;
+}
+
+/** Runs `work` holding one of this IP's password-job slots, or answers 429 when it has none free. */
+async function withPasswordSlot(res: Response, ip: string, work: () => Promise<void>): Promise<void> {
+  if (!passwordJobLimiter.tryAcquire(ip)) {
+    res.setHeader('Retry-After', '1');
+    res.status(429).json({ error: { message: PASSWORD_JOBS_LIMIT_MESSAGE } });
+    return;
+  }
+  try {
+    await work();
+  } finally {
+    passwordJobLimiter.release(ip);
+  }
 }
 
 authRouter.post(
@@ -33,14 +48,16 @@ authRouter.post(
     if (refuseIfRateLimited(res, ip, name)) return;
     // An unknown or invalid username (e.g. a path-traversal attempt) fails
     // exactly like a wrong password, timing included.
-    const result = await authService.login(name, password, remember === true);
-    if (!result) {
-      passwordGuessLimiter.recordFailure(ip, name);
-      res.status(401).json({ error: { message: "Those credentials don't match." } });
-      return;
-    }
-    passwordGuessLimiter.reset(ip, name);
-    res.json(result);
+    await withPasswordSlot(res, ip, async () => {
+      const result = await authService.login(name, password, remember === true);
+      if (!result) {
+        passwordGuessLimiter.recordFailure(ip, name);
+        res.status(401).json({ error: { message: "Those credentials don't match." } });
+        return;
+      }
+      passwordGuessLimiter.reset(ip, name);
+      res.json(result);
+    });
   })
 );
 
@@ -76,31 +93,33 @@ authRouter.post(
     }
     const ip = req.ip ?? 'unknown';
     if (refuseIfRateLimited(res, ip, user.username)) return;
-    const valid = typeof user.passwordHash === 'string' && (await passwordHasher.compare(currentPassword, user.passwordHash));
-    if (!valid) {
-      passwordGuessLimiter.recordFailure(ip, user.username);
-      res.status(401).json({ error: { message: 'Current password is incorrect.' } });
-      return;
-    }
-    passwordGuessLimiter.reset(ip, user.username);
-    user.passwordHash = await passwordHasher.hash(newPassword);
-    user.mustChangePassword = false;
-    let saved;
-    try {
-      // Only if no reset or other password change landed while this one was hashing: that one signed this session out.
-      saved = await userStore.upsert(user, { revokeSessions: true, expectTokenVersion: user.tokenVersion });
-    } catch (err) {
-      if (!(err instanceof AccountSaveRefused)) throw err;
-      if (err.reason === 'account_changed') {
-        res.status(401).json({ error: { message: 'You were signed out. Sign in again.', code: SESSION_REVOKED_CODE } });
-      } else {
-        res.status(404).json({ error: { message: 'Account not found.' } });
+    await withPasswordSlot(res, ip, async () => {
+      const valid = typeof user.passwordHash === 'string' && (await passwordHasher.compare(currentPassword, user.passwordHash));
+      if (!valid) {
+        passwordGuessLimiter.recordFailure(ip, user.username);
+        res.status(401).json({ error: { message: 'Current password is incorrect.' } });
+        return;
       }
-      return;
-    }
-    notifySessionsRevoked(saved.id, typeof socketId === 'string' ? socketId : undefined);
-    // Same lifetime as the token it replaces, so "remember me" survives a password change.
-    const remember = req.authToken ? authService.isRememberToken(req.authToken) : false;
-    res.json({ ok: true, token: authService.issueToken(saved, remember), user: authService.publicUser(saved) });
+      passwordGuessLimiter.reset(ip, user.username);
+      user.passwordHash = await passwordHasher.hash(newPassword);
+      user.mustChangePassword = false;
+      let saved;
+      try {
+        // Only if no reset or other password change landed while this one was hashing: that one signed this session out.
+        saved = await userStore.upsert(user, { revokeSessions: true, expectTokenVersion: user.tokenVersion });
+      } catch (err) {
+        if (!(err instanceof AccountSaveRefused)) throw err;
+        if (err.reason === 'account_changed') {
+          res.status(401).json({ error: { message: 'You were signed out. Sign in again.', code: SESSION_REVOKED_CODE } });
+        } else {
+          res.status(404).json({ error: { message: 'Account not found.' } });
+        }
+        return;
+      }
+      notifySessionsRevoked(saved.id, typeof socketId === 'string' ? socketId : undefined);
+      // Same lifetime as the token it replaces, so "remember me" survives a password change.
+      const remember = req.authToken ? authService.isRememberToken(req.authToken) : false;
+      res.json({ ok: true, token: authService.issueToken(saved, remember), user: authService.publicUser(saved) });
+    });
   })
 );

@@ -253,6 +253,10 @@ here; set it only if the client is served from a different host than the API.
   so a burst of logins never blocks live games. Up to 256 more wait in a queue; past
   that, login answers 503 `The server is busy.` for a moment. Tune with
   `BCRYPT_WORKERS` and `BCRYPT_QUEUE` if ever needed.
+- One IP may have at most 16 password checks in flight at once (twice a full party,
+  so a household or office behind one router can sign in together). Past that,
+  login and change-password answer 429 `Too many requests. Slow down.` Tune with
+  `PASSWORD_JOBS_PER_IP`.
 
 ### 2. Build and run
 

@@ -502,6 +502,52 @@ describe('password worker pool', () => {
     // The next try goes through.
     expect((await login(user.username, 'busy-password-1')).status).toBe(200);
   });
+
+  it('caps password checks in flight per IP: a flood of different usernames from one client gets 429s, others still sign in', async () => {
+    const { MAX_PASSWORD_JOBS_PER_IP, passwordJobLimiter } = await import('./passwordJobLimiter');
+    const realCompare = passwordHasher.compare.bind(passwordHasher);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let held = 0;
+    vi.spyOn(passwordHasher, 'compare').mockImplementation(async (password, hash) => {
+      held += 1;
+      await gate;
+      return realCompare(password, hash);
+    });
+    const flooder = '203.0.113.7';
+    const flood = Array.from({ length: MAX_PASSWORD_JOBS_PER_IP }, (_, i) => login(`flood${seq}x${i}`, 'whatever-password-1', flooder));
+    await waitUntil(() => held === MAX_PASSWORD_JOBS_PER_IP, 'flood holding every slot');
+    expect(passwordJobLimiter.count(flooder)).toBe(MAX_PASSWORD_JOBS_PER_IP);
+
+    const refused = await login('flood-one-more', 'whatever-password-1', flooder);
+    expect(refused.status).toBe(429);
+    expect(refused.body.error.message).toBe('Too many requests. Slow down.');
+    expect(held).toBe(MAX_PASSWORD_JOBS_PER_IP); // Refused before any bcrypt work.
+
+    // Someone else, from another IP, is not held back by the flood's cap.
+    const user = await createUser('calm', 'calm-password-1');
+    const other = login(user.username, 'calm-password-1', '198.51.100.9');
+    await waitUntil(() => held === MAX_PASSWORD_JOBS_PER_IP + 1, 'other IP checking');
+    release();
+    expect((await other).status).toBe(200);
+    for (const reply of await Promise.all(flood)) expect(reply.status).toBe(401);
+
+    // Every slot is given back, failures included.
+    expect(passwordJobLimiter.count(flooder)).toBe(0);
+    expect((await login(user.username, 'calm-password-1', flooder)).status).toBe(200);
+  });
+
+  it("one server closing doesn't stop another server's password checks in the same process", async () => {
+    const second = await app.startServer(0, { allowedOrigins: [ALLOWED] });
+    const user = await createUser('pair', 'pair-password-1');
+    // A cost-10 hash takes tens of ms in a worker: still running when `second` closes.
+    const hashing = passwordHasher.hash('pair-new-password-1');
+    const signingIn = login(user.username, 'pair-password-1');
+    await second.close();
+    await expect(hashing).resolves.toMatch(/^\$2[ab]\$10\$/);
+    expect((await signingIn).status).toBe(200);
+    expect((await login(user.username, 'pair-password-1')).status).toBe(200);
+  });
 });
 
 describe('players endpoint', () => {
