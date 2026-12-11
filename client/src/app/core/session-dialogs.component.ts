@@ -94,6 +94,12 @@ export function removalCopy(removal: PartyRemoval): RemovalCopy {
         body: 'Everyone had left or was offline for too long, so the room was closed. An unfinished game there counts as neither a win nor a loss.',
         canRejoin: false,
       };
+    case 'gone':
+      return {
+        title: `${Room} is gone`,
+        body: 'It ended while you were offline, or it could not be brought back after the server restarted. You are back in the lobby.',
+        canRejoin: false,
+      };
     default:
       return { title: 'Removed from party', body: removal.message, canRejoin: false };
   }

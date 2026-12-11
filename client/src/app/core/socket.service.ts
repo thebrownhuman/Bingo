@@ -143,6 +143,9 @@ export class SocketService {
       // ping makes the server re-join us to our live party and push state.
       this.sessionConflict.set(false);
       this.sendHeartbeat();
+      // Back after a dropped connection (or a server restart): make sure the
+      // room on screen still has us, rather than showing a frozen board.
+      if (this.connectCount > 1) void this.rejoinActiveRoom();
     });
     socket.on('session:kicked', () => this.sessionKicked.set(true));
     // Password changed/reset elsewhere or account deleted: this token is dead.
@@ -212,6 +215,23 @@ export class SocketService {
     if (current?.reason === 'kicked' && reason === 'kicked' && (!roomCode || current.roomCode === code)) return;
     this.leaveRoomLocally(code);
     this.removed.set({ roomCode: code, reason, message: removalMessage(reason ?? undefined), hostName: hostName ?? current?.hostName ?? null });
+  }
+
+  /**
+   * Asks the server whether we still have a seat in the room we were in. If
+   * so it puts this socket back in the room and pushes its state; if not
+   * (closed while we were offline, expired across a server restart, removed
+   * while we were away), the room is dropped with a 'gone' notice, which
+   * sends the app to the lobby. A failed ack (old server, timeout) changes
+   * nothing: presence pings keep trying to bring the room back.
+   */
+  private async rejoinActiveRoom(): Promise<void> {
+    const code = this.activeRoomCode;
+    if (!code) return;
+    const ack = await this.emitWithAck('party:rejoin', { roomCode: code });
+    if (!ack.ok || ack['present'] !== false) return;
+    if (this.activeRoomCode !== code) return; // moved on while we were asking
+    this.markRemoved(code, 'gone');
   }
 
   /** The room screen calls this on entry so only that room's state is accepted from now on. */

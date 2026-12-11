@@ -83,9 +83,16 @@ describe('SocketService', () => {
     let handlers: Map<string, Handler>;
 
     /** Wires the service's listeners onto a fake socket and returns a way to fire server events. */
-    function listen(): (event: string, payload?: unknown) => void {
+    function listen(
+      reply: (event: string, payload: unknown) => Promise<unknown> = () => Promise.resolve({ ok: true }),
+      calls: { event: string; payload: unknown }[] = [],
+    ): (event: string, payload?: unknown) => void {
       handlers = new Map();
-      const socket = { ...fakeSocket(() => Promise.resolve({ ok: true })), on: (event: string, fn: Handler) => handlers.set(event, fn) };
+      const recorded = (event: string, payload: unknown) => {
+        calls.push({ event, payload });
+        return reply(event, payload);
+      };
+      const socket = { ...fakeSocket(recorded), on: (event: string, fn: Handler) => handlers.set(event, fn) };
       attach(socket);
       (svc as unknown as { listen(s: unknown): void }).listen(socket);
       return (event, payload) => handlers.get(event)?.(payload);
@@ -161,6 +168,62 @@ describe('SocketService', () => {
       expect((svc as unknown as { socket: unknown }).socket).toBeNull();
       svc.acknowledgePasswordChangeRequired();
       expect(svc.passwordChangeRequired()).toBeFalse();
+    });
+
+    describe('coming back after a dropped connection or a server restart', () => {
+      /** Fires a first connect, then a reconnect, each followed by session:ready like the server sends. */
+      async function reconnect(fire: (event: string, payload?: unknown) => void): Promise<void> {
+        fire('connect');
+        fire('session:ready');
+        fire('disconnect', 'transport close');
+        fire('connect');
+        fire('session:ready');
+        await new Promise((r) => setTimeout(r));
+      }
+
+      it('asks to rejoin the room on screen, and keeps it when the server still has our seat', async () => {
+        const calls: { event: string; payload: unknown }[] = [];
+        const fire = listen(() => Promise.resolve({ ok: true, present: true }), calls);
+        svc.enterRoom('ABCD');
+        svc.state.set(roomState('ABCD'));
+        await reconnect(fire);
+        expect(calls.filter((c) => c.event === 'party:rejoin').map((c) => c.payload)).toEqual([{ roomCode: 'ABCD' }]);
+        expect(svc.removed()).toBeNull();
+        expect(svc.state()?.roomCode).toBe('ABCD');
+      });
+
+      it("drops the room with a 'gone' notice when the server no longer has it", async () => {
+        const fire = listen(() => Promise.resolve({ ok: true, present: false }));
+        svc.enterRoom('ABCD');
+        svc.state.set(roomState('ABCD'));
+        svc.liveRoomCode.set('ABCD');
+        await reconnect(fire);
+        expect(svc.removed()).toEqual({ roomCode: 'ABCD', reason: 'gone', message: 'That party is no longer available.', hostName: 'Maya' });
+        expect(svc.state()).toBeNull();
+        expect(svc.liveRoomCode()).toBeNull();
+      });
+
+      it('changes nothing when the rejoin ack fails (older server, timeout)', async () => {
+        const fire = listen(() => Promise.reject(new Error('operation has timed out')));
+        svc.enterRoom('ABCD');
+        svc.state.set(roomState('ABCD'));
+        await reconnect(fire);
+        expect(svc.removed()).toBeNull();
+        expect(svc.state()?.roomCode).toBe('ABCD');
+      });
+
+      it('does not ask on the first connect, or with no room on screen', async () => {
+        const calls: { event: string; payload: unknown }[] = [];
+        const fire = listen(() => Promise.resolve({ ok: true, present: false }), calls);
+        svc.enterRoom('ABCD');
+        fire('connect');
+        fire('session:ready');
+        await svc.leaveParty('ABCD');
+        fire('connect');
+        fire('session:ready');
+        await new Promise((r) => setTimeout(r));
+        expect(calls.some((c) => c.event === 'party:rejoin')).toBeFalse();
+      });
     });
 
     it('the legacy party:kicked after party:removed keeps the first notice', () => {
