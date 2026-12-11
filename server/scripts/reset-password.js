@@ -2,8 +2,9 @@
 'use strict';
 /**
  * Offline account tool behind scripts/reset-password.sh. It runs inside a
- * one-off container of the server image (`docker compose run ... server node
- * <this file>`), next to the live data volume. The server must be stopped
+ * one-off `docker run` container of the live server's image, mounted on its
+ * data volume, with no network, a read-only root and no capabilities (see
+ * scripts/reset-password-remote.sh). The server must be stopped
  * for `reset`: it loads every account once at start and would later write its
  * own, stale copy back over this one.
  *
