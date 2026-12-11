@@ -511,6 +511,27 @@ On iPhone, alerts need iOS 16.4 or later and the app added to the Home Screen; S
 tabs cannot receive them, and the switch says so. If notifications are blocked in the
 browser, the switch explains how to allow them.
 
+### 9. Uptime alert
+
+`.github/workflows/uptime.yml` is a scheduled GitHub Actions job that runs every 10
+minutes. It checks that `https://bingo.shivanshmishra.in/bingo/api/health` returns 200
+with `{"ok":true}` and that `/bingo/` returns 200 HTML, retrying 3 times about 30 s
+apart so one blip is not an outage. On a scheduled failure the run goes red and an
+issue labelled `outage` is opened (or commented on if one is already open); the next
+passing run closes it. No third-party account is involved.
+
+Where the alert reaches you:
+- **The `outage` issue** notifies everyone watching the repo (the owner watches their
+  own repo by default). Keep **Watching → All activity** on, and turn on email or
+  GitHub Mobile push under GitHub **Settings → Notifications**.
+- **The failed-run email** is opt-in. It goes only to the person who created the
+  workflow or last changed its `cron` line, and only if **Settings → Notifications →
+  Actions** has "Send notifications for failed workflows only" (or all workflows) on
+  with email selected.
+GitHub may delay scheduled runs by several minutes, and it disables schedules after 60
+days without repo activity. To pause it, disable the workflow in the repo's Actions tab
+(or `gh workflow disable Uptime`). Run it on demand with `gh workflow run Uptime`.
+
 ## Implementation notes
 
 The UI has no component library. It is plain Angular (standalone components,

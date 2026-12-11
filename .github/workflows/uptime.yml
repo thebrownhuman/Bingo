@@ -1,0 +1,60 @@
+name: Uptime
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Probe live site (3 tries, 30 s apart)
+        id: probe
+        run: |
+          set -o pipefail
+          BASE=https://bingo.shivanshmishra.in/bingo
+          for i in 1 2 3; do
+            code=$(curl -sS --max-time 15 -o health.json -w '%{http_code}' "$BASE/api/health" || true)
+            if [ "$code" = 200 ] && grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' health.json; then
+              page=$(curl -sS --max-time 15 -o page.html -w '%{http_code} %{content_type}' "$BASE/" || true)
+              case "$page" in
+                "200 text/html"*) grep -qi '<html' page.html && { echo "OK (attempt $i)"; exit 0; } ;;
+              esac
+              echo "attempt $i: page check failed ($page)"
+            else
+              echo "attempt $i: health check failed (HTTP $code)"
+            fi
+            [ "$i" -lt 3 ] && sleep 30
+          done
+          exit 1
+
+      - name: Open or update outage issue
+        if: failure() && github.event_name == 'schedule'
+        run: |
+          body="Uptime check failed after 3 tries: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          n=$(gh issue list --label outage --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "Still down. $body"
+          else
+            gh label create outage --color B60205 --description "Live site is down" 2>/dev/null || true
+            gh issue create --label outage --title "Bingo site is down" --body "$body"
+          fi
+
+      - name: Close outage issue
+        if: success()
+        run: |
+          for n in $(gh issue list --label outage --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Site is back up: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          done
