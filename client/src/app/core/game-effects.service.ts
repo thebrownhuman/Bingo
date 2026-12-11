@@ -25,8 +25,8 @@ interface Snapshot {
  * - vibrates when your turn comes up and when you win;
  * - chimes when a player joins the room you are setting up.
  *
- * The other game sounds (number called, your turn, line, win/lose) are
- * played by the game room. Created at app start (see app.config).
+ * The other game sounds (number called, your turn, line, win/lose) and the
+ * spoken calls are played by the game room. Created at app start (see app.config).
  */
 @Injectable({ providedIn: 'root' })
 export class GameEffectsService {

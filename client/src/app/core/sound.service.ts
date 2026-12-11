@@ -1,30 +1,83 @@
 import { Injectable, signal } from '@angular/core';
+import { ZZFX_SAMPLE_RATE, ZzfxParams, zzfxSamples } from './zzfx';
 
 const MUTE_KEY = 'bingo-party-muted';
 
-/** One synthesized note: frequency (Hz), start offset and duration (seconds). */
-interface Note {
-  freq: number;
+/** One ZzFX sound in a preset, started `at` seconds after the first. */
+interface Layer {
   at: number;
-  dur: number;
-  type?: OscillatorType;
-  gain?: number;
+  zzfx: ZzfxParams;
 }
+
+export type SoundName = 'call' | 'yourTurn' | 'line' | 'win' | 'lose' | 'join';
+
+/*
+ * The game's sounds as ZzFX presets (see zzfx.ts). Parameter order:
+ * [volume, randomness, frequency, attack, sustain, release, shape, shapeCurve,
+ *  slide, deltaSlide, pitchJump, pitchJumpTime, repeatTime, noise, modulation,
+ *  bitCrush, delay, sustainVolume, decay, tremolo, filter].
+ * Shapes: 0 sine, 1 triangle, 5 pulse (shapeCurve = 2 x duty). A negative
+ * filter is a low-pass at that many Hz. Randomness is 0 so each sound is the
+ * same every time (and can be built once). Notes: C5 523.25, E5 659.25,
+ * G5 783.99, B5 987.77, C6 1046.5.
+ */
+export const SOUND_PRESETS: Record<SoundName, readonly Layer[]> = {
+  /** A soft rising "bwip", like a ball popping out of the cage: a number was called. */
+  call: [{ at: 0, zzfx: [0.55, 0, 523.25, 0.004, 0.02, 0.075, 0, 1, 4] }],
+  /** Two struck bell notes (E5, B5) with a faint overtone: it's your turn. */
+  yourTurn: [
+    { at: 0, zzfx: [0.85, 0, 659.25, 0.004, 0.04, 0.12, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.6, 0.03] },
+    { at: 0.12, zzfx: [0.85, 0, 987.77, 0.004, 0.08, 0.24, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.6, 0.03] },
+    { at: 0.12, zzfx: [0.18, 0, 1975.53, 0.002, 0.01, 0.16] },
+  ],
+  /** Plucked C-E-G arpeggio with a little sparkle on top: you completed a line. */
+  line: [
+    { at: 0, zzfx: [0.8, 0, 523.25, 0.004, 0.03, 0.1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.7, 0.02] },
+    { at: 0.08, zzfx: [0.8, 0, 659.25, 0.004, 0.03, 0.1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.7, 0.02] },
+    { at: 0.16, zzfx: [0.85, 0, 783.99, 0.004, 0.08, 0.26, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.7, 0.02] },
+    { at: 0.16, zzfx: [0.15, 0, 1567.98, 0.002, 0.02, 0.2] },
+  ],
+  /**
+   * Fanfare: three soft-edged pulse notes, then a C major chord that
+   * shimmers (tremolo) under a little glitter trill: you won.
+   */
+  win: [
+    { at: 0, zzfx: [0.32, 0, 523.25, 0.006, 0.08, 0.06, 5, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, -2600] },
+    { at: 0.13, zzfx: [0.32, 0, 659.25, 0.006, 0.08, 0.06, 5, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, -2600] },
+    { at: 0.26, zzfx: [0.32, 0, 783.99, 0.006, 0.08, 0.06, 5, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, -2600] },
+    { at: 0.39, zzfx: [0.9, 0, 1046.5, 0.008, 0.3, 0.4, 1, 1, 0, 0, 0, 0, 0.09, 0, 0, 0, 0, 0.8, 0.04, 0.25] },
+    { at: 0.39, zzfx: [0.45, 0, 783.99, 0.008, 0.3, 0.4, 1, 1, 0, 0, 0, 0, 0.09, 0, 0, 0, 0, 0.8, 0.04, 0.25] },
+    { at: 0.42, zzfx: [0.12, 0, 2093, 0, 0.25, 0.2, 0, 1, 0, 0, 523.25, 0.03, 0.06] },
+  ],
+  /** Gentle falling G-E-C, the last note drooping a little: someone else won. */
+  lose: [
+    { at: 0, zzfx: [0.8, 0, 392, 0.01, 0.08, 0.14, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.8, 0.02] },
+    { at: 0.18, zzfx: [0.8, 0, 329.63, 0.01, 0.08, 0.14, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.8, 0.02] },
+    { at: 0.36, zzfx: [0.8, 0, 261.63, 0.01, 0.16, 0.3, 0, 1, -0.06, 0, 0, 0, 0, 0, 0, 0, 0, 0.8, 0.02] },
+  ],
+  /** Two quick rising bubbles (D5, A5): someone joined the room. */
+  join: [
+    { at: 0, zzfx: [0.45, 0, 587.33, 0.003, 0.02, 0.06, 0, 1, 2] },
+    { at: 0.07, zzfx: [0.45, 0, 880, 0.003, 0.03, 0.1, 0, 1, 2] },
+  ],
+};
 
 type AudioContextCtor = new () => AudioContext;
 
-/** Overall level: the notes peak at about 0.25 x this, a modest volume. */
+/** Overall level: the presets peak at about 0.15-0.3 x this, a modest volume. */
 const MASTER_VOLUME = 0.6;
 
 /**
- * Game sound effects synthesized with the Web Audio API (no asset files).
+ * Game sound effects synthesized with ZzFX (no asset files).
  *
  * - Every public method is safe to call anywhere: if Web Audio is missing,
  *   blocked, or muted it silently does nothing.
- * - Mobile browsers only allow audio after a user gesture, so the context is
- *   created/resumed on the first pointer/key/touch event on the page.
+ * - This service owns the one AudioContext: made on first use, resumed on the
+ *   first pointer/key/touch event (mobile browsers need a gesture). ZzFX only
+ *   renders samples; each preset is rendered once into AudioBuffers.
  * - The mute flag is a signal, persisted to localStorage. Sounds are on by
- *   default. Vibration has its own toggle (HapticsService).
+ *   default. Vibration (HapticsService) and the spoken calls (VoiceService)
+ *   have their own toggles.
  */
 @Injectable({ providedIn: 'root' })
 export class SoundService {
@@ -35,6 +88,7 @@ export class SoundService {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private unavailable = false;
+  private readonly buffers = new Map<SoundName, AudioBuffer[]>();
   /** Re-attaches the gesture unlock listeners (set up by listenForFirstGesture). */
   private rearmUnlock: (() => void) | null = null;
 
@@ -55,82 +109,69 @@ export class SoundService {
     }
   }
 
-  /** Two-note rising chime: it's your turn. */
+  /** Two bell notes: it's your turn. */
   yourTurn(): void {
-    this.play([
-      { freq: 659.25, at: 0, dur: 0.14, type: 'triangle' },
-      { freq: 987.77, at: 0.12, dur: 0.22, type: 'triangle' },
-    ]);
+    this.play('yourTurn');
   }
 
-  /** Soft two-step pop: someone joined the room. */
+  /** Two rising bubbles: someone joined the room. */
   playerJoined(): void {
-    this.play([
-      { freq: 587.33, at: 0, dur: 0.08, type: 'sine', gain: 0.45 },
-      { freq: 880, at: 0.07, dur: 0.12, type: 'sine', gain: 0.45 },
-    ]);
+    this.play('join');
   }
 
-  /** Soft blip: a number was called. */
+  /** Soft pop: a number was called. */
   numberCalled(): void {
-    this.play([{ freq: 523.25, at: 0, dur: 0.09, type: 'sine', gain: 0.5 }]);
+    this.play('call');
   }
 
-  /** Quick major arpeggio: you completed a line. */
+  /** Plucked arpeggio: you completed a line. */
   lineCompleted(): void {
-    this.play([
-      { freq: 523.25, at: 0, dur: 0.12, type: 'triangle' },
-      { freq: 659.25, at: 0.09, dur: 0.12, type: 'triangle' },
-      { freq: 783.99, at: 0.18, dur: 0.22, type: 'triangle' },
-    ]);
+    this.play('line');
   }
 
   /** Little fanfare: you won. */
   win(): void {
-    this.play([
-      { freq: 523.25, at: 0, dur: 0.14, type: 'square', gain: 0.35 },
-      { freq: 659.25, at: 0.13, dur: 0.14, type: 'square', gain: 0.35 },
-      { freq: 783.99, at: 0.26, dur: 0.14, type: 'square', gain: 0.35 },
-      { freq: 1046.5, at: 0.39, dur: 0.5, type: 'triangle' },
-      { freq: 783.99, at: 0.39, dur: 0.5, type: 'triangle', gain: 0.5 },
-    ]);
+    this.play('win');
   }
 
   /** Gentle descending tones: someone else won. */
   lose(): void {
-    this.play([
-      { freq: 392.0, at: 0, dur: 0.2, type: 'sine' },
-      { freq: 329.63, at: 0.18, dur: 0.2, type: 'sine' },
-      { freq: 261.63, at: 0.36, dur: 0.4, type: 'sine' },
-    ]);
+    this.play('lose');
   }
 
-  private play(notes: Note[]): void {
+  private play(name: SoundName): void {
     if (this._muted()) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.master) return;
     try {
       if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
       const t0 = ctx.currentTime + 0.01;
-      for (const n of notes) {
-        const osc = ctx.createOscillator();
-        const env = ctx.createGain();
-        const peak = 0.25 * (n.gain ?? 1);
-        const start = t0 + n.at;
-        const end = start + n.dur;
-        osc.type = n.type ?? 'sine';
-        osc.frequency.setValueAtTime(n.freq, start);
-        // Short attack + exponential release avoids clicks.
-        env.gain.setValueAtTime(0.0001, start);
-        env.gain.exponentialRampToValueAtTime(peak, start + 0.012);
-        env.gain.exponentialRampToValueAtTime(0.0001, end);
-        osc.connect(env).connect(this.master);
-        osc.start(start);
-        osc.stop(end + 0.02);
-      }
+      const layers = SOUND_PRESETS[name];
+      const buffers = this.buffersFor(ctx, name);
+      layers.forEach((layer, i) => {
+        const source = ctx.createBufferSource();
+        source.buffer = buffers[i];
+        source.connect(this.master!);
+        source.start(t0 + layer.at);
+      });
     } catch {
       /* never let a sound effect break the game */
     }
+  }
+
+  /** The preset's layers rendered once, then reused (an AudioBuffer can be played many times). */
+  private buffersFor(ctx: AudioContext, name: SoundName): AudioBuffer[] {
+    let buffers = this.buffers.get(name);
+    if (!buffers) {
+      buffers = SOUND_PRESETS[name].map((layer) => {
+        const samples = zzfxSamples(layer.zzfx);
+        const buffer = ctx.createBuffer(1, samples.length, ZZFX_SAMPLE_RATE);
+        buffer.getChannelData(0).set(samples);
+        return buffer;
+      });
+      this.buffers.set(name, buffers);
+    }
+    return buffers;
   }
 
   private ensureContext(): AudioContext | null {

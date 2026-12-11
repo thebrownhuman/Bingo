@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { BurstSize, ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer } from '../../core/models';
 import { GameOverComponent } from './game-over.component';
 
@@ -18,7 +19,28 @@ const players = [p('c', 'Cara', 3), p('a', 'Ann', 5), p('b', 'Ben', 5), p('d', '
 const calls: CallRecord[] = Array.from({ length: 21 }, (_, i) => ({ number: i + 1, byUserId: 'a', auto: false, at: i }));
 
 describe('GameOverComponent', () => {
-  beforeEach(() => TestBed.configureTestingModule({ imports: [GameOverComponent] }));
+  /** Bursts asked for, and how many were stopped again. */
+  let bursts: { canvas: HTMLCanvasElement; size: BurstSize }[];
+  let stopped: number;
+
+  beforeEach(() => {
+    bursts = [];
+    stopped = 0;
+    TestBed.configureTestingModule({
+      imports: [GameOverComponent],
+      providers: [
+        {
+          provide: ConfettiService,
+          useValue: {
+            celebrate: (canvas: HTMLCanvasElement, size: BurstSize) => {
+              bursts.push({ canvas, size });
+              return () => stopped++;
+            },
+          },
+        },
+      ],
+    });
+  });
 
   function render(inputs: Record<string, unknown>, list = players) {
     const fixture = TestBed.createComponent(GameOverComponent);
@@ -102,11 +124,39 @@ describe('GameOverComponent', () => {
   it('focuses the headline and skips confetti when there is no winner', () => {
     const { el, text } = render({ winnerUserIds: [], meId: 'c' });
     expect(el.querySelector('.confetti')).toBeNull();
+    expect(el.querySelector('canvas')).toBeNull();
+    expect(bursts).toEqual([]);
     expect(text('h1')).toBe('Game over');
   });
 
-  it('shows confetti for a winner', () => {
+  it('keeps the still paper confetti as the reduced-motion fallback', () => {
     const { el } = render({ winnerUserIds: ['a'], meId: 'c' });
     expect(el.querySelectorAll('.confetti i').length).toBe(8);
+  });
+
+  it('fires a big burst on its own canvas for the winner', () => {
+    const { el } = render({ winnerUserIds: ['a'], meId: 'a' });
+    expect(bursts.length).toBe(1);
+    expect(bursts[0].size).toBe('big');
+    expect(bursts[0].canvas).toBe(el.querySelector<HTMLCanvasElement>('canvas.burst')!);
+    expect(bursts[0].canvas.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('fires a big burst for each co-winner', () => {
+    render({ winnerUserIds: ['a', 'b'], meId: 'b' });
+    expect(bursts.map((b) => b.size)).toEqual(['big']);
+  });
+
+  it('only a small one for everyone else, quitters included', () => {
+    render({ winnerUserIds: ['a', 'b'], meId: 'c' });
+    render({ winnerUserIds: ['a'], meId: 'd' });
+    expect(bursts.map((b) => b.size)).toEqual(['light', 'light']);
+  });
+
+  it('stops the burst when the screen goes away (new round, leaving the room)', () => {
+    const { fixture } = render({ winnerUserIds: ['a'], meId: 'a' });
+    expect(stopped).toBe(0);
+    fixture.destroy();
+    expect(stopped).toBe(1);
   });
 });

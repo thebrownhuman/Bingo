@@ -6,6 +6,8 @@ import { GameRoomComponent } from './game-room.component';
 import { AuthService } from '../../core/auth.service';
 import { GameEnded, SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
+import { VoiceService } from '../../core/voice.service';
+import { ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { GHOST_CLICK_MS, OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -77,6 +79,7 @@ describe('GameRoomComponent', () => {
   let socket: FakeSocket;
   let dialogs: jasmine.SpyObj<AppDialog>;
   let toasts: jasmine.SpyObj<ToastService>;
+  let voice: jasmine.SpyObj<VoiceService>;
   let fixture: ComponentFixture<GameRoomComponent>;
   let el: HTMLElement;
 
@@ -85,6 +88,7 @@ describe('GameRoomComponent', () => {
     dialogs = jasmine.createSpyObj<AppDialog>('AppDialog', ['open', 'confirm', 'closeAll']);
     dialogs.confirm.and.resolveTo(true);
     toasts = jasmine.createSpyObj<ToastService>('ToastService', ['show', 'info', 'success', 'warn', 'error', 'dismiss', 'clear']);
+    voice = jasmine.createSpyObj<VoiceService>('VoiceService', ['sayNumber', 'stop']);
     await TestBed.configureTestingModule({
       imports: [GameRoomComponent],
       providers: [
@@ -98,6 +102,8 @@ describe('GameRoomComponent', () => {
           provide: SoundService,
           useValue: { muted: signal(false), toggleMute() {}, yourTurn() {}, numberCalled() {}, lineCompleted() {}, win() {}, lose() {} },
         },
+        { provide: VoiceService, useValue: voice },
+        { provide: ConfettiService, useValue: { celebrate: () => () => undefined } },
       ],
     }).compileComponents();
     TestBed.inject(AuthService).current.set({
@@ -304,6 +310,32 @@ describe('GameRoomComponent', () => {
       render(playing({ players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
       expect(text('.game__quit')).toContain("You quit this game, so you're watching.");
       expect(el.querySelectorAll('.cell.is-open').length).toBe(0);
+    });
+  });
+
+  describe('spoken calls', () => {
+    it('says each new call, and only the newest of a burst', () => {
+      render(playing({ currentTurnUserId: 'maya', calledNumbers: [3], calls: calls([3], 'maya') }));
+      expect(voice.sayNumber).withContext('nothing new on load').not.toHaveBeenCalled();
+      update(playing({ calledNumbers: [3, 17], calls: calls([3, 17], 'maya') }));
+      expect(voice.sayNumber).toHaveBeenCalledOnceWith(17);
+      update(playing({ calledNumbers: [3, 17, 8, 21, 5], calls: calls([3, 17, 8, 21, 5], 'maya', true) }));
+      expect(voice.sayNumber.calls.allArgs()).toEqual([[17], [5]]);
+    });
+
+    it('says the winning call too', () => {
+      render(playing({ calledNumbers: [3], calls: calls([3]) }));
+      update(state({ status: 'finished', calledNumbers: [3, 9], calls: calls([3, 9]), winnerUserIds: ['me'] }));
+      expect(voice.sayNumber).toHaveBeenCalledOnceWith(9);
+    });
+
+    it('stays quiet for a player who quit, and stops speaking on leaving the room', () => {
+      const quitMe = [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', quit: true })];
+      render(playing({ currentTurnUserId: 'maya', players: quitMe }));
+      update(playing({ currentTurnUserId: 'maya', players: quitMe, calledNumbers: [4], calls: calls([4], 'maya') }));
+      expect(voice.sayNumber).not.toHaveBeenCalled();
+      fixture.destroy();
+      expect(voice.stop).toHaveBeenCalled();
     });
   });
 

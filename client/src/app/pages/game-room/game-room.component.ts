@@ -13,6 +13,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
+import { VoiceService } from '../../core/voice.service';
 import { CallRecord, MIN_PLAYERS, PublicPartyState, PublicPlayer } from '../../core/models';
 import { FlashService } from '../../core/flash.service';
 import { turnRemainingMs } from '../../core/socket-utils';
@@ -316,6 +317,7 @@ export class GameRoomComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly sound = inject(SoundService);
+  private readonly voice = inject(VoiceService);
   private readonly flash = inject(FlashService);
   private readonly dialogs = inject(AppDialog);
   private readonly closeGuard = inject(OverlayCloseGuard);
@@ -469,6 +471,8 @@ export class GameRoomComponent implements OnInit {
     inject(DestroyRef).onDestroy(() => {
       this.stopTick();
       if (this.yourTurnSoundTimer) clearTimeout(this.yourTurnSoundTimer);
+      // Leaving the room: don't keep reading out a game nobody is looking at.
+      this.voice.stop();
     });
 
     // Turn countdown: restart from each new state (also absorbs clock skew drift).
@@ -562,6 +566,13 @@ export class GameRoomComponent implements OnInit {
     const prev = this.lastSound;
     this.lastSound = next;
     if (!prev || prev.roomCode !== next.roomCode || !me || me.quit) return;
+
+    // Say the newest call (the winning one too). A burst of several calls at
+    // once (auto-calls while away) is read as just the latest.
+    const latest = state.calledNumbers.at(-1);
+    if (prev.status === 'in_progress' && next.calledCount > prev.calledCount && latest !== undefined) {
+      this.voice.sayNumber(latest);
+    }
 
     if (prev.status === 'in_progress' && next.status === 'finished') {
       if (myId !== null && state.winnerUserIds.includes(myId)) this.sound.win();
