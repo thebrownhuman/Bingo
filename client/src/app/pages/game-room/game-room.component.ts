@@ -667,6 +667,8 @@ export class GameRoomComponent implements OnInit {
     this.lastHost = { roomCode: state.roomCode, adminUserId: state.adminUserId, players: state.players };
     if (!prev || prev.roomCode !== state.roomCode || prev.adminUserId === state.adminUserId) return;
     if (state.hostLeft) {
+      // The host who left knows why; everyone else hears it.
+      if (prev.adminUserId === this.meId()) return;
       const name = prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? 'The host';
       const detail =
         state.status === 'in_progress'

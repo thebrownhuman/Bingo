@@ -451,6 +451,12 @@ describe('GameRoomComponent', () => {
       });
     });
 
+    it('does not tell the host who left about themselves', () => {
+      render(playing({ adminUserId: 'me', currentTurnUserId: 'maya' }));
+      update(playing({ adminUserId: '', hostLeft: true, currentTurnUserId: 'maya' }));
+      expect(toasts.info).not.toHaveBeenCalled();
+    });
+
     it('toasts a room notice for this room and acknowledges it', () => {
       render(state());
       socket.notice.set({ roomCode: '7K4P', message: 'You show as "Sam (guest)" in this room.' });
