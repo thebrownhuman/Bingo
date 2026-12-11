@@ -1,0 +1,69 @@
+name: Lighthouse
+
+# Audits the production build as it is really served (the docker compose
+# stack: nginx on port 4011, /bingo/, the real CSP) on a mobile profile and
+# fails on lower scores or bigger downloads. Config: lighthouserc.json.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lighthouse-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lighthouse:
+    name: Lighthouse (login + lobby, mobile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Dummy secret for this throwaway stack only.
+      JWT_SECRET: ci-only-dummy-jwt-secret-0123456789-abcdefghijklmnopqrstuvwxyz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: .github/lighthouse/package-lock.json
+      # @lhci/cli and puppeteer-core, exact versions from the lockfile. No
+      # install scripts: Lighthouse drives the runner's own Google Chrome.
+      - run: npm ci --ignore-scripts
+        working-directory: .github/lighthouse
+      - run: docker compose build
+      - run: docker compose up -d
+      - name: Wait for both healthchecks
+        run: |
+          for i in $(seq 1 60); do
+            server=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q server)")
+            client=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q client)")
+            echo "server=$server client=$client"
+            if [ "$server" = healthy ] && [ "$client" = healthy ]; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      # Seeds a throwaway account, does its forced password change, then runs
+      # `lhci autorun`: 3 runs per page, assertions on the median.
+      - name: Lighthouse CI
+        run: node .github/lighthouse/run.mjs
+      # Reports stay in this run's artifacts. Nothing is uploaded anywhere public.
+      - name: Upload Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-reports
+          path: .lighthouseci/
+          include-hidden-files: true
+          retention-days: 14
+      - name: Compose logs
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
