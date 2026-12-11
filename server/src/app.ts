@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { ErrorRequestHandler } from 'express';
 import cors from 'cors';
 import { createServer, Server as HttpServer } from 'http';
 import { Server } from 'socket.io';
@@ -11,6 +11,7 @@ import { pushService } from './push/push.service';
 import { pushStore } from './push/push.store';
 import { onSessionsRevoked } from './auth/sessionRevocation';
 import { userStore } from './db/userStore';
+import { passwordHasher, PasswordHasherBusyError } from './auth/passwordHasher';
 import { registerSocketHandlers, SocketOptions } from './socket/socket';
 import { allowedOriginsFromEnv, corsDelegate, requestOriginAllowed } from './security/origins';
 import { gameEngine } from './game/game.engine';
@@ -54,6 +55,15 @@ export interface BingoServer {
   bots: BotService;
 }
 
+/** A login burst past the password worker queue gets a quick 503 rather than a long wait. */
+const hasherBusyHandler: ErrorRequestHandler = (err, _req, res, next) => {
+  if (!(err instanceof PasswordHasherBusyError)) {
+    next(err);
+    return;
+  }
+  res.status(503).set('Retry-After', '2').json({ error: { message: 'The server is busy. Try again in a moment.' } });
+};
+
 export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
   const app = express();
   // Trust exactly one proxy hop: the client container's nginx, the only thing
@@ -76,6 +86,7 @@ export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
   // Opt-in Web Push alerts (off unless the VAPID_* env vars are set).
   app.use('/api/push', pushRouter);
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.use(hasherBusyHandler);
   return app;
 }
 
@@ -136,6 +147,8 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
         // Then let game-end saves still in flight finish.
         await userStore.flush().catch(() => undefined);
         await pushStore.flush().catch(() => undefined);
+        // Every HTTP request is done by now: stop the password workers.
+        await passwordHasher.close();
       })()),
     restoreRooms: async () => {
       if (!persistence) return 0;

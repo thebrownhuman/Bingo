@@ -1,5 +1,4 @@
 import { Response, Router } from 'express';
-import bcrypt from 'bcryptjs';
 import { authService } from './auth.service';
 import { requireAuthAllowingPasswordChange, AuthedRequest, SESSION_REVOKED_CODE } from './auth.middleware';
 import { AccountSaveRefused, userStore } from '../db/userStore';
@@ -7,6 +6,7 @@ import { LoginRateLimiter, passwordGuessLimiter } from './loginRateLimiter';
 import { newPasswordError } from './passwordRules';
 import { notifySessionsRevoked } from './sessionRevocation';
 import { asyncRoute } from './asyncRoute';
+import { passwordHasher } from './passwordHasher';
 
 export const authRouter = Router();
 
@@ -76,14 +76,14 @@ authRouter.post(
     }
     const ip = req.ip ?? 'unknown';
     if (refuseIfRateLimited(res, ip, user.username)) return;
-    const valid = typeof user.passwordHash === 'string' && (await bcrypt.compare(currentPassword, user.passwordHash));
+    const valid = typeof user.passwordHash === 'string' && (await passwordHasher.compare(currentPassword, user.passwordHash));
     if (!valid) {
       passwordGuessLimiter.recordFailure(ip, user.username);
       res.status(401).json({ error: { message: 'Current password is incorrect.' } });
       return;
     }
     passwordGuessLimiter.reset(ip, user.username);
-    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    user.passwordHash = await passwordHasher.hash(newPassword);
     user.mustChangePassword = false;
     let saved;
     try {

@@ -249,6 +249,10 @@ here; set it only if the client is served from a different host than the API.
 - Failed logins are limited to 10 per IP + username per 15 minutes and 20 per
   username per hour (from any IP). Wrong current-password attempts on change-password
   count toward the same limits.
+- Password hashing and checking (bcrypt, cost 10) run in a pool of 2 worker threads,
+  so a burst of logins never blocks live games. Up to 256 more wait in a queue; past
+  that, login answers 503 `The server is busy.` for a moment. Tune with
+  `BCRYPT_WORKERS` and `BCRYPT_QUEUE` if ever needed.
 
 ### 2. Build and run
 

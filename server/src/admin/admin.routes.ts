@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import { requireAdmin, AuthedRequest } from '../auth/auth.middleware';
 import { AccountSaveRefused, userStore } from '../db/userStore';
@@ -8,6 +7,7 @@ import { isValidUsername, USERNAME_RULE_MESSAGE } from '../db/username';
 import { newPasswordError } from '../auth/passwordRules';
 import { notifySessionsRevoked } from '../auth/sessionRevocation';
 import { asyncRoute } from '../auth/asyncRoute';
+import { passwordHasher } from '../auth/passwordHasher';
 
 const DISPLAY_NAME_MAX = 40;
 
@@ -52,7 +52,7 @@ adminRouter.post(
     const user: User = {
       id: randomUUID(),
       username: cleanUsername,
-      passwordHash: await bcrypt.hash(String(password), 10),
+      passwordHash: await passwordHasher.hash(String(password)),
       displayName: cleanDisplayName,
       role: 'player',
       tokenVersion: 0,
@@ -96,7 +96,7 @@ adminRouter.post(
       res.status(403).json({ error: { message: 'Admin passwords cannot be changed here.' } });
       return;
     }
-    target.passwordHash = await bcrypt.hash(String(newPassword), 10);
+    target.passwordHash = await passwordHasher.hash(String(newPassword));
     target.mustChangePassword = true;
     try {
       // The bump comes from the version stored when the save runs, so a password change the player made meanwhile is signed out too.

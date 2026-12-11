@@ -13,10 +13,12 @@ import type { User } from '../types';
 
 type App = typeof import('../app');
 type Store = typeof import('../db/userStore').userStore;
+type Hasher = typeof import('./passwordHasher').passwordHasher;
 
 let dir: string;
 let app: App;
 let userStore: Store;
+let passwordHasher: Hasher;
 let server: Awaited<ReturnType<App['startServer']>>;
 let base: string;
 const sockets: ClientSocket[] = [];
@@ -29,6 +31,7 @@ beforeAll(async () => {
   vi.resetModules();
   app = await import('../app');
   ({ userStore } = await import('../db/userStore'));
+  ({ passwordHasher } = await import('./passwordHasher'));
   server = await app.startServer(0, { allowedOrigins: [ALLOWED] });
   base = `http://127.0.0.1:${server.port}`;
 });
@@ -354,18 +357,17 @@ describe('forced password change', () => {
   });
 });
 
-/** Holds the next bcrypt.hash call (a route hashing a new password) until released; later calls run as usual. */
+/** Holds the next passwordHasher.hash call (a route hashing a new password) until released; later calls run as usual. Compares are never held. */
 function holdNextHash() {
-  const realHash = bcrypt.hash.bind(bcrypt) as (...args: unknown[]) => unknown;
+  const realHash = passwordHasher.hash.bind(passwordHasher);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   let holding = false;
-  vi.spyOn(bcrypt, 'hash').mockImplementation(((...args: unknown[]) => {
-    // bcrypt.compare (sign-in, current-password checks) calls hash with a callback: never held.
-    if (holding || typeof args[2] === 'function') return realHash(...args);
+  vi.spyOn(passwordHasher, 'hash').mockImplementation((password, rounds) => {
+    if (holding) return realHash(password, rounds);
     holding = true;
-    return gate.then(() => realHash(...args));
-  }) as unknown as typeof bcrypt.hash);
+    return gate.then(() => realHash(password, rounds));
+  });
   return { holding: () => holding, release };
 }
 
@@ -481,6 +483,24 @@ describe('account changes racing each other', () => {
     expect(userStore.byUsername(username)!.id).toBe(second.body.user.id);
     expect((await login(username, 'second-password-1')).status).toBe(200);
     expect((await login(username, 'first-password-1')).status).toBe(401);
+  });
+});
+
+describe('password worker pool', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('answers 503 with a retry hint when the hashing queue is full', async () => {
+    const { PasswordHasherBusyError } = await import('./passwordHasher');
+    const user = await createUser('busy', 'busy-password-1');
+    vi.spyOn(passwordHasher, 'compare').mockRejectedValueOnce(new PasswordHasherBusyError());
+    const reply = await login(user.username, 'busy-password-1');
+    expect(reply.status).toBe(503);
+    expect(reply.headers.get('retry-after')).toBe('2');
+    expect(reply.body.error.message).toBe('The server is busy. Try again in a moment.');
+    // The next try goes through.
+    expect((await login(user.username, 'busy-password-1')).status).toBe(200);
   });
 });
 
