@@ -24,7 +24,7 @@ import jwt from 'jsonwebtoken';
 import { io as connectClient, Socket as ClientSocket } from 'socket.io-client';
 import { BingoServer, SOCKET_IO_PATH, startServer } from '../app';
 import { resolveJwtSecret } from '../auth/auth.service';
-import { DEFAULT_TIMING, configureTiming, gameEngine } from '../game/game.engine';
+import { DEFAULT_TIMING, QUIT_REJOIN_ERROR, configureTiming, gameEngine } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { userStore } from '../db/userStore';
 import { RATE_LIMIT_ERROR, configureRateLimits, resetJoinBuckets } from './rateLimiter';
@@ -541,6 +541,47 @@ describe('hardening: deviceId session takeover', () => {
     first.close();
     await waitUntil(() => waiting.events.includes('session:ready'), 'waiting socket promoted');
     expect((await waiting.emit('party:create', {})).ok).toBe(true);
+  });
+});
+
+describe('hardening: a seat that left the game in progress cannot party:join back in', () => {
+  it('a player kicked mid-game is refused with a clear error and gets no state', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const p3 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2, p3);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER], [p3, LOSER]]));
+    expect((await host.emit('party:kick', { roomCode, targetUserId: p3.userId })).ok).toBe(true);
+    await waitUntil(() => p3.removed.length === 1, 'kicked player told');
+
+    const count = p3.states.length;
+    const ack = await p3.emit('party:join', { roomCode });
+    expect(ack).toEqual({ ok: false, error: QUIT_REJOIN_ERROR });
+    await host.emit('board:randomize', { roomCode });
+    await sleep(50);
+    expect(p3.states.length).toBe(count);
+    expect(partyStore.get(roomCode)!.players.get(p3.userId)).toMatchObject({ quit: true });
+  });
+
+  it('a player who quit mid-game is refused the same way', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const p3 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2, p3);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER], [p3, LOSER]]));
+    expect((await p2.emit('game:quit', { roomCode })).ok).toBe(true);
+    expect(await p2.emit('party:join', { roomCode })).toEqual({ ok: false, error: QUIT_REJOIN_ERROR });
+  });
+
+  it('after the host ends the game, the kicked player may join again', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const p3 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2, p3);
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER], [p3, LOSER]]));
+    expect((await host.emit('party:kick', { roomCode, targetUserId: p3.userId })).ok).toBe(true);
+    expect((await host.emit('game:end', { roomCode })).ok).toBe(true);
+    expect((await p3.emit('party:join', { roomCode })).ok).toBe(true);
   });
 });
 

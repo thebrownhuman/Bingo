@@ -26,6 +26,8 @@ export const FINISHED_PARTY_TTL_MS = 10 * 60_000;
 export const RESTORE_GRACE_MS = 60_000;
 /** One generic message for every way a join can fail on the room itself, so room codes can't be probed. */
 export const JOIN_ERROR = 'Room not found or not joinable.';
+/** A player who quit or was removed from the game in progress tries to join it again. */
+export const QUIT_REJOIN_ERROR = "You left this game or were removed from it. You can join this room again once the game ends.";
 
 /** Why a player was taken out of a party; sent to them as `party:removed`'s `reason`. 'ended': the host ended the game (`game:end`). */
 export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed';
@@ -142,6 +144,10 @@ export const gameEngine = {
     this.assertNotInOtherParty(userId, party.roomCode);
     const existing = party.players.get(userId);
     if (party.status !== 'setup' && !existing) throw new GameError(JOIN_ERROR);
+    // A seat that quit or was kicked mid-game stays out until the game ends
+    // (finished, or the host restarts or ends it back to setup). Same rule
+    // as party:rejoin.
+    if (existing?.quit && party.status === 'in_progress') throw new GameError(QUIT_REJOIN_ERROR);
     if (!existing && party.players.size >= party.maxPlayers) throw new GameError(JOIN_ERROR);
     this.leaveFinishedParties(userId, party.roomCode);
     if (existing) {
