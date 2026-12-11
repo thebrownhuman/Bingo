@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { LocationStrategy } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { FlashService } from '../../core/flash.service';
@@ -21,7 +22,7 @@ import { IconComponent } from '../../ui/icon.component';
  */
 @Component({
   selector: 'app-guest-join',
-  imports: [FormsModule, RouterLink, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent],
+  imports: [FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -59,7 +60,7 @@ import { IconComponent } from '../../ui/icon.component';
           {{ loading() ? 'Joining…' : 'Join as guest' }}
         </button>
         <p class="auth__foot">Guests play in this room only. Nothing is saved after the party.</p>
-        <a class="btn btn--block js-signin" routerLink="/login" [queryParams]="{ redirect: joinUrl }">Sign in with an account</a>
+        <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">Sign in with an account</a>
       </form>
     </main>
   `,
@@ -73,6 +74,9 @@ export class GuestJoinComponent {
   /** joinGuard only lets a valid code through. */
   readonly code = parseJoinCode(inject(ActivatedRoute).snapshot.paramMap.get('code')) ?? '';
   readonly joinUrl = joinPath(this.code);
+  /** Login, coming back here after. A plain link: RouterLink would add ~8 kB to the initial bundle. */
+  private readonly signInUrl = this.router.createUrlTree(['/login'], { queryParams: { redirect: this.joinUrl } });
+  readonly signInHref = inject(LocationStrategy).prepareExternalUrl(this.router.serializeUrl(this.signInUrl));
   readonly hint = GUEST_NAME_HINT;
   readonly maxLength = GUEST_NAME_MAX;
 
@@ -82,6 +86,13 @@ export class GuestJoinComponent {
   readonly errorMessage = signal<string | null>(null);
   /** Carried in from the room, e.g. "The host removed you from room 7K4P." */
   readonly notice = signal<string | null>(inject(FlashService).consume());
+
+  /** In-app navigation for a plain click; modified clicks (new tab etc.) follow the href. */
+  signIn(event: MouseEvent): void {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    this.router.navigateByUrl(this.signInUrl);
+  }
 
   howToPlay(): void {
     openHowToPlay(this.dialogs);

@@ -51,6 +51,13 @@ describe('GuestJoinComponent', () => {
     expect(signIn.getAttribute('href')).toBe('/login?redirect=%2Fjoin%2F7K4P');
   });
 
+  it('opens sign-in in the app on a plain click', async () => {
+    await setup();
+    const navigate = spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    el.querySelector<HTMLAnchorElement>('.js-signin')!.click();
+    expect(router.serializeUrl(navigate.calls.mostRecent().args[0] as never)).toBe('/login?redirect=%2Fjoin%2F7K4P');
+  });
+
   it('joins as a guest with a tidied name and goes to the room', async () => {
     await setup();
     await submitName('  Mary   Ann ');
