@@ -8,7 +8,7 @@ Code: `server/src/bot/` (+ `server/scripts/bot/`).
 
 | file | what |
 |---|---|
-| `bot.strategy.ts` | pure brain: `chooseLayout`, `chooseCall(view, level, rng)`, opponent model, seeded RNG |
+| `bot.strategy.ts` | pure brain: `chooseLayout`, `chooseCall(publicView, selfId, level, rng)`, opponent model, seeded RNG |
 | `bot.sim.ts`, `bot.bench.ts` | pure game simulation and benchmark tables (no engine, no timers) |
 | `bot.adapter.ts` | `BotSeat` interface: what a bot sees and does in one seat |
 | `bot.inprocess.ts` | `InProcessHub` + in-process `BotSeat` driving `gameEngine` directly |
@@ -19,10 +19,10 @@ Code: `server/src/bot/` (+ `server/scripts/bot/`).
 Commands (from `server/`):
 
 ```
-npm run bot:bench            # 4000 games per table, ~16 s
+npm run bot:bench            # 4000 games per mixed table + 20000 per all-hard table, ~90 s
 npm run bot:bench -- 500     # quicker
 npm run bot:demo             # ~9 s
-npx vitest run src/bot       # 22 tests
+npx vitest run src/bot       # 25 tests
 ```
 
 ## 1. Strategy
@@ -58,9 +58,42 @@ board 63% at 4 players, 100% vs 26% at 8.
   complete lines first) > cell flexibility (on more lines) > seeded random tie-break.
 - `hard`: `normal` minus a danger score from opponent modelling (below).
 
-`chooseCall` only reads public data (`BotView`: own layout, called numbers,
-call log, optional public `linesCompleted` per opponent), never returns a
-called number, and throws only when nothing is left to call.
+`chooseCall` only reads the public view (see "Information boundary" below),
+never returns a called number, and throws only when nothing is left to call.
+
+### Information boundary: the bot never sees another board
+
+A bot plays like a real player: it knows its own board and what everyone can
+see on screen, nothing else. This is enforced by types and by the data path,
+not by convention.
+
+- **Type.** The strategy's only input is `BotView`, a structural subset of
+  what `gameEngine.toPublicState(party, botUserId)` returns: `yourLayout`
+  (own board), `calledNumbers`, `calls` (number, by whom, auto), and
+  `players` as `Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'>`.
+  `PublicPlayer` has no `layout` field, so there is nowhere to put an
+  opponent's board; `PartyState` (with `players: Map<…, PlayerState>`) does
+  not fit `BotView` and fails to compile.
+- **Data path.** `BotSeat.snapshot()` returns `BotPublicState`, defined as
+  `PublicPartyState & { yourLayout }`. The in-process seat acts through
+  engine methods, but what it hands the agent is
+  `structuredClone(gameEngine.toPublicState(party, this.userId))`: the same
+  object the socket layer sends that player's browser, deep-copied so the
+  agent holds no reference into engine state. The agent passes that object
+  straight to `chooseCall(view, selfId, ...)`; it adds nothing.
+- **Fair inputs used.** Opponents' public `linesCompleted` (shown in the UI)
+  and the call log (who called what, and whether it was an auto-call). The
+  hard level's opponent model reasons only from these.
+- **Simulator.** `bot.sim.ts` follows the same rule: for each turn it builds a
+  fresh `BotView` holding only that seat's board, the call log and every
+  player's public line count.
+- **Test** (`bot.boundary.test.ts`): `chooseCall` is wrapped in a spy. A full
+  real-engine game (scripted human host, a hard and a normal pooled bot, three
+  distinct boards) and 20 simulated 5-seat games (hard, normal, easy, lazy,
+  random) record every strategy input. Each input is deep-searched: it must
+  contain exactly one 25-entry array, equal to the caller's own board, and no
+  key named like `layout`/`board` other than `yourLayout`. A third test proves
+  the detector catches a board smuggled in at any depth.
 
 ### Opponent modelling, and why it is narrow
 
@@ -233,6 +266,89 @@ So for the product: `easy` is a fair opponent, `normal` is already strong,
 and `hard` is `normal` plus a cheap edge against people who don't arrange
 their board. Naming suggestion: Easy / Normal / Hard stays honest if Hard's
 description doesn't promise more than that.
+
+### Hard vs hard: is the game fair by turn position?
+
+All seats `hard`, 20,000 games per table. Turn order is random per game, as
+in the engine. Rows give the win share by turn position (1 = calls first);
+co-wins are split. `exploit` is the product board (1-16 on a minimal 5-line
+cell set); `random` is a shuffled board, to separate a layout effect from a
+position effect. Reproduce with `npm run bot:bench`.
+
+| layout | N | games | position | win share % | 95% CI ± | fair % | x fair |
+|---|---|---:|---:|---:|---:|---:|---:|
+| exploit | 2 | 20000 | 1 | 46.1 * | 0.5 | 50.0 | 0.92 |
+| exploit | 2 | 20000 | 2 | 53.9 * | 0.5 | 50.0 | 1.08 |
+| exploit | 4 | 20000 | 1 | 23.9 * | 0.3 | 25.0 | 0.96 |
+| exploit | 4 | 20000 | 2 | 22.8 * | 0.3 | 25.0 | 0.91 |
+| exploit | 4 | 20000 | 3 | 23.4 * | 0.3 | 25.0 | 0.94 |
+| exploit | 4 | 20000 | 4 | 29.9 * | 0.4 | 25.0 | 1.20 |
+| exploit | 8 | 20000 | 1 | 13.2 * | 0.2 | 12.5 | 1.06 |
+| exploit | 8 | 20000 | 2 | 11.9 * | 0.2 | 12.5 | 0.96 |
+| exploit | 8 | 20000 | 3 | 11.3 * | 0.2 | 12.5 | 0.90 |
+| exploit | 8 | 20000 | 4 | 11.2 * | 0.2 | 12.5 | 0.90 |
+| exploit | 8 | 20000 | 5 | 11.2 * | 0.2 | 12.5 | 0.90 |
+| exploit | 8 | 20000 | 6 | 11.4 * | 0.2 | 12.5 | 0.91 |
+| exploit | 8 | 20000 | 7 | 12.5 | 0.2 | 12.5 | 1.00 |
+| exploit | 8 | 20000 | 8 | 17.3 * | 0.3 | 12.5 | 1.38 |
+| random | 2 | 20000 | 1 | 48.7 * | 0.6 | 50.0 | 0.97 |
+| random | 2 | 20000 | 2 | 51.3 * | 0.6 | 50.0 | 1.03 |
+| random | 4 | 20000 | 1 | 20.5 * | 0.5 | 25.0 | 0.82 |
+| random | 4 | 20000 | 2 | 26.7 * | 0.5 | 25.0 | 1.07 |
+| random | 4 | 20000 | 3 | 30.8 * | 0.5 | 25.0 | 1.23 |
+| random | 4 | 20000 | 4 | 22.0 * | 0.5 | 25.0 | 0.88 |
+| random | 8 | 20000 | 1 | 13.8 * | 0.4 | 12.5 | 1.10 |
+| random | 8 | 20000 | 2 | 16.8 * | 0.4 | 12.5 | 1.34 |
+| random | 8 | 20000 | 3 | 20.6 * | 0.5 | 12.5 | 1.65 |
+| random | 8 | 20000 | 4 | 15.0 * | 0.4 | 12.5 | 1.20 |
+| random | 8 | 20000 | 5 | 7.8 * | 0.3 | 12.5 | 0.62 |
+| random | 8 | 20000 | 6 | 8.2 * | 0.3 | 12.5 | 0.66 |
+| random | 8 | 20000 | 7 | 8.4 * | 0.3 | 12.5 | 0.67 |
+| random | 8 | 20000 | 8 | 9.5 * | 0.3 | 12.5 | 0.76 |
+
+| layout | N | co-win rate % | avg calls to finish |
+|---|---|---:|---:|
+| exploit | 2 | 55.3 | 16.68 |
+| exploit | 4 | 74.0 | 16.56 |
+| exploit | 8 | 79.1 | 16.48 |
+| random | 2 | 18.9 | 18.14 |
+| random | 4 | 39.2 | 19.13 |
+| random | 8 | 48.7 | 19.38 |
+
+**Finding: there is no first-caller edge. There is a "who is on the move when
+boards ripen" edge, and it is large at 8 players.**
+
+- Heads-up it is mild: 46/54 (exploit) and 49/51 (random), second caller ahead.
+- At 8 players with random boards, positions 2-4 get 1.2-1.65x fair share and
+  positions 5-8 get 0.62-0.76x. With product boards the last seat gets 1.38x.
+- The peaks sit exactly at the typical finishing call. Product boards finish
+  at about call 16.5, which is position 16 mod N: 2 heads-up, 4 at 4 players,
+  8 at 8 players. Random boards finish at about call 19, which falls in
+  positions 1-3 of a round (calls 17-19 at 8 players, call 19 = position 3 at
+  4 players). The best positions match those calls.
+- Why: a call marks everyone's board, but the player on the move can call
+  their *own* winning number (strong players always do), taking a sole win
+  before the others reach their turn. The seats that tend to be on the move
+  around call 16-19 convert "one away" into a win first.
+- Co-wins are common among strong players: 55-79% of games with product
+  boards. Every hard bot puts 1-16 on its 5 lines, so calls that help one
+  help all. With random boards the rate is 19-49%. Games last 16.5 calls with
+  product boards and 18-19 with random ones.
+
+What this means for the rules (product decision, not changed here):
+
+- Random turn order per game already makes it fair in expectation over many
+  games. No single game is fair by position, and at 8 strong players the
+  spread is wide (0.62x to 1.65x).
+- Phase 2 options, if wanted: rotate the starting seat across rematches in a
+  party, so every player gets each position equally. Or show the turn order
+  before the game so it is at least visible. Changing the win rule (for
+  example, a called number only counts for the caller on that turn) would
+  remove the edge but would be a different game.
+- The co-win rate with product boards says the 'exploit' layout makes bot vs
+  bot games samey: bots co-win most games. That is fine against humans,
+  who are the real audience. If bot-only tables ever appear (spectator demos),
+  give bots random boards.
 
 ## 3. Elastic pool: one brain, many games
 

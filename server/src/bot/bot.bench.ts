@@ -4,7 +4,7 @@
  * against its fair share 1/N (co-wins split), with a 95% CI.
  */
 import { Level, LEVELS, seededRng } from './bot.strategy';
-import { SeatKind, runTable } from './bot.sim';
+import { PositionStats, SeatKind, runPositions, runTable } from './bot.sim';
 
 export interface BenchRow {
   players: number;
@@ -77,5 +77,38 @@ export function formatBench(rows: BenchRow[], games: number): string {
   for (const r of rows) {
     lines.push(`| ${r.players} | ${r.table} | ${r.seat} | ${pct(r.share)} | ${pct(r.ci95)} | ${pct(r.fair)} | ${(r.share / r.fair).toFixed(2)} |`);
   }
+  return lines.join('\n');
+}
+
+/** All-hard tables: is the game fair by turn position when every seat plays the same strong strategy? */
+export interface FairnessTable extends PositionStats {
+  layout: 'exploit' | 'random';
+}
+
+/** Product layout ('exploit') and random layouts, to tell a layout effect from a turn-position one. */
+export function runFairness(games: number, seed = 2026, sizes: number[] = [2, 4, 8]): FairnessTable[] {
+  const out: FairnessTable[] = [];
+  for (const layout of ['exploit', 'random'] as const) {
+    for (const n of sizes) out.push({ layout, ...runPositions(bot('hard', layout), n, games, seededRng(seed + 77 * n + (layout === 'random' ? 1 : 0))) });
+  }
+  return out;
+}
+
+export function formatFairness(stats: FairnessTable[]): string {
+  const pct = (x: number) => (100 * x).toFixed(1);
+  const lines = [
+    'All-hard tables: win share by turn position (1 = calls first), co-wins split. "*" = 95% CI excludes the fair share.',
+    '',
+    '| layout | N | games | position | win share % | 95% CI ± | fair % | x fair |',
+    '|---|---|---:|---:|---:|---:|---:|---:|',
+  ];
+  for (const s of stats) {
+    s.byPosition.forEach((p, i) => {
+      const off = Math.abs(p.mean - s.fair) > p.ci95 ? ' *' : '';
+      lines.push(`| ${s.layout} | ${s.players} | ${s.games} | ${i + 1} | ${pct(p.mean)}${off} | ${pct(p.ci95)} | ${pct(s.fair)} | ${(p.mean / s.fair).toFixed(2)} |`);
+    });
+  }
+  lines.push('', '| layout | N | co-win rate % | avg calls to finish |', '|---|---|---:|---:|');
+  for (const s of stats) lines.push(`| ${s.layout} | ${s.players} | ${pct(s.coWinRate)} | ${s.avgCalls.toFixed(2)} |`);
   return lines.join('\n');
 }
