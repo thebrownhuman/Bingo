@@ -1,0 +1,444 @@
+/**
+ * Bingo bot strategy: pure functions, no engine imports, no I/O.
+ *
+ * Game recap: every player arranges 1-25 on a 5x5 board; players take turns
+ * calling an uncalled number, which marks that number on every board; first
+ * to 5 completed lines (of 12: 5 rows, 5 cols, 2 diagonals) wins, and
+ * simultaneous winners are co-winners.
+ *
+ * Everything here works from public information only: the bot's own layout,
+ * the called numbers, the call log (who called what, in order) and,
+ * optionally, each opponent's public `linesCompleted` count. Never another
+ * player's layout.
+ *
+ * All randomness goes through an injected `Rng` so tests and the benchmark
+ * are reproducible.
+ */
+import { LINES_TO_WIN, NUMBERS_MAX, NUMBERS_MIN } from '../game/board.util';
+
+export type Level = 'easy' | 'normal' | 'hard';
+export const LEVELS: readonly Level[] = ['easy', 'normal', 'hard'];
+
+/** A function returning a float in [0, 1), like Math.random. */
+export type Rng = () => number;
+
+/** Small, fast, seedable PRNG (mulberry32). Good enough for games and Monte Carlo; not for anything secret. */
+export function seededRng(seed: number): Rng {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function shuffleWith<T>(items: readonly T[], rng: Rng): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Board geometry
+// ---------------------------------------------------------------------------
+
+const SIZE = 5;
+const CELLS = SIZE * SIZE;
+const ALL_NUMBERS: readonly number[] = Array.from({ length: NUMBERS_MAX - NUMBERS_MIN + 1 }, (_, i) => i + NUMBERS_MIN);
+
+/** The 12 lines as lists of cell indices (row-major, index = row * 5 + col). */
+export const LINES: readonly (readonly number[])[] = (() => {
+  const lines: number[][] = [];
+  for (let r = 0; r < SIZE; r++) lines.push(Array.from({ length: SIZE }, (_, c) => r * SIZE + c));
+  for (let c = 0; c < SIZE; c++) lines.push(Array.from({ length: SIZE }, (_, r) => r * SIZE + c));
+  lines.push(Array.from({ length: SIZE }, (_, i) => i * SIZE + i));
+  lines.push(Array.from({ length: SIZE }, (_, i) => i * SIZE + (SIZE - 1 - i)));
+  return lines;
+})();
+
+/** For each cell, the indices of the lines through it (2 for most cells, 3 on a diagonal, 4 for the centre). */
+const CELL_LINES: readonly (readonly number[])[] = Array.from({ length: CELLS }, (_, cell) =>
+  LINES.map((line, i) => (line.includes(cell) ? i : -1)).filter((i) => i >= 0)
+);
+
+/**
+ * The smallest sets of cells that contain 5 complete lines, found by brute
+ * force over all C(12,5) = 792 line combinations at load time. The minimum is
+ * 16 cells (e.g. two outer rows, one off-centre column and both diagonals).
+ */
+const MIN_FIVE_LINE_UNIONS: readonly (readonly number[])[] = (() => {
+  let best: number[][] = [];
+  let bestSize = Infinity;
+  const pick = (start: number, chosen: number[]) => {
+    if (chosen.length === LINES_TO_WIN) {
+      const cells = new Set<number>();
+      for (const l of chosen) for (const c of LINES[l]) cells.add(c);
+      if (cells.size < bestSize) {
+        bestSize = cells.size;
+        best = [];
+      }
+      if (cells.size === bestSize) best.push([...cells].sort((a, b) => a - b));
+      return;
+    }
+    for (let l = start; l < LINES.length; l++) pick(l + 1, [...chosen, l]);
+  };
+  pick(0, []);
+  return best;
+})();
+
+export const MIN_FIVE_LINE_CELLS = MIN_FIVE_LINE_UNIONS[0].length;
+
+/** number -> cell index for a full layout (index 0 unused). */
+function positions(layout: readonly number[]): Int8Array {
+  const pos = new Int8Array(NUMBERS_MAX + 1).fill(-1);
+  layout.forEach((n, cell) => {
+    if (n >= NUMBERS_MIN && n <= NUMBERS_MAX) pos[n] = cell;
+  });
+  return pos;
+}
+
+/** Marked cells per line on a board, given the called numbers. */
+function lineMarks(pos: Int8Array, called: Iterable<number>): Int8Array {
+  const marks = new Int8Array(LINES.length);
+  for (const n of called) {
+    const cell = pos[n];
+    if (cell < 0) continue;
+    for (const l of CELL_LINES[cell]) marks[l]++;
+  }
+  return marks;
+}
+
+function completedLines(marks: Int8Array): number {
+  let done = 0;
+  for (let l = 0; l < marks.length; l++) if (marks[l] === SIZE) done++;
+  return done;
+}
+
+/** Lines that calling `n` would complete on this board. */
+function gainOf(pos: Int8Array, marks: Int8Array, n: number): number {
+  const cell = pos[n];
+  if (cell < 0) return 0;
+  let gain = 0;
+  for (const l of CELL_LINES[cell]) if (marks[l] === SIZE - 1) gain++;
+  return gain;
+}
+
+/**
+ * How much a number advances unfinished lines on this board: a line reaching
+ * k marks is worth 3^(k-1), so pushing a line from 3 to 4 marks counts three
+ * times as much as pushing one from 2 to 3. Near-complete lines first.
+ */
+const SHAPE_WEIGHT = [0, 1, 3, 9, 27, 0];
+function shapeOf(pos: Int8Array, marks: Int8Array, n: number): number {
+  const cell = pos[n];
+  if (cell < 0) return 0;
+  let shape = 0;
+  for (const l of CELL_LINES[cell]) {
+    const m = marks[l];
+    if (m < SIZE - 1) shape += SHAPE_WEIGHT[m + 1];
+  }
+  return shape;
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+
+/**
+ * Numbers human callers tend to reach first. Players in a hurry, and kids,
+ * call low numbers first and favourites like 7 early. Purely a prior: the
+ * layout below is only tuned towards it.
+ */
+export const HUMAN_EARLY_NUMBERS: readonly number[] = Array.from({ length: 16 }, (_, i) => i + 1);
+
+export type LayoutStyle = 'exploit' | 'random';
+
+/**
+ * Picks the bot's board.
+ *
+ * Can layout matter when every call marks every board? Against callers who
+ * pick numbers without regard to their labels (uniformly random callers, or
+ * any strategy that depends only on board geometry, like `normal`/`hard`
+ * against random boards), no: relabelling the bot's board is invisible to
+ * them, so every layout has exactly the same win chance by symmetry. The
+ * bot's own calls don't care either, since it picks the cells it needs
+ * whatever numbers sit in them.
+ *
+ * It matters only when the callers are biased by label, and humans are:
+ * they call low numbers or favourites first. So the 'exploit' layout puts
+ * those likely-early numbers (1-16, shuffled) on a minimal 16-cell set that
+ * holds 5 complete lines, and the rest anywhere. Against an ascending
+ * caller this completes 5 lines by call 16, while a row-major 1..25 board
+ * needs 21. Against unbiased callers it is exactly as good as random (the
+ * symmetry argument), so the edge is free. It loses only against callers
+ * biased the other way (high numbers first), which we have no reason to
+ * expect. The benchmark measures both styles.
+ */
+export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit'): number[] {
+  if (style === 'random') return shuffleWith(ALL_NUMBERS, rng);
+  const union = MIN_FIVE_LINE_UNIONS[Math.floor(rng() * MIN_FIVE_LINE_UNIONS.length)];
+  const inUnion = new Set(union);
+  const others = Array.from({ length: CELLS }, (_, c) => c).filter((c) => !inUnion.has(c));
+  const early = shuffleWith(HUMAN_EARLY_NUMBERS, rng);
+  const earlySet = new Set(HUMAN_EARLY_NUMBERS);
+  const late = shuffleWith(ALL_NUMBERS.filter((n) => !earlySet.has(n)), rng);
+  const layout = new Array<number>(CELLS);
+  shuffleWith(union, rng).forEach((cell, i) => (layout[cell] = early[i]));
+  others.forEach((cell, i) => (layout[cell] = late[i]));
+  return layout;
+}
+
+/**
+ * Boards a human is likely to type when they don't bother to arrange one:
+ * 1..25 by rows, by columns, snaking, or reversed. The `hard` bot keeps a
+ * small belief that each opponent has one of these.
+ */
+export const PATTERNED_LAYOUTS: readonly (readonly number[])[] = (() => {
+  const rowMajor = ALL_NUMBERS.slice();
+  const colMajor = Array.from({ length: CELLS }, (_, cell) => (cell % SIZE) * SIZE + Math.floor(cell / SIZE) + 1);
+  const snakeRows = Array.from({ length: CELLS }, (_, cell) => {
+    const r = Math.floor(cell / SIZE);
+    const c = cell % SIZE;
+    return r * SIZE + (r % 2 === 0 ? c : SIZE - 1 - c) + 1;
+  });
+  const snakeCols = Array.from({ length: CELLS }, (_, cell) => {
+    const r = Math.floor(cell / SIZE);
+    const c = cell % SIZE;
+    return c * SIZE + (c % 2 === 0 ? r : SIZE - 1 - r) + 1;
+  });
+  const rev = (l: number[]) => l.map((n) => NUMBERS_MAX + 1 - n);
+  return [rowMajor, colMajor, snakeRows, snakeCols, rev(rowMajor), rev(colMajor)];
+})();
+
+// ---------------------------------------------------------------------------
+// Calling
+// ---------------------------------------------------------------------------
+
+export interface CallEntry {
+  number: number;
+  byUserId: string;
+  /** The server picked it (timeout or away player): random, so it says nothing about that player's board. */
+  auto?: boolean;
+}
+
+export interface BotView {
+  /** The bot's own user id, to tell its calls from opponents'. */
+  selfId: string;
+  /** The bot's own full layout (25 numbers, row-major). */
+  layout: readonly number[];
+  /** Called numbers in order. */
+  called: readonly number[];
+  /** The call log, in order. Defaults to "nobody known" when omitted. */
+  calls?: readonly CallEntry[];
+  /** Opponents still in the game (to model ones who haven't called yet too). */
+  opponentIds?: readonly string[];
+  /** Public `linesCompleted` per opponent, when the room shows it. Used by `hard` to rule out board guesses. */
+  opponentLines?: Readonly<Record<string, number>>;
+}
+
+export function uncalledNumbers(called: readonly number[]): number[] {
+  const set = new Set(called);
+  return ALL_NUMBERS.filter((n) => !set.has(n));
+}
+
+const WIN_BONUS = 1_000_000;
+const LINE_VALUE = 1_000;
+/** Cells on more lines (diagonals, centre) keep more options open: a hair's worth of tie-break. */
+const FLEX_VALUE = 0.01;
+
+/**
+ * `normal`'s score for calling `n`: an immediate win beats everything, then
+ * lines completed now, then progress on the nearest-complete lines, then
+ * cell flexibility. Higher is better.
+ */
+function normalScores(view: BotView, candidates: readonly number[]): number[] {
+  const pos = positions(view.layout);
+  const marks = lineMarks(pos, view.called);
+  const done = completedLines(marks);
+  return candidates.map((n) => {
+    const gain = gainOf(pos, marks, n);
+    const win = done + gain >= LINES_TO_WIN ? WIN_BONUS : 0;
+    const cell = pos[n];
+    const flex = cell >= 0 ? CELL_LINES[cell].length * FLEX_VALUE : 0;
+    return win + gain * LINE_VALUE + shapeOf(pos, marks, n) + flex;
+  });
+}
+
+function argmaxWithTies(candidates: readonly number[], scores: readonly number[], rng: Rng): number {
+  let best = -Infinity;
+  let tied: number[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const s = scores[i];
+    if (s > best + 1e-9) {
+      best = s;
+      tied = [candidates[i]];
+    } else if (Math.abs(s - best) <= 1e-9) {
+      tied.push(candidates[i]);
+    }
+  }
+  return tied[Math.floor(rng() * tied.length)];
+}
+
+// ---- hard: opponent modelling --------------------------------------------
+
+/**
+ * Why this model, and why it is the only kind that can work:
+ *
+ * Every number still uncalled has the same public history: never called,
+ * passed over at every turn. So against an opponent whose board is random
+ * and whose calls depend only on board geometry (any sensible bot, most
+ * humans who arrange their own board), every uncalled number is equally
+ * likely to sit on their nearly finished lines. No call log can tell them
+ * apart, and "avoid feeding the opponent" has nothing to grip: hard then
+ * plays exactly like normal, by design.
+ *
+ * The edge exists only when the opponent's board is tied to the labels,
+ * i.e. a human who typed 1..25 in order (or by columns, snaking, reversed).
+ * Then numbers have known positions, and their calls show which lines they
+ * chase. So per opponent we keep a tiny Bayesian belief:
+ *   - hypotheses: "random board" (prior 0.7) or one of the 6 patterned
+ *     boards (0.05 each);
+ *   - likelihood of each of their non-auto calls: under "random", 1/|uncalled|
+ *     (exact, by the symmetry above); under a patterned board B, a softmax
+ *     (beta 2) over "progress of the best line through it" on B, mixed with
+ *     20% uniform (humans are sloppy);
+ *   - if the room shows their public line count, any B that disagrees with
+ *     it is ruled out.
+ * Danger of a candidate = expected lines it completes for opponents, plus a
+ * big term for the probability it hands one of them the win. Cost: 6 boards
+ * x one replay of at most 24 calls x 25 candidates per decision, well under
+ * a millisecond. A Monte Carlo over plausible random boards would add
+ * nothing, because of the symmetry, and would cost far more.
+ */
+const PATTERN_PRIOR = 0.05; // each of 6 => 0.3 total
+const RANDOM_PRIOR = 1 - PATTERN_PRIOR * PATTERNED_LAYOUTS.length;
+const SOFTMAX_BETA = 2;
+const SLOPPINESS = 0.2;
+const DANGER_PER_LINE = 300;
+const DANGER_PER_WIN = 5_000;
+
+const PATTERN_POS = PATTERNED_LAYOUTS.map((l) => positions(l));
+
+/**
+ * How a line-chasing human values `n` on board B: the progress of the best
+ * line through it (marks after the call, 5 = completes it), plus 3 if it
+ * wins. Coarser than normal's score on purpose: a person chasing a row calls
+ * any number on it, not the one with the best secondary lines.
+ */
+function opponentGreedy(pos: Int8Array, marks: Int8Array, done: number, n: number): number {
+  const cell = pos[n];
+  if (cell < 0) return 0;
+  let best = 0;
+  for (const l of CELL_LINES[cell]) best = Math.max(best, marks[l] + 1);
+  return best + (done + gainOf(pos, marks, n) >= LINES_TO_WIN ? 3 : 0);
+}
+
+/** Per opponent: posterior weights for each patterned board (the rest is "random board", which carries no danger signal). */
+export function opponentBeliefs(view: BotView): Map<string, number[]> {
+  const calls = view.calls ?? [];
+  const opponents = new Set<string>(view.opponentIds ?? []);
+  for (const c of calls) if (c.byUserId !== view.selfId) opponents.add(c.byUserId);
+  opponents.delete(view.selfId);
+
+  // log-likelihood per opponent per hypothesis (index 0..5 patterns, 6 = random)
+  const logLik = new Map<string, number[]>();
+  for (const o of opponents) logLik.set(o, new Array(PATTERN_POS.length + 1).fill(0));
+
+  const calledSoFar: number[] = [];
+  const marksPerPattern = PATTERN_POS.map(() => new Int8Array(LINES.length));
+  for (const call of calls) {
+    const ll = logLik.get(call.byUserId);
+    if (ll && !call.auto) {
+      const remaining = uncalledNumbers(calledSoFar);
+      ll[PATTERN_POS.length] += Math.log(1 / remaining.length);
+      PATTERN_POS.forEach((pos, b) => {
+        const marks = marksPerPattern[b];
+        const done = completedLines(marks);
+        const scores = remaining.map((n) => opponentGreedy(pos, marks, done, n));
+        const max = Math.max(...scores);
+        let z = 0;
+        let mine = 0;
+        remaining.forEach((n, i) => {
+          const e = Math.exp(SOFTMAX_BETA * (scores[i] - max));
+          z += e;
+          if (n === call.number) mine = e;
+        });
+        const p = SLOPPINESS / remaining.length + (1 - SLOPPINESS) * (mine / z);
+        ll[b] += Math.log(p);
+      });
+    }
+    calledSoFar.push(call.number);
+    PATTERN_POS.forEach((pos, b) => {
+      const cell = pos[call.number];
+      if (cell >= 0) for (const l of CELL_LINES[cell]) marksPerPattern[b][l]++;
+    });
+  }
+
+  // Marks from numbers called outside the log (if a caller passes `called` without full `calls`).
+  const loggedCount = calls.length;
+  const finalMarks = loggedCount === view.called.length ? marksPerPattern : PATTERN_POS.map((pos) => lineMarks(pos, view.called));
+  const doneOnPattern = finalMarks.map(completedLines);
+
+  const beliefs = new Map<string, number[]>();
+  for (const [o, ll] of logLik) {
+    const publicLines = view.opponentLines?.[o];
+    const logPost = ll.map((v, i) => {
+      const prior = i === PATTERN_POS.length ? RANDOM_PRIOR : PATTERN_PRIOR;
+      if (i < PATTERN_POS.length && publicLines !== undefined && doneOnPattern[i] !== publicLines) return -Infinity;
+      return v + Math.log(prior);
+    });
+    const max = Math.max(...logPost);
+    const w = logPost.map((v) => (v === -Infinity ? 0 : Math.exp(v - max)));
+    const total = w.reduce((a, b) => a + b, 0);
+    beliefs.set(o, w.slice(0, PATTERN_POS.length).map((v) => v / total));
+  }
+  return beliefs;
+}
+
+/** Expected harm of calling each candidate: lines and wins it hands to opponents with a guessable board. */
+export function dangerScores(view: BotView, candidates: readonly number[]): number[] {
+  const beliefs = opponentBeliefs(view);
+  const danger = new Array(candidates.length).fill(0);
+  if (beliefs.size === 0) return danger;
+  const perPattern = PATTERN_POS.map((pos) => {
+    const marks = lineMarks(pos, view.called);
+    const done = completedLines(marks);
+    return candidates.map((n) => {
+      const gain = gainOf(pos, marks, n);
+      return gain * DANGER_PER_LINE + (gain > 0 && done + gain >= LINES_TO_WIN ? DANGER_PER_WIN : 0);
+    });
+  });
+  for (const weights of beliefs.values()) {
+    weights.forEach((w, b) => {
+      if (w < 1e-6) return;
+      candidates.forEach((_, i) => (danger[i] += w * perPattern[b][i]));
+    });
+  }
+  return danger;
+}
+
+/**
+ * The number the bot calls on its turn. Always a legal (uncalled, 1-25)
+ * number while any is left; throws only when none is.
+ */
+export function chooseCall(view: BotView, level: Level, rng: Rng = Math.random): number {
+  const candidates = uncalledNumbers(view.called);
+  if (candidates.length === 0) throw new Error('No numbers left to call.');
+  if (level === 'easy') return candidates[Math.floor(rng() * candidates.length)];
+  const scores = normalScores(view, candidates);
+  if (level === 'hard') {
+    const danger = dangerScores(view, candidates);
+    for (let i = 0; i < scores.length; i++) scores[i] -= danger[i];
+  }
+  return argmaxWithTies(candidates, scores, rng);
+}
+
+/** How many lines a layout has given the called numbers (re-exported for sims, avoids importing the engine). */
+export function linesOn(layout: readonly number[], called: Iterable<number>): number {
+  return completedLines(lineMarks(positions(layout), called));
+}
