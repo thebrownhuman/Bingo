@@ -354,6 +354,136 @@ describe('forced password change', () => {
   });
 });
 
+/** Holds the next bcrypt.hash call (a route hashing a new password) until released; later calls run as usual. */
+function holdNextHash() {
+  const realHash = bcrypt.hash.bind(bcrypt) as (...args: unknown[]) => unknown;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let holding = false;
+  vi.spyOn(bcrypt, 'hash').mockImplementation(((...args: unknown[]) => {
+    // bcrypt.compare (sign-in, current-password checks) calls hash with a callback: never held.
+    if (holding || typeof args[2] === 'function') return realHash(...args);
+    holding = true;
+    return gate.then(() => realHash(...args));
+  }) as unknown as typeof bcrypt.hash);
+  return { holding: () => holding, release };
+}
+
+describe('account changes racing each other', () => {
+  // Each route reads the account, awaits bcrypt, then saves. These land
+  // another change while the first one is hashing.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('a password change hashing while an admin deletes the account gets a 404, and the account stays deleted', async () => {
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const dan = await createUser('dan', 'dan-password-1');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    const danToken = await tokenOf(dan.username, 'dan-password-1');
+
+    const hash = holdNextHash();
+    const change = request('POST', '/api/auth/change-password', {
+      token: danToken,
+      body: { currentPassword: 'dan-password-1', newPassword: 'dan-new-password-1' },
+    });
+    await waitUntil(hash.holding, 'change hashing');
+    expect((await request('POST', '/api/admin/users/delete', { token: adminToken, body: { userId: dan.id } })).status).toBe(200);
+    hash.release();
+
+    expect((await change).status).toBe(404);
+    expect(userStore.byId(dan.id)).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, `${dan.username}.json`))).toBe(false);
+    expect((await login(dan.username, 'dan-new-password-1')).status).toBe(401);
+  });
+
+  it('an admin reset hashing while another admin deletes the account gets a 404, and the account stays deleted', async () => {
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const fay = await createUser('fay', 'fay-password-1');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+
+    const hash = holdNextHash();
+    const reset = request('POST', '/api/admin/users/password', { token: adminToken, body: { userId: fay.id, newPassword: 'reset-password-1' } });
+    await waitUntil(hash.holding, 'reset hashing');
+    expect((await request('POST', '/api/admin/users/delete', { token: adminToken, body: { userId: fay.id } })).status).toBe(200);
+    hash.release();
+
+    const reply = await reset;
+    expect(reply.status).toBe(404);
+    expect(reply.body.error.message).toBe('That account no longer exists.');
+    expect(userStore.byId(fay.id)).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, `${fay.username}.json`))).toBe(false);
+  });
+
+  it("a player's own password change during an admin reset is signed out by the reset", async () => {
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const eve = await createUser('eve', 'eve-password-1');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    const eveToken = await tokenOf(eve.username, 'eve-password-1');
+
+    const hash = holdNextHash();
+    const reset = request('POST', '/api/admin/users/password', { token: adminToken, body: { userId: eve.id, newPassword: 'reset-password-1' } });
+    await waitUntil(hash.holding, 'reset hashing');
+    const change = await request('POST', '/api/auth/change-password', {
+      token: eveToken,
+      body: { currentPassword: 'eve-password-1', newPassword: 'eve-new-password-1' },
+    });
+    expect(change.status).toBe(200);
+    hash.release();
+    expect((await reset).status).toBe(200);
+
+    // The reset landed last: the token from her own change no longer works, and only the reset password does.
+    const stale = await request('GET', `/api/players/${eve.username}`, { token: change.body.token });
+    expect(stale.status).toBe(401);
+    expect(stale.body.error.code).toBe('session_revoked');
+    expect((await login(eve.username, 'eve-new-password-1')).status).toBe(401);
+    expect((await login(eve.username, 'reset-password-1')).body.user.mustChangePassword).toBe(true);
+  });
+
+  it("an admin reset during a player's own password change wins: the change is refused as signed out", async () => {
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const gus = await createUser('gus', 'gus-password-1');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    const gusToken = await tokenOf(gus.username, 'gus-password-1');
+
+    const hash = holdNextHash();
+    const change = request('POST', '/api/auth/change-password', {
+      token: gusToken,
+      body: { currentPassword: 'gus-password-1', newPassword: 'gus-new-password-1' },
+    });
+    await waitUntil(hash.holding, 'change hashing');
+    expect((await request('POST', '/api/admin/users/password', { token: adminToken, body: { userId: gus.id, newPassword: 'reset-password-1' } })).status).toBe(200);
+    hash.release();
+
+    const reply = await change;
+    expect(reply.status).toBe(401);
+    expect(reply.body.error.code).toBe('session_revoked');
+    expect((await login(gus.username, 'gus-new-password-1')).status).toBe(401);
+    expect((await login(gus.username, 'reset-password-1')).body.user.mustChangePassword).toBe(true);
+  });
+
+  it('two admins creating the same username at once: one gets it, the other a 409', async () => {
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const adminToken = await tokenOf(admin.username, 'admin-password-1');
+    seq += 1;
+    const username = `twin${seq}`;
+
+    const hash = holdNextHash();
+    const first = request('POST', '/api/admin/users', { token: adminToken, body: { username, password: 'first-password-1', displayName: 'First' } });
+    await waitUntil(hash.holding, 'first create hashing');
+    const second = await request('POST', '/api/admin/users', { token: adminToken, body: { username, password: 'second-password-1', displayName: 'Second' } });
+    expect(second.status).toBe(200);
+    hash.release();
+
+    const reply = await first;
+    expect(reply.status).toBe(409);
+    expect(reply.body.error.message).toBe('That username is already taken.');
+    expect(userStore.byUsername(username)!.id).toBe(second.body.user.id);
+    expect((await login(username, 'second-password-1')).status).toBe(200);
+    expect((await login(username, 'first-password-1')).status).toBe(401);
+  });
+});
+
 describe('players endpoint', () => {
   it('does not expose role', async () => {
     const user = await createUser('pat', 'pat-password-1', 'admin');

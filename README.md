@@ -68,6 +68,10 @@ npm start      # http://localhost:4200/bingo/
 > a random password that is **printed once** — save it. There are no built-in
 > defaults. The seed refuses to run with `NODE_ENV=production` unless you pass
 > `npm run seed -- --force`.
+>
+> If the server is running while you seed, restart it afterwards: it loads the
+> accounts once at start, so until then seeded accounts may be missing from the
+> admin list.
 
 Tests: `cd server && npm test` (Vitest) and
 `cd client && npx ng test --watch=false --browsers=ChromeHeadless` (Karma). CI

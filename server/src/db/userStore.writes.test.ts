@@ -202,7 +202,7 @@ describe('background game-end saves', () => {
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
     expect(userStore.remove('id-alice')).toBe(true);
     await releaseNext();
-    await saving;
+    await expect(saving).rejects.toMatchObject({ name: 'AccountSaveRefused', reason: 'account_gone' });
     await userStore.flush();
     expect(fs.readdirSync(dir)).toEqual([]);
     expect(userStore.byUsername('alice')).toBeUndefined();
@@ -227,6 +227,75 @@ describe('background game-end saves', () => {
     expect(fs.readdirSync(dir)).toEqual([]);
     expect(userStore.byUsername('alice')).toBeUndefined();
     expect(userStore.byId('id-alice')).toBeUndefined();
+  });
+});
+
+describe('account changes that read the account before a slow step', () => {
+  // The routes read the account, await bcrypt, then save. Whatever landed in
+  // between decides whether the save may go ahead.
+
+  it('a change to an account deleted since it was read is refused, and the account stays deleted', async () => {
+    const { userStore } = store;
+    await userStore.upsert(alice());
+    const read = userStore.byId('id-alice')!;
+    expect(userStore.remove('id-alice')).toBe(true);
+
+    await expect(userStore.upsert({ ...read, passwordHash: 'new-hash' })).rejects.toMatchObject({ reason: 'account_gone' });
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(userStore.byId('id-alice')).toBeUndefined();
+    expect(userStore.byUsername('alice')).toBeUndefined();
+    // A new account under the name is a new id, so it is not refused.
+    await userStore.upsert({ ...alice(), id: 'id-alice-2' });
+    expect(onDisk().id).toBe('id-alice-2');
+  });
+
+  it('two sign-outs that read the same tokenVersion both count: each goes one past the stored version', async () => {
+    const { userStore } = store;
+    await userStore.upsert(alice());
+    const readByPlayer = userStore.byId('id-alice')!;
+    const readByAdmin = userStore.byId('id-alice')!;
+
+    const own = await userStore.upsert({ ...readByPlayer, passwordHash: 'player-hash' }, { revokeSessions: true });
+    expect(own.tokenVersion).toBe(1);
+    const reset = await userStore.upsert({ ...readByAdmin, passwordHash: 'admin-hash' }, { revokeSessions: true });
+    // Not 1 again, which would have left the player's new token valid.
+    expect(reset.tokenVersion).toBe(2);
+    expect(onDisk()).toMatchObject({ passwordHash: 'admin-hash', tokenVersion: 2 });
+  });
+
+  it('a change that expects the tokenVersion it read is refused once another change has landed', async () => {
+    const { userStore } = store;
+    await userStore.upsert(alice());
+    const read = userStore.byId('id-alice')!;
+    await userStore.upsert({ ...read, passwordHash: 'admin-hash', mustChangePassword: true }, { revokeSessions: true });
+
+    await expect(
+      userStore.upsert({ ...read, passwordHash: 'player-hash' }, { revokeSessions: true, expectTokenVersion: read.tokenVersion })
+    ).rejects.toMatchObject({ reason: 'account_changed' });
+    expect(onDisk()).toMatchObject({ passwordHash: 'admin-hash', tokenVersion: 1, mustChangePassword: true });
+    expect(userStore.byId('id-alice')).toMatchObject({ passwordHash: 'admin-hash', tokenVersion: 1 });
+  });
+
+  it('a save from a stale copy never lowers tokenVersion', async () => {
+    const { userStore } = store;
+    await userStore.upsert(alice());
+    const stale = userStore.byId('id-alice')!;
+    await userStore.upsert(stale, { revokeSessions: true });
+    await userStore.upsert(stale, { revokeSessions: true });
+    expect((await userStore.upsert({ ...stale, displayName: 'Al' })).tokenVersion).toBe(2);
+    expect(onDisk()).toMatchObject({ displayName: 'Al', tokenVersion: 2 });
+  });
+
+  it('two new accounts under one username: the first to land keeps it, the other is refused', async () => {
+    const { userStore } = store;
+    // Both queued before either landed, as two creates that each passed the "taken?" check before hashing.
+    const first = userStore.upsert({ ...alice(), id: 'id-alice-1', passwordHash: 'first' });
+    const second = userStore.upsert({ ...alice(), id: 'id-alice-2', passwordHash: 'second' });
+    await expect(first).resolves.toMatchObject({ id: 'id-alice-1' });
+    await expect(second).rejects.toMatchObject({ reason: 'username_taken' });
+    expect(onDisk()).toMatchObject({ id: 'id-alice-1', passwordHash: 'first' });
+    expect(userStore.byUsername('alice')!.id).toBe('id-alice-1');
+    expect(userStore.byId('id-alice-2')).toBeUndefined();
   });
 });
 

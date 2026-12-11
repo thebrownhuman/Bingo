@@ -28,6 +28,42 @@ let users: Map<string, User> | null = null;
 const keyById = new Map<string, string>();
 /** Accounts removed while the server runs, so a late write or the disk fallback can't bring them back. */
 const removedKeys = new Set<string>();
+/**
+ * Ids of those accounts. A change that read the account before it was deleted
+ * is refused, while a new account under the same name (a new id) is not.
+ */
+const removedIds = new Set<string>();
+
+/** Why the store refused an account save. Nothing was saved. */
+export type SaveRefusal =
+  /** The account was deleted, before or during the save. */
+  | 'account_gone'
+  /** The username belongs to another account (another id). */
+  | 'username_taken'
+  /** A password change or reset landed after the caller read the account (see `UpsertOptions.expectTokenVersion`). */
+  | 'account_changed';
+
+export class AccountSaveRefused extends Error {
+  constructor(readonly reason: SaveRefusal, username: string) {
+    super(`Refused to save ${username}: ${reason}`);
+    this.name = 'AccountSaveRefused';
+  }
+}
+
+export interface UpsertOptions {
+  /**
+   * Signs the account out everywhere: tokenVersion goes one past the version
+   * stored when the save runs, not the one the caller read, so a change that
+   * raced another one still revokes every token issued so far.
+   */
+  revokeSessions?: boolean;
+  /**
+   * Saves only if the stored tokenVersion is still this one, i.e. no password
+   * change or reset has landed since the caller read the account; otherwise
+   * refuses with 'account_changed'.
+   */
+  expectTokenVersion?: number;
+}
 
 /**
  * Per-player save queue. Every save of a player, account change or game end,
@@ -217,6 +253,22 @@ function keepHistory(next: User, current: User | undefined): void {
   next.gamesWon = current.gamesWon;
 }
 
+/** Throws if `next` may not replace `current`, the account stored under its username right now. */
+function checkSave(next: User, current: User | undefined, options: UpsertOptions): void {
+  if (removedIds.has(next.id)) throw new AccountSaveRefused('account_gone', next.username);
+  if (current && current.id !== next.id) throw new AccountSaveRefused('username_taken', next.username);
+  if (options.expectTokenVersion !== undefined) {
+    if (!current) throw new AccountSaveRefused('account_gone', next.username);
+    if (current.tokenVersion !== options.expectTokenVersion) throw new AccountSaveRefused('account_changed', next.username);
+  }
+}
+
+/** tokenVersion never goes down, so a save from a stale copy can't make revoked tokens valid again. */
+function settleTokenVersion(next: User, current: User | undefined, options: UpsertOptions): void {
+  const stored = current?.tokenVersion ?? 0;
+  next.tokenVersion = Math.max(next.tokenVersion, options.revokeSessions ? stored + 1 : stored);
+}
+
 export const userStore = {
   all(): User[] {
     return [...cache().values()].map(copy);
@@ -241,34 +293,44 @@ export const userStore = {
     return entry ? copy(entry[1]) : undefined;
   },
   /**
-   * Creates or updates an account and resolves once it is on disk. The save
-   * waits for any save of this player already in flight, so no older copy can
-   * be renamed over it afterwards. Reads keep returning the old account until
-   * it lands; a failed save rejects and leaves memory as it was.
+   * Creates or updates an account and resolves with it, as saved, once it is
+   * on disk. The save waits for any save of this player already in flight, so
+   * no older copy can be renamed over it afterwards. Reads keep returning the
+   * old account until it lands; a failed save rejects and leaves memory as it
+   * was.
+   *
+   * Callers usually read the account, await a password hash, then save, so
+   * the checks run when the save does, against what is stored then. It
+   * rejects with AccountSaveRefused, saving nothing, when the account was
+   * deleted in the meantime (even during the write: the delete wins), when
+   * the username now belongs to another account, or when
+   * `options.expectTokenVersion` no longer matches.
    *
    * Game history belongs to recordGame: an existing account keeps its stored
    * games and totals, so a password change that read the account before a
-   * game ended can't drop that game.
+   * game ended can't drop that game. tokenVersion never goes down; see
+   * UpsertOptions for signing the account out.
    */
-  async upsert(user: User): Promise<void> {
+  async upsert(user: User, options: UpsertOptions = {}): Promise<User> {
     const filePath = filePathFor(user.username);
     if (!filePath) throw new Error(`Refusing to save player with invalid username: ${JSON.stringify(user.username)}`);
     const key = keyOf(user.username);
     const next = normalize(copy({ ...user, games: user.games ?? [] }));
-    // An account deleted after this call stays deleted: the later delete wins.
-    const removedAtCall = removedKeys.has(key);
-    const removedSince = () => !removedAtCall && removedKeys.has(key);
-    await enqueue(key, async () => {
-      if (removedSince()) return;
-      keepHistory(next, cache().get(key));
+    return enqueue(key, async () => {
+      const current = cache().get(key);
+      checkSave(next, current, options);
+      settleTokenVersion(next, current, options);
+      keepHistory(next, current);
       await writeAtomic(filePath, JSON.stringify(next, null, 2));
-      if (removedSince()) {
+      if (removedIds.has(next.id)) {
+        // Deleted while the write was in flight: the rename may have put the file back.
         await fs.promises.rm(filePath, { force: true }).catch(ignore);
-        return;
+        throw new AccountSaveRefused('account_gone', next.username);
       }
       // Games that ended during the write stay in memory; the save they queued runs next and writes them.
       keepHistory(next, cache().get(key));
       remember(next);
+      return copy(next);
     });
   },
   remove(id: string): boolean {
@@ -281,6 +343,7 @@ export const userStore = {
     cache().delete(key);
     keyById.delete(id);
     removedKeys.add(key);
+    removedIds.add(id);
     return true;
   },
   /**

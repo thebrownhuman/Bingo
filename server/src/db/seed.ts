@@ -35,7 +35,7 @@ export interface SeedEnv {
 
 export interface SeedStore {
   byUsername(username: string): User | undefined;
-  upsert(user: User): Promise<void>;
+  upsert(user: User): Promise<unknown>;
 }
 
 /** 18 random bytes → 24 URL-safe characters. */
