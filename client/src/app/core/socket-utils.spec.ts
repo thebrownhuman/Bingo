@@ -7,6 +7,7 @@ import {
   clockOffsetMs,
   getOrCreateDeviceId,
   isAuthConnectError,
+  isPasswordChangeConnectError,
   removalMessage,
   toRemovalReason,
   shouldAcceptState,
@@ -51,6 +52,21 @@ describe('socket-utils', () => {
       expect(isAuthConnectError(Object.assign(new Error('websocket error'), { type: 'TransportError' }))).toBeFalse();
       expect(isAuthConnectError(new Error('Server busy'))).toBeFalse();
       expect(isAuthConnectError(null)).toBeFalse();
+    });
+  });
+
+  describe('isPasswordChangeConnectError', () => {
+    it('recognises the forced-change refusal by code or message', () => {
+      expect(isPasswordChangeConnectError(Object.assign(new Error('Password change required.'), { data: { code: 'password_change_required' } }))).toBeTrue();
+      expect(isPasswordChangeConnectError(new Error('Password change required.'))).toBeTrue();
+    });
+
+    it('is not a dead token, nor a transport error', () => {
+      const refused = Object.assign(new Error('Password change required.'), { data: { code: 'password_change_required' } });
+      expect(isAuthConnectError(refused)).toBeFalse();
+      expect(isPasswordChangeConnectError(new Error('Invalid or expired token.'))).toBeFalse();
+      expect(isPasswordChangeConnectError(Object.assign(new Error('Password change required.'), { type: 'TransportError' }))).toBeFalse();
+      expect(isPasswordChangeConnectError(null)).toBeFalse();
     });
   });
 

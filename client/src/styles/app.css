@@ -403,6 +403,8 @@ button{cursor:pointer}
 .game__calls-all{display:none}
 .game__host{display:none}
 .lobby__admin{order:5}
+.install__mark{flex:none;width:44px;height:44px}
+.install__share{vertical-align:-2px}
 
 /* ---------- desktop (app container >= 880px) ---------- */
 @container app (min-width:880px){

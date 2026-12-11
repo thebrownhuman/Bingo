@@ -56,6 +56,8 @@ adminRouter.post(
       displayName: cleanDisplayName,
       role: 'player',
       tokenVersion: 0,
+      // The admin picked this password, so the player picks their own on first sign-in.
+      mustChangePassword: true,
       games: [],
     };
     userStore.upsert(user);
@@ -63,7 +65,7 @@ adminRouter.post(
   })
 );
 
-/** Resets a player's password and signs that player out everywhere. */
+/** Resets a player's password, signs that player out everywhere and makes them pick a new one at next sign-in. */
 adminRouter.post(
   '/users/password',
   requireAdmin,
@@ -88,6 +90,7 @@ adminRouter.post(
       return;
     }
     target.passwordHash = await bcrypt.hash(String(newPassword), 10);
+    target.mustChangePassword = true;
     bumpTokenVersion(target);
     userStore.upsert(target);
     notifySessionsRevoked(target.id);

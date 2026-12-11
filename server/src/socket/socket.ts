@@ -1,5 +1,6 @@
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
+import { PASSWORD_CHANGE_REQUIRED_CODE, PASSWORD_CHANGE_REQUIRED_MESSAGE } from '../auth/auth.middleware';
 import { onSessionsRevoked } from '../auth/sessionRevocation';
 import { gameEngine, JOIN_ERROR, MAX_PLAYERS, RemovalReason, timing } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
@@ -182,6 +183,13 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     const result = authService.authenticate(token);
     if (!result.ok) {
       return next(new Error(result.reason === 'revoked' ? 'Session revoked. Sign in again.' : 'Invalid or expired token.'));
+    }
+    // Same rule as requireAuth: no playing until the password is changed.
+    // `data.code` lets the client tell this apart from a dead token.
+    if (result.user.mustChangePassword) {
+      const refused = new Error(PASSWORD_CHANGE_REQUIRED_MESSAGE) as Error & { data?: unknown };
+      refused.data = { code: PASSWORD_CHANGE_REQUIRED_CODE };
+      return next(refused);
     }
     // Role and display name come from the store, not the token.
     socket.user = result.user;

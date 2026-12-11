@@ -15,6 +15,7 @@ import { ToastService } from '../../ui/toast.service';
 class FakeSocket {
   readonly state = signal<PublicPartyState | null>(null);
   readonly liveRoomCode = signal<string | null>(null);
+  readonly reconnecting = signal(false);
   readonly connect = jasmine.createSpy('connect');
   readonly disconnect = jasmine.createSpy('disconnect');
   readonly createParty = jasmine.createSpy('createParty').and.resolveTo({ ok: true, roomCode: 'Q7RM' });
@@ -246,7 +247,7 @@ describe('LobbyComponent', () => {
       el.querySelector<HTMLFormElement>('.lobby__add')!.dispatchEvent(new Event('submit'));
       await settle();
       expect(admin.createPlayer).toHaveBeenCalledWith('priya', 'correct horse battery', 'Priya');
-      expect(toasts.success).toHaveBeenCalledWith('Added Priya', jasmine.objectContaining({ detail: 'They can sign in as priya.' }));
+      expect(toasts.success).toHaveBeenCalledWith('Added Priya', jasmine.objectContaining({ detail: 'They sign in as priya, then choose their own password.' }));
       expect(el.querySelector('.lobby__add')).toBeNull();
     });
   });

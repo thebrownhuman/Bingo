@@ -5,7 +5,7 @@ export type IconName =
   | 'crown' | 'more' | 'users' | 'check' | 'wifi-off' | 'eye' | 'replay' | 'arrow' | 'back' | 'x'
   | 'copy' | 'share' | 'shuffle' | 'help' | 'sound' | 'moon' | 'door' | 'stop' | 'user-x' | 'alert'
   | 'info' | 'bolt' | 'plus' | 'minus' | 'pause' | 'list' | 'lock' | 'qr' | 'devices' | 'key'
-  | 'shield' | 'refresh' | 'grip';
+  | 'shield' | 'refresh' | 'grip' | 'vibrate';
 
 /**
  * One icon from the SVG sprite: `<svg icon="crown"></svg>`. Decorative by default

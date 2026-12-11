@@ -29,6 +29,15 @@ design export the visual language was pulled from.
   instead of the default 12-hour one. No password is ever stored on the device; older
   builds that saved the password in `localStorage` have it wiped on startup.
 
+## On a phone
+
+Bingo Party installs to a phone's home screen and opens full screen like an app, with no
+app store: **Install app** in the lobby (or the browser menu) on Android, **Share → Add to
+Home Screen** on iPhone. It plays sounds, buzzes on your turn and on a win (Android), keeps
+the screen on during a game, opens offline, and offers new versions with a toast instead of
+reloading mid-game. Sounds and Vibration are toggles in the room menu. Installing needs
+HTTPS (or `localhost`). Details, limits and how it is built: [docs/PHONE-APP.md](docs/PHONE-APP.md).
+
 ## Local development
 
 **Backend** (Node 22+):
@@ -63,7 +72,38 @@ npm start      # http://localhost:4200/bingo/
 Tests: `cd server && npm test` (Vitest) and
 `cd client && npx ng test --watch=false --browsers=ChromeHeadless` (Karma). CI
 (`.github/workflows/ci.yml`) runs the server typecheck + tests, the client unit tests
-and the client production build on every push and PR.
+and the client production build on every push and PR, plus the end-to-end suite
+below and a Docker smoke test (`docker compose build`/`up`, both healthchecks,
+then `/healthz`, `/bingo/` and `/bingo/api/health` on port 4011).
+
+### End-to-end tests
+
+`e2e/` holds a Playwright suite that plays real games in the browser, one
+browser context per player: tap-to-swap and ready, a win, co-winners on the same
+call, the 8-seat cap, kicks, "End game", a dropped player going away and being
+auto-called (and still winning on return), host hand-over, the pause with
+nobody online, invite links, reload, leaving, the admin panel, the forced
+password change after an admin reset, the dark theme, the app manifest, and the
+Sounds and Vibration switches. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
+
+```bash
+cd server && npm install && cd ../client && npm install && cd ../e2e
+npm install
+npm test               # both viewports; or npm run test:desktop / test:phone
+npm run report         # open the last HTML report (traces for failed tests)
+```
+
+The suite starts its own servers and never touches your dev setup: the API on
+port 3100 (from source, seeded into a throwaway `e2e/.data/` folder) and
+`ng serve` on port 4300 with its own proxy config (`e2e/proxy.conf.mjs`).
+Locally it drives your installed Google Chrome (`E2E_CHANNEL` picks another
+channel); CI uses Playwright's Chromium. Test accounts are made through the
+admin API, which also takes them through the forced password change; the
+harness clears that flag on the seeded accounts so they sign straight in. The
+admin-panel test needs its project's admin account to itself (one live
+session per account), so don't run it with `--repeat-each`. The presence tests wait out the server's real 30-second disconnect
+grace, so the run takes about two minutes. The 5-minute abandoned-game timeout
+is not covered (it has no test hook).
 
 ## Docker deploy
 
@@ -98,6 +138,11 @@ here; set it only if the client is served from a different host than the API.
 - Changing your password signs out your other devices; the device you changed it on
   stays signed in. An admin password reset or account delete signs that player out
   everywhere, including open sockets.
+- A password someone else set (the seed, an admin creating the account or resetting
+  its password) has to be changed at the next sign-in. Until then the server answers
+  every API call except change-password with 403 `Password change required.` (code
+  `password_change_required`) and refuses the socket, and the app shows only the
+  change-password screen. Accounts stored before this existed are not affected.
 - Failed logins are limited to 10 per IP + username per 15 minutes and 20 per
   username per hour (from any IP). Wrong current-password attempts on change-password
   count toward the same limits.
@@ -118,8 +163,8 @@ and the server runs as the unprivileged `node` user under `tini`.
 
 There is no sign-up, so the first admin has to be created out of band. Run the seed
 **locally** (dev checkout, with `SEED_ADMIN_PASSWORD` set or note the printed one),
-sign in as the seeded super-admin, **change its password and delete the demo player
-accounts**, then copy the resulting
+sign in as the seeded super-admin (the app makes you **change its password** first),
+**delete the demo player accounts**, then copy the resulting
 `server/data/players/*.json` into the volume:
 
 ```bash

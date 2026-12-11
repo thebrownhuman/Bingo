@@ -31,13 +31,24 @@ export class AuthService {
     return this.current()?.user ?? null;
   }
 
+  /** The signed-in account has to change its password before anything else (see the change-password route). */
+  get mustChangePassword(): boolean {
+    return this.current()?.user?.mustChangePassword === true;
+  }
+
+  /** The server refused a call with "Password change required.": remember it, so the guards keep this session on the change screen. */
+  markPasswordChangeRequired(): void {
+    const current = this.current();
+    if (!current || current.user.mustChangePassword === true) return;
+    this.store({ ...current, user: { ...current.user, mustChangePassword: true } });
+  }
+
   /** `remember` asks the server for a long-lived (30-day) token instead of the default 12h one. */
   async login(username: string, password: string, remember = false): Promise<void> {
     const result = await firstValueFrom(
       this.http.post<StoredAuth>(`${serverUrl()}/api/auth/login`, { username, password, remember })
     );
-    this.current.set(result);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(result));
+    this.store(result);
   }
 
   logout(): void {
@@ -48,13 +59,14 @@ export class AuthService {
   /**
    * Changes the password. The server signs out every other session of the
    * account and returns a fresh token for this one, which replaces the old
-   * (now revoked) token here. `socketId` names this tab's live socket so the
-   * server keeps it connected. Resolves with the new token.
+   * (now revoked) token here, along with the account (its forced-change flag
+   * now cleared). `socketId` names this tab's live socket so the server keeps
+   * it connected. Resolves with the new token.
    */
   async changePassword(currentPassword: string, newPassword: string, socketId?: string): Promise<string | null> {
     const headers = new HttpHeaders({ Authorization: `Bearer ${this.token}` });
     const result = await firstValueFrom(
-      this.http.post<{ ok: boolean; token?: string }>(
+      this.http.post<{ ok: boolean; token?: string; user?: AuthUser }>(
         `${serverUrl()}/api/auth/change-password`,
         { currentPassword, newPassword, socketId },
         { headers }
@@ -62,10 +74,15 @@ export class AuthService {
     );
     const current = this.current();
     if (!result?.token || !current) return null;
-    const next = { ...current, token: result.token };
-    this.current.set(next);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    // Older servers send no user; a successful change still means no forced change is pending.
+    const user = { ...current.user, ...(result.user ?? {}), mustChangePassword: result.user?.mustChangePassword === true };
+    this.store({ token: result.token, user });
     return result.token;
+  }
+
+  private store(auth: StoredAuth): void {
+    this.current.set(auth);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
   }
 
   private readStorage(): StoredAuth | null {

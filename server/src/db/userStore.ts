@@ -62,6 +62,8 @@ function filePathFor(username: string): string | null {
 function normalize(user: User): User {
   if (!Array.isArray(user.games)) user.games = [];
   if (typeof user.tokenVersion !== 'number') user.tokenVersion = 0;
+  // Anything but an explicit true (missing on older files) means no forced change.
+  user.mustChangePassword = user.mustChangePassword === true;
   // Totals are counted before the cap, so a long history trimmed on load keeps its real counts.
   if (typeof user.gamesPlayed !== 'number') user.gamesPlayed = user.games.length;
   if (typeof user.gamesWon !== 'number') user.gamesWon = user.games.filter((g) => g.won).length;

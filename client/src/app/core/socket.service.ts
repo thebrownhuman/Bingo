@@ -11,6 +11,7 @@ import {
   clockOffsetMs,
   getOrCreateDeviceId,
   isAuthConnectError,
+  isPasswordChangeConnectError,
   RemovalReason,
   removalMessage,
   shouldAcceptState,
@@ -54,6 +55,8 @@ export class SocketService {
   readonly reconnecting = signal(false);
   /** The server refused our token (expired / invalid / revoked). The app shell signs out and goes to login. */
   readonly authRejected = signal(false);
+  /** The server refuses this account until it changes its password (socket or REST). The app shell sends it to the change screen. */
+  readonly passwordChangeRequired = signal(false);
   /** Server clock minus local clock, from the last state push carrying `serverNow`; null with an older server. */
   readonly clockOffset = signal<number | null>(null);
   /** Another active session exists for this account — needs a user decision. */
@@ -173,6 +176,11 @@ export class SocketService {
   private handleConnectError(socket: Socket, err: unknown): void {
     if (socket !== this.socket) return;
     this.connected.set(false);
+    if (isPasswordChangeConnectError(err)) {
+      this.passwordChangeRequired.set(true);
+      this.disconnect();
+      return;
+    }
     if (isAuthConnectError(err) || !this.auth.token) {
       this.authRejected.set(true);
       this.disconnect();
@@ -295,6 +303,15 @@ export class SocketService {
 
   acknowledgeAuthRejected(): void {
     this.authRejected.set(false);
+  }
+
+  /** The server said "Password change required." (socket or REST); the app shell routes to the change screen. */
+  requirePasswordChange(): void {
+    this.passwordChangeRequired.set(true);
+  }
+
+  acknowledgePasswordChangeRequired(): void {
+    this.passwordChangeRequired.set(false);
   }
 
   /** Kicks the other active session for this account and takes over as the active one. */

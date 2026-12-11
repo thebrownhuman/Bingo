@@ -26,8 +26,8 @@ describe('invite helpers', () => {
       expect(safeRedirect('/room/ABCD')).toBe('/room/ABCD');
     });
 
-    it('drops external, protocol-relative and login targets', () => {
-      for (const bad of [null, '', 'https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', '/login', '/login?redirect=/x', 'join/ABCD']) {
+    it('drops external, protocol-relative, login and change-password targets', () => {
+      for (const bad of [null, '', 'https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', '/login', '/login?redirect=/x', '/change-password', '/change-password?redirect=/x', 'join/ABCD']) {
         expect(safeRedirect(bad)).withContext(String(bad)).toBeNull();
       }
     });

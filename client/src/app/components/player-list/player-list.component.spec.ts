@@ -1,6 +1,16 @@
+import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { PublicPlayer } from '../../core/models';
-import { PlayerListComponent, PlayersStripComponent, gameStatus, playerRows, stripLabel } from './player-list.component';
+import { PartyStatus, PublicPartyState, PublicPlayer } from '../../core/models';
+import {
+  PlayerListComponent,
+  PlayersDialogComponent,
+  PlayersDialogData,
+  PlayersStripComponent,
+  gameStatus,
+  playerRows,
+  stripLabel,
+} from './player-list.component';
 
 const p = (over: Partial<PublicPlayer>): PublicPlayer => ({
   userId: 'x',
@@ -153,5 +163,61 @@ describe('PlayersStripComponent', () => {
     fixture.componentInstance.open.subscribe(() => opened++);
     buttons[0].click();
     expect(opened).toBe(1);
+  });
+});
+
+describe('PlayersDialogComponent', () => {
+  const party = (status: PartyStatus): PublicPartyState => ({
+    roomCode: 'ABCD',
+    adminUserId: 'host',
+    status,
+    maxPlayers: 6,
+    players: players.slice(0, 3),
+    currentTurnUserId: null,
+    calledNumbers: [],
+    calls: [],
+    winnerUserIds: [],
+    turnEndsAt: null,
+    yourLayout: [],
+  });
+
+  function open(status: PartyStatus, meId: string): { el: HTMLElement; kicked: string[] } {
+    const kicked: string[] = [];
+    const data: PlayersDialogData = {
+      state: signal(party(status)),
+      meId,
+      isHost: signal(meId === 'host'),
+      kick: (userId) => kicked.push(userId),
+    };
+    TestBed.configureTestingModule({
+      imports: [PlayersDialogComponent],
+      providers: [
+        { provide: DIALOG_DATA, useValue: data },
+        { provide: DialogRef, useValue: { config: {}, close: () => undefined } },
+      ],
+    });
+    const fixture = TestBed.createComponent(PlayersDialogComponent);
+    fixture.detectChanges();
+    return { el: fixture.nativeElement, kicked };
+  }
+
+  const removeLabels = (el: HTMLElement) =>
+    Array.from(el.querySelectorAll('.icon-btn--danger')).map((b) => b.getAttribute('aria-label'));
+
+  it('lets the host remove other players during setup, never themselves', () => {
+    const { el, kicked } = open('setup', 'host');
+    expect(removeLabels(el)).toEqual(['Remove Maya from the party', 'Remove Sam from the party']);
+    el.querySelector<HTMLButtonElement>('.icon-btn--danger')!.click();
+    expect(kicked).toEqual(['me']);
+  });
+
+  it('lets the host remove other players during a game', () => {
+    expect(removeLabels(open('in_progress', 'host').el)).toEqual(['Remove Maya from this game', 'Remove Sam from this game']);
+  });
+
+  it('offers no removal to other players or once the game is over', () => {
+    expect(removeLabels(open('setup', 'me').el)).toEqual([]);
+    TestBed.resetTestingModule();
+    expect(removeLabels(open('finished', 'host').el)).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import { Response, Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { authService } from './auth.service';
-import { requireAuth, AuthedRequest } from './auth.middleware';
+import { requireAuthAllowingPasswordChange, AuthedRequest } from './auth.middleware';
 import { userStore } from '../db/userStore';
 import { LoginRateLimiter, passwordGuessLimiter } from './loginRateLimiter';
 import { newPasswordError } from './passwordRules';
@@ -48,10 +48,12 @@ authRouter.post(
  * Changes the caller's own password. Every other session of the account is
  * signed out; the caller gets a fresh token in the response so it stays
  * signed in, and may name its own socket (`socketId`) to keep it connected.
+ * Open to an account that must change its password (the only thing it may
+ * do), and clears that flag.
  */
 authRouter.post(
   '/change-password',
-  requireAuth,
+  requireAuthAllowingPasswordChange,
   asyncRoute<AuthedRequest>(async (req, res) => {
     const { currentPassword, newPassword, socketId } = req.body ?? {};
     if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
@@ -61,6 +63,10 @@ authRouter.post(
     const ruleError = newPasswordError(newPassword);
     if (ruleError) {
       res.status(400).json({ error: { message: ruleError } });
+      return;
+    }
+    if (newPassword === currentPassword) {
+      res.status(400).json({ error: { message: 'Choose a new password that is different from your current one.' } });
       return;
     }
     const user = userStore.byUsername(req.user!.username);
@@ -78,11 +84,12 @@ authRouter.post(
     }
     passwordGuessLimiter.reset(ip, user.username);
     user.passwordHash = await bcrypt.hash(newPassword, 10);
+    user.mustChangePassword = false;
     bumpTokenVersion(user);
     userStore.upsert(user);
     notifySessionsRevoked(user.id, typeof socketId === 'string' ? socketId : undefined);
     // Same lifetime as the token it replaces, so "remember me" survives a password change.
     const remember = req.authToken ? authService.isRememberToken(req.authToken) : false;
-    res.json({ ok: true, token: authService.issueToken(user, remember) });
+    res.json({ ok: true, token: authService.issueToken(user, remember), user: authService.publicUser(user) });
   })
 );

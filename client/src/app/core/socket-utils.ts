@@ -26,6 +26,21 @@ export function ackFromError(err: unknown): SocketAck {
 }
 
 /**
+ * Code and message the server answers with (a REST 403, or a refused socket
+ * handshake) while the account must change its password before anything else.
+ */
+export const PASSWORD_CHANGE_REQUIRED_CODE = 'password_change_required';
+export const PASSWORD_CHANGE_REQUIRED_MESSAGE = 'Password change required.';
+
+/** Whether a `connect_error` is the server refusing the socket until the password is changed (the token itself is fine). */
+export function isPasswordChangeConnectError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { message?: unknown; type?: unknown; data?: { code?: unknown } };
+  if (typeof e.type === 'string') return false;
+  return e.data?.code === PASSWORD_CHANGE_REQUIRED_CODE || e.message === PASSWORD_CHANGE_REQUIRED_MESSAGE;
+}
+
+/**
  * Whether a `connect_error` means the token itself was refused (expired,
  * invalid, revoked, missing). Transport-level failures carry a `type`
  * (e.g. 'TransportError') and are retried instead; middleware rejections

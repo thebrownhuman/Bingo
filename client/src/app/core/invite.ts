@@ -30,12 +30,12 @@ export function buildJoinLink(baseUri: string, code: string): string {
 /**
  * A `redirect` query value is only followed if it is an in-app path: it must
  * start with a single `/` (no `//host` or `/\host` protocol-relative tricks,
- * no schemes) and must not point back at the login screen.
+ * no schemes) and must not point back at the login or change-password screen.
  */
 export function safeRedirect(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string' || raw.length > 200) return null;
   if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return null;
-  if (/^\/login(?:[/?#]|$)/.test(raw)) return null;
+  if (/^\/(?:login|change-password)(?:[/?#]|$)/.test(raw)) return null;
   return raw;
 }
 

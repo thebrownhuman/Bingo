@@ -1,6 +1,7 @@
 import { CdkMenu, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
+import { HapticsService } from '../../core/haptics.service';
 import { PartyStatus } from '../../core/models';
 import { SoundService } from '../../core/sound.service';
 import { ThemeService } from '../../core/theme.service';
@@ -11,8 +12,8 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
 
 /**
  * The room's "⋯" menu (CDK Menu: arrow keys, Esc, focus return). Holds the
- * settings that used to float as buttons (sounds, dark mode), how to play,
- * and the room actions for the current phase. The page owns what each
+ * settings that used to float as buttons (sounds, vibration where the phone
+ * can, dark mode), how to play, and the room actions for the current phase. The page owns what each
  * action does.
  */
 @Component({
@@ -40,21 +41,31 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <span class="switch"><span>Sounds</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="!sound.muted()" /></span>
         </button>
+        @if (haptics.supported) {
+          <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="haptics.enabled()"
+                  (cdkMenuItemTriggered)="haptics.toggle()">
+            <svg icon="vibrate"></svg>
+            <span class="switch"><span>Vibration</span><input type="checkbox" role="presentation" tabindex="-1"
+                  aria-hidden="true" [checked]="haptics.enabled()" /></span>
+          </button>
+        }
         <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="theme.mode() === 'dark'"
                 (cdkMenuItemTriggered)="theme.toggle()">
           <svg icon="moon"></svg>
           <span class="switch"><span>Dark mode</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="theme.mode() === 'dark'" /></span>
         </button>
-        @if (phase() === 'in_progress' && isHost()) {
+        @if (isHost() && phase() !== 'finished') {
           <div class="menu__sep" role="separator"></div>
           <p class="menu__label eyebrow" aria-hidden="true">Host</p>
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="removePlayer.emit()">
             <svg icon="user-x"></svg>Remove a player…
           </button>
-          <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="endGame.emit()">
-            <svg icon="stop"></svg>End game for everyone
-          </button>
+          @if (phase() === 'in_progress') {
+            <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="endGame.emit()">
+              <svg icon="stop"></svg>End game for everyone
+            </button>
+          }
         }
         @if (phase() === 'in_progress' && !hasQuit()) {
           <div class="menu__sep" role="separator"></div>
@@ -75,6 +86,8 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
 })
 export class RoomMenuComponent {
   protected readonly sound = inject(SoundService);
+  /** Its own switch, shown only where the browser can vibrate (not iPhone). */
+  protected readonly haptics = inject(HapticsService);
   protected readonly theme = inject(ThemeService);
   private readonly dialogs = inject(AppDialog);
   /** A tap on a menu item can come back as a click on the board under it. */

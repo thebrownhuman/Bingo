@@ -8,6 +8,11 @@ server/dist/
 # Server local player data (one JSON file per player — regenerate with `npm run seed`)
 server/data/
 
+# End-to-end test output and throwaway data
+e2e/.data/
+e2e/test-results/
+e2e/playwright-report/
+
 # Client build output (client/ has its own .gitignore too)
 client/dist/
 client/.angular/
