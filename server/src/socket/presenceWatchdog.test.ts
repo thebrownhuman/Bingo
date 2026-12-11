@@ -221,3 +221,40 @@ describe('presence watchdog across an event-loop stall', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('presence watchdog sends idle setup bots home', () => {
+  it('a setup room with only heartbeats for the idle timeout loses its bots, with a notice; the people stay', () => {
+    const playing = new Set<string>();
+    const detach = gameEngine.setBotDriver({
+      assertCapacity: () => {},
+      attach: (roomCode, userId) => void playing.add(`${roomCode}:${userId}`),
+      isPlaying: (roomCode, userId) => playing.has(`${roomCode}:${userId}`),
+    });
+    const notices: string[] = [];
+    gameEngine.onNotice((_room, message) => notices.push(message));
+    try {
+      configureTiming({ idleSetupBotsMs: 5_000 });
+      const party = gameEngine.createParty('host', 'HOST', 'admin');
+      const { botUserId } = gameEngine.addBot(party.roomCode, 'host', 'easy');
+      stopWatchdog = startPresenceWatchdog(INTERVAL_MS, { loopDelay: fakeLoopDelay(), monotonicNow: monotonic, log: (m) => logs.push(m) });
+
+      // Heartbeats keep the host connected but are not activity.
+      for (let s = 0; s < 4; s++) {
+        pingAll(party);
+        vi.advanceTimersByTime(INTERVAL_MS);
+      }
+      expect(party.players.has(botUserId)).toBe(true);
+      for (let s = 0; s < 3; s++) {
+        pingAll(party);
+        vi.advanceTimersByTime(INTERVAL_MS);
+      }
+      expect(party.players.has(botUserId)).toBe(false);
+      expect(party.players.has('host')).toBe(true);
+      expect(partyStore.get(party.roomCode)).toBe(party);
+      expect(notices).toEqual([expect.stringContaining('The practice bot left')]);
+    } finally {
+      gameEngine.onNotice(() => {});
+      detach();
+    }
+  });
+});

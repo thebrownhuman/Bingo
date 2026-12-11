@@ -77,9 +77,12 @@ describe('guest seats', () => {
     expect(partyStore.all()).toHaveLength(0);
   });
 
-  it("a guest can't take a name already shown in the room (case and spacing ignored)", () => {
+  it("a guest can't take another guest's name (case and spacing ignored); an account's name gets \"(guest)\"", () => {
     const party = hostParty('alice');
-    expect(() => gameEngine.joinParty(party.roomCode, newGuestId(), 'alice', 'player', { guest: true })).toThrow(GUEST_NAME_TAKEN_ERROR);
+    // A pass under an account's name (minting refuses that, so the account came in since) is told apart, not refused.
+    const late = newGuestId();
+    gameEngine.joinParty(party.roomCode, late, 'alice', 'player', { guest: true });
+    expect(party.players.get(late)!.displayName).toBe('alice (guest)');
     addGuest(party, 'Big  Bob');
     expect(() => gameEngine.joinParty(party.roomCode, newGuestId(), 'big bob', 'player', { guest: true })).toThrow(GUEST_NAME_TAKEN_ERROR);
   });
@@ -122,14 +125,17 @@ describe('the host is always an account', () => {
     expect(closed).toHaveBeenCalledWith(party.roomCode);
   });
 
-  it('when the host quits mid-game and only guests are left, the game ends and the room closes', () => {
+  it('when the host quits mid-game and only guests are left, the game plays on host-less', () => {
     const party = hostParty();
     addGuest(party, 'Guest One');
     addGuest(party, 'Guest Two');
     start(party);
     gameEngine.quitGame(party.roomCode, 'host');
-    expect(partyStore.get(party.roomCode)).toBeUndefined();
-    expect(closed).toHaveBeenCalledWith(party.roomCode);
+    expect(partyStore.get(party.roomCode)).toBe(party);
+    expect(closed).not.toHaveBeenCalled();
+    expect(party.status).toBe('in_progress');
+    expect(party.hostLeft).toBe(true);
+    expect(party.adminUserId).toBe('');
     // Only the quitting host's loss is recorded; guests never are.
     expect(vi.mocked(userStore.recordGame)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(userStore.recordGame)).toHaveBeenCalledWith('host', expect.objectContaining({ won: false }));

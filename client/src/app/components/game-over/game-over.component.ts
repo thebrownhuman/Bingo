@@ -104,6 +104,10 @@ const CONFETTI = [
           <button type="button" class="btn btn--primary btn--block js-again" (click)="playAgain.emit()">
             <svg icon="replay" />Play again
           </button>
+        } @else if (hostLeft()) {
+          <p class="notice js-host-left" role="status">
+            <svg icon="info" /><span>The host left, so this room has no next round. Leave when you're done.</span>
+          </p>
         } @else {
           <p class="notice" role="status">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -126,6 +130,8 @@ export class GameOverComponent implements AfterViewInit {
   readonly adminUserId = input<string | null>(null);
   /** A bot played: nothing is recorded. */
   readonly practice = input(false);
+  /** Nobody hosts this room any more: no Play again for anyone. */
+  readonly hostLeft = input(false);
   /** Every call of the game, to say on which call the game was won. */
   readonly calls = input<CallRecord[]>([]);
 

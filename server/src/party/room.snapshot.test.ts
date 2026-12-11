@@ -266,3 +266,99 @@ describe('room snapshot: restore into the engine', () => {
     expect(party.players.get('cat')!.connected).toBe(true);
   });
 });
+
+describe('room snapshot: party follow-ups (kicked guests, host-less rooms, idle clock)', () => {
+  const GUEST = 'guest-0b6c3c56-8f0e-4c4f-9c51-2d7b0c1f4a11';
+  const KICKED = 'guest-11111111-2222-4333-8444-555555555555';
+  const KEY = 'a'.repeat(32);
+
+  type Raw = { room: Record<string, any> & { players: Array<Record<string, unknown>> } };
+
+  function hostLessGame(): PartyState {
+    const party = gameEngine.createParty('ann', 'Ann', 'admin');
+    gameEngine.joinParty(party.roomCode, GUEST, 'Visitor', 'player', { guest: true, deviceKey: KEY });
+    gameEngine.joinParty(party.roomCode, 'guest-22222222-3333-4444-8555-666666666666', 'Other', 'player', { guest: true });
+    for (const id of party.players.keys()) {
+      gameEngine.setLayout(party.roomCode, id, IDENTITY);
+      gameEngine.setReady(party.roomCode, id);
+    }
+    gameEngine.startGame(party.roomCode, 'ann');
+    gameEngine.quitGame(party.roomCode, 'ann');
+    return party;
+  }
+
+  it('round-trips hostLeft, the kicked lists, device keys and the idle clock', () => {
+    const party = hostLessGame();
+    party.kickedGuests.guestIds.add(KICKED);
+    party.kickedGuests.deviceKeys.add('b'.repeat(32));
+    party.lastHumanActivityAt = 12_345;
+    const parsed = parseRoomSnapshot(fileFor(party), party.roomCode, 2_000);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.hostLeft).toBe(true);
+    expect(parsed.party.adminUserId).toBe('');
+    expect([...parsed.party.kickedGuests.guestIds]).toEqual([KICKED]);
+    expect([...parsed.party.kickedGuests.deviceKeys]).toEqual(['b'.repeat(32)]);
+    expect(parsed.party.players.get(GUEST)!.deviceKey).toBe(KEY);
+    expect(parsed.party.lastHumanActivityAt).toBe(12_345);
+  });
+
+  it('reads older files without the new fields', () => {
+    const party = startedParty();
+    const file = fileFor(party) as Raw;
+    delete file.room.hostLeft;
+    delete file.room.kickedGuests;
+    delete file.room.lastHumanActivityAt;
+    for (const p of file.room.players) delete p.deviceKey;
+    const parsed = parseRoomSnapshot(file, party.roomCode, 2_000);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.hostLeft).toBe(false);
+    expect(parsed.party.kickedGuests.guestIds.size).toBe(0);
+    expect(parsed.party.lastHumanActivityAt).toBe(2_000);
+  });
+
+  it('rejects a host-less room with a host, a host-less setup room, and a host-ful room with no host', () => {
+    const party = hostLessGame();
+    const withHost = fileFor(party) as Raw;
+    withHost.room.adminUserId = 'ann';
+    expect(parseRoomSnapshot(withHost, party.roomCode, 2_000).ok).toBe(false);
+    const setup = fileFor(party) as Raw;
+    setup.room.status = 'setup';
+    expect(parseRoomSnapshot(setup, party.roomCode, 2_000).ok).toBe(false);
+    const noHost = fileFor(party) as Raw;
+    noHost.room.hostLeft = false;
+    expect(parseRoomSnapshot(noHost, party.roomCode, 2_000).ok).toBe(false);
+  });
+
+  it('rejects bad kicked lists and device keys', () => {
+    const party = hostLessGame();
+    const account = fileFor(party) as Raw;
+    account.room.kickedGuests.guestIds = ['bob'];
+    expect(parseRoomSnapshot(account, party.roomCode, 2_000).ok).toBe(false);
+    const badKey = fileFor(party) as Raw;
+    badKey.room.kickedGuests.deviceKeys = ['raw-device-id'];
+    expect(parseRoomSnapshot(badKey, party.roomCode, 2_000).ok).toBe(false);
+    const tooMany = fileFor(party) as Raw;
+    tooMany.room.kickedGuests.deviceKeys = Array.from({ length: 201 }, (_, i) => i.toString(16).padStart(32, '0'));
+    expect(parseRoomSnapshot(tooMany, party.roomCode, 2_000).ok).toBe(false);
+    const accountKey = fileFor(party) as Raw;
+    accountKey.room.players.find((p) => p.userId === 'ann')!.deviceKey = KEY;
+    expect(parseRoomSnapshot(accountKey, party.roomCode, 2_000).ok).toBe(false);
+    const clock = fileFor(party) as Raw;
+    clock.room.lastHumanActivityAt = 'soon';
+    expect(parseRoomSnapshot(clock, party.roomCode, 2_000).ok).toBe(false);
+  });
+
+  it('a room never remembers more kicked guests than a snapshot can hold', () => {
+    const party = gameEngine.createParty('ann', 'Ann', 'admin');
+    for (let i = 0; i < 205; i++) {
+      const id = `guest-${i.toString(16).padStart(8, '0')}-2222-4333-8444-555555555555`;
+      gameEngine.joinParty(party.roomCode, id, `Visitor ${i}`, 'player', { guest: true, deviceKey: i.toString(16).padStart(32, '0') });
+      gameEngine.kickPlayer(party.roomCode, 'ann', id);
+    }
+    expect(party.kickedGuests.guestIds.size).toBe(200);
+    expect(party.kickedGuests.deviceKeys.size).toBe(200);
+    expect(parseRoomSnapshot(fileFor(party), party.roomCode, 2_000).ok).toBe(true);
+  });
+});

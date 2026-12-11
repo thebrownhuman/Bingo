@@ -57,6 +57,14 @@ test('practice vs an Easy bot from the lobby, played to the end', async ({ playe
   await expect(overHeading(ava.page)).toBeVisible();
   await expect(ava.page.locator('.js-practice')).toHaveText("Practice game with a bot: not saved to anyone's history or stats.");
   await expect(ava.page.locator('.over .chip--bot')).toHaveText('Easy bot');
+
+  // Play again keeps the bot at its level; it readies up again by itself.
+  await ava.page.getByRole('button', { name: 'Play again' }).click();
+  await expect(ava.page.getByRole('heading', { name: 'Arrange your board' })).toBeVisible();
+  await expect(seatsPill(ava.page)).toHaveAccessibleName(/^Players: 2 of \d seats filled$/);
+  await markReady(ava.page);
+  await startGame(ava, [ava]);
+  await expect(ava.page.locator('app-players-strip').getByRole('button', { name: /^Bot 1, easy bot\./ })).toBeVisible();
 });
 
 test('the host adds a bot in setup and removes it again', async ({ players }) => {

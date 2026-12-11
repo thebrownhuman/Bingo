@@ -129,6 +129,18 @@ describe('SocketService', () => {
       expect(svc.gameEnded()).toBeNull();
     });
 
+    it('party:notice for the room on screen is kept until acknowledged; other rooms and junk are ignored', () => {
+      const fire = listen();
+      svc.enterRoom('ABCD');
+      fire('party:notice', { roomCode: 'ZZZZ', message: 'elsewhere' });
+      fire('party:notice', { roomCode: 'ABCD' });
+      expect(svc.notice()).toBeNull();
+      fire('party:notice', { roomCode: 'abcd', message: 'You show as "Sam (guest)".' });
+      expect(svc.notice()).toEqual({ roomCode: 'ABCD', message: 'You show as "Sam (guest)".' });
+      svc.acknowledgeNotice();
+      expect(svc.notice()).toBeNull();
+    });
+
     it('ignores game:ended for another room', () => {
       const fire = listen();
       svc.enterRoom('ABCD');

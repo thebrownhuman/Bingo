@@ -38,7 +38,11 @@ Someone without an account opens the invite link (`/bingo/join/<CODE>`) or scans
 Signed out, that page offers **Sign in with an account** or **Join as a guest** with just a
 display name. The plain login page has no guest option, so the invite link is the only
 way in. Guest names follow the account display-name rules (2–20 characters: letters,
-numbers, spaces, `_ - . '`), and can't repeat a name already in the room.
+numbers, spaces, `_ - . '`), and can't repeat a name already in the room (any case) or
+look like a bot's ("Bot 3"). An account that joins under a seated guest's name keeps it:
+the guest shows as "Name (guest)" from then on and gets a note saying why. A second
+account with a taken name shows as "Name (2)", and a bot is renamed to the next free
+"Bot N".
 
 A guest takes a normal seat: it counts toward the 2–8 cap and follows every rule
 (ready, turns, away and auto-calls, kick, co-winners). The player list tags it
@@ -48,11 +52,16 @@ leaving, quitting, being removed or the room closing ends the guest pass and sho
 room's join screen again, with the reason.
 
 **Hosting.** The host is always an account. Host migration (leave, quit, away) skips
-guests. If no account is left in a room, the room closes with no winner and no history,
-and its guests see "Room X closed". A host who is away mid-game while only guests are
-connected keeps the host role (End game and kicks wait until an account is back).
+guests. If the last account leaves or quits **in setup**, the room closes and its guests
+see "Room X closed". If it happens **mid-game** (or on the results screen while a guest
+is still there), the room carries on with no host: turns and auto-calls need none, so the
+guests play to the end. Nobody can end the game, remove players or start a next round;
+everyone is told so, and the results screen says to leave when done. The room closes when
+the last guest leaves (or by the usual timers), and at once if only bots are left
+playing. A host who is away mid-game while only guests are connected keeps the host role
+(End game and kicks wait until an account is back).
 
-**The guest pass** (`POST /api/guest/join` `{ roomCode, displayName }`):
+**The guest pass** (`POST /api/guest/join` `{ roomCode, displayName, deviceId }`):
 
 - Minted only for a room that exists, is in setup and has a free seat. The answer is the
   same "Room not found or not joinable." in every one of those cases.
@@ -72,9 +81,14 @@ connected keeps the host role (End game and kicks wait until an account is back)
   [Behind Cloudflare](#6-behind-cloudflare). nginx adds 10/minute per IP (burst 10) on
   `/bingo/api/guest/join` in front of that. LAN players behind one NAT address share
   the bucket, which is plenty for a room of 8.
-- A single guest pass can't be revoked on its own. Kicking a guest ends their seat for
-  that game (they can't rejoin it mid-game); in setup they could mint a new pass and join
-  again, as a kicked account can rejoin in setup.
+- **Kicked guests stay out of that room** for as long as it lives. The room remembers
+  the guest's id and a hash of the browser's device id (a random id the app keeps in
+  localStorage, also sent on the socket handshake). Both a new pass (403) and a
+  `party:join` from that browser are refused, also after a reload or under another name.
+  Limits: a private window, another browser or cleared site data is a new device, so a
+  determined guest can come back in setup. IP isn't used: party guests often share one.
+  A room remembers at most 200 kicked guests. Kicked accounts can rejoin in setup and
+  stay out mid-game, as before.
 
 ## Practice bots
 
@@ -88,9 +102,13 @@ with the usual remove-player button). Each bot has a level:
 
 Bots play like anyone else: they see only what any player sees (their own board, the
 calls and everyone's line counts), take 0.8–2.5 s to call, never go away and never host.
-A room left with only bots (or bots and guests) closes. **Any game with a bot is
-practice:** nobody's history or stats record it. Bots leave when the game ends; the host
-adds them again for a rematch. Guests can't add bots or start practice games. The server
+A room left with only bots closes. **Any game with a bot is practice:** nobody's history
+or stats record it. Bots stop playing when the game ends but keep their seats: **Play
+again** and **End game** bring them back to setup at the same level (one that can't get a
+slot back when every bot is busy is removed). Bots in a setup room where no human has
+joined, arranged, readied or added a bot for 20 minutes (just being connected doesn't
+count) are sent home to free their slots, with a note to the room. Guests can't add bots
+or start practice games. The server
 runs at most 50 bots at once and says so when they're all busy. Details:
 [docs/bot-poc.md](docs/bot-poc.md).
 

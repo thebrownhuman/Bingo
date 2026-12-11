@@ -170,6 +170,11 @@ export class BotPool {
     return true;
   }
 
+  /** Whether a bot is playing `userId` in this game right now. */
+  hasSeat(gameId: string, userId: string): boolean {
+    return !!this.games.get(gameId)?.some((i) => i.agent?.userId === userId);
+  }
+
   /** Stops every bot and drops the warm one too. No timers survive. */
   shutdown(): void {
     this.closed = true;

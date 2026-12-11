@@ -3,6 +3,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { AuthUser } from './models';
 import { serverUrl } from './server.config';
+import { getOrCreateDeviceId, safeLocalStorage } from './socket-utils';
 
 const STORAGE_KEY = 'bingo-party-auth';
 /** Older builds stored the plaintext password here for "remember me" — wiped on startup. */
@@ -66,10 +67,13 @@ export class AuthService {
    * Gets a guest pass for one room (invite links only): no account, no
    * password, just a display name. The server checks the room is open and
    * the name is free; the pass works for that room only, for a few hours.
+   * This browser's device id goes along, so a guest the host removed can't
+   * come back on a fresh pass (a private window or another browser can).
    */
   async joinAsGuest(roomCode: string, displayName: string): Promise<void> {
+    const deviceId = getOrCreateDeviceId(safeLocalStorage());
     const result = await firstValueFrom(
-      this.http.post<StoredAuth>(`${serverUrl()}/api/guest/join`, { roomCode, displayName })
+      this.http.post<StoredAuth>(`${serverUrl()}/api/guest/join`, { roomCode, displayName, deviceId })
     );
     if (!result?.token || result.user?.guest !== true) throw new Error('Unexpected guest pass reply.');
     this.store({ token: result.token, user: result.user });

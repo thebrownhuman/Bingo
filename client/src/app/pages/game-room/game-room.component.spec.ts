@@ -62,6 +62,8 @@ class FakeSocket {
   readonly reconnecting = signal(false);
   readonly clockOffset = signal<number | null>(null);
   readonly gameEnded = signal<GameEnded | null>(null);
+  readonly notice = signal<{ roomCode: string; message: string } | null>(null);
+  readonly acknowledgeNotice = jasmine.createSpy('acknowledgeNotice').and.callFake(() => this.notice.set(null));
   readonly connect = jasmine.createSpy('connect');
   readonly enterRoom = jasmine.createSpy('enterRoom');
   readonly joinParty = jasmine.createSpy('joinParty').and.resolveTo({ ok: true });
@@ -438,6 +440,33 @@ describe('GameRoomComponent', () => {
         icon: 'crown',
         detail: 'Maya went away. You can end the game or remove players.',
       });
+    });
+
+    it('tells everyone when the host left with nobody to take over', () => {
+      render(playing({ currentTurnUserId: 'maya' }));
+      update(playing({ adminUserId: '', hostLeft: true, currentTurnUserId: 'maya' }));
+      expect(toasts.info).toHaveBeenCalledOnceWith('Maya left the game', {
+        icon: 'info',
+        detail: 'Nobody else can host, so the game plays on to the end. There is no next round in this room.',
+      });
+    });
+
+    it('does not tell the host who left about themselves', () => {
+      render(playing({ adminUserId: 'me', currentTurnUserId: 'maya' }));
+      update(playing({ adminUserId: '', hostLeft: true, currentTurnUserId: 'maya' }));
+      expect(toasts.info).not.toHaveBeenCalled();
+    });
+
+    it('toasts a room notice for this room and acknowledges it', () => {
+      render(state());
+      socket.notice.set({ roomCode: '7K4P', message: 'You show as "Sam (guest)" in this room.' });
+      fixture.detectChanges();
+      expect(toasts.info).toHaveBeenCalledOnceWith('Room update', {
+        icon: 'info',
+        detail: 'You show as "Sam (guest)" in this room.',
+        durationMs: 8_000,
+      });
+      expect(socket.acknowledgeNotice).toHaveBeenCalled();
     });
 
     it('shows a guest who ended the game, then acknowledges it', () => {

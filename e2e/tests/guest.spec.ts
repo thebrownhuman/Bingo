@@ -10,12 +10,14 @@ import {
   hostAction,
   joinParty,
   markReady,
+  openRoomMenu,
   overHeading,
   playCalls,
   rigFrom,
   seatsPill,
   setupBoard,
   startGame,
+  toast,
 } from '../support/game';
 import { RawSocket } from '../support/raw-socket';
 
@@ -178,4 +180,94 @@ test("a guest pass is refused for any other room", async ({ players, newGuest },
 
   await expect(seatsPill(ben.page)).toHaveAccessibleName('Players: 1 of 6 seats filled');
   await expect(seatsPill(ava.page)).toHaveAccessibleName('Players: 2 of 6 seats filled');
+});
+
+test("a guest the host removed can't come back from the same browser, even after a reload under a new name", async ({ players, newGuest }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'mints two guest passes: desktop only (guest mint limit)');
+  const [ava] = await players(1);
+  const code = await createParty(ava.page);
+  const { page } = await newGuest();
+  await joinAsGuest(page, code, 'Gus');
+
+  await expect(seatsPill(ava.page)).toHaveAccessibleName('Players: 2 of 6 seats filled');
+  await seatsPill(ava.page).click();
+  await ava.page.getByRole('dialog').getByRole('button', { name: 'Remove Gus from the party' }).click();
+  await expect(confirmDialog(ava.page, 'Remove Gus?')).toBeVisible();
+  await confirmButton(ava.page).click();
+  await expectBackOnJoinScreen(page, code, `Ava removed you from room ${code}.`);
+
+  // This browser is remembered for the room: a reload and another name don't get back in.
+  await page.reload();
+  await page.getByLabel('Your name').fill('Someone New');
+  await page.getByRole('button', { name: 'Join as guest' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: "The host removed you from this room, so you can't join it again." })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/join/${code}$`));
+  await expect(seatsPill(ava.page)).toHaveAccessibleName('Players: 1 of 6 seats filled');
+});
+
+test('names never clash: a guest cannot take a seated name, and an account joining under a guest\'s name keeps it', async ({ players, newGuest }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'mints two guest passes: desktop only (guest mint limit)');
+  const [ava, ben] = await players(2);
+  const code = await createParty(ava.page);
+  const { page } = await newGuest();
+
+  // The host's name is taken, any case.
+  await page.goto(`join/${code}`);
+  await page.getByLabel('Your name').fill('ava');
+  await page.getByRole('button', { name: 'Join as guest' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Someone in this room already uses that name. Pick another.' })).toBeVisible();
+
+  // "Ben" is free while Ben's account isn't in the room yet.
+  await joinAsGuest(page, code, 'Ben');
+  await joinParty(ben.page, code);
+
+  // The account keeps "Ben"; the guest shows as "Ben (guest)" and is told why.
+  await expect(toast(page, 'Room update')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText('so you show as "Ben (guest)" in this room.');
+  await seatsPill(ava.page).click();
+  const dialog = ava.page.getByRole('dialog');
+  await expect(dialog.locator('.prow').filter({ hasText: 'Ben (guest)' }).locator('.chip--guest')).toHaveText('Guest');
+  const benRow = dialog.locator('.prow').filter({ hasText: 'Ben' }).filter({ hasNotText: '(guest)' });
+  await expect(benRow).toHaveCount(1);
+  await expect(benRow.locator('.chip--guest')).toHaveCount(0);
+});
+
+test('the only account quits mid-game: the guest plays on against the bot to the end, with no host and no next round', async ({ players, newGuest }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'bot game at real speed: desktop only');
+  const [ava] = await players(1);
+  const code = await createParty(ava.page);
+  await ava.page.locator('.js-add-bot:visible').first().click();
+  const levels = ava.page.getByRole('dialog');
+  await levels.getByRole('radio', { name: /^Easy/ }).check();
+  await levels.getByRole('button', { name: 'Add bot', exact: true }).click();
+  await expect(seatsPill(ava.page)).toHaveAccessibleName('Players: 2 of 6 seats filled');
+
+  const { context, page } = await newGuest();
+  await joinAsGuest(page, code, 'Gus');
+  const gus = asPlayer('Gus', context, page);
+  await markReady(ava.page);
+  await markReady(page);
+  await startGame(ava, [ava, gus]);
+
+  await openRoomMenu(ava.page);
+  await ava.page.getByRole('menuitem', { name: 'Quit this game' }).click();
+  await confirmButton(ava.page).click();
+
+  await expect(toast(page, 'Ava left the game')).toBeVisible();
+  await expect(page.locator('.js-end')).toHaveCount(0);
+
+  // Gus calls on his turns; the bot plays its own; nobody hosts.
+  const deadline = Date.now() + 120_000;
+  while (!(await overHeading(page).isVisible())) {
+    expect(Date.now(), 'the host-less game ends').toBeLessThan(deadline);
+    const open = page.locator('.board .cell.is-open').first();
+    if (await open.count()) await open.click({ timeout: 2000 }).catch(() => undefined);
+    await page.waitForTimeout(200);
+  }
+  await expect(page.locator('.js-host-left')).toHaveText("The host left, so this room has no next round. Leave when you're done.");
+  await expect(page.getByRole('button', { name: 'Play again' })).toHaveCount(0);
+
+  // The last guest leaving closes the room.
+  await page.getByRole('button', { name: 'Leave room' }).click();
+  await expectBackOnJoinScreen(page, code);
 });

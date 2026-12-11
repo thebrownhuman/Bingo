@@ -243,7 +243,7 @@ function andList(items: string[]): string {
               <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" (showAll)="openCalls()" />
               @if (hasQuit()) {
                 <p class="notice game__quit" role="status">
-                  <svg icon="eye" /><span>You quit this game, so you're watching. It ends with a winner or when the host ends it.</span>
+                  <svg icon="eye" /><span>You quit this game, so you're watching. It ends with a winner{{ s.hostLeft ? '' : ' or when the host ends it' }}.</span>
                 </p>
               } @else if (isHost()) {
                 <div class="game__host">
@@ -305,6 +305,7 @@ function andList(items: string[]): string {
             [isHost]="isHost()"
             [guest]="isGuest()"
             [practice]="s.practice === true"
+            [hostLeft]="s.hostLeft === true"
             [adminUserId]="s.adminUserId"
             [calls]="s.calls"
             (playAgain)="playAgain()"
@@ -519,6 +520,16 @@ export class GameRoomComponent implements OnInit {
       });
     });
 
+    // A note from the server about this room (renamed, idle bots sent home).
+    effect(() => {
+      const notice = this.socket.notice();
+      if (!notice) return;
+      untracked(() => {
+        this.socket.acknowledgeNotice();
+        if (notice.roomCode === this.roomCode) this.toasts.info('Room update', { icon: 'info', detail: notice.message, durationMs: 8_000 });
+      });
+    });
+
     // The host ended the game: everyone else gets an info dialog on the arrange screen.
     effect(() => {
       const ended = this.socket.gameEnded();
@@ -655,6 +666,17 @@ export class GameRoomComponent implements OnInit {
     const prev = this.lastHost;
     this.lastHost = { roomCode: state.roomCode, adminUserId: state.adminUserId, players: state.players };
     if (!prev || prev.roomCode !== state.roomCode || prev.adminUserId === state.adminUserId) return;
+    if (state.hostLeft) {
+      // The host who left knows why; everyone else hears it.
+      if (prev.adminUserId === this.meId()) return;
+      const name = prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? 'The host';
+      const detail =
+        state.status === 'in_progress'
+          ? 'Nobody else can host, so the game plays on to the end. There is no next round in this room.'
+          : 'Nobody else can host, so there is no next round in this room.';
+      this.toasts.info(`${name} left the game`, { icon: 'info', detail });
+      return;
+    }
     const oldHost = state.players.find((p) => p.userId === prev.adminUserId);
     const oldName = oldHost?.displayName ?? prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? 'The host';
     const why = !oldHost

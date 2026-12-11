@@ -126,6 +126,12 @@ describe('GameOverComponent', () => {
     expect(lobby).toBe(1);
   });
 
+  it('says there is no next round once the host left', () => {
+    const { el, text } = render({ winnerUserIds: ['a'], meId: 'b', isHost: false, hostLeft: true, adminUserId: '' });
+    expect(el.querySelector('.js-again')).toBeNull();
+    expect(text('.js-host-left')).toBe("The host left, so this room has no next round. Leave when you're done.");
+  });
+
   it('focuses the headline and skips confetti when there is no winner', () => {
     const { el, text } = render({ winnerUserIds: [], meId: 'c' });
     expect(el.querySelector('.confetti')).toBeNull();

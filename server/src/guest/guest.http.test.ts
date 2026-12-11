@@ -151,6 +151,31 @@ describe('POST /api/guest/join', () => {
     expect(reply.status).toBe(409);
   });
 
+  it('refuses a bot-style name', async () => {
+    const party = room();
+    const reply = await mint(party.roomCode, 'bot 2');
+    expect(reply.status).toBe(400);
+    expect(reply.body.error.message).toMatch(/kept for practice bots/);
+  });
+
+  it('refuses a browser whose guest the host kicked from this room, under any name', async () => {
+    const party = room();
+    const first = await request('POST', '/api/guest/join', { body: { roomCode: party.roomCode, displayName: 'Visitor', deviceId: 'browser-1' }, ip: nextIp() });
+    expect(first.status).toBe(200);
+    const { deviceKey } = await import('./guest.identity');
+    engine.joinParty(party.roomCode, first.body.user.userId, 'Visitor', 'player', { guest: true, deviceKey: deviceKey('browser-1') });
+    engine.kickPlayer(party.roomCode, party.adminUserId, first.body.user.userId);
+
+    const again = await request('POST', '/api/guest/join', { body: { roomCode: party.roomCode, displayName: 'New Name', deviceId: 'browser-1' }, ip: nextIp() });
+    expect(again.status).toBe(403);
+    expect(again.body.error.message).toMatch(/removed you from this room/);
+    // Another browser, or a room the guest was never kicked from, is fine.
+    const other = await request('POST', '/api/guest/join', { body: { roomCode: party.roomCode, displayName: 'New Name', deviceId: 'browser-2' }, ip: nextIp() });
+    expect(other.status).toBe(200);
+    const elsewhere = await request('POST', '/api/guest/join', { body: { roomCode: room().roomCode, displayName: 'Visitor', deviceId: 'browser-1' }, ip: nextIp() });
+    expect(elsewhere.status).toBe(200);
+  });
+
   it.each([['a'], ['x'.repeat(21)], ['<img src=x>'], ['Аlice'], [42], [undefined]])('refuses a bad name: %s', async (name) => {
     const party = room();
     const reply = await mint(party.roomCode, name);
