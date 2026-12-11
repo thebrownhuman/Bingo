@@ -85,7 +85,7 @@ test('a party that does not come back after a restart sends everyone to the lobb
   await restartServer({ dropRooms: true });
 
   for (const p of all) {
-    await expect(p.page.getByText(`Room ${code} is gone`)).toBeVisible({ timeout: 20_000 });
+    await expect(p.page.getByText(`You're no longer in room ${code}`)).toBeVisible({ timeout: 20_000 });
     await expect(p.page).toHaveURL(/\/lobby$/);
     expect(await stillTagged(p.page), `${p.name}'s page was not reloaded`).toBe(true);
   }

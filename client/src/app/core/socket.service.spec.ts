@@ -198,7 +198,7 @@ describe('SocketService', () => {
         svc.state.set(roomState('ABCD'));
         svc.liveRoomCode.set('ABCD');
         await reconnect(fire);
-        expect(svc.removed()).toEqual({ roomCode: 'ABCD', reason: 'gone', message: 'That party is no longer available.', hostName: 'Maya' });
+        expect(svc.removed()).toEqual({ roomCode: 'ABCD', reason: 'gone', message: 'You are no longer in that room.', hostName: 'Maya' });
         expect(svc.state()).toBeNull();
         expect(svc.liveRoomCode()).toBeNull();
       });

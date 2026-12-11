@@ -145,7 +145,7 @@ describe('socket-utils', () => {
     expect(removalMessage('kicked')).toContain('removed you');
     expect(removalMessage('closed')).toContain('closed');
     expect(removalMessage('ended')).toContain('ended the game');
-    expect(removalMessage('gone')).toContain('no longer available');
+    expect(removalMessage('gone')).toBe('You are no longer in that room.');
     expect(removalMessage(undefined)).toBeTruthy();
   });
 

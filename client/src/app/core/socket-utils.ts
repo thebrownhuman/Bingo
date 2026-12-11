@@ -136,8 +136,8 @@ export function getOrCreateDeviceId(storage: Pick<Storage, 'getItem' | 'setItem'
 /**
  * Why the server took this account out of a party (`party:removed`'s
  * `reason`). 'gone' is the client's own: after a reconnect the server said we
- * no longer have a seat in the room on screen (`party:rejoin`), e.g. it
- * closed while we were offline or did not survive a server restart.
+ * no longer have a seat in the room on screen (`party:rejoin`): it closed,
+ * our seat was freed while we were offline, or it did not survive a restart.
  */
 export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed' | 'gone';
 
@@ -161,7 +161,7 @@ export function removalMessage(reason: string | undefined): string {
     case 'closed':
       return 'Removed: the party was closed.';
     case 'gone':
-      return 'That party is no longer available.';
+      return 'You are no longer in that room.';
     default:
       return 'You are no longer in that party.';
   }

@@ -122,10 +122,19 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
  * Puts back every room `persistence` could load, newest first. A room is
  * skipped if one of its players is already live in a newer restored room
  * (a player can only be in one live party), which only a hand-edited or
- * badly out-of-date file could cause.
+ * badly out-of-date file could cause. If the rooms folder cannot be read at
+ * all, this logs it and restores nothing; saving keeps trying (and logs its
+ * own failures once per room).
  */
 async function restoreRooms(persistence: RoomPersistence): Promise<number> {
-  const report = await persistence.load();
+  let report: Awaited<ReturnType<RoomPersistence['load']>>;
+  try {
+    report = await persistence.load();
+  } catch (err) {
+    // Saved rooms are a nice-to-have: a bad rooms folder must never stop the server starting.
+    console.error('[rooms] could not read saved rooms, starting with none:', err);
+    return 0;
+  }
   let restored = 0;
   for (const { party, savedAt } of report.rooms) {
     const clash =

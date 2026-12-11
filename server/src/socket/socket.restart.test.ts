@@ -222,6 +222,38 @@ describe('restart-proof parties', () => {
     expect(vi.mocked(userStore.recordGame)).toHaveBeenCalledWith(host.userId, expect.objectContaining({ roomCode, won: true }));
   });
 
+  it('a rooms folder that cannot be read does not stop the server: it starts with no rooms and games still work', async () => {
+    // BINGO_ROOMS_DIR pointing at a regular file: mkdir and readdir both fail.
+    const base = mkdtempSync(path.join(os.tmpdir(), 'bingo-restart-'));
+    dir = path.join(base, 'rooms');
+    writeFileSync(dir, 'not a folder');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await boot();
+      expect(errors).toHaveBeenCalledWith('[rooms] could not read saved rooms, starting with none:', expect.anything());
+      expect(partyStore.all()).toHaveLength(0);
+
+      const host = await connect('host');
+      const guest = await connect('p');
+      const all = [host, guest];
+      const roomCode = await partyOf(host, guest);
+      for (const [client, layout] of [[host, IDENTITY], [guest, LOSER]] as const) {
+        expect((await client.emit('board:set', { roomCode, layout })).ok).toBe(true);
+        expect((await client.emit('board:ready', { roomCode })).ok).toBe(true);
+      }
+      expect((await host.emit('game:start', { roomCode })).ok).toBe(true);
+      await waitUntil(() => all.every((c) => c.latest()?.status === 'in_progress'), 'game started');
+      for (let n = 1; host.latest()!.status === 'in_progress'; n++) await callInTurn(roomCode, all, n);
+      expect(guest.latest()!.winnerUserIds).toEqual([host.userId]);
+    } finally {
+      errors.mockRestore();
+      warnings.mockRestore();
+      await shutdown();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it('a lobby survives a restart with seats, boards and ready flags', async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'bingo-restart-'));
     await boot();
