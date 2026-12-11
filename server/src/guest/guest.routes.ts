@@ -2,7 +2,17 @@ import { Router } from 'express';
 import { LoginRateLimiter } from '../auth/loginRateLimiter';
 import { JOIN_ERROR } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
-import { cleanGuestName, GUEST_NAME_RULE_MESSAGE, GUEST_NAME_TAKEN_ERROR, newGuestId, sameDisplayName } from './guest.identity';
+import {
+  cleanGuestName,
+  deviceKey,
+  GUEST_BOT_NAME_ERROR,
+  GUEST_KICKED_ERROR,
+  GUEST_NAME_RULE_MESSAGE,
+  GUEST_NAME_TAKEN_ERROR,
+  isBotStyleName,
+  newGuestId,
+  sameDisplayName,
+} from './guest.identity';
 import { guestTokens } from './guest.token';
 
 /**
@@ -18,10 +28,11 @@ const MINT_KEY = 'guest-mint';
 export const guestRouter = Router();
 
 /**
- * Mints a guest pass for one room: `{ roomCode, displayName }` →
+ * Mints a guest pass for one room: `{ roomCode, displayName, deviceId? }` →
  * `{ token, expiresAt, user }`. Only for a room that exists, is still in
- * setup and has a free seat, and only under a name nobody in that room
- * uses. The seat itself is taken by `party:join` over the socket, which
+ * setup and has a free seat, only under a name nobody in that room uses,
+ * and never for a browser (`deviceId`, the client's stored random id) whose
+ * guest the host kicked from that room (403). The seat itself is taken by `party:join` over the socket, which
  * checks all of that again. No account is created and nothing is stored.
  */
 guestRouter.post('/join', (req, res) => {
@@ -35,7 +46,7 @@ guestRouter.post('/join', (req, res) => {
   }
   guestMintLimiter.recordFailure(ip, MINT_KEY);
 
-  const { roomCode, displayName } = req.body ?? {};
+  const { roomCode, displayName, deviceId } = req.body ?? {};
   const name = cleanGuestName(displayName);
   if (!name) {
     res.status(400).json({ error: { message: GUEST_NAME_RULE_MESSAGE } });
@@ -45,6 +56,16 @@ guestRouter.post('/join', (req, res) => {
   // One generic answer for a missing, started or full room, as on party:join.
   if (!party || party.status !== 'setup' || party.players.size >= party.maxPlayers) {
     res.status(404).json({ error: { message: JOIN_ERROR } });
+    return;
+  }
+  // Only a browser that was in this room can get this answer, so it gives nothing away.
+  const device = deviceKey(deviceId);
+  if (device !== null && party.kickedGuests.deviceKeys.has(device)) {
+    res.status(403).json({ error: { message: GUEST_KICKED_ERROR } });
+    return;
+  }
+  if (isBotStyleName(name)) {
+    res.status(400).json({ error: { message: GUEST_BOT_NAME_ERROR } });
     return;
   }
   if ([...party.players.values()].some((p) => sameDisplayName(p.displayName, name))) {

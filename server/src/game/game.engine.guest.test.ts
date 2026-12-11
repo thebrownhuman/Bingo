@@ -122,14 +122,17 @@ describe('the host is always an account', () => {
     expect(closed).toHaveBeenCalledWith(party.roomCode);
   });
 
-  it('when the host quits mid-game and only guests are left, the game ends and the room closes', () => {
+  it('when the host quits mid-game and only guests are left, the game plays on host-less', () => {
     const party = hostParty();
     addGuest(party, 'Guest One');
     addGuest(party, 'Guest Two');
     start(party);
     gameEngine.quitGame(party.roomCode, 'host');
-    expect(partyStore.get(party.roomCode)).toBeUndefined();
-    expect(closed).toHaveBeenCalledWith(party.roomCode);
+    expect(partyStore.get(party.roomCode)).toBe(party);
+    expect(closed).not.toHaveBeenCalled();
+    expect(party.status).toBe('in_progress');
+    expect(party.hostLeft).toBe(true);
+    expect(party.adminUserId).toBe('');
     // Only the quitting host's loss is recorded; guests never are.
     expect(vi.mocked(userStore.recordGame)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(userStore.recordGame)).toHaveBeenCalledWith('host', expect.objectContaining({ won: false }));

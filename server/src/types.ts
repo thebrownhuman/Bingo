@@ -80,6 +80,13 @@ export interface PlayerState {
    */
   bot: BotInfo | null;
   /**
+   * Guests only: a hash of the browser's device id (see guest.identity's
+   * `deviceKey`), so a kick can also shut out a fresh guest pass minted from
+   * the same browser. Null for accounts, bots, and guests whose client sent
+   * no device id.
+   */
+  deviceKey: string | null;
+  /**
    * Disconnect grace ran out during a game in progress. The player stays in
    * the game (board, turn order, can still win); their turns are auto-called
    * after a short delay. Cleared the moment they reconnect. Always implies
@@ -99,9 +106,37 @@ export interface CallRecord {
   at: number;
 }
 
+/** Who the host kicked out of a room's guest seats; they can't come back to that room. */
+export interface KickedGuests {
+  /** Guest ids (`guest-...`) of kicked guest passes. */
+  guestIds: Set<string>;
+  /** Device keys (hashed device ids) of the browsers those guests used. */
+  deviceKeys: Set<string>;
+}
+
 export interface PartyState {
   roomCode: string;
+  /**
+   * The host's user id, or '' once the last account left a game in progress
+   * or its results screen while guests were still playing (`hostLeft`).
+   */
   adminUserId: string;
+  /**
+   * The last account left while guests were still in the room: nobody is
+   * host (`adminUserId` is ''), the game plays on to the end on turns and
+   * auto-calls, and there is no rematch. The room closes when the last
+   * person leaves it (or the finished-room sweep).
+   */
+  hostLeft: boolean;
+  /** Guests the host kicked, kept for the room's whole life. */
+  kickedGuests: KickedGuests;
+  /**
+   * Epoch ms of the last thing a person (not a bot) did in the room: joining,
+   * arranging a board, readying, starting, adding a bot and so on. Heartbeats
+   * don't count. Bots in a room left idle in setup for
+   * `timing.idleSetupBotsMs` are sent away to free their pool slots.
+   */
+  lastHumanActivityAt: number;
   status: PartyStatus;
   maxPlayers: number;
   players: Map<string, PlayerState>;
@@ -163,17 +198,33 @@ export interface PublicPlayer {
  *
  * Guests (`guest: true`, joined through an invite link without an account):
  * every rule above applies to them, and they take a seat like anyone else.
- * They are never host: host hand-off and the away-host move skip them, and a
- * room left with only guests (no account to take over) is closed
- * (`party:removed` reason 'closed'). Their games are never written to history.
+ * They are never host: host hand-off and the away-host move skip them. When
+ * the last account leaves:
+ *  - in setup, the room is closed (`party:removed` reason 'closed');
+ *  - mid-game or on the results screen with a guest still in it, the room
+ *    turns host-less (`hostLeft: true`, `adminUserId: ''`): the game plays
+ *    on to the end (turns and auto-calls need no host), nobody can kick, end
+ *    or restart, and the room closes once its last person leaves (or the
+ *    finished-room sweep runs). Clients say there is no rematch.
+ * Their games are never written to history. A guest the host kicks can't
+ * come back to that room: the guest id and its browser's device id are kept
+ * on the room (`party:join` and a new guest pass for it are refused).
+ *
+ * Names: no two seats show the same name (case and spacing ignored). A guest
+ * can't pick a name already in the room, or "Bot <n>". An account whose name
+ * a guest already took keeps it, and the guest seat shows as "<name> (guest)";
+ * the guest hears `party:notice` `{ roomCode, message }`. A second account
+ * with the same name shows as "<name> (2)"; a bot in the way is renamed.
  *
  * Bots (`bot: { level }`, added by the host with `party:addBot`, or by
  * `party:practice`): never host, always connected, never away. Humans only
  * count for presence: a room whose humans are all gone pauses and closes
- * like an empty one, and a room left with only bots (and guests) closes.
+ * like an empty one, and a room left with only bots closes.
  * A game with any bot seat is a practice game: no history for anyone
- * (`practice: true` below). Bot seats leave when the room goes back to setup
- * (Play again, End game); the host adds bots again.
+ * (`practice: true` below). Bot seats stay when the room goes back to setup
+ * (Play again, End game) and ready themselves again. A room left in setup
+ * with no human action for `idleSetupBotsMs` (20 min) sends its bots away to
+ * free their pool slots; the room hears `party:notice`.
  *
  * Calls: `calls` lists every call in order as `{ number, byUserId, auto, at }`.
  * `byUserId` is whose turn it was; `auto: true` means the server picked it (turn timer
@@ -207,6 +258,8 @@ export interface PublicPartyState {
   turnEndsAt: number | null;
   /** A bot is seated: this game is practice and is not recorded for anyone. */
   practice: boolean;
+  /** The last account left (see PartyState.hostLeft): no host (`adminUserId` ''), the game plays on, no rematch. */
+  hostLeft: boolean;
   /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` for clock skew. */
   serverNow: number;
 }

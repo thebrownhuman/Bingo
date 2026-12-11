@@ -1,7 +1,7 @@
 import { countCompletedLines } from '../game/board.util';
 import { BotInfo, CallRecord, PartyState, PartyStatus, PlayerState, Role } from '../types';
 import { isRoomCode } from './party.store';
-import { isGuestId } from '../guest/guest.identity';
+import { MAX_KICKED_GUESTS, isGuestId } from '../guest/guest.identity';
 import { isBotId, isBotLevel } from '../bot/bot.identity';
 
 /**
@@ -24,6 +24,8 @@ export interface PlayerSnapshot {
   guest?: boolean;
   /** Practice bot seat and its level (see PlayerState.bot). Missing in files written before bots, which means null. */
   bot?: BotInfo | null;
+  /** Guest seats: hashed device id (see PlayerState.deviceKey). Missing means null. */
+  deviceKey?: string | null;
 }
 
 export interface RoomSnapshotBody {
@@ -40,6 +42,12 @@ export interface RoomSnapshotBody {
   winnerUserIds: string[];
   createdAt: number;
   finishedAt: number | null;
+  /** See PartyState.hostLeft. Missing in older files, which means false. */
+  hostLeft?: boolean;
+  /** See PartyState.kickedGuests. Missing in older files, which means nobody. */
+  kickedGuests?: { guestIds: string[]; deviceKeys: string[] };
+  /** See PartyState.lastHumanActivityAt. Missing in older files: restore time. */
+  lastHumanActivityAt?: number;
 }
 
 export interface RoomSnapshotFile {
@@ -65,6 +73,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       away: p.away,
       guest: p.guest,
       bot: p.bot ? { level: p.bot.level } : null,
+      deviceKey: p.deviceKey,
     })),
     turnOrder: [...party.turnOrder],
     currentTurnIndex: party.currentTurnIndex,
@@ -73,6 +82,9 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
     winnerUserIds: [...party.winnerUserIds],
     createdAt: party.createdAt,
     finishedAt: party.finishedAt,
+    hostLeft: party.hostLeft,
+    kickedGuests: { guestIds: [...party.kickedGuests.guestIds], deviceKeys: [...party.kickedGuests.deviceKeys] },
+    lastHumanActivityAt: party.lastHumanActivityAt,
   };
 }
 
@@ -93,6 +105,8 @@ const ROLES: readonly Role[] = ['super_admin', 'admin', 'player'];
 const MAX_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 200;
 const MAX_PLAYERS_LIMIT = 8;
+/** A room keeps at most this many kicked guest ids / device keys (kicks are host actions, so this is generous). */
+const DEVICE_KEY_PATTERN = /^[0-9a-f]{32}$/;
 
 function isEpochMs(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0;
@@ -146,6 +160,12 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
   // Same rule for bots: the field and the id must agree.
   if ((bot !== null) !== isBotId(userId)) fail(`${label}.bot does not match its userId`);
   if (bot && (guest || role !== 'player')) fail(`${label} is a bot with a guest flag or an account role`);
+  let deviceKey: string | null = null;
+  if (value.deviceKey !== undefined && value.deviceKey !== null) {
+    if (typeof value.deviceKey !== 'string' || !DEVICE_KEY_PATTERN.test(value.deviceKey)) fail(`${label}.deviceKey is invalid`);
+    if (!guest) fail(`${label}.deviceKey on a seat that is not a guest`);
+    deviceKey = value.deviceKey;
+  }
   return {
     userId,
     displayName: shortString(value.displayName, MAX_NAME_LENGTH, `${label}.displayName`),
@@ -156,6 +176,7 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
     away: bool(value.away, `${label}.away`),
     guest,
     bot,
+    deviceKey,
     // Presence is never restored: everyone starts offline until they reconnect.
     connected: false,
     disconnectedAt: null,
@@ -182,10 +203,36 @@ function parseBody(room: unknown, now: number): PartyState {
   if (byId.size !== players.length) fail('players has duplicate userIds');
   const known = new Set(byId.keys());
 
-  const adminUserId = shortString(room.adminUserId, MAX_ID_LENGTH, 'adminUserId');
-  if (!known.has(adminUserId)) fail('adminUserId is not in the room');
-  if (byId.get(adminUserId)!.guest) fail('the host is a guest');
-  if (byId.get(adminUserId)!.bot) fail('the host is a bot');
+  const hostLeft = room.hostLeft === undefined ? false : bool(room.hostLeft, 'hostLeft');
+  let adminUserId: string;
+  if (hostLeft) {
+    // Host-less: only a game in progress or its results screen, with no host named.
+    if (room.adminUserId !== '') fail('a host-less room names a host');
+    if (status === 'setup') fail('a room in setup is host-less');
+    adminUserId = '';
+  } else {
+    adminUserId = shortString(room.adminUserId, MAX_ID_LENGTH, 'adminUserId');
+    if (!known.has(adminUserId)) fail('adminUserId is not in the room');
+    if (byId.get(adminUserId)!.guest) fail('the host is a guest');
+    if (byId.get(adminUserId)!.bot) fail('the host is a bot');
+  }
+
+  const kickedGuests = { guestIds: new Set<string>(), deviceKeys: new Set<string>() };
+  if (room.kickedGuests !== undefined) {
+    const k = room.kickedGuests;
+    if (!isObject(k) || !Array.isArray(k.guestIds) || !Array.isArray(k.deviceKeys)) fail('kickedGuests is invalid');
+    if (k.guestIds.length > MAX_KICKED_GUESTS || k.deviceKeys.length > MAX_KICKED_GUESTS) fail('kickedGuests is too long');
+    for (const id of k.guestIds) {
+      if (typeof id !== 'string' || id.length > MAX_ID_LENGTH || !isGuestId(id)) fail('kickedGuests.guestIds has a non-guest id');
+      kickedGuests.guestIds.add(id);
+    }
+    for (const key of k.deviceKeys) {
+      if (typeof key !== 'string' || !DEVICE_KEY_PATTERN.test(key)) fail('kickedGuests.deviceKeys is invalid');
+      kickedGuests.deviceKeys.add(key);
+    }
+  }
+  const lastHumanActivityAt = room.lastHumanActivityAt === undefined ? now : room.lastHumanActivityAt;
+  if (!isEpochMs(lastHumanActivityAt)) fail('lastHumanActivityAt is invalid');
 
   const turnOrder = uniqueIds(room.turnOrder, known, 'turnOrder');
   const currentTurnIndex = room.currentTurnIndex;
@@ -239,6 +286,9 @@ function parseBody(room: unknown, now: number): PartyState {
   return {
     roomCode: roomCode as string,
     adminUserId,
+    hostLeft,
+    kickedGuests,
+    lastHumanActivityAt: lastHumanActivityAt as number,
     status,
     maxPlayers: maxPlayers as number,
     players: byId,

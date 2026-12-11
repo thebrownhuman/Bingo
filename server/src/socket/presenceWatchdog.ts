@@ -109,6 +109,8 @@ export function startPresenceWatchdog(intervalMs: number, options: PresenceWatch
       // Idle finished parties are closed here too, so abandoned results
       // screens don't pile up in memory.
       gameEngine.sweepFinishedParties();
+      // Bots in rooms left idle in setup give their pool slots back.
+      gameEngine.sweepIdleSetupBots();
       for (const party of partyStore.all()) {
         if (party.status === 'finished') continue;
         for (const player of party.players.values()) {

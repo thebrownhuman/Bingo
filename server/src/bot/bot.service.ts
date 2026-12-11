@@ -12,7 +12,9 @@
  *   `gameEngine.toPublicState(party, botUserId)` through their seat.
  * - Releases: a kicked or removed bot seat frees its agent at once; a closed
  *   room frees all of its agents; a finished game frees them too (the seats
- *   stay on the results screen and leave when the room goes back to setup).
+ *   stay on the results screen; Play again binds a bot to each one again, at
+ *   the same level). A room idle in setup sends its bots away (the engine's
+ *   `sweepIdleSetupBots`), which frees them as removed seats.
  *
  * Observer callbacks are deferred to a microtask, so a bot never acts in the
  * middle of another handler's engine call.
@@ -71,6 +73,7 @@ export class BotService {
       attach: (roomCode: string, userId: string, level: BotLevel) => {
         this.pool.acquire(roomCode, { seat: this.hub.seat(roomCode, userId, level), level });
       },
+      isPlaying: (roomCode: string, userId: string) => this.pool.hasSeat(roomCode, userId),
     });
   }
 

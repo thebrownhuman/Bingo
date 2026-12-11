@@ -240,10 +240,21 @@ describe('a practice game', () => {
     await tick();
     expect(botsIn(party)).toHaveLength(2);
     expect(service.metrics()).toMatchObject({ active: 0, games: 0 });
-    // Play again: bot seats leave; the host adds bots again.
+    // Play again: the same bots stay seated at the same levels and ready themselves again.
+    const levelsBefore = botsIn(party).map((b) => [b.userId, b.bot!.level]);
     gameEngine.restartGame(party.roomCode, 'host');
-    expect([...party.players.keys()]).toEqual(['host']);
-    expect(gameEngine.toPublicState(party, 'host').practice).toBe(false);
+    expect(botsIn(party).map((b) => [b.userId, b.bot!.level])).toEqual(levelsBefore);
+    expect(service.metrics()).toMatchObject({ active: 2, games: 1 });
+    gameEngine.publishStateChange(party);
+    await tick();
+    expect(botsIn(party).every((b) => b.ready && !b.layout.includes(null))).toBe(true);
+    expect(gameEngine.toPublicState(party, 'host').practice).toBe(true);
+    // And they play the rematch through.
+    await readyHumanAndStart(party);
+    await playOut(party);
+    expect(party.status).toBe('finished');
+    await tick();
+    expect(service.metrics()).toMatchObject({ active: 0, games: 0 });
   });
 
   it('a person quitting a practice game gets no loss recorded', async () => {
@@ -258,15 +269,41 @@ describe('a practice game', () => {
     expect(userStore.recordGame).not.toHaveBeenCalled();
   });
 
-  it('End game drops the bots and frees them', async () => {
+  it('End game keeps the bots, which ready up again for the next round', async () => {
     const service = startBots();
     const party = hostParty();
     gameEngine.addBot(party.roomCode, 'host', 'easy');
     await readyHumanAndStart(party);
     gameEngine.endGame(party.roomCode, 'host');
-    expect(botsIn(party)).toHaveLength(0);
+    gameEngine.publishStateChange(party);
+    expect(botsIn(party)).toHaveLength(1);
+    await tick();
+    expect(service.metrics().active).toBe(1);
+    expect(botsIn(party)[0].ready).toBe(true);
+    // Closing the room still frees them.
+    gameEngine.leaveParty(party.roomCode, 'host');
+    expect(partyStore.get(party.roomCode)).toBeUndefined();
+    expect(service.metrics()).toMatchObject({ active: 0, games: 0 });
+  });
+
+  it('Play again with the pool full drops only the bots it cannot restart', async () => {
+    const service = startBots(2);
+    const party = hostParty();
+    gameEngine.addBot(party.roomCode, 'host', 'easy');
+    gameEngine.addBot(party.roomCode, 'host', 'hard');
+    await readyHumanAndStart(party);
+    await playOut(party);
     await tick();
     expect(service.metrics().active).toBe(0);
+    // Another room takes one of the two pool slots meanwhile.
+    const other = hostParty('other');
+    gameEngine.addBot(other.roomCode, 'other', 'normal');
+    const removed: string[] = [];
+    gameEngine.onPlayerRemoved((_room, userId) => removed.push(userId));
+    gameEngine.restartGame(party.roomCode, 'host');
+    expect(botsIn(party)).toHaveLength(1);
+    expect(removed).toHaveLength(1);
+    expect(service.metrics().active).toBe(2);
   });
 });
 

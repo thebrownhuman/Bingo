@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
 /**
  * Guest players: someone who opened an invite link and joined without an
@@ -44,8 +44,34 @@ export function sameDisplayName(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/**
+ * "Bot 1", "bot 12": the names practice bots get. Guests can't pick one, so
+ * nobody passes as a bot (or makes a bot's name clash later).
+ */
+export function isBotStyleName(name: string): boolean {
+  return /^bot\s*\d+$/i.test(name.trim());
+}
+
+/**
+ * What a room keeps of a guest's browser: a SHA-256 of the device id the
+ * client sends (a random id it keeps in localStorage), never the id itself,
+ * which also works as a same-browser session takeover key. Null for a
+ * missing or malformed id.
+ */
+export function deviceKey(deviceId: unknown): string | null {
+  if (typeof deviceId !== 'string' || deviceId.length === 0 || deviceId.length > 128) return null;
+  return createHash('sha256').update(`bingo-device/v1:${deviceId}`).digest('hex').slice(0, 32);
+}
+
 /** Someone in the room already goes by this name. */
 export const GUEST_NAME_TAKEN_ERROR = 'Someone in this room already uses that name. Pick another.';
+/** A guest asked for a "Bot <n>" name. */
+/** How many kicked guests (and browsers) a room remembers; the oldest are forgotten first. */
+export const MAX_KICKED_GUESTS = 200;
+
+export const GUEST_BOT_NAME_ERROR = 'Names like "Bot 1" are kept for practice bots. Pick another.';
+/** A guest the host kicked tries to come back to the same room. */
+export const GUEST_KICKED_ERROR = 'The host removed you from this room, so you can\'t join it again.';
 /** A guest tried to create a room. */
 export const GUEST_CREATE_ERROR = "Guests can't create rooms. Sign in to host one.";
 /** A guest tried to join (or rejoin) a room their guest pass is not for. */

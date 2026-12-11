@@ -24,6 +24,9 @@ export const partyStore = {
     const party: PartyState = {
       roomCode: generateRoomCode(),
       adminUserId,
+      hostLeft: false,
+      kickedGuests: { guestIds: new Set(), deviceKeys: new Set() },
+      lastHumanActivityAt: Date.now(),
       status: 'setup',
       maxPlayers,
       players: new Map(),

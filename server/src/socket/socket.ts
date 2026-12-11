@@ -9,7 +9,7 @@ import { AckFn, safeHandler, whenActiveSession } from '../session/session.guard'
 import { PartyState } from '../types';
 import { RATE_LIMIT_ERROR, newEventBucket, tryTakeBotAction, tryTakeJoin } from './rateLimiter';
 import { guestTokens, GuestPass } from '../guest/guest.token';
-import { GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } from '../guest/guest.identity';
+import { deviceKey, GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } from '../guest/guest.identity';
 import { BOT_LEVEL_ERROR, GUEST_BOT_ERROR, isBotId, isBotLevel } from '../bot/bot.identity';
 import { PushAlerts } from '../push/push.alerts';
 import { PushAlert, pushService } from '../push/push.service';
@@ -53,6 +53,12 @@ export const SESSION_REVOKED_EVENT = 'session:revoked';
 export interface PartyRemovedEvent {
   roomCode: string;
   reason: RemovalReason;
+}
+
+/** Payload shape of `party:notice`: a line for the people in a room (a name change, bots sent away). */
+export interface PartyNoticeEvent {
+  roomCode: string;
+  message: string;
 }
 
 /** Payload shape of `game:ended`: sent to the whole room after the host ends a game in progress (see the contract in types.ts). */
@@ -179,6 +185,15 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     io.in(room).socketsLeave(room);
   });
   gameEngine.onPlayerRemoved((roomCode, userId, reason) => removeFromRoom(io, roomCode, userId, reason));
+  gameEngine.onNotice((roomCode, message, userIds) => {
+    const room = roomOf(roomCode);
+    const event: PartyNoticeEvent = { roomCode: roomCode.toUpperCase(), message };
+    if (userIds === null) {
+      io.to(room).emit('party:notice', event);
+      return;
+    }
+    for (const userId of userIds) for (const socket of socketsForUserInRoom(io, room, userId)) socket.emit('party:notice', event);
+  });
 
   // Password changed/reset or account deleted: drop every live socket of that
   // account (except the caller's own, on a self password change). The client
@@ -445,7 +460,10 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       // A seated guest reopening the invite link rejoins the same seat: no second host alert.
       const newGuestSeat = !!guestPass && !partyStore.get(payload.roomCode)?.players.has(user.userId);
       try {
-        const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role, { guest: !!guestPass });
+        const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role, {
+          guest: !!guestPass,
+          deviceKey: guestPass ? deviceKey(socket.deviceId) : null,
+        });
         leaveOtherPartyRooms(party.roomCode);
         socket.join(roomOf(party.roomCode));
         ack({ ok: true, roomCode: party.roomCode });
