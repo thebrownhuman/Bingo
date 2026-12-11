@@ -28,6 +28,8 @@ fi
 [ -f "$ARCHIVE" ] || { echo "archive not found: $ARCHIVE" >&2; exit 1; }
 ARCHIVE="$(cd "$(dirname "$ARCHIVE")" && pwd)/$(basename "$ARCHIVE")"
 cd "$HERE/.."
+# Hold the archive open: if retention unlinks it later, the open fd still reads it.
+exec 3< "$ARCHIVE"
 
 PROJECT=${COMPOSE_PROJECT:-bingo}
 VOLUME=${VOLUME:-}
@@ -88,7 +90,7 @@ echo "safety backup: $SAFETY"
 
 # 4. Replace contents
 docker run --rm -i -u 0 -v "$VOLUME":/data --entrypoint sh "$IMAGE" -c \
-  'find /data -mindepth 1 -maxdepth 1 -exec rm -rf {} + && tar -xzf - -C /data && chown -R 1000:1000 /data' < "$ARCHIVE"
+  'find /data -mindepth 1 -maxdepth 1 -exec rm -rf {} + && tar -xzf - -C /data && chown -R 1000:1000 /data' <&3
 echo "volume restored"
 
 # 5. Start and wait for health
