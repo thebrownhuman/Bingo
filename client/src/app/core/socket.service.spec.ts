@@ -141,6 +141,13 @@ describe('SocketService', () => {
       expect(svc.notice()).toBeNull();
     });
 
+    it('raw() hands lazy room features the live connection, or null when there is none', () => {
+      expect(svc.raw()).toBeNull();
+      const socket = fakeSocket(() => Promise.resolve({ ok: true }));
+      attach(socket);
+      expect(svc.raw()).toBe(socket as never);
+    });
+
     it('ignores game:ended for another room', () => {
       const fire = listen();
       svc.enterRoom('ABCD');

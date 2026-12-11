@@ -466,6 +466,15 @@ export class SocketService {
   }
 
   /**
+   * The live connection, or null. For lazy room features (reactions) that
+   * own their events, so this service (initial bundle) stays small. It is
+   * replaced on re-auth; `connected` changes each time it is.
+   */
+  raw(): Socket | null {
+    return this.socket;
+  }
+
+  /**
    * No ack needed — this is fire-and-forget presence signalling, not a game
    * action. No room code: the server applies it to this account's live
    * party, whichever screen we're on. Buffered by socket.io until the

@@ -36,6 +36,7 @@ import { GameOverComponent } from '../../components/game-over/game-over.componen
 import { InviteActions, RoomInviteComponent } from '../../components/room-invite/room-invite.component';
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
 import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
+import { ReactionsComponent } from '../../components/reactions/reactions.component';
 import { joinNames } from '../../components/shared/names';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -92,6 +93,7 @@ function andList(items: string[]): string {
     RoomSettingsComponent,
     RoomInviteComponent,
     RoomMenuComponent,
+    ReactionsComponent,
     ConnectionBannerComponent,
     ButtonComponent,
     IconComponent,
@@ -320,6 +322,7 @@ function andList(items: string[]): string {
           />
         }
       }
+      <app-reactions [roomCode]="s.roomCode" />
     } @else {
       <header class="topbar">
         <div class="room-id"><span class="eyebrow">Room</span><b>{{ roomCode }}</b></div>
