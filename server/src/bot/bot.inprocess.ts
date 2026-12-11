@@ -3,22 +3,36 @@
  * the game. One `InProcessHub` per process fans room changes out to every
  * seat subscribed to that room.
  *
- * The engine has a single `onStateChange` / `onPartyClosed` listener slot,
- * which the socket layer owns in the product. So the hub publishes after
- * every action that goes through it, and `attachToEngine()` (standalone
- * processes only: demo, tests) also forwards the engine's own timer-driven
- * changes (auto-calls, closes). Wiring this into the product needs one small
- * engine hook, see docs/bot-poc.md, phase 2.
+ * Standalone (demo, phase-1 tests) the hub publishes after every action
+ * that goes through it, and `attachToEngine()` forwards the engine's own
+ * changes (auto-calls, closes). In the product (bot.service.ts) the hub is
+ * built with `afterAction`, so a bot's action goes out through
+ * `gameEngine.publishStateChange` like a player's: humans get the broadcast
+ * and the bots hear it back through the engine's observer list.
  */
 import { gameEngine } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
-import type { PartyState } from '../types';
+import type { BotLevel, PartyState } from '../types';
 import { BotPublicState, BotSeat } from './bot.adapter';
 
 type Listener = () => void;
 
+export interface InProcessHubOptions {
+  /** Runs after each seat action instead of `publish(roomCode)`. */
+  afterAction?: (roomCode: string) => void;
+}
+
 export class InProcessHub {
   private readonly listeners = new Map<string, Set<Listener>>();
+  private readonly detachers: (() => void)[] = [];
+
+  constructor(private readonly options: InProcessHubOptions = {}) {}
+
+  /** @internal Called by a seat after each action it takes. */
+  afterAction(roomCode: string): void {
+    if (this.options.afterAction) this.options.afterAction(roomCode);
+    else this.publish(roomCode);
+  }
 
   /** Tell every seat in this room to look again. A listener that throws never stops the others. */
   publish(roomCode: string): void {
@@ -33,11 +47,19 @@ export class InProcessHub {
     }
   }
 
-  /** Standalone processes only: the socket layer owns these slots in the product. */
+  /** Listens to every engine change (as an observer, next to the socket layer). `detach()` undoes it. */
   attachToEngine(): void {
-    gameEngine.onStateChange((party: PartyState) => this.publish(party.roomCode));
-    gameEngine.onPartyClosed((roomCode) => this.publish(roomCode));
-    gameEngine.onPlayerRemoved((roomCode) => this.publish(roomCode));
+    this.detachers.push(
+      gameEngine.subscribe({
+        stateChange: (party: PartyState) => this.publish(party.roomCode),
+        partyClosed: (roomCode) => this.publish(roomCode),
+        playerRemoved: (roomCode) => this.publish(roomCode),
+      })
+    );
+  }
+
+  detach(): void {
+    for (const d of this.detachers.splice(0)) d();
   }
 
   /** Subscribed rooms, for leak checks. */
@@ -47,8 +69,9 @@ export class InProcessHub {
     return n;
   }
 
-  seat(roomCode: string, userId: string): BotSeat {
-    return new InProcessSeat(this, roomCode, userId);
+  /** `level` marks the seat as a bot of that level when it joins a room it is not in yet. */
+  seat(roomCode: string, userId: string, level?: BotLevel): BotSeat {
+    return new InProcessSeat(this, roomCode, userId, level);
   }
 
   /** @internal */
@@ -64,7 +87,12 @@ export class InProcessHub {
 }
 
 class InProcessSeat implements BotSeat {
-  constructor(private readonly hub: InProcessHub, readonly roomCode: string, readonly userId: string) {}
+  constructor(
+    private readonly hub: InProcessHub,
+    readonly roomCode: string,
+    readonly userId: string,
+    private readonly level?: BotLevel
+  ) {}
 
   private act(fn: () => void): Promise<void> {
     try {
@@ -72,13 +100,13 @@ class InProcessSeat implements BotSeat {
     } catch (err) {
       return Promise.reject(err);
     }
-    this.hub.publish(this.roomCode);
+    this.hub.afterAction(this.roomCode);
     return Promise.resolve();
   }
 
+  /** In the product the seat already exists (`gameEngine.addBot`), so this only confirms it. */
   join(displayName: string): Promise<void> {
-    // Bots join as plain players; phase 2 gives them a guest-style seat (no account, no history).
-    return this.act(() => gameEngine.joinParty(this.roomCode, this.userId, displayName, 'player'));
+    return this.act(() => gameEngine.joinParty(this.roomCode, this.userId, displayName, 'player', this.level ? { bot: this.level } : {}));
   }
 
   setLayout(layout: number[]): Promise<void> {

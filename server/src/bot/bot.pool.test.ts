@@ -25,7 +25,7 @@ class FakeSeat implements BotSeat {
   }
   snapshot(): BotPublicState {
     const player = (userId: string) => ({
-      userId, displayName: userId, role: 'player' as const, ready: true, connected: true, away: false, linesCompleted: 0, quit: false, guest: false,
+      userId, displayName: userId, role: 'player' as const, ready: true, connected: true, away: false, linesCompleted: 0, quit: false, guest: false, bot: null,
     });
     return {
       roomCode: this.roomCode,
@@ -37,7 +37,9 @@ class FakeSeat implements BotSeat {
       calledNumbers: this.calledNumbers,
       calls: [],
       winnerUserIds: [],
-      turnEndsAt: null,
+      // A running game has a turn deadline; null would mean paused (nobody connected).
+      turnEndsAt: this.status === 'in_progress' ? Date.now() + 30_000 : null,
+      practice: true,
       serverNow: Date.now(),
       yourLayout: Array.from({ length: 25 }, (_, i) => i + 1),
     };

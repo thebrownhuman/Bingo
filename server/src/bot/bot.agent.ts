@@ -96,7 +96,8 @@ export class BotAgent {
       void this.prepare(s);
       return;
     }
-    if (s.status === 'in_progress' && s.currentTurnUserId === this.userId && !this.timer) {
+    // A null turnEndsAt mid-game means the game is paused (no person connected): wait, like a player would.
+    if (s.status === 'in_progress' && s.currentTurnUserId === this.userId && s.turnEndsAt !== null && !this.timer) {
       const [min, max] = this.options.thinkMs ?? PRODUCT_THINK_MS;
       const delay = min + this.options.rng() * Math.max(0, max - min);
       this.timer = setTimeout(() => {
@@ -142,7 +143,13 @@ export class BotAgent {
     if (this.state !== 'running') return;
     const { seat, level, rng, chooser } = this.options;
     const s = seat.snapshot();
-    if (s === null || s.status !== 'in_progress' || s.currentTurnUserId !== this.userId || s.yourLayout.some((n) => n === null)) {
+    if (
+      s === null ||
+      s.status !== 'in_progress' ||
+      s.currentTurnUserId !== this.userId ||
+      s.turnEndsAt === null ||
+      s.yourLayout.some((n) => n === null)
+    ) {
       this.react(s);
       return;
     }
