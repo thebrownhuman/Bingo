@@ -248,6 +248,57 @@ external origin is needed (fonts, images), add it to the policy in that script.
 The e2e win test serves its pages with this same policy (`e2e/support/csp.ts` runs the
 script on the served `index.html`) and fails on any violation in the console.
 
+### 6. One-command deploy to a remote host
+
+`scripts/deploy.sh [git-ref]` ships a commit to a docker host over ssh and rolls back by
+itself if the new version does not come up healthy. Run it from your dev machine
+(Git Bash on Windows, or Linux/macOS). It needs key-based ssh and a user in the
+`docker` group; nothing needs root.
+
+```bash
+scripts/deploy.sh --dry-run     # show every step, change nothing
+scripts/deploy.sh               # deploy origin/main
+scripts/deploy.sh <ref> --force # a specific ref; deploy even if players look active
+scripts/deploy.sh --rollback    # put the previous version back
+```
+
+Settings (environment): `DEPLOY_HOST` (default `homelab`), `APP_DIR` (default `~/apps/bingo`),
+`COMPOSE_PROJECT` (`bingo`), `PORT` (`4011`), `PUBLIC_URL`
+(`https://bingo.shivanshmishra.in/bingo/`; empty skips that check), `BACKUP_DIR`
+(`~/backups/bingo`), `LIVE_WINDOW` (`10m`). `DEPLOY_HOST=local` runs the host half on
+this machine, which is how it is tested.
+
+What it does, in order: refuses a ref that is not on origin and prints the SHA; streams
+`git archive` into `APP_DIR-incoming`; checks docker, `.env` and disk; **refuses while
+players look active** (socket.io lines in the client nginx log within `LIVE_WINDOW`, or
+open non-loopback connections: parties live in memory and a deploy ends them; `--force`
+overrides and prints what it saw); backs up the data volume with
+`scripts/backup-data.sh` (a failed backup aborts); carries over `.env`,
+`docker-compose.override.yml` and `nginx-local/` (if the repo's
+`cloudflare-realip.conf` changed, it refreshes the copy and re-appends the
+`set_real_ip_from 172.22.0.1;` gateway line); tags the current images `:prev`; builds
+while the old version keeps serving; moves the old dir to `APP_DIR-prev`; runs
+`compose up -d --wait`; then checks container health, `/bingo/api/health` on
+`localhost:PORT` and the public URL. Any failure after the swap restores `APP_DIR-prev`
+and the `:prev` images automatically and exits non-zero (the failed tree is kept as
+`APP_DIR-failed`). On success it writes `DEPLOYED_COMMIT`. It never runs `compose down`
+(that recreates the network and breaks the realip gateway) and never touches the volume.
+
+Host-side files that must survive deploys and are never in the repo: `.env`,
+`docker-compose.override.yml`, `nginx-local/`.
+
+Manual fallback (what the script automates):
+
+```bash
+git archive origin/main | ssh homelab 'rm -rf ~/apps/bingo-incoming && mkdir ~/apps/bingo-incoming && tar -x -C ~/apps/bingo-incoming'
+ssh homelab
+# then: back up (scripts/backup-data.sh ~/backups/bingo), copy .env, docker-compose.override.yml
+# and nginx-local/ into bingo-incoming, tag bingo-server/bingo-client :prev, swap the dirs,
+# `docker compose -p bingo build && docker compose -p bingo up -d --wait`, check the site.
+# Rollback: swap the dirs back, `docker tag bingo-server:prev bingo-server:latest` (same for client),
+# `docker compose -p bingo up -d --wait --no-build`.
+```
+
 ## Implementation notes
 
 The UI has no component library. It is plain Angular (standalone components,
