@@ -86,9 +86,9 @@ export class SocketService {
   private retryTimer?: ReturnType<typeof setTimeout>;
 
   private heartbeatTimer?: ReturnType<typeof setInterval>;
-  private handleVisibilityChange = () => {
-    if (document.visibilityState === 'visible') this.sendHeartbeat();
-  };
+  // Pings on both edges: coming back says "I'm here", going hidden lets the
+  // server send push alerts (opt-in) while nobody is looking at the page.
+  private handleVisibilityChange = () => this.sendHeartbeat();
   private handleFocus = () => this.sendHeartbeat();
 
   constructor(private auth: AuthService) {}
@@ -461,6 +461,6 @@ export class SocketService {
    * reconnecting.
    */
   private sendHeartbeat(): void {
-    this.socket?.emit('presence:ping', {});
+    this.socket?.emit('presence:ping', { hidden: document.visibilityState === 'hidden' });
   }
 }
