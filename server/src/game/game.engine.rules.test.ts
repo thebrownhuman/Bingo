@@ -11,6 +11,7 @@ import {
   DISCONNECT_GRACE_MS,
   JOIN_ERROR,
   MAX_PLAYERS,
+  QUIT_REJOIN_ERROR,
   TURN_TIMEOUT_MS,
   configureTiming,
   gameEngine,
@@ -388,6 +389,56 @@ describe('quit and kick still work as before', () => {
     expect(party.status).toBe('finished');
     expect(party.winnerUserIds).toEqual(['b']);
     expect(vi.mocked(userStore.recordGame)).toHaveBeenCalledWith('b', expect.objectContaining({ won: true }));
+  });
+});
+
+describe('a seat that quit or was kicked mid-game cannot join again until the game ends', () => {
+  it('a kicked player is refused by joinParty with a clear error, and stays out of the game', () => {
+    configureTiming({ turnTimeoutMs: NEVER_MS });
+    const party = startedParty(['a', 'b', 'c']);
+    gameEngine.kickPlayer(party.roomCode, 'a', 'c');
+
+    expect(() => gameEngine.joinParty(party.roomCode, 'c', 'C', 'player')).toThrow(QUIT_REJOIN_ERROR);
+    expect(party.players.get('c')).toMatchObject({ quit: true });
+    expect(party.turnOrder).not.toContain('c');
+  });
+
+  it('a voluntary quitter is refused the same way', () => {
+    configureTiming({ turnTimeoutMs: NEVER_MS });
+    const party = startedParty(['a', 'b', 'c']);
+    gameEngine.quitGame(party.roomCode, 'b');
+
+    expect(() => gameEngine.joinParty(party.roomCode, 'b', 'B', 'player')).toThrow(QUIT_REJOIN_ERROR);
+    expect(party.players.get('b')).toMatchObject({ quit: true });
+  });
+
+  it('a kicked player may join again once the host ends the game back to setup', () => {
+    configureTiming({ turnTimeoutMs: NEVER_MS });
+    const party = startedParty(['a', 'b', 'c']);
+    gameEngine.kickPlayer(party.roomCode, 'a', 'c');
+    ping(party, 'a', 'b');
+    gameEngine.endGame(party.roomCode, 'a');
+
+    gameEngine.joinParty(party.roomCode, 'c', 'C', 'player');
+    expect(party.players.get('c')).toMatchObject({ quit: false, connected: true, ready: false });
+  });
+
+  it('a quitter may come back to a finished game (results screen) and into its restart', () => {
+    configureTiming({ turnTimeoutMs: NEVER_MS });
+    const party = startedParty(['a', 'b', 'c'], { c: LOSER });
+    gameEngine.quitGame(party.roomCode, 'c');
+    gameEngine.kickPlayer(party.roomCode, 'a', 'b');
+    expect(party.status).toBe('finished');
+
+    expect(() => gameEngine.joinParty(party.roomCode, 'c', 'C', 'player')).not.toThrow();
+  });
+
+  it('players still in the game rejoin freely (reconnect after a drop)', () => {
+    configureTiming({ turnTimeoutMs: NEVER_MS });
+    const party = startedParty(['a', 'b', 'c']);
+    goAway(party, 'b');
+    gameEngine.joinParty(party.roomCode, 'b', 'B', 'player');
+    expect(party.players.get('b')).toMatchObject({ away: false, connected: true, quit: false });
   });
 });
 

@@ -13,6 +13,10 @@ export const DEVICE_ID_KEY = 'bingo-device-id';
 export const ACK_TIMEOUT_MESSAGE = 'The server did not respond. Check your connection and try again.';
 export const NOT_CONNECTED_MESSAGE = 'Not connected to the server. Try again in a moment.';
 export const SESSION_EXPIRED_MESSAGE = 'Session expired, please sign in again.';
+/** Shown on the join screen when a guest pass stops working (expired, or its room is gone). */
+export const GUEST_PASS_ENDED_MESSAGE = 'Your guest pass has ended. Join again with a name, or sign in.';
+/** `data.code` on a refused handshake for a guest pass whose room is gone. */
+export const GUEST_PASS_ENDED_CODE = 'guest_pass_ended';
 
 /**
  * Turns a rejected `emitWithAck` into a failed ack, so every caller's
@@ -52,6 +56,7 @@ export function isAuthConnectError(err: unknown): boolean {
   if (typeof e.type === 'string') return false;
   const code = typeof e.data?.code === 'string' ? e.data.code : '';
   const message = typeof e.message === 'string' ? e.message : '';
+  if (code === GUEST_PASS_ENDED_CODE) return true;
   return /token|unauthori[sz]ed|revoked|expired|authenticat/i.test(`${code} ${message}`);
 }
 

@@ -12,6 +12,8 @@ export interface PlayerRow {
   seat: number;
   isMe: boolean;
   isHost: boolean;
+  /** Joined by invite link without an account. */
+  isGuest: boolean;
   isTurn: boolean;
   presence: Presence;
   quit: boolean;
@@ -28,6 +30,7 @@ export function playerRows(
     seat,
     isMe: p.userId === opts.meId,
     isHost: p.userId === opts.adminUserId,
+    isGuest: p.guest === true,
     isTurn: inGame && !p.quit && p.userId === opts.currentTurnUserId,
     presence: presenceOf(p),
     quit: p.quit,
@@ -45,7 +48,7 @@ export function gameStatus(r: PlayerRow): string {
 
 export function stripLabel(r: PlayerRow): string {
   const who = r.isMe ? `${r.player.displayName} (you)` : r.player.displayName;
-  return `${who}${r.isHost ? ', host' : ''}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
+  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
 }
 
 const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
@@ -69,6 +72,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
               {{ r.player.displayName }}
               @if (r.isMe) {<span class="chip chip--you">You</span>}
               @if (r.isHost && inSetup()) {<span class="chip chip--host"><svg icon="crown" />Host</span>}
+              @if (r.isGuest) {<span class="chip chip--guest">Guest</span>}
             </span>
             <span class="prow__s">
               @if (r.presence === 'dropped' && !r.quit) {

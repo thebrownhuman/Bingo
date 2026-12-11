@@ -130,3 +130,10 @@ export async function createPlayer(displayName: string): Promise<TestUser> {
 export async function resetPassword(userId: string, newPassword: string): Promise<void> {
   await call('POST', '/api/admin/users/password', { userId, newPassword }, adminState().token);
 }
+
+/** The HTTP status and error code a GET answers with for `token`. */
+export async function getStatus(path: string, token: string): Promise<{ status: number; code?: string }> {
+  const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const json = (await res.json().catch(() => ({}))) as { error?: { code?: string } };
+  return { status: res.status, code: json.error?.code };
+}

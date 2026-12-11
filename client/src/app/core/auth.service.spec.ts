@@ -76,3 +76,58 @@ describe('AuthService (forced password change)', () => {
     expect(auth.user?.displayName).toBe('Priya');
   });
 });
+
+describe('AuthService (guest passes)', () => {
+  let auth: AuthService;
+  let backend: HttpTestingController;
+
+  beforeEach(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    auth = TestBed.inject(AuthService);
+    backend = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    backend.verify();
+    localStorage.removeItem(STORAGE_KEY);
+  });
+
+  const GUEST: AuthUser = {
+    userId: 'guest-1',
+    username: '',
+    displayName: 'Visitor',
+    role: 'player',
+    mustChangePassword: false,
+    guest: true,
+    roomCode: '7K4P',
+  };
+
+  it('joinAsGuest posts the room and name, then stores the guest pass', async () => {
+    const done = auth.joinAsGuest('7K4P', 'Visitor');
+    const req = backend.expectOne((r) => r.url.endsWith('/api/guest/join'));
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ roomCode: '7K4P', displayName: 'Visitor' });
+    expect(req.request.headers.has('Authorization')).toBeFalse();
+    req.flush({ token: fakeToken('guest'), expiresAt: Date.now() + 3600_000, user: GUEST });
+    await done;
+    expect(auth.isGuest).toBeTrue();
+    expect(auth.guestRoomCode).toBe('7K4P');
+    expect(auth.token).toBeTruthy();
+  });
+
+  it('a reply that is not a guest pass is refused and nothing is stored', async () => {
+    const done = auth.joinAsGuest('7K4P', 'Visitor');
+    backend.expectOne((r) => r.url.endsWith('/api/guest/join')).flush({ token: fakeToken('x'), user: USER });
+    await expectAsync(done).toBeRejected();
+    expect(auth.current()).toBeNull();
+  });
+
+  it('an account session is not a guest and has no guest room', async () => {
+    const done = auth.login('priya', 'pw');
+    backend.expectOne((r) => r.url.endsWith('/api/auth/login')).flush({ token: fakeToken('a'), user: { ...USER, roomCode: '7K4P' } });
+    await done;
+    expect(auth.isGuest).toBeFalse();
+    expect(auth.guestRoomCode).toBeNull();
+  });
+});

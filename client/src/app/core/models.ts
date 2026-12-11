@@ -21,6 +21,8 @@ export interface PublicPlayer {
   away: boolean;
   linesCompleted: number;
   quit: boolean;
+  /** Joined through an invite link without an account. Never host; nothing saved. Missing from older servers. */
+  guest?: boolean;
 }
 
 /** One entry per number called, in call order. */
@@ -69,6 +71,13 @@ export interface AuthUser {
    * sessions stored by older builds, which counts as false.
    */
   mustChangePassword?: boolean;
+  /**
+   * A guest pass, not an account: good for `roomCode` only, for a few hours.
+   * No lobby, no history, no account screens.
+   */
+  guest?: boolean;
+  /** The one room a guest pass is for. Only set on guests. */
+  roomCode?: string;
 }
 
 export interface SocketAck {

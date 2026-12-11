@@ -5,6 +5,8 @@ import { Component } from '@angular/core';
 import { AppComponent } from './app.component';
 import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
+import { FlashService } from './core/flash.service';
+import { GUEST_PASS_ENDED_MESSAGE } from './core/socket-utils';
 
 @Component({ template: '' })
 class BlankComponent {}
@@ -30,6 +32,8 @@ describe('AppComponent', () => {
           { path: 'lobby', component: BlankComponent },
           { path: 'room/:code', component: BlankComponent },
           { path: 'change-password', component: BlankComponent },
+          { path: 'join/:code', component: BlankComponent },
+          { path: 'login', component: BlankComponent },
         ]),
         provideHttpClient(),
       ],
@@ -100,5 +104,44 @@ describe('AppComponent', () => {
     expect(disconnect).toHaveBeenCalled();
     expect(logout).not.toHaveBeenCalled();
     expect(socket.passwordChangeRequired()).toBeFalse();
+  });
+
+  describe('as a guest', () => {
+    let auth: AuthService;
+
+    beforeEach(() => {
+      auth = TestBed.inject(AuthService);
+      auth.current.set({
+        token: 't',
+        user: { userId: 'guest-1', username: '', displayName: 'Visitor', role: 'player', guest: true, roomCode: '7K4P' },
+      });
+    });
+
+    afterEach(() => auth.logout());
+
+    it('ends the guest pass on a kick and explains it on the join screen, with no dialog', async () => {
+      const fixture = TestBed.createComponent(AppComponent);
+      await router.navigateByUrl('/room/7K4P');
+      socket.removed.set({ roomCode: '7K4P', reason: 'kicked', hostName: 'Maya', message: '' } as never);
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(router.url).toBe('/join/7K4P');
+      expect(auth.current()).toBeNull();
+      expect(overlayButtons().length).toBe(0);
+      expect(TestBed.inject(FlashService).consume()).toBe('Maya removed you from room 7K4P.');
+    });
+
+    it('sends a refused guest pass back to the join screen with its own message', async () => {
+      const fixture = TestBed.createComponent(AppComponent);
+      await router.navigateByUrl('/room/7K4P');
+      socket.rejectAuth();
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(router.url).toBe('/join/7K4P');
+      expect(auth.current()).toBeNull();
+      expect(TestBed.inject(FlashService).consume()).toBe(GUEST_PASS_ENDED_MESSAGE);
+    });
   });
 });
