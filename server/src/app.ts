@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { authRouter } from './auth/auth.routes';
 import { adminRouter } from './admin/admin.routes';
 import { playersRouter } from './players/players.routes';
+import { userStore } from './db/userStore';
 import { registerSocketHandlers, SocketOptions } from './socket/socket';
 import { allowedOriginsFromEnv, corsDelegate, requestOriginAllowed } from './security/origins';
 
@@ -70,8 +71,10 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
     close: () =>
       new Promise<void>((resolve) => {
         stopSocketHandlers();
-        // io.close also closes the attached HTTP server.
-        io.close(() => resolve());
+        // io.close also closes the attached HTTP server. Then let game-end saves still in flight finish.
+        io.close(() => {
+          userStore.flush().then(resolve, resolve);
+        });
       }),
   };
 }

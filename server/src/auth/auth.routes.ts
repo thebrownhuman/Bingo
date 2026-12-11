@@ -1,11 +1,11 @@
 import { Response, Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { authService } from './auth.service';
-import { requireAuthAllowingPasswordChange, AuthedRequest } from './auth.middleware';
-import { userStore } from '../db/userStore';
+import { requireAuthAllowingPasswordChange, AuthedRequest, SESSION_REVOKED_CODE } from './auth.middleware';
+import { AccountSaveRefused, userStore } from '../db/userStore';
 import { LoginRateLimiter, passwordGuessLimiter } from './loginRateLimiter';
 import { newPasswordError } from './passwordRules';
-import { bumpTokenVersion, notifySessionsRevoked } from './sessionRevocation';
+import { notifySessionsRevoked } from './sessionRevocation';
 import { asyncRoute } from './asyncRoute';
 
 export const authRouter = Router();
@@ -85,11 +85,22 @@ authRouter.post(
     passwordGuessLimiter.reset(ip, user.username);
     user.passwordHash = await bcrypt.hash(newPassword, 10);
     user.mustChangePassword = false;
-    bumpTokenVersion(user);
-    userStore.upsert(user);
-    notifySessionsRevoked(user.id, typeof socketId === 'string' ? socketId : undefined);
+    let saved;
+    try {
+      // Only if no reset or other password change landed while this one was hashing: that one signed this session out.
+      saved = await userStore.upsert(user, { revokeSessions: true, expectTokenVersion: user.tokenVersion });
+    } catch (err) {
+      if (!(err instanceof AccountSaveRefused)) throw err;
+      if (err.reason === 'account_changed') {
+        res.status(401).json({ error: { message: 'You were signed out. Sign in again.', code: SESSION_REVOKED_CODE } });
+      } else {
+        res.status(404).json({ error: { message: 'Account not found.' } });
+      }
+      return;
+    }
+    notifySessionsRevoked(saved.id, typeof socketId === 'string' ? socketId : undefined);
     // Same lifetime as the token it replaces, so "remember me" survives a password change.
     const remember = req.authToken ? authService.isRememberToken(req.authToken) : false;
-    res.json({ ok: true, token: authService.issueToken(user, remember), user: authService.publicUser(user) });
+    res.json({ ok: true, token: authService.issueToken(saved, remember), user: authService.publicUser(saved) });
   })
 );

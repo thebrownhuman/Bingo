@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { User } from '../types';
+import { GameRecord, User } from '../types';
 import { isValidUsername } from './username';
 
 // One JSON file per player, named after their username, kept outside src/ so
@@ -9,6 +9,77 @@ import { isValidUsername } from './username';
 // single shared users.json file — accounts were vanishing).
 // BINGO_PLAYERS_DIR overrides it (tests point it at a temp dir).
 const PLAYERS_DIR = process.env.BINGO_PLAYERS_DIR || path.join(__dirname, '..', '..', 'data', 'players');
+
+/**
+ * Newest games kept in each player's `games` list. Without a cap every game
+ * made the file, and the synchronous write of it at game end, bigger forever.
+ * 200 is months of evenings for a group of friends, and the file stays small
+ * enough (about 40 KB) to write in well under a millisecond. Totals keep
+ * counting past the cap (`gamesPlayed`, `gamesWon`).
+ */
+export const GAME_HISTORY_LIMIT = 200;
+
+/**
+ * The players, loaded from disk once and then kept in memory: every read is
+ * served from here and every change lands here first. Keyed by lowercase
+ * username, the same key as the file name.
+ */
+let users: Map<string, User> | null = null;
+const keyById = new Map<string, string>();
+/** Accounts removed while the server runs, so a late write or the disk fallback can't bring them back. */
+const removedKeys = new Set<string>();
+/**
+ * Ids of those accounts. A change that read the account before it was deleted
+ * is refused, while a new account under the same name (a new id) is not.
+ */
+const removedIds = new Set<string>();
+
+/** Why the store refused an account save. Nothing was saved. */
+export type SaveRefusal =
+  /** The account was deleted, before or during the save. */
+  | 'account_gone'
+  /** The username belongs to another account (another id). */
+  | 'username_taken'
+  /** A password change or reset landed after the caller read the account (see `UpsertOptions.expectTokenVersion`). */
+  | 'account_changed';
+
+export class AccountSaveRefused extends Error {
+  constructor(readonly reason: SaveRefusal, username: string) {
+    super(`Refused to save ${username}: ${reason}`);
+    this.name = 'AccountSaveRefused';
+  }
+}
+
+export interface UpsertOptions {
+  /**
+   * Signs the account out everywhere: tokenVersion goes one past the version
+   * stored when the save runs, not the one the caller read, so a change that
+   * raced another one still revokes every token issued so far.
+   */
+  revokeSessions?: boolean;
+  /**
+   * Saves only if the stored tokenVersion is still this one, i.e. no password
+   * change or reset has landed since the caller read the account; otherwise
+   * refuses with 'account_changed'.
+   */
+  expectTokenVersion?: number;
+}
+
+/**
+ * Per-player save queue. Every save of a player, account change or game end,
+ * starts only once the one before it has finished, rename included, so an
+ * older snapshot can never land on top of a newer one.
+ */
+interface Writer {
+  /** Settles once every save queued so far has finished. */
+  tail: Promise<void>;
+  /** A game-end save that has not started yet: later game ends join it instead of queueing their own. */
+  queuedSave: Promise<void> | null;
+}
+const writers = new Map<string, Writer>();
+const ignore = (): void => undefined;
+const writeStats = { started: 0, coalesced: 0, failed: 0 };
+let tmpSeq = 0;
 
 function ensureDir(): void {
   if (!fs.existsSync(PLAYERS_DIR)) {
@@ -28,6 +99,19 @@ function filePathFor(username: string): string | null {
   return resolved;
 }
 
+/** Fills in fields older files don't have and applies the history cap. */
+function normalize(user: User): User {
+  if (!Array.isArray(user.games)) user.games = [];
+  if (typeof user.tokenVersion !== 'number') user.tokenVersion = 0;
+  // Anything but an explicit true (missing on older files) means no forced change.
+  user.mustChangePassword = user.mustChangePassword === true;
+  // Totals are counted before the cap, so a long history trimmed on load keeps its real counts.
+  if (typeof user.gamesPlayed !== 'number') user.gamesPlayed = user.games.length;
+  if (typeof user.gamesWon !== 'number') user.gamesWon = user.games.filter((g) => g.won).length;
+  if (user.games.length > GAME_HISTORY_LIMIT) user.games = user.games.slice(0, GAME_HISTORY_LIMIT);
+  return user;
+}
+
 function readFile(filePath: string): User | undefined {
   if (!fs.existsSync(filePath)) return undefined;
   let user: User;
@@ -37,66 +121,253 @@ function readFile(filePath: string): User | undefined {
     console.error(`Skipping unreadable player file: ${path.basename(filePath)}`);
     return undefined;
   }
-  if (!user || typeof user !== 'object') return undefined;
-  if (!user.games) user.games = [];
-  if (typeof user.tokenVersion !== 'number') user.tokenVersion = 0;
-  // Anything but an explicit true (missing on older files) means no forced change.
-  user.mustChangePassword = user.mustChangePassword === true;
-  return user;
+  if (!user || typeof user !== 'object' || typeof user.id !== 'string' || typeof user.username !== 'string') {
+    console.error(`Skipping player file without an id or username: ${path.basename(filePath)}`);
+    return undefined;
+  }
+  return normalize(user);
 }
 
-function writeFile(user: User): void {
-  const filePath = filePathFor(user.username);
-  if (!filePath) throw new Error(`Refusing to save player with invalid username: ${JSON.stringify(user.username)}`);
+const keyOf = (username: string) => username.toLowerCase();
+/** Callers get copies, so changing one never changes the store without a save. */
+const copy = (user: User): User => structuredClone(user);
+
+function cache(): Map<string, User> {
+  if (users) return users;
+  users = new Map();
   ensureDir();
-  // Write-then-rename so a crash or full disk mid-write never leaves a
-  // truncated player file behind: rename is atomic on the same filesystem.
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  for (const name of fs.readdirSync(PLAYERS_DIR)) {
+    if (!name.endsWith('.json')) continue;
+    const user = readFile(path.join(PLAYERS_DIR, name));
+    if (user) remember(user);
+  }
+  return users;
+}
+
+function remember(user: User): void {
+  const map = cache();
+  const key = keyOf(user.username);
+  const previous = map.get(key);
+  if (previous && previous.id !== user.id) keyById.delete(previous.id);
+  map.set(key, user);
+  keyById.set(user.id, key);
+  removedKeys.delete(key);
+}
+
+function entryById(id: string): [string, User] | undefined {
+  const map = cache();
+  const key = keyById.get(id);
+  const user = key ? map.get(key) : undefined;
+  return key && user ? [key, user] : undefined;
+}
+
+function tmpPathFor(filePath: string): string {
+  tmpSeq += 1;
+  return `${filePath}.${process.pid}.${tmpSeq}.tmp`;
+}
+
+/**
+ * Write-then-rename, so a crash never leaves a truncated file, and all of it
+ * off the event loop: a slow disk here once froze every room for 10 s.
+ * Throws on failure, after removing the temp file.
+ */
+async function writeAtomic(filePath: string, data: string): Promise<void> {
+  const tmpPath = tmpPathFor(filePath);
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(user, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, filePath);
+    await fs.promises.mkdir(PLAYERS_DIR, { recursive: true });
+    await fs.promises.writeFile(tmpPath, data, 'utf-8');
+    await fs.promises.rename(tmpPath, filePath);
   } catch (err) {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {
-      // best effort
-    }
+    await fs.promises.rm(tmpPath, { force: true }).catch(ignore);
     throw err;
   }
 }
 
+/** Runs a save of one player once every save of that player queued before it has finished. */
+function enqueue<T>(key: string, save: (writer: Writer) => Promise<T>): Promise<T> {
+  let writer = writers.get(key);
+  if (!writer) {
+    writer = { tail: Promise.resolve(), queuedSave: null };
+    writers.set(key, writer);
+  }
+  const own = writer;
+  const result = own.tail.then(() => save(own));
+  const tail = result.then(ignore, ignore);
+  own.tail = tail;
+  void tail.then(() => {
+    if (own.tail === tail) writers.delete(key);
+  });
+  return result;
+}
+
+/**
+ * Saves the player's in-memory state, game history included. Never throws:
+ * on failure the change stays in memory and the next save of that player
+ * writes it.
+ */
+async function writeLatest(key: string): Promise<void> {
+  const user = cache().get(key);
+  if (!user) return;
+  const filePath = filePathFor(user.username);
+  if (!filePath) {
+    writeStats.failed += 1;
+    console.error(`[userStore] not saving player with invalid username: ${JSON.stringify(user.username)}`);
+    return;
+  }
+  writeStats.started += 1;
+  // Serialized before the first await, so changes made while the write is in flight go in the next one.
+  const data = JSON.stringify(user, null, 2);
+  try {
+    await writeAtomic(filePath, data);
+  } catch (err) {
+    writeStats.failed += 1;
+    console.error(`[userStore] could not save ${user.username}; kept in memory, the next save retries:`, err);
+    return;
+  }
+  // Removed while this write was in flight: the rename may have put the file back.
+  if (removedKeys.has(key)) await fs.promises.rm(filePath, { force: true }).catch(ignore);
+}
+
+/** Queues a game-end save of one player, or joins the one already waiting to start. */
+function scheduleWrite(key: string): Promise<void> {
+  const waiting = writers.get(key)?.queuedSave;
+  if (waiting) {
+    writeStats.coalesced += 1;
+    return waiting;
+  }
+  const save = enqueue(key, (writer) => {
+    // From here on a game end needs a save of its own: this one may already have serialized.
+    writer.queuedSave = null;
+    return writeLatest(key);
+  });
+  // Saves never start in the call that queues them, so this is set before the save above clears it.
+  writers.get(key)!.queuedSave = save;
+  return save;
+}
+
+/** An account save keeps the history the store holds for that account: games and totals belong to recordGame. */
+function keepHistory(next: User, current: User | undefined): void {
+  if (!current || current.id !== next.id) return;
+  next.games = current.games;
+  next.gamesPlayed = current.gamesPlayed;
+  next.gamesWon = current.gamesWon;
+}
+
+/** Throws if `next` may not replace `current`, the account stored under its username right now. */
+function checkSave(next: User, current: User | undefined, options: UpsertOptions): void {
+  if (removedIds.has(next.id)) throw new AccountSaveRefused('account_gone', next.username);
+  if (current && current.id !== next.id) throw new AccountSaveRefused('username_taken', next.username);
+  if (options.expectTokenVersion !== undefined) {
+    if (!current) throw new AccountSaveRefused('account_gone', next.username);
+    if (current.tokenVersion !== options.expectTokenVersion) throw new AccountSaveRefused('account_changed', next.username);
+  }
+}
+
+/** tokenVersion never goes down, so a save from a stale copy can't make revoked tokens valid again. */
+function settleTokenVersion(next: User, current: User | undefined, options: UpsertOptions): void {
+  const stored = current?.tokenVersion ?? 0;
+  next.tokenVersion = Math.max(next.tokenVersion, options.revokeSessions ? stored + 1 : stored);
+}
+
 export const userStore = {
   all(): User[] {
-    ensureDir();
-    return fs
-      .readdirSync(PLAYERS_DIR)
-      .filter((f) => f.endsWith('.json'))
-      .map((f) => readFile(path.join(PLAYERS_DIR, f)))
-      .filter((u): u is User => Boolean(u));
+    return [...cache().values()].map(copy);
   },
   byUsername(username: string): User | undefined {
     const filePath = filePathFor(username);
-    return filePath ? readFile(filePath) : undefined;
+    if (!filePath) return undefined;
+    const key = keyOf(username);
+    let user = cache().get(key);
+    if (!user && !removedKeys.has(key)) {
+      // A file added while the server runs, e.g. by the seed script.
+      const fromDisk = readFile(filePath);
+      if (fromDisk && keyOf(fromDisk.username) === key && !keyById.has(fromDisk.id)) {
+        remember(fromDisk);
+        user = fromDisk;
+      }
+    }
+    return user ? copy(user) : undefined;
   },
   byId(id: string): User | undefined {
-    return this.all().find((u) => u.id === id);
+    const entry = entryById(id);
+    return entry ? copy(entry[1]) : undefined;
   },
-  upsert(user: User): void {
-    writeFile({ ...user, games: user.games ?? [] });
+  /**
+   * Creates or updates an account and resolves with it, as saved, once it is
+   * on disk. The save waits for any save of this player already in flight, so
+   * no older copy can be renamed over it afterwards. Reads keep returning the
+   * old account until it lands; a failed save rejects and leaves memory as it
+   * was.
+   *
+   * Callers usually read the account, await a password hash, then save, so
+   * the checks run when the save does, against what is stored then. It
+   * rejects with AccountSaveRefused, saving nothing, when the account was
+   * deleted in the meantime (even during the write: the delete wins), when
+   * the username now belongs to another account, or when
+   * `options.expectTokenVersion` no longer matches.
+   *
+   * Game history belongs to recordGame: an existing account keeps its stored
+   * games and totals, so a password change that read the account before a
+   * game ended can't drop that game. tokenVersion never goes down; see
+   * UpsertOptions for signing the account out.
+   */
+  async upsert(user: User, options: UpsertOptions = {}): Promise<User> {
+    const filePath = filePathFor(user.username);
+    if (!filePath) throw new Error(`Refusing to save player with invalid username: ${JSON.stringify(user.username)}`);
+    const key = keyOf(user.username);
+    const next = normalize(copy({ ...user, games: user.games ?? [] }));
+    return enqueue(key, async () => {
+      const current = cache().get(key);
+      checkSave(next, current, options);
+      settleTokenVersion(next, current, options);
+      keepHistory(next, current);
+      await writeAtomic(filePath, JSON.stringify(next, null, 2));
+      if (removedIds.has(next.id)) {
+        // Deleted while the write was in flight: the rename may have put the file back.
+        await fs.promises.rm(filePath, { force: true }).catch(ignore);
+        throw new AccountSaveRefused('account_gone', next.username);
+      }
+      // Games that ended during the write stay in memory; the save they queued runs next and writes them.
+      keepHistory(next, cache().get(key));
+      remember(next);
+      return copy(next);
+    });
   },
   remove(id: string): boolean {
-    const user = this.byId(id);
-    if (!user) return false;
+    const entry = entryById(id);
+    if (!entry) return false;
+    const [key, user] = entry;
     const filePath = filePathFor(user.username);
     if (!filePath) return false;
-    fs.unlinkSync(filePath);
+    fs.rmSync(filePath, { force: true });
+    cache().delete(key);
+    keyById.delete(id);
+    removedKeys.add(key);
+    removedIds.add(id);
     return true;
   },
-  /** Appends a finished-game record to a player's permanent file. */
-  recordGame(userId: string, record: User['games'][number]): void {
-    const user = this.byId(userId);
-    if (!user) return;
-    user.games = [record, ...(user.games ?? [])];
-    writeFile(user);
+  /**
+   * Adds a finished game to the front of a player's history (capped at
+   * GAME_HISTORY_LIMIT) and saves it in the background. Never throws and
+   * never blocks on disk: it runs at game end, inside socket handlers and
+   * timers that every room shares.
+   */
+  recordGame(userId: string, record: GameRecord): void {
+    const entry = entryById(userId);
+    if (!entry) return;
+    const [key, user] = entry;
+    user.games.unshift(record);
+    if (user.games.length > GAME_HISTORY_LIMIT) user.games.length = GAME_HISTORY_LIMIT;
+    user.gamesPlayed = (user.gamesPlayed ?? 0) + 1;
+    if (record.won) user.gamesWon = (user.gamesWon ?? 0) + 1;
+    void scheduleWrite(key);
+  },
+  /** Resolves once every queued save has finished (or failed). */
+  async flush(): Promise<void> {
+    while (writers.size) await Promise.all([...writers.values()].map((w) => w.tail));
+  },
+  /** Background save counters, for tests and the load harness. */
+  writeStats(): { started: number; coalesced: number; failed: number; inFlight: number } {
+    return { ...writeStats, inFlight: writers.size };
   },
 };
