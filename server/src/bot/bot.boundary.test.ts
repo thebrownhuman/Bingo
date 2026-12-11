@@ -21,6 +21,7 @@ import { partyStore } from '../party/party.store';
 import { BotAgent } from './bot.agent';
 import { InProcessHub } from './bot.inprocess';
 import { BotPool } from './bot.pool';
+import { BotService } from './bot.service';
 import { simulateGame } from './bot.sim';
 import { chooseCall, seededRng, uncalledNumbers } from './bot.strategy';
 
@@ -107,6 +108,56 @@ describe('information boundary on the real engine', () => {
     expect(new Set(spy.mock.calls.map((c) => c[1]))).toEqual(new Set(['bot-hard', 'bot-normal']));
     // The three boards differ, so "only my own board" is a real check.
     expect(new Set([...layouts.values()].map((l) => l.join(','))).size).toBe(3);
+    expectOnlyOwnBoards((id) => layouts.get(id)!);
+  });
+});
+
+describe('information boundary in the product (bot service + addBot)', () => {
+  let service: BotService;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    gameEngine.onStateChange(() => {});
+    gameEngine.onPartyClosed(() => {});
+    gameEngine.onPlayerRemoved(() => {});
+    service = new BotService({ seed: 21, thinkMs: [100, 300], log: () => {} });
+  });
+
+  afterEach(() => {
+    for (const party of partyStore.all()) gameEngine.closeParty(party);
+    service.shutdown();
+    gameEngine.stopAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('bots added by the host see only their own board across a whole game with two people', async () => {
+    const party = gameEngine.createParty('host', 'Host', 'admin');
+    const room = party.roomCode;
+    gameEngine.joinParty(room, 'p2', 'P2', 'player');
+    const bots = (['easy', 'normal', 'hard'] as const).map((level) => gameEngine.addBot(room, 'host', level).botUserId);
+    const identity = Array.from({ length: 25 }, (_, i) => i + 1);
+    for (const [id, layout] of [['host', identity], ['p2', [...identity].reverse()]] as const) {
+      gameEngine.setLayout(room, id, [...layout]);
+      gameEngine.setReady(room, id);
+    }
+    gameEngine.publishStateChange(party);
+    await vi.advanceTimersByTimeAsync(100);
+    gameEngine.startGame(room, 'host');
+    gameEngine.publishStateChange(party);
+
+    const layouts = new Map<string, readonly (number | null)[]>();
+    for (let t = 0; t < 120_000 && party.status === 'in_progress'; t += 100) {
+      for (const p of party.players.values()) if (p.layout.length === 25) layouts.set(p.userId, [...p.layout]);
+      const turn = party.turnOrder[party.currentTurnIndex];
+      if (turn === 'host' || turn === 'p2') {
+        gameEngine.callNumber(room, turn, uncalledNumbers(party.calledNumbers)[0]);
+        gameEngine.publishStateChange(party);
+      }
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(party.status).toBe('finished');
+    expect(new Set(spy.mock.calls.map((c) => c[1]))).toEqual(new Set(bots));
+    expect(new Set([...layouts.values()].map((l) => l.join(','))).size).toBe(5);
     expectOnlyOwnBoards((id) => layouts.get(id)!);
   });
 });
