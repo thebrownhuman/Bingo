@@ -499,7 +499,11 @@ async function main() {
     log(`accounts ready in ${((Date.now() - t0) / 1000).toFixed(1)}s: ${JSON.stringify(accountInfo)}`);
 
     const burstUsers = slots.flatMap((s) => s.users).slice(0, 50);
+    // Read the metrics once before the burst so the loop-delay histogram covers the burst alone.
+    await metricsApi.req('GET', '/metrics');
     const burst = await loginBurst(api, burstUsers, cache, secrets);
+    const afterBurst = await metricsApi.req('GET', '/metrics');
+    if (afterBurst.status === 200) burst.loopDelayMs = afterBurst.data.loopDelayMs;
     writeJson(path.join(opts.stateDir, 'tokens.json'), cache);
     for (const u of burstUsers) if (cache[u]) accounts[u].token = cache[u].token;
     log(`login burst: ${JSON.stringify(burst)}`);
@@ -896,6 +900,7 @@ function renderMarkdown(s) {
     ['Parties / sockets left after settle', `${s.cleanup.partiesLeft} / ${s.cleanup.socketsLeft}`],
     ['History expected / actual records', `${s.history.expected} / ${s.history.actual}${s.history.capped ? ` (${s.history.capped} players past the ${s.history.cap}-game list cap; checked by total)` : ''}`],
     ['Login burst (50) ms', fmtH(s.loginBurst.latency)],
+    ['Login burst loop delay max ms', s.loginBurst.loopDelayMs ? r1(s.loginBurst.loopDelayMs.max) : 'n/a'],
   ];
   for (const [k, v] of rows) lines.push(`| ${k} | ${v} |`);
   lines.push('', '## Checks', '');
