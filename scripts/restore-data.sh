@@ -55,7 +55,8 @@ if printf '%s\n' "$LIST" | grep -qE '(^/|(^|/)\.\.(/|$))'; then
   echo "archive has absolute or parent paths, refusing" >&2; exit 1
 fi
 # Extraction runs as root: only regular files and directories are allowed.
-if gzip -dc "$ARCHIVE" | tar -tvf - | grep -qvE '^[-d]'; then
+# (No grep -q: exiting early could SIGPIPE tar, and pipefail would hide the match.)
+if gzip -dc "$ARCHIVE" | tar -tvf - | grep -vE '^[-d]' >/dev/null; then
   echo "archive has links or special files, refusing" >&2; exit 1
 fi
 N=$(printf '%s\n' "$LIST" | grep -cE '(^|/)players/[^/]+\.json$' || true)
