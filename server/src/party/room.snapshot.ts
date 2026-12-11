@@ -1,0 +1,248 @@
+import { countCompletedLines } from '../game/board.util';
+import { CallRecord, PartyState, PartyStatus, PlayerState, Role } from '../types';
+import { isRoomCode } from './party.store';
+
+/**
+ * On-disk shape of one live room (`<rooms dir>/<CODE>.json`), so a party
+ * survives a server restart. Only game state goes in: never auth tokens,
+ * socket ids or presence (connected / last seen). Every restored player
+ * starts disconnected and has to come back on their own account.
+ */
+export const ROOM_SNAPSHOT_VERSION = 1;
+
+export interface PlayerSnapshot {
+  userId: string;
+  displayName: string;
+  role: Role;
+  layout: (number | null)[];
+  ready: boolean;
+  quit: boolean;
+  away: boolean;
+}
+
+export interface RoomSnapshotBody {
+  roomCode: string;
+  adminUserId: string;
+  status: PartyStatus;
+  maxPlayers: number;
+  /** Join order, which host hand-off relies on. */
+  players: PlayerSnapshot[];
+  turnOrder: string[];
+  currentTurnIndex: number;
+  calledNumbers: number[];
+  calls: CallRecord[];
+  winnerUserIds: string[];
+  createdAt: number;
+  finishedAt: number | null;
+}
+
+export interface RoomSnapshotFile {
+  version: typeof ROOM_SNAPSHOT_VERSION;
+  /** Epoch ms when this file was written; the restore expiry counts from here. */
+  savedAt: number;
+  room: RoomSnapshotBody;
+}
+
+export function snapshotBody(party: PartyState): RoomSnapshotBody {
+  return {
+    roomCode: party.roomCode,
+    adminUserId: party.adminUserId,
+    status: party.status,
+    maxPlayers: party.maxPlayers,
+    players: [...party.players.values()].map((p) => ({
+      userId: p.userId,
+      displayName: p.displayName,
+      role: p.role,
+      layout: [...p.layout],
+      ready: p.ready,
+      quit: p.quit,
+      away: p.away,
+    })),
+    turnOrder: [...party.turnOrder],
+    currentTurnIndex: party.currentTurnIndex,
+    calledNumbers: [...party.calledNumbers],
+    calls: party.calls.map((c) => ({ number: c.number, byUserId: c.byUserId, auto: c.auto, at: c.at })),
+    winnerUserIds: [...party.winnerUserIds],
+    createdAt: party.createdAt,
+    finishedAt: party.finishedAt,
+  };
+}
+
+export type ParseResult = { ok: true; party: PartyState; savedAt: number } | { ok: false; error: string };
+
+class InvalidSnapshot extends Error {}
+
+function fail(message: string): never {
+  throw new InvalidSnapshot(message);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const STATUSES: readonly PartyStatus[] = ['setup', 'in_progress', 'finished'];
+const ROLES: readonly Role[] = ['super_admin', 'admin', 'player'];
+const MAX_ID_LENGTH = 128;
+const MAX_NAME_LENGTH = 200;
+const MAX_PLAYERS_LIMIT = 8;
+
+function isEpochMs(n: unknown): n is number {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0;
+}
+
+function isBoardNumber(n: unknown): n is number {
+  return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 25;
+}
+
+function shortString(value: unknown, max: number, label: string): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > max) fail(`${label} must be a non-empty string`);
+  return value;
+}
+
+function bool(value: unknown, label: string): boolean {
+  if (typeof value !== 'boolean') fail(`${label} must be a boolean`);
+  return value;
+}
+
+function uniqueIds(value: unknown, known: Set<string>, label: string): string[] {
+  if (!Array.isArray(value)) fail(`${label} must be an array`);
+  const ids = value.map((id) => shortString(id, MAX_ID_LENGTH, label));
+  if (new Set(ids).size !== ids.length) fail(`${label} has duplicates`);
+  for (const id of ids) if (!known.has(id)) fail(`${label} names someone who is not in the room`);
+  return ids;
+}
+
+function parseLayout(value: unknown, label: string): (number | null)[] {
+  if (!Array.isArray(value) || value.length !== 25) fail(`${label} must have 25 cells`);
+  const filled = value.filter((n) => n !== null);
+  if (!filled.every(isBoardNumber)) fail(`${label} has a cell outside 1-25`);
+  if (new Set(filled).size !== filled.length) fail(`${label} repeats a number`);
+  return value as (number | null)[];
+}
+
+function parsePlayer(value: unknown, index: number, now: number): PlayerState {
+  const label = `players[${index}]`;
+  if (!isObject(value)) fail(`${label} must be an object`);
+  const role = value.role;
+  if (!ROLES.includes(role as Role)) fail(`${label}.role is unknown`);
+  return {
+    userId: shortString(value.userId, MAX_ID_LENGTH, `${label}.userId`),
+    displayName: shortString(value.displayName, MAX_NAME_LENGTH, `${label}.displayName`),
+    role: role as Role,
+    layout: parseLayout(value.layout, `${label}.layout`),
+    ready: bool(value.ready, `${label}.ready`),
+    quit: bool(value.quit, `${label}.quit`),
+    away: bool(value.away, `${label}.away`),
+    // Presence is never restored: everyone starts offline until they reconnect.
+    connected: false,
+    disconnectedAt: null,
+    lastSeenAt: now,
+    linesCompleted: 0,
+  };
+}
+
+function parseBody(room: unknown, now: number): PartyState {
+  if (!isObject(room)) fail('room must be an object');
+  const roomCode = room.roomCode;
+  if (!isRoomCode(roomCode)) fail('roomCode is not a room code');
+  const status = room.status as PartyStatus;
+  if (!STATUSES.includes(status)) fail('status is unknown');
+  const maxPlayers = room.maxPlayers;
+  if (!Number.isInteger(maxPlayers) || (maxPlayers as number) < 2 || (maxPlayers as number) > MAX_PLAYERS_LIMIT) {
+    fail('maxPlayers is out of range');
+  }
+  if (!Array.isArray(room.players) || room.players.length === 0 || room.players.length > (maxPlayers as number)) {
+    fail('players must list 1..maxPlayers players');
+  }
+  const players = room.players.map((p, i) => parsePlayer(p, i, now));
+  const byId = new Map(players.map((p) => [p.userId, p]));
+  if (byId.size !== players.length) fail('players has duplicate userIds');
+  const known = new Set(byId.keys());
+
+  const adminUserId = shortString(room.adminUserId, MAX_ID_LENGTH, 'adminUserId');
+  if (!known.has(adminUserId)) fail('adminUserId is not in the room');
+
+  const turnOrder = uniqueIds(room.turnOrder, known, 'turnOrder');
+  const currentTurnIndex = room.currentTurnIndex;
+  if (!Number.isInteger(currentTurnIndex) || (currentTurnIndex as number) < 0) fail('currentTurnIndex is invalid');
+
+  if (!Array.isArray(room.calledNumbers) || !room.calledNumbers.every(isBoardNumber)) fail('calledNumbers is invalid');
+  const calledNumbers = [...(room.calledNumbers as number[])];
+  if (new Set(calledNumbers).size !== calledNumbers.length) fail('calledNumbers repeats a number');
+
+  if (!Array.isArray(room.calls) || room.calls.length !== calledNumbers.length) fail('calls must match calledNumbers');
+  const calls: CallRecord[] = room.calls.map((c, i) => {
+    if (!isObject(c)) fail(`calls[${i}] must be an object`);
+    if (c.number !== calledNumbers[i]) fail(`calls[${i}].number does not match calledNumbers`);
+    if (!isEpochMs(c.at)) fail(`calls[${i}].at is invalid`);
+    return {
+      number: c.number as number,
+      byUserId: shortString(c.byUserId, MAX_ID_LENGTH, `calls[${i}].byUserId`),
+      auto: bool(c.auto, `calls[${i}].auto`),
+      at: c.at,
+    };
+  });
+
+  const winnerUserIds = uniqueIds(room.winnerUserIds, known, 'winnerUserIds');
+  if (!isEpochMs(room.createdAt)) fail('createdAt is invalid');
+  const finishedAt = room.finishedAt;
+  if (finishedAt !== null && !isEpochMs(finishedAt)) fail('finishedAt is invalid');
+
+  if (status === 'setup') {
+    if (turnOrder.length || calledNumbers.length || winnerUserIds.length) fail('a room in setup has game data');
+    if (players.some((p) => p.quit || p.away)) fail('a room in setup has quit or away players');
+    if (players.some((p) => p.ready && p.layout.includes(null))) fail('a ready player has an unfinished board');
+  } else {
+    // A started game: every board is full, and the turn points at someone still playing.
+    if (players.some((p) => p.layout.includes(null))) fail('a started game has an unfinished board');
+    for (const id of turnOrder) if (byId.get(id)!.quit) fail('turnOrder names a player who quit');
+  }
+  if (status === 'in_progress') {
+    if (turnOrder.length === 0 || (currentTurnIndex as number) >= turnOrder.length) fail('turn is out of range');
+    if (winnerUserIds.length) fail('a game in progress has winners');
+    if (finishedAt !== null) fail('a game in progress has finishedAt');
+  }
+  if (status === 'finished') {
+    if (finishedAt === null) fail('a finished game has no finishedAt');
+    if (winnerUserIds.length === 0) fail('a finished game has no winner');
+  }
+
+  // Derived, so recomputed rather than trusted.
+  for (const p of players) p.linesCompleted = status === 'setup' ? 0 : countCompletedLines(p.layout, calledNumbers);
+  if (status !== 'in_progress') for (const p of players) p.away = false;
+
+  return {
+    roomCode: roomCode as string,
+    adminUserId,
+    status,
+    maxPlayers: maxPlayers as number,
+    players: byId,
+    turnOrder,
+    currentTurnIndex: currentTurnIndex as number,
+    calledNumbers,
+    calls,
+    winnerUserIds,
+    createdAt: room.createdAt as number,
+    finishedAt: finishedAt as number | null,
+  };
+}
+
+/**
+ * Validates a snapshot read from disk and rebuilds the party from it. Nothing
+ * in the file is trusted: shape, ranges and cross-references are all checked,
+ * derived fields are recomputed, and presence starts offline. `expectedCode`
+ * is the file name's room code, which must match the one inside.
+ */
+export function parseRoomSnapshot(raw: unknown, expectedCode?: string, now: number = Date.now()): ParseResult {
+  try {
+    if (!isObject(raw)) fail('not an object');
+    if (raw.version !== ROOM_SNAPSHOT_VERSION) fail(`unsupported version ${JSON.stringify(raw.version)}`);
+    if (!isEpochMs(raw.savedAt)) fail('savedAt is invalid');
+    const party = parseBody(raw.room, now);
+    if (expectedCode !== undefined && party.roomCode !== expectedCode) fail('room code does not match the file name');
+    return { ok: true, party, savedAt: raw.savedAt };
+  } catch (err) {
+    if (err instanceof InvalidSnapshot) return { ok: false, error: err.message };
+    throw err;
+  }
+}

@@ -251,7 +251,29 @@ It validates the archive, takes a safety backup of the current data, runs
 and waits for the server to be healthy. If a step fails it prints the safety backup path
 and the command to roll back.
 
-### 5. Behind Cloudflare
+### 5. Live rooms across restarts
+
+Parties survive a redeploy, a container restart or a crash. The server keeps one
+snapshot per live room in `data/rooms/<CODE>.json` in the `bingo-data` volume
+(`BINGO_ROOMS_DIR` overrides the folder). Snapshots hold boards, calls, turn order, host
+and flags, never tokens. They are written about once a second while a room changes,
+and once more on a graceful stop (`docker compose stop`/`up -d`, SIGTERM). A room's file
+is deleted when the room ends or empties.
+
+On boot, snapshots under 2 hours old are restored before the server accepts connections;
+older ones are deleted. Every player gets 60 seconds to reconnect. A game stays paused
+until someone is back, then the turn countdown starts fresh. Anyone still offline after
+that is marked away and their turns are auto-called, as usual. Open pages find their
+room again on their own; if it is not there any more, the player sees "You're no longer
+in room X" and lands in the lobby.
+
+A file that is unreadable or fails validation is renamed `*.bad` and kept for a look;
+it is safe to delete. If the folder itself cannot be read (for example a root-owned
+volume, see step 3), the server logs it and starts with no rooms. Backups (step 4)
+include `data/rooms` like everything else in the volume; after a restore, only rooms
+under 2 hours old come back.
+
+### 6. Behind Cloudflare
 
 The public site sits behind Cloudflare. nginx (`client/nginx/`) is configured for that:
 
@@ -299,7 +321,7 @@ external origin is needed (fonts, images), add it to the policy in that script.
 The e2e win test serves its pages with this same policy (`e2e/support/csp.ts` runs the
 script on the served `index.html`) and fails on any violation in the console.
 
-### 6. One-command deploy to a remote host
+### 7. One-command deploy to a remote host
 
 `scripts/deploy.sh [git-ref]` ships a commit to a docker host over ssh and rolls back by
 itself if the new version does not come up healthy. Run it from your dev machine
@@ -322,7 +344,8 @@ this machine, which is how it is tested.
 What it does, in order: refuses a ref that is not on origin and prints the SHA; streams
 `git archive` into `APP_DIR-incoming`; checks docker, `.env` and disk; **refuses while
 players look active** (socket.io lines in the client nginx log within `LIVE_WINDOW`, or
-open non-loopback connections: a deploy drops everyone's connection for a moment;
+open non-loopback connections: a deploy drops everyone's connection for a moment, and
+parties come back afterwards (step 5);
 `--force` overrides and prints what it saw); backs up the data volume with
 `scripts/backup-data.sh` (run with bash; the archive path is its last output line, and a
 failed or unreadable backup aborts); carries over `.env`,

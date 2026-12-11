@@ -4,6 +4,12 @@ import { PartyState } from '../types';
 const parties = new Map<string, PartyState>();
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no O/0/I/1, avoids visual confusion
+const ROOM_CODE_PATTERN = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/;
+
+/** A well-formed room code (upper case). Also safe to use as a file name. */
+export function isRoomCode(value: unknown): value is string {
+  return typeof value === 'string' && ROOM_CODE_PATTERN.test(value);
+}
 
 function generateRoomCode(): string {
   let code: string;
@@ -43,5 +49,14 @@ export const partyStore = {
   },
   all(): PartyState[] {
     return [...parties.values()];
+  },
+  /** Puts back a party restored from a snapshot. Refuses a code already in use. */
+  add(party: PartyState): void {
+    if (parties.has(party.roomCode)) throw new Error(`Room ${party.roomCode} already exists.`);
+    parties.set(party.roomCode, party);
+  },
+  /** Forgets every party (server shutdown, after the final snapshot; tests). */
+  clear(): void {
+    parties.clear();
   },
 };

@@ -8,6 +8,9 @@ import { playersRouter } from './players/players.routes';
 import { userStore } from './db/userStore';
 import { registerSocketHandlers, SocketOptions } from './socket/socket';
 import { allowedOriginsFromEnv, corsDelegate, requestOriginAllowed } from './security/origins';
+import { gameEngine } from './game/game.engine';
+import { partyStore } from './party/party.store';
+import { RoomPersistence } from './party/room.persistence';
 
 /** Matches the reverse proxy's route so requests behind /bingo (LAN nginx container and the public Cloudflare deploy alike) reach this same endpoint. */
 export const SOCKET_IO_PATH = '/bingo/socket.io';
@@ -17,13 +20,28 @@ export const MAX_HTTP_BUFFER_SIZE = 16_000;
 export interface ServerOptions extends SocketOptions {
   /** Extra browser origins allowed to call the API and open sockets. Defaults to ALLOWED_ORIGINS; same-origin is always allowed. */
   allowedOrigins?: string[];
+  /**
+   * Directory for live room snapshots, so parties survive a restart (see
+   * RoomPersistence). Off when unset: only the real entry point turns it on,
+   * so tests that don't ask for it never touch the disk.
+   */
+  roomsDir?: string;
+  /** Tests flush faster than the 1s default. */
+  roomFlushIntervalMs?: number;
 }
 
 export interface BingoServer {
   httpServer: HttpServer;
   io: Server;
-  /** Stops background work (presence watchdog) and closes every connection plus the HTTP server. */
+  /**
+   * Stops background work (presence watchdog) and closes every connection
+   * plus the HTTP server. With room snapshots on, once every socket is
+   * dropped it stops the game timers, writes a final snapshot of every room
+   * and forgets them, the same as a process exit would.
+   */
   close(): Promise<void>;
+  /** Loads room snapshots and puts those rooms back. Resolves with how many came back (0 with snapshots off). */
+  restoreRooms(): Promise<number>;
 }
 
 export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
@@ -65,23 +83,85 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
     },
   });
   const stopSocketHandlers = registerSocketHandlers(io, options);
+  const persistence = options.roomsDir
+    ? new RoomPersistence({ dir: options.roomsDir, rooms: () => partyStore.all(), flushIntervalMs: options.roomFlushIntervalMs })
+    : null;
+  let closing: Promise<void> | null = null;
   return {
     httpServer,
     io,
     close: () =>
-      new Promise<void>((resolve) => {
+      (closing ??= (async () => {
         stopSocketHandlers();
-        // io.close also closes the attached HTTP server. Then let game-end saves still in flight finish.
-        io.close(() => {
-          userStore.flush().then(resolve, resolve);
-        });
-      }),
+        // io.close also closes the attached HTTP server. It drops every socket
+        // synchronously, before its first await, and closes the transports
+        // rather than sending a disconnect packet, so clients see a dropped
+        // connection and keep retrying until the next server is up.
+        const ioClosed = new Promise<void>((resolve) => io.close(() => resolve()));
+        if (persistence) {
+          // No socket can change a room now; stop the timers too, so nothing
+          // moves mid-snapshot. Then the rooms live only on disk until next boot.
+          gameEngine.stopAllTimers();
+          await persistence.close();
+          partyStore.clear();
+        }
+        await ioClosed;
+        // Then let game-end saves still in flight finish.
+        await userStore.flush().catch(() => undefined);
+      })()),
+    restoreRooms: async () => {
+      if (!persistence) return 0;
+      const restored = await restoreRooms(persistence);
+      persistence.start();
+      return restored;
+    },
   };
 }
 
+/**
+ * Puts back every room `persistence` could load, newest first. A room is
+ * skipped if one of its players is already live in a newer restored room
+ * (a player can only be in one live party), which only a hand-edited or
+ * badly out-of-date file could cause. If the rooms folder cannot be read at
+ * all, this logs it and restores nothing; saving keeps trying (and logs its
+ * own failures once per room).
+ */
+async function restoreRooms(persistence: RoomPersistence): Promise<number> {
+  let report: Awaited<ReturnType<RoomPersistence['load']>>;
+  try {
+    report = await persistence.load();
+  } catch (err) {
+    // Saved rooms are a nice-to-have: a bad rooms folder must never stop the server starting.
+    console.error('[rooms] could not read saved rooms, starting with none:', err);
+    return 0;
+  }
+  let restored = 0;
+  for (const { party, savedAt } of report.rooms) {
+    const clash =
+      party.status !== 'finished' &&
+      [...party.players.values()].some((p) => !p.quit && gameEngine.findLiveParty(p.userId));
+    if (clash || partyStore.get(party.roomCode)) {
+      console.warn(`[rooms] skipping ${party.roomCode}: a player in it is already in another restored room`);
+      await persistence.discard(party.roomCode);
+      continue;
+    }
+    gameEngine.restoreParty(party);
+    persistence.adopt(party, savedAt);
+    restored += 1;
+  }
+  if (restored || report.expired.length || report.invalid.length) {
+    console.log(
+      `[rooms] restored ${restored} room(s); dropped ${report.expired.length} expired, skipped ${report.invalid.length} invalid`
+    );
+  }
+  return restored;
+}
+
 /** Listens on `port` (0 = any free port) on 0.0.0.0, so other devices on the same LAN can reach it. Resolves with the bound port. */
-export function startServer(port: number, options: ServerOptions = {}): Promise<BingoServer & { port: number }> {
+export async function startServer(port: number, options: ServerOptions = {}): Promise<BingoServer & { port: number }> {
   const server = createBingoServer(options);
+  // Rooms come back before anyone can connect, so a reconnecting player finds theirs.
+  await server.restoreRooms();
   return new Promise((resolve) => {
     server.httpServer.listen(port, '0.0.0.0', () => {
       const address = server.httpServer.address();

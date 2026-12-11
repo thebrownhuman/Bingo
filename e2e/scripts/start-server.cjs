@@ -9,7 +9,11 @@
  * 4. Clears the forced password change the seed sets on every account, so
  *    these accounts sign straight in to the lobby. (Accounts the tests create
  *    or reset through the admin API keep the flag, as in production.)
- * 5. Starts the server on PORT.
+ * 5. Starts the server on PORT, saving live rooms under E2E_DATA_DIR/rooms.
+ * 6. If E2E_CONTROL_PORT is set, listens there on localhost for
+ *    POST /restart (add ?dropRooms=1 to delete the saved rooms first): the
+ *    server closes the way it does on SIGTERM and starts again on the same
+ *    port, so restart.spec.ts can check that parties survive a restart.
  *
  * Playwright's webServer passes every value in through env (see playwright.config.ts).
  */
@@ -25,6 +29,7 @@ if (!dataDir) throw new Error('E2E_DATA_DIR is not set');
 fs.rmSync(dataDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(dataDir, 'players'), { recursive: true });
 process.env.BINGO_PLAYERS_DIR = path.join(dataDir, 'players');
+process.env.BINGO_ROOMS_DIR = path.join(dataDir, 'rooms');
 
 // Transpile the server's TypeScript on the fly with its own ts-node.
 const serverRequire = createRequire(path.join(serverDir, 'package.json'));
@@ -36,10 +41,9 @@ serverRequire('ts-node').register({
 const { runSeed } = serverRequire('./src/db/seed.ts');
 const { userStore } = serverRequire('./src/db/userStore.ts');
 
-// Seeding and account saves are async: wait for every one before the server starts.
-(async () => {
+/** Seeds the accounts; every save is awaited, so the server starts with them all on disk. */
+async function seed() {
   await runSeed([], process.env, undefined, (line) => console.log(`[seed] ${line}`));
-
   const seededAdmin = userStore.byUsername('admin');
   for (const username of (process.env.E2E_EXTRA_ADMINS ?? '').split(',').filter(Boolean)) {
     if (userStore.byUsername(username)) continue;
@@ -50,9 +54,57 @@ const { userStore } = serverRequire('./src/db/userStore.ts');
     if (user.mustChangePassword) await userStore.upsert({ ...user, mustChangePassword: false });
   }
   console.log('[seed] Cleared the forced password change on the seeded accounts');
+}
 
-  serverRequire('./src/index.ts');
-})().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const http = require('node:http');
+const { startServer } = serverRequire('./src/app.ts');
+const { installProcessHandlers } = serverRequire('./src/process.handlers.ts');
+const { roomsDirFromEnv } = serverRequire('./src/party/room.persistence.ts');
+
+const port = Number(process.env.PORT) || 3000;
+const roomsDir = roomsDirFromEnv();
+let server;
+
+async function start() {
+  server = await startServer(port, { roomsDir });
+  console.log(`Bingo Party server listening on port ${server.port}`);
+}
+
+/** Test-only: a restart in this process, through the same close and boot paths a redeploy takes. */
+async function restart(dropRooms) {
+  await server.close();
+  if (dropRooms) fs.rmSync(roomsDir, { recursive: true, force: true });
+  await start();
+}
+
+/** Test-only control: POST /restart, on localhost (see the header comment). */
+function listenForRestarts(controlPort) {
+  http
+    .createServer((req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      if (req.method !== 'POST' || url.pathname !== '/restart') {
+        res.writeHead(404).end();
+        return;
+      }
+      restart(url.searchParams.get('dropRooms') === '1').then(
+        () => res.writeHead(204).end(),
+        (err) => {
+          console.error('[e2e] restart failed:', err);
+          res.writeHead(500).end(String(err));
+        },
+      );
+    })
+    .listen(controlPort, '127.0.0.1', () => console.log(`[e2e] restart control on port ${controlPort}`));
+}
+
+seed()
+  .then(start)
+  .then(() => {
+    installProcessHandlers({ close: () => server.close() });
+    const controlPort = Number(process.env.E2E_CONTROL_PORT);
+    if (controlPort) listenForRestarts(controlPort);
+  })
+  .catch((err) => {
+    console.error('[e2e] server failed to start:', err);
+    process.exit(1);
+  });

@@ -16,6 +16,14 @@ export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 /** A finished party nobody has restarted or left within this window is closed by the sweep. */
 export const FINISHED_PARTY_TTL_MS = 10 * 60_000;
+/**
+ * After a server restart every restored player starts offline. This is how
+ * long they get to reconnect before the usual lapse applies (away mid-game,
+ * removed in setup). Longer than the normal 30s grace because a redeploy is
+ * the server's fault: container start plus the client's reconnect backoff
+ * (up to ~5s between tries) plus phones waking up all have to fit in it.
+ */
+export const RESTORE_GRACE_MS = 60_000;
 /** One generic message for every way a join can fail on the room itself, so room codes can't be probed. */
 export const JOIN_ERROR = 'Room not found or not joinable.';
 
@@ -29,6 +37,7 @@ export interface Timing {
   awayTurnDelayMs: number;
   abandonedGameMs: number;
   finishedPartyTtlMs: number;
+  restoreGraceMs: number;
 }
 
 export const DEFAULT_TIMING: Readonly<Timing> = {
@@ -38,6 +47,7 @@ export const DEFAULT_TIMING: Readonly<Timing> = {
   awayTurnDelayMs: AWAY_TURN_DELAY_MS,
   abandonedGameMs: ABANDONED_GAME_MS,
   finishedPartyTtlMs: FINISHED_PARTY_TTL_MS,
+  restoreGraceMs: RESTORE_GRACE_MS,
 };
 
 /** The timeouts actually in use. Defaults to the constants above; tests shorten them via `configureTiming`. */
@@ -625,7 +635,11 @@ export const gameEngine = {
     player.connected = false;
     player.disconnectedAt = Date.now();
     this.syncPresence(party);
+    this.startDisconnectGrace(roomCode, userId, timing.disconnectGraceMs, onResolved);
+  },
 
+  /** The grace countdown behind `handleDisconnect` (and a restored room's reconnect window). */
+  startDisconnectGrace(roomCode: string, userId: string, graceMs: number, onResolved: (party: PartyState) => void): void {
     const key = timerKey(roomCode, userId);
     this.clearDisconnectTimer(roomCode, userId);
     const timer = setTimeout(guardTimer('disconnect', () => {
@@ -650,8 +664,38 @@ export const gameEngine = {
 
       // handOffHost may have closed the party; only broadcast one still open.
       if (partyStore.get(roomCode) === currentParty) onResolved(currentParty);
-    }), timing.disconnectGraceMs);
+    }), graceMs);
     disconnectTimers.set(key, timer);
+  },
+
+  /**
+   * Brings back a party rebuilt from a snapshot after a server restart.
+   * Nobody is connected yet: players who were away stay away, everyone else
+   * gets `timing.restoreGraceMs` to reconnect before the normal lapse rules
+   * apply. A game in progress is paused (no turn timer, so nobody's turn is
+   * auto-called while the room is empty) and the abandon countdown starts;
+   * the first player back resumes it with a fresh turn window.
+   */
+  restoreParty(party: PartyState): void {
+    partyStore.add(party);
+    const now = Date.now();
+    const broadcast = (p: PartyState) => stateChangeListener?.(p);
+    for (const player of party.players.values()) {
+      player.connected = false;
+      player.lastSeenAt = now;
+      player.disconnectedAt = player.away ? null : now;
+      if (!player.away && !player.quit) this.startDisconnectGrace(party.roomCode, player.userId, timing.restoreGraceMs, broadcast);
+    }
+    this.syncPresence(party);
+  },
+
+  /** Cancels every game timer in every party (server shutdown, before the final snapshot). Party state is left as is. */
+  stopAllTimers(): void {
+    for (const t of [...disconnectTimers.values(), ...turnTimers.values(), ...abandonTimers.values()]) clearTimeout(t);
+    disconnectTimers.clear();
+    turnTimers.clear();
+    turnDeadlines.clear();
+    abandonTimers.clear();
   },
 
   /**
