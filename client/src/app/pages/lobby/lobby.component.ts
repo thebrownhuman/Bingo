@@ -48,6 +48,9 @@ export const DEFAULT_SEATS = 6;
     <header class="topbar">
       <div class="brand"><span class="brandmark" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span></span><span>Bingo Party</span></div>
       <span class="spacer"></span>
+      <button type="button" class="icon-btn icon-btn--plain js-leaderboard" aria-label="Leaderboard" (click)="openLeaderboard()">
+        <svg icon="trophy" />
+      </button>
       <button type="button" class="icon-btn icon-btn--plain" aria-label="How to play" aria-haspopup="dialog" (click)="howToPlay()">
         <svg icon="help" />
       </button>
@@ -136,6 +139,9 @@ export const DEFAULT_SEATS = 6;
             </div>
             <app-game-stats [profile]="p" />
             <app-game-list [games]="p.games" [limit]="3" />
+            <button type="button" class="btn btn--ghost btn--block js-leaderboard-card" (click)="openLeaderboard()">
+              <svg icon="trophy" />See the leaderboard
+            </button>
           </section>
         } @else {
           <section class="card card--flat">
@@ -306,6 +312,11 @@ export class LobbyComponent implements OnInit {
     this.socket.connect();
     void this.loadProfile();
     if (this.isAdminTier) void this.refreshUsers();
+  }
+
+  /** Friends ranked by wins: its own lazily loaded page. */
+  openLeaderboard(): void {
+    void this.router.navigate(['/leaderboard']);
   }
 
   howToPlay(): void {

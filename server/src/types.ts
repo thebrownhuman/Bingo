@@ -37,7 +37,18 @@ export interface User {
   gamesPlayed?: number;
   /** Games won, counted the same way as gamesPlayed. */
   gamesWon?: number;
+  /**
+   * When each recent game ended and whether this player won it, newest first:
+   * every game of the last RECENT_RESULTS_WINDOW_MS, however many, up to
+   * RECENT_RESULTS_LIMIT (see userStore). The week and month leaderboards
+   * count from it, since `games` stops at GAME_HISTORY_LIMIT. Files saved
+   * before it existed load with it seeded from `games`.
+   */
+  recent?: RecentResult[];
 }
+
+/** One recent game: when it ended (epoch ms) and 1 if this player won it, else 0. A pair keeps the file small. */
+export type RecentResult = [at: number, won: 0 | 1];
 
 export type PartyStatus = 'setup' | 'in_progress' | 'finished';
 

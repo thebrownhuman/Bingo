@@ -101,6 +101,16 @@ describe('LobbyComponent', () => {
     expect(el.querySelector('.lobby__admin')).toBeNull();
   });
 
+  it('opens the leaderboard from the top bar and from the stats card', async () => {
+    await setup();
+    btn('.js-leaderboard').click();
+    expect(router.navigate).toHaveBeenCalledWith(['/leaderboard']);
+    expect(btn('.js-leaderboard').getAttribute('aria-label')).toBe('Leaderboard');
+    (router.navigate as jasmine.Spy).calls.reset();
+    btn('.js-leaderboard-card').click();
+    expect(router.navigate).toHaveBeenCalledWith(['/leaderboard']);
+  });
+
   it('steps seats between 2 and 8 and creates a party with them', async () => {
     await setup();
     const seats = () => text('.stepper output');

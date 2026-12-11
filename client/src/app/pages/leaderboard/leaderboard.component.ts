@@ -1,0 +1,217 @@
+import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Location, NgTemplateOutlet } from '@angular/common';
+import { Router } from '@angular/router';
+import { ThemeService } from '../../core/theme.service';
+import { AvatarComponent } from '../../ui/avatar.component';
+import { IconComponent } from '../../ui/icon.component';
+import { SpinnerComponent } from '../../ui/spinner.component';
+import { Leaderboard, LeaderboardPeriod, LeaderboardRow, LeaderboardService } from './leaderboard.service';
+
+export const PERIODS: readonly { id: LeaderboardPeriod; label: string }[] = [
+  { id: 'all', label: 'All time' },
+  { id: 'month', label: 'This month' },
+  { id: 'week', label: 'This week' },
+];
+
+const MEDALS = ['Gold', 'Silver', 'Bronze'];
+
+/** "58%", or a dash for no games. */
+export function percent(rate: number): string {
+  return Number.isFinite(rate) ? `${Math.round(rate * 100)}%` : '–';
+}
+
+/** "12 games · 58% won · 3 in a row" */
+export function rowDetail(row: LeaderboardRow): string {
+  const parts = [`${row.games} ${row.games === 1 ? 'game' : 'games'}`, `${percent(row.winRate)} won`];
+  if (row.streak > 1) parts.push(`${row.streak} in a row`);
+  return parts.join(' · ');
+}
+
+/**
+ * Friends leaderboard: every account ranked by wins, then win rate, then
+ * games played, for all time, the last 30 days or the last 7. Your own row
+ * is highlighted, and shown under the list when it is past the rows sent.
+ * Loaded lazily from the lobby and the finished room's menu.
+ */
+@Component({
+  selector: 'app-leaderboard',
+  imports: [NgTemplateOutlet, AvatarComponent, IconComponent, SpinnerComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <header class="topbar topbar--back">
+      <button type="button" class="icon-btn icon-btn--plain js-back" aria-label="Back" (click)="back()">
+        <svg icon="back" />
+      </button>
+      <div class="brand"><svg icon="trophy" />Leaderboard</div>
+      <span class="spacer"></span>
+      <button type="button" class="icon-btn icon-btn--plain" aria-label="Switch light or dark theme"
+              [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
+        <svg icon="moon" />
+      </button>
+    </header>
+
+    <main class="main lb">
+      <div class="lb__hello">
+        <p class="eyebrow">Friends</p>
+        <h1 class="h1">Who's winning?</h1>
+      </div>
+
+      <div class="seg" role="tablist" aria-label="Period" (keydown)="onTabKey($event)">
+        @for (p of periods; track p.id) {
+          <button type="button" role="tab" class="js-tab" [id]="'lb-tab-' + p.id" aria-controls="lb-panel"
+                  [attr.aria-selected]="period() === p.id" [attr.tabindex]="period() === p.id ? 0 : -1"
+                  (click)="select(p.id)">{{ p.label }}</button>
+        }
+      </div>
+
+      <section class="card lb__card" id="lb-panel" role="tabpanel" [attr.aria-labelledby]="'lb-tab-' + period()"
+               [attr.aria-busy]="loading()">
+        @if (error(); as err) {
+          <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
+          <button type="button" class="btn btn--block js-retry" (click)="load(period())"><svg icon="refresh" />Try again</button>
+        } @else if (!board()) {
+          <div class="center lb__wait"><app-spinner label="Loading the leaderboard" /></div>
+        } @else if (board()!.rows.length === 0) {
+          <div class="empty js-empty">
+            <div class="empty__art" aria-hidden="true"><span></span><span></span><span></span></div>
+            <h2 class="h3">Play a game to get on the board</h2>
+            <p class="muted sm">{{ emptyHint() }}</p>
+          </div>
+        } @else {
+          <ol class="lb__list">
+            @for (r of board()!.rows; track $index) {
+              <ng-container *ngTemplateOutlet="row; context: { $implicit: r, i: $index }" />
+            }
+          </ol>
+          @if (meBelow(); as me) {
+            <p class="eyebrow lb__gap">Your place</p>
+            <ol class="lb__list">
+              <ng-container *ngTemplateOutlet="row; context: { $implicit: me, i: me.rank - 1 }" />
+            </ol>
+          }
+        }
+      </section>
+    </main>
+
+    <ng-template #row let-r let-i="i">
+      <li class="lb__row js-row" [class.lb__row--you]="r.you" [class.lb__row--medal]="r.rank <= 3"
+          [attr.aria-current]="r.you ? 'true' : null">
+        <span class="lb__rank lb__rank--{{ r.rank <= 3 ? r.rank : 'n' }}" aria-hidden="true">{{ r.rank }}</span>
+        <span class="vh">{{ rankLabel(r) }}</span>
+        <app-avatar [name]="r.displayName" [seat]="i" />
+        <span class="lb__t">
+          <span class="lb__n">{{ r.displayName }}@if (r.you) {<span class="chip chip--you"> You</span>}</span>
+          <span class="lb__s">{{ detail(r) }}</span>
+        </span>
+        <span class="lb__w"><b class="num">{{ r.wins }}</b><small> {{ r.wins === 1 ? 'win' : 'wins' }}</small></span>
+      </li>
+    </ng-template>
+  `,
+  styles: `
+    :host{display:contents}
+    .lb{max-width:640px;width:100%;margin:0 auto}
+    .lb__hello{display:flex;flex-direction:column;gap:4px;padding:4px 2px 0}
+    .brand .ic{color:var(--red-text)}
+    .lb__card{gap:0;padding:var(--s-2) var(--s-4)}
+    .lb__wait{min-height:160px}
+    .lb__list{display:flex;flex-direction:column}
+    .lb__gap{padding:var(--s-3) 0 0;border-top:var(--bw-edge) dotted var(--line);margin-top:var(--s-1)}
+    .lb__row{display:flex;align-items:center;gap:var(--s-3);min-height:64px;padding:8px 0;border-bottom:var(--bw-line) dashed var(--line)}
+    .lb__row:last-child{border-bottom:0}
+    .lb__row--you{margin:0 calc(-1 * var(--s-2));padding:8px var(--s-2);border-radius:var(--r-md);background:var(--inset);
+      box-shadow:inset 0 0 0 var(--bw-edge) var(--edge)}
+    .lb__rank{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font:700 15px/1 var(--font-display);color:var(--ink-2)}
+    .lb__rank--1,.lb__rank--2,.lb__rank--3{border:var(--bw-edge) solid var(--edge);box-shadow:var(--lift-1);color:#27211A}
+    .lb__rank--1{background:var(--mus)}
+    .lb__rank--2{background:#C9CDD3}
+    .lb__rank--3{background:#D08A4E}
+    .lb__t{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+    .lb__n{display:flex;align-items:center;gap:6px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+    .lb__row--medal .lb__n{font-size:var(--fs-lg)}
+    .lb__s{font-size:var(--fs-sm);color:var(--ink-2);line-height:1.3}
+    .lb__w{flex:none;display:flex;flex-direction:column;align-items:flex-end;line-height:1}
+    .lb__w b{font:700 26px/1 var(--font-display)}
+    .lb__w small{font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
+  `,
+})
+export class LeaderboardComponent implements OnInit {
+  readonly theme = inject(ThemeService);
+  private readonly service = inject(LeaderboardService);
+  private readonly router = inject(Router);
+  private readonly location = inject(Location);
+
+  readonly periods = PERIODS;
+  readonly period = signal<LeaderboardPeriod>('all');
+  /** Boards fetched on this visit, by period: switching back to a tab shows it at once while it refreshes. */
+  private readonly boards = signal<Partial<Record<LeaderboardPeriod, Leaderboard>>>({});
+  readonly loading = signal(false);
+  readonly error = signal<string | null>(null);
+  /** Guards against a slow answer for a tab the player already left. */
+  private requestSeq = 0;
+
+  readonly board = computed(() => this.boards()[this.period()] ?? null);
+  /** Your row, when the server sent it but it is past the rows in the list. */
+  readonly meBelow = computed(() => {
+    const b = this.board();
+    return b?.me && !b.rows.some((r) => r.you) ? b.me : null;
+  });
+  readonly emptyHint = computed(() =>
+    this.period() === 'all'
+      ? 'Finished games with friends count. Practice games and guests don’t.'
+      : `No finished games in the last ${this.period() === 'week' ? '7' : '30'} days yet.`
+  );
+  readonly detail = rowDetail;
+
+  ngOnInit(): void {
+    void this.load(this.period());
+  }
+
+  rankLabel(r: LeaderboardRow): string {
+    return r.rank <= 3 ? `${MEDALS[r.rank - 1]}, rank ${r.rank}` : `Rank ${r.rank}`;
+  }
+
+  select(period: LeaderboardPeriod): void {
+    if (period === this.period()) return;
+    this.period.set(period);
+    void this.load(period);
+  }
+
+  /** Arrow keys, Home and End move between the period tabs (WAI-ARIA tabs pattern). */
+  onTabKey(event: KeyboardEvent): void {
+    const i = PERIODS.findIndex((p) => p.id === this.period());
+    const last = PERIODS.length - 1;
+    const next =
+      event.key === 'ArrowRight' ? (i === last ? 0 : i + 1)
+      : event.key === 'ArrowLeft' ? (i === 0 ? last : i - 1)
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? last
+      : null;
+    if (next === null) return;
+    event.preventDefault();
+    this.select(PERIODS[next].id);
+    const tab = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(`#lb-tab-${PERIODS[next].id}`);
+    tab?.focus();
+  }
+
+  async load(period: LeaderboardPeriod): Promise<void> {
+    const seq = ++this.requestSeq;
+    this.loading.set(true);
+    this.error.set(null);
+    try {
+      const board = await this.service.get(period);
+      if (seq !== this.requestSeq) return;
+      this.boards.update((all) => ({ ...all, [period]: board }));
+    } catch {
+      if (seq !== this.requestSeq) return;
+      this.error.set('Could not load the leaderboard. Check your connection and try again.');
+    } finally {
+      if (seq === this.requestSeq) this.loading.set(false);
+    }
+  }
+
+  /** Back where you came from (the lobby or a finished room), or the lobby when opened directly. */
+  back(): void {
+    if (this.router.lastSuccessfulNavigation()?.previousNavigation) this.location.back();
+    else void this.router.navigate(['/lobby']);
+  }
+}

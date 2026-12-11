@@ -36,7 +36,7 @@ describe('P0 #5: atomic player file writes', () => {
     expect(from).toMatch(/\.tmp$/);
     expect(path.resolve(to)).toBe(path.resolve(dir, 'alice.json'));
     expect(fs.readdirSync(dir)).toEqual(['alice.json']);
-    expect(userStore.byUsername('alice')).toEqual({ ...alice, gamesPlayed: 0, gamesWon: 0 });
+    expect(userStore.byUsername('alice')).toEqual({ ...alice, gamesPlayed: 0, gamesWon: 0, recent: [] });
     rename.mockRestore();
   });
 
