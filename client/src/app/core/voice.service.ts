@@ -14,14 +14,16 @@ const GESTURES = ['touchend', 'click', 'keydown'] as const;
 
 /**
  * Says each called number aloud ("17") with the browser's own speech
- * synthesis: no library, no network. On by default, remembered in
+ * synthesis: no library, no network. Off by default: the player turns it on
+ * with the room menu's Voice switch, and the choice is remembered in
  * localStorage, separate from the sound effects. Where the browser has no
  * `speechSynthesis`, `supported` is false and the toggle is hidden.
  *
  * - Every call cancels whatever is still being said, so speech never falls
  *   behind a burst of auto-calls.
  * - iPhone Safari only speaks after speech was started inside a user
- *   gesture, so the first tap anywhere speaks a silent utterance.
+ *   gesture, so the first tap anywhere speaks a silent utterance. This is
+ *   armed even while Voice is off, so turning it on mid-game still works.
  * - Prefers an English voice at a natural rate.
  */
 @Injectable({ providedIn: 'root' })
@@ -32,8 +34,8 @@ export class VoiceService {
   /** Whether this browser can speak at all. */
   readonly supported = this.speech !== null;
 
-  private readonly _enabled = signal(readStored(this.browser, VOICE_KEY) !== '0');
-  /** The player's choice (on unless they turned it off). */
+  private readonly _enabled = signal(readStored(this.browser, VOICE_KEY) === '1');
+  /** The player's choice (off until they turn it on). */
   readonly enabled = this._enabled.asReadonly();
 
   private voice: SpeechSynthesisVoice | null = null;

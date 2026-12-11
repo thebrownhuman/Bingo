@@ -33,10 +33,10 @@ design export the visual language was pulled from.
 
 Bingo Party installs to a phone's home screen and opens full screen like an app, with no
 app store: **Install app** in the lobby (or the browser menu) on Android, **Share → Add to
-Home Screen** on iPhone. It plays sounds, says each called number aloud, buzzes on your turn
+Home Screen** on iPhone. It plays sounds, can say each called number aloud, buzzes on your turn
 and on a win (Android), keeps the screen on during a game, opens offline, and offers new
 versions with a toast instead of reloading mid-game. Sounds, Voice and Vibration are toggles
-in the room menu. Installing needs
+in the room menu; Voice starts off. Installing needs
 HTTPS (or `localhost`). Details, limits and how it is built: [docs/PHONE-APP.md](docs/PHONE-APP.md).
 
 ## Local development
