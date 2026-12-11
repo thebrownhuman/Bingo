@@ -14,8 +14,8 @@ describe('#16: TokenBucket', () => {
     expect([bucket.tryTake(), bucket.tryTake(), bucket.tryTake(), bucket.tryTake()]).toEqual([true, true, true, false]);
   });
 
-  it('defaults: 20 events/sec burst, 5 joins/min per account', () => {
-    expect(DEFAULT_RATE_LIMITS).toEqual({ eventBurst: 20, eventsPerSec: 20, joinBurst: 5, joinsPerMin: 5 });
+  it('defaults: 20 events/sec burst, 5 joins/min and 16 bot actions/min (burst 8) per account', () => {
+    expect(DEFAULT_RATE_LIMITS).toEqual({ eventBurst: 20, eventsPerSec: 20, joinBurst: 5, joinsPerMin: 5, botBurst: 8, botsPerMin: 16 });
   });
 });
 

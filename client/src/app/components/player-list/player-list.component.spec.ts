@@ -63,6 +63,17 @@ describe('playerRows / gameStatus / stripLabel', () => {
     expect(stripLabel(guestRow)).toBe('Visitor, guest. Online. 0 of 5 lines.');
   });
 
+  it('says the bot level in the strip label of a bot seat', () => {
+    const [botRow] = playerRows([p({ userId: 'bot-1', displayName: 'Bot 1', bot: { level: 'hard' } })], {
+      meId: 'me',
+      adminUserId: 'host',
+      currentTurnUserId: null,
+      status: 'in_progress',
+    });
+    expect(botRow.bot).toBe('Hard bot');
+    expect(stripLabel(botRow)).toBe('Bot 1, hard bot. Online. 0 of 5 lines.');
+  });
+
   it('marks nobody as on turn outside a game', () => {
     const setup = playerRows(players, { meId: 'me', adminUserId: 'host', currentTurnUserId: 'host', status: 'setup' });
     expect(setup.some((r) => r.isTurn)).toBeFalse();
@@ -104,6 +115,18 @@ describe('PlayerListComponent', () => {
     expect(el.querySelectorAll('.chip--guest').length).toBe(1);
     setup({ status: 'in_progress' }, withGuest);
     expect(el.querySelectorAll('.prow')[2].querySelector('.chip--guest')).not.toBeNull();
+  });
+
+  it('tags bot seats with their level and lets the host remove them', () => {
+    const withBot = [...players.slice(0, 2), p({ userId: 'bot-1', displayName: 'Bot 1', ready: true, bot: { level: 'easy' } })];
+    setup({ status: 'setup', showKick: true }, withBot);
+    const row = el.querySelectorAll('.prow')[2];
+    expect(row.querySelector('.chip--bot')?.textContent?.trim()).toBe('Easy bot');
+    expect(row.querySelector('.chip--guest')).toBeNull();
+    let kicked = '';
+    fixture.componentInstance.kick.subscribe((id: string) => (kicked = id));
+    row.querySelector<HTMLButtonElement>('[aria-label="Remove Bot 1 from the party"]')!.click();
+    expect(kicked).toBe('bot-1');
   });
 
   it('shows open seats with Invite and emits invite', () => {

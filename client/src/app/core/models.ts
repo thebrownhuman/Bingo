@@ -10,6 +10,9 @@ export type PartyStatus = 'setup' | 'in_progress' | 'finished';
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 
+/** Practice bot strength. */
+export type BotLevel = 'easy' | 'normal' | 'hard';
+
 export interface PublicPlayer {
   userId: string;
   displayName: string;
@@ -23,6 +26,11 @@ export interface PublicPlayer {
   quit: boolean;
   /** Joined through an invite link without an account. Never host; nothing saved. Missing from older servers. */
   guest?: boolean;
+  /**
+   * A practice bot (id `bot-…`): plays from the same public view as everyone,
+   * never hosts, has no profile. Null or missing for people.
+   */
+  bot?: { level: BotLevel } | null;
 }
 
 /** One entry per number called, in call order. */
@@ -58,6 +66,8 @@ export interface PublicPartyState {
   /** Server `Date.now()` when this state was sent — lets the client correct for clock skew. Missing from older servers. */
   serverNow?: number;
   yourLayout: (number | null)[];
+  /** A bot is (or was) in this game: practice, so nothing is recorded. Missing from older servers. */
+  practice?: boolean;
 }
 
 export interface AuthUser {

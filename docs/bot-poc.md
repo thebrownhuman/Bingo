@@ -1,8 +1,8 @@
 # Bingo bot: phase 1 proof of concept
 
-Status: phase 1 (strategy, elastic pool, engine demo). Nothing is wired
-into real rooms or the UI yet; phase 2 below covers that and waits for guest
-join to merge.
+Status: phase 2 done. Bots play in real rooms: **Practice vs bot** in the
+lobby and **Add bot** in room setup (see [phase 2 status](#phase-2-status)).
+Sections 1-4 are the phase 1 write-up (strategy, benchmark, pool, demo).
 
 Code: `server/src/bot/` (+ `server/scripts/bot/`).
 
@@ -15,6 +15,8 @@ Code: `server/src/bot/` (+ `server/scripts/bot/`).
 | `bot.agent.ts` | `BotAgent`: plays one seat, think delay, rematch, clean stop |
 | `bot.pool.ts` | `BotPool`: warm house bot, acquire/release, cap, metrics |
 | `bot.demo.ts` | 10 concurrent games on the real engine |
+| `bot.identity.ts` | `bot-<uuid>` seat ids, levels, `isBotSeat` (phase 2) |
+| `bot.service.ts` | `BotService`: the product's pool + hub, attaches agents to bot seats (phase 2) |
 
 Commands (from `server/`):
 
@@ -470,8 +472,50 @@ Pool: 1 warm bot -> 15 (14 active + 1 warm) -> back to 1 warm bot, in about 9 s.
 
 ## 5. Phase 2: wiring into the product
 
-Starts after guest join merges: bots reuse its "seat without an account,
-never host, no history" plumbing.
+### Phase 2 status
+
+Shipped on `feature/bot-phase2`. Decisions taken: any game with a bot is
+practice (no history for anyone in it); Easy/Normal/Hard all ship, with Hard
+described only as "Normal, plus an edge against predictable boards"; pool cap
+50; bots leave when their game ends and the host re-adds them for a rematch.
+
+- **Seats.** `bot-<uuid>` ids with `bot: { level }` on the seat and on
+  `PublicPlayer`. `gameEngine.addBot(roomCode, hostId, level)`: host only,
+  setup only, within the seat cap and the pool cap. Bots are named
+  "Bot N" (lowest free number), always connected (no heartbeat, no grace,
+  never away), never host. A room with only bots, or only bots and guests,
+  closes. A kick removes the bot and releases its agent.
+- **Events.** The engine keeps its primary listener (the socket layer) and
+  adds `subscribe(observer)` for more; `publishStateChange` notifies both.
+  The bot hub is an observer, so bots see every human call.
+- **BotService** (`server/src/bot/bot.service.ts`): one pool (cap 50,
+  think time 0.8-2.5 s), an in-process hub; reactions are coalesced per room.
+  Agents are released when the game finishes, the party closes or the seat
+  goes. Pool metrics (`active`, `peak`, `refused`, `games`) go to a log line.
+- **Practice.** `practice: true` on public state when any seat is a bot;
+  `recordGame` is skipped for everyone in such a game.
+- **Snapshots.** Bot seats persist with their level and are validated (id
+  and level match, host is never a bot); on restore a pool bot is
+  re-acquired for each and picks up mid-game. If the pool is full on
+  restore, the turn timer's auto-calls cover the seat.
+- **Sockets.** `party:practice { level }` (creates a room, adds one bot) and
+  `party:addBot { roomCode, level }`, both rate-limited per account (burst
+  8, 16 a minute) and refused for guests. Removing a bot is `party:kick`.
+- **Client.** Lobby **Practice vs bot** and host **Add bot** (setup cards,
+  and the room menu for a phone still arranging), each with a level picker; a bot chip with its level in the player list, strip, turn
+  banner, called numbers and game over; a "practice game, not saved" note on
+  game over. The session dialogs and the level picker are lazy-loaded, which
+  keeps the initial bundle under the 500 kB budget.
+- **Tests.** `bot.product.test.ts`, `socket.bots.test.ts`, the information
+  boundary test played through `addBot` with 2 humans and 3 bots, client
+  specs, and `e2e/tests/bots.spec.ts`.
+
+**Still open:** "keep bots for rematch"; pool metrics on an admin page
+rather than a log line; a separate "vs bots" record.
+
+### Original phase 2 plan
+
+Kept for reference; the status above is what shipped.
 
 **Engine/server hooks needed** (none were made in phase 1):
 

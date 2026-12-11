@@ -1,7 +1,8 @@
 import { countCompletedLines } from '../game/board.util';
-import { CallRecord, PartyState, PartyStatus, PlayerState, Role } from '../types';
+import { BotInfo, CallRecord, PartyState, PartyStatus, PlayerState, Role } from '../types';
 import { isRoomCode } from './party.store';
 import { isGuestId } from '../guest/guest.identity';
+import { isBotId, isBotLevel } from '../bot/bot.identity';
 
 /**
  * On-disk shape of one live room (`<rooms dir>/<CODE>.json`), so a party
@@ -21,6 +22,8 @@ export interface PlayerSnapshot {
   away: boolean;
   /** Guest seat (see PlayerState.guest). Missing in files written before guests existed, which means false. */
   guest?: boolean;
+  /** Practice bot seat and its level (see PlayerState.bot). Missing in files written before bots, which means null. */
+  bot?: BotInfo | null;
 }
 
 export interface RoomSnapshotBody {
@@ -61,6 +64,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       quit: p.quit,
       away: p.away,
       guest: p.guest,
+      bot: p.bot ? { level: p.bot.level } : null,
     })),
     turnOrder: [...party.turnOrder],
     currentTurnIndex: party.currentTurnIndex,
@@ -134,6 +138,14 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
   // The flag and the id must agree: a guest id is never an account, and an account id never a guest.
   if (guest !== isGuestId(userId)) fail(`${label}.guest does not match its userId`);
   if (guest && role !== 'player') fail(`${label} is a guest with an account role`);
+  let bot: BotInfo | null = null;
+  if (value.bot !== undefined && value.bot !== null) {
+    if (!isObject(value.bot) || !isBotLevel(value.bot.level)) fail(`${label}.bot has an unknown level`);
+    bot = { level: value.bot.level };
+  }
+  // Same rule for bots: the field and the id must agree.
+  if ((bot !== null) !== isBotId(userId)) fail(`${label}.bot does not match its userId`);
+  if (bot && (guest || role !== 'player')) fail(`${label} is a bot with a guest flag or an account role`);
   return {
     userId,
     displayName: shortString(value.displayName, MAX_NAME_LENGTH, `${label}.displayName`),
@@ -143,6 +155,7 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
     quit: bool(value.quit, `${label}.quit`),
     away: bool(value.away, `${label}.away`),
     guest,
+    bot,
     // Presence is never restored: everyone starts offline until they reconnect.
     connected: false,
     disconnectedAt: null,
@@ -172,6 +185,7 @@ function parseBody(room: unknown, now: number): PartyState {
   const adminUserId = shortString(room.adminUserId, MAX_ID_LENGTH, 'adminUserId');
   if (!known.has(adminUserId)) fail('adminUserId is not in the room');
   if (byId.get(adminUserId)!.guest) fail('the host is a guest');
+  if (byId.get(adminUserId)!.bot) fail('the host is a bot');
 
   const turnOrder = uniqueIds(room.turnOrder, known, 'turnOrder');
   const currentTurnIndex = room.currentTurnIndex;

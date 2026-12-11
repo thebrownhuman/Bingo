@@ -41,6 +41,15 @@ export interface User {
 
 export type PartyStatus = 'setup' | 'in_progress' | 'finished';
 
+/** Practice bot strength (see server/src/bot and docs/bot-poc.md). */
+export type BotLevel = 'easy' | 'normal' | 'hard';
+export const BOT_LEVELS: readonly BotLevel[] = ['easy', 'normal', 'hard'];
+
+/** A seat played by a server-side practice bot. */
+export interface BotInfo {
+  level: BotLevel;
+}
+
 export interface PlayerState {
   userId: string;
   displayName: string;
@@ -62,6 +71,14 @@ export interface PlayerState {
    * game history.
    */
   guest: boolean;
+  /**
+   * Played by a practice bot added by the host (user id `bot-...`), or null
+   * for a person. Like a guest it has no account, is never host and never
+   * gets history; it is always connected and exempt from presence rules.
+   * Any game with a bot seat is a practice game: nothing is recorded for
+   * anyone in it.
+   */
+  bot: BotInfo | null;
   /**
    * Disconnect grace ran out during a game in progress. The player stays in
    * the game (board, turn order, can still win); their turns are auto-called
@@ -114,6 +131,8 @@ export interface PublicPlayer {
   quit: boolean;
   /** Playing on a guest pass, not an account: clients show a "Guest" tag. */
   guest: boolean;
+  /** A practice bot and its level, or null for a person: clients show a "Bot" tag. */
+  bot: BotInfo | null;
 }
 
 /**
@@ -148,6 +167,14 @@ export interface PublicPlayer {
  * room left with only guests (no account to take over) is closed
  * (`party:removed` reason 'closed'). Their games are never written to history.
  *
+ * Bots (`bot: { level }`, added by the host with `party:addBot`, or by
+ * `party:practice`): never host, always connected, never away. Humans only
+ * count for presence: a room whose humans are all gone pauses and closes
+ * like an empty one, and a room left with only bots (and guests) closes.
+ * A game with any bot seat is a practice game: no history for anyone
+ * (`practice: true` below). Bot seats leave when the room goes back to setup
+ * (Play again, End game); the host adds bots again.
+ *
  * Calls: `calls` lists every call in order as `{ number, byUserId, auto, at }`.
  * `byUserId` is whose turn it was; `auto: true` means the server picked it (turn timer
  * or away player), so a client can show "auto-called for X". `calledNumbers` is the same
@@ -178,6 +205,8 @@ export interface PublicPartyState {
   winnerUserIds: string[];
   /** Epoch ms when the current turn auto-resolves; null when no turn timer is running. */
   turnEndsAt: number | null;
+  /** A bot is seated: this game is practice and is not recorded for anyone. */
+  practice: boolean;
   /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` for clock skew. */
   serverNow: number;
 }

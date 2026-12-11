@@ -41,6 +41,13 @@ export interface BotPoolOptions {
   thinkMs?: readonly [number, number];
   /** Stop and drop a game's bots when it finishes or closes. Default true. */
   autoRelease?: boolean;
+  /**
+   * With autoRelease, a bot whose game finished first gives its seat back
+   * (default true). The product passes false: the engine drops bot seats
+   * when the room goes back to setup, so the results screen can still name
+   * a bot that won.
+   */
+  leaveOnFinish?: boolean;
   /** Base seed; each instance gets its own stream. Default: random. */
   seed?: number;
   /** Called after every size change (for the demo's log). */
@@ -84,6 +91,7 @@ export class BotPool {
   private readonly maxActive: number;
   private readonly warmTarget: number;
   private readonly autoRelease: boolean;
+  private readonly leaveOnFinish: boolean;
   private readonly baseSeed: number;
   private readonly idle: BotInstance[] = [];
   private readonly games = new Map<string, BotInstance[]>();
@@ -95,16 +103,22 @@ export class BotPool {
     this.maxActive = options.maxActive ?? 50;
     this.warmTarget = options.warm ?? 1;
     this.autoRelease = options.autoRelease ?? true;
+    this.leaveOnFinish = options.leaveOnFinish ?? true;
     this.baseSeed = options.seed ?? Math.floor(Math.random() * 2 ** 31);
     this.refillWarm();
   }
 
-  acquire(gameId: string, opts: AcquireOptions): BotAgent {
+  /** Throws what `acquire` would throw if called now (and counts a refusal), without taking a bot. */
+  assertCapacity(): void {
     if (this.closed) throw new BotPoolClosedError();
     if (this.activeCount >= this.maxActive) {
       this.stats.refused++;
       throw new BotPoolFullError(this.maxActive);
     }
+  }
+
+  acquire(gameId: string, opts: AcquireOptions): BotAgent {
+    this.assertCapacity();
     const instance = this.idle.pop() ?? this.spawn();
     const agent = new BotAgent({
       seat: opts.seat,
@@ -118,7 +132,7 @@ export class BotPool {
         if (!this.autoRelease) return;
         // Game over but the room is still open: give the seat back first, so
         // a host restart is not stuck waiting for a bot that will never ready.
-        if (snapshot) void this.leaveThenRelease(gameId, instance, opts.seat);
+        if (snapshot && this.leaveOnFinish) void this.leaveThenRelease(gameId, instance, opts.seat);
         else this.releaseInstance(gameId, instance);
       },
     });
@@ -146,6 +160,14 @@ export class BotPool {
     this.trimWarm();
     this.changed();
     return list.length;
+  }
+
+  /** Stops and drops the one bot playing `userId` in this game (kicked, or its seat removed). Returns whether there was one. */
+  releaseSeat(gameId: string, userId: string): boolean {
+    const instance = this.games.get(gameId)?.find((i) => i.agent?.userId === userId);
+    if (!instance) return false;
+    this.releaseInstance(gameId, instance);
+    return true;
   }
 
   /** Stops every bot and drops the warm one too. No timers survive. */

@@ -4,13 +4,17 @@ import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
 import { BOARD_SIZE } from '../../core/game-rules';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
+import { botTag } from '../shared/bots';
 
 const TOTAL = BOARD_SIZE * BOARD_SIZE;
 
-/** "Lena", or "you" for your own id; falls back for a player who has left the room. */
+/** "Lena", "Bot 1 (easy bot)", or "you" for your own id; falls back for a player who has left the room. */
 export function nameFor(players: readonly PublicPlayer[], userId: string, meId: string | null, you = 'you'): string {
   if (userId === meId) return you;
-  return players.find((p) => p.userId === userId)?.displayName ?? 'a player who left';
+  const player = players.find((p) => p.userId === userId);
+  if (!player) return 'a player who left';
+  const bot = botTag(player);
+  return bot ? `${player.displayName} (${bot.toLowerCase()})` : player.displayName;
 }
 
 /** "16 called by Lena" / "16 auto-called for Theo" / "16 called by you". */

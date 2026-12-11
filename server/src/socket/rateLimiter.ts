@@ -32,6 +32,10 @@ export interface RateLimits {
   joinBurst: number;
   /** ...refilled at this many per minute. Per account, so reconnecting doesn't reset it. */
   joinsPerMin: number;
+  /** `party:addBot` / `party:practice` calls an account may make in a burst (enough to fill a room)... */
+  botBurst: number;
+  /** ...refilled at this many per minute. Per account. */
+  botsPerMin: number;
 }
 
 export const DEFAULT_RATE_LIMITS: Readonly<RateLimits> = {
@@ -39,6 +43,8 @@ export const DEFAULT_RATE_LIMITS: Readonly<RateLimits> = {
   eventsPerSec: 20,
   joinBurst: 5,
   joinsPerMin: 5,
+  botBurst: 8,
+  botsPerMin: 16,
 };
 
 export const RATE_LIMIT_ERROR = 'Too many requests. Slow down.';
@@ -66,7 +72,20 @@ export function tryTakeJoin(userId: string): boolean {
   return bucket.tryTake();
 }
 
-/** Drops every per-account join bucket (tests, and after the limits change). */
+const botBuckets = new Map<string, TokenBucket>();
+
+/** Per-account limit on adding bots and starting practice rooms (each one takes a pool bot). */
+export function tryTakeBotAction(userId: string): boolean {
+  let bucket = botBuckets.get(userId);
+  if (!bucket) {
+    bucket = new TokenBucket(rateLimits.botBurst, rateLimits.botsPerMin / 60);
+    botBuckets.set(userId, bucket);
+  }
+  return bucket.tryTake();
+}
+
+/** Drops every per-account join and bot bucket (tests, and after the limits change). */
 export function resetJoinBuckets(): void {
   joinBuckets.clear();
+  botBuckets.clear();
 }

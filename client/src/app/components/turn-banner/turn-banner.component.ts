@@ -3,6 +3,7 @@ import { PublicPlayer } from '../../core/models';
 import { presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
+import { botTag } from '../shared/bots';
 
 /** Under this many seconds your own turn turns red and the timer pulses (DESIGN 6). */
 export const HURRY_SECONDS = 6;
@@ -138,8 +139,11 @@ export class TurnBannerComponent {
         return 'Calling a number for them…';
       case 'drop':
         return `${this.name()} lost connection. Their ${this.totalSeconds()} s still count.`;
-      default:
-        return this.offline() ? "You'll see their call once you're back." : 'Wait for their call.';
+      default: {
+        if (this.offline()) return "You'll see their call once you're back.";
+        const bot = botTag(this.player());
+        return bot ? `${bot}. Wait for its call.` : 'Wait for their call.';
+      }
     }
   });
 
@@ -155,8 +159,10 @@ export class TurnBannerComponent {
         return '';
       case 'auto':
         return `${this.name()} is away. Calling a number for them.`;
-      default:
-        return this.player() ? `${this.name()}'s turn.` : '';
+      default: {
+        const bot = botTag(this.player());
+        return this.player() ? `${this.name()}'s turn${bot ? ` (${bot.toLowerCase()})` : ''}.` : '';
+      }
     }
   });
 }

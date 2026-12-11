@@ -12,6 +12,7 @@ import { allowedOriginsFromEnv, corsDelegate, requestOriginAllowed } from './sec
 import { gameEngine } from './game/game.engine';
 import { partyStore } from './party/party.store';
 import { RoomPersistence } from './party/room.persistence';
+import { BotService, BotServiceOptions } from './bot/bot.service';
 
 /** Matches the reverse proxy's route so requests behind /bingo (LAN nginx container and the public Cloudflare deploy alike) reach this same endpoint. */
 export const SOCKET_IO_PATH = '/bingo/socket.io';
@@ -29,6 +30,8 @@ export interface ServerOptions extends SocketOptions {
   roomsDir?: string;
   /** Tests flush faster than the 1s default. */
   roomFlushIntervalMs?: number;
+  /** Practice bot pool settings (tests: a short think delay or a small cap). */
+  bots?: BotServiceOptions;
 }
 
 export interface BingoServer {
@@ -43,6 +46,8 @@ export interface BingoServer {
   close(): Promise<void>;
   /** Loads room snapshots and puts those rooms back. Resolves with how many came back (0 with snapshots off). */
   restoreRooms(): Promise<number>;
+  /** Plays the practice bot seats. */
+  bots: BotService;
 }
 
 export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
@@ -86,6 +91,8 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
     },
   });
   const stopSocketHandlers = registerSocketHandlers(io, options);
+  // Registered before any room is restored, so a restored bot seat gets its bot back.
+  const bots = new BotService(options.bots);
   const persistence = options.roomsDir
     ? new RoomPersistence({ dir: options.roomsDir, rooms: () => partyStore.all(), flushIntervalMs: options.roomFlushIntervalMs })
     : null;
@@ -93,9 +100,12 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
   return {
     httpServer,
     io,
+    bots,
     close: () =>
       (closing ??= (async () => {
         stopSocketHandlers();
+        // Bots stop first: their seats stay in the rooms (and the snapshots).
+        bots.shutdown();
         // io.close also closes the attached HTTP server. It drops every socket
         // synchronously, before its first await, and closes the transports
         // rather than sending a disconnect packet, so clients see a dropped

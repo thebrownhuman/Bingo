@@ -1,0 +1,273 @@
+import { mkdtempSync, rmSync } from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../db/userStore', () => ({
+  userStore: {
+    recordGame: vi.fn(),
+    flush: vi.fn(async () => undefined),
+    byUsername: (username: string) => ({
+      id: username,
+      username,
+      passwordHash: 'unused',
+      displayName: username.toUpperCase(),
+      role: 'player',
+      tokenVersion: 0,
+      mustChangePassword: false,
+      games: [],
+    }),
+  },
+}));
+
+import jwt from 'jsonwebtoken';
+import { io as connectClient, Socket as ClientSocket } from 'socket.io-client';
+import { BingoServer, SOCKET_IO_PATH, startServer } from '../app';
+import { resolveJwtSecret } from '../auth/auth.service';
+import { DEFAULT_TIMING, configureTiming } from '../game/game.engine';
+import { partyStore } from '../party/party.store';
+import { userStore } from '../db/userStore';
+import { DEFAULT_RATE_LIMITS, configureRateLimits } from './rateLimiter';
+import { newGuestId } from '../guest/guest.identity';
+import { guestTokens } from '../guest/guest.token';
+
+/**
+ * Practice bots over real sockets: party:practice, party:addBot, a full game
+ * against a bot, and a bot game that survives a restart.
+ */
+const TEST_TIMING = { disconnectGraceMs: 300, heartbeatTimeoutMs: 400, turnTimeoutMs: 60_000, awayTurnDelayMs: 50, abandonedGameMs: 60_000, restoreGraceMs: 5_000 };
+const PING_INTERVAL_MS = 50;
+const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
+
+type Ack = { ok: boolean; error?: string; roomCode?: string; present?: boolean; botUserId?: string };
+type State = {
+  roomCode: string;
+  adminUserId: string;
+  status: string;
+  players: { userId: string; connected: boolean; away: boolean; ready: boolean; guest: boolean; bot: { level: string } | null; quit: boolean }[];
+  practice: boolean;
+  currentTurnUserId: string | null;
+  calledNumbers: number[];
+  calls: { number: number; byUserId: string; auto: boolean }[];
+  winnerUserIds: string[];
+  yourLayout: (number | null)[];
+  turnEndsAt: number | null;
+};
+
+interface TestClient {
+  userId: string;
+  socket: ClientSocket;
+  states: State[];
+  readyCount: number;
+  latest(): State | undefined;
+  emit(event: string, payload?: unknown): Promise<Ack>;
+  close(): void;
+}
+
+const secret = resolveJwtSecret(process.env);
+const clients: TestClient[] = [];
+let dir: string;
+let server: (BingoServer & { port: number }) | null = null;
+let port = 0;
+let seq = 0;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitUntil(check: () => boolean, label: string, timeoutMs = 4_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for: ${label}`);
+    await sleep(10);
+  }
+}
+
+async function boot(): Promise<void> {
+  server = await startServer(port, { roomsDir: dir, roomFlushIntervalMs: 50, presenceWatchdogIntervalMs: 25, bots: { thinkMs: [5, 15], seed: 3, log: () => {} } });
+  port = server.port;
+}
+
+async function shutdown(): Promise<void> {
+  await server?.close();
+  server = null;
+}
+
+/** A client that reconnects by itself and keeps pinging from any screen, like the app. */
+async function connect(name: string, guestOf?: string): Promise<TestClient> {
+  seq += 1;
+  let userId = `${name}_${seq}`;
+  let token = jwt.sign({ userId, username: userId, displayName: userId.toUpperCase(), role: 'player' }, secret);
+  if (guestOf) {
+    // A guest pass for that room, as POST /api/guest/join mints it.
+    const party = partyStore.get(guestOf)!;
+    userId = newGuestId();
+    token = guestTokens.issue({ guestId: userId, displayName: `Guest ${seq}`, roomCode: party.roomCode, roomCreatedAt: party.createdAt }).token;
+  }
+  const socket = connectClient(`http://127.0.0.1:${port}`, {
+    path: SOCKET_IO_PATH,
+    auth: { token, deviceId: `device-${userId}` },
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: true,
+    reconnectionDelay: 50,
+    reconnectionDelayMax: 100,
+  });
+  const ping = setInterval(() => socket.emit('presence:ping', {}), PING_INTERVAL_MS);
+  const client: TestClient = {
+    userId,
+    socket,
+    states: [],
+    readyCount: 0,
+    latest: () => client.states[client.states.length - 1],
+    emit: (event, payload = {}) => new Promise((resolve) => socket.emit(event, payload, (ack: Ack) => resolve(ack))),
+    close() {
+      clearInterval(ping);
+      socket.disconnect();
+    },
+  };
+  socket.on('state', (state: State) => client.states.push(state));
+  socket.on('session:ready', () => (client.readyCount += 1));
+  clients.push(client);
+  await waitUntil(() => client.readyCount > 0, `${userId} connected`);
+  return client;
+}
+
+
+function nextUncalled(state: State): number {
+  for (let n = 1; n <= 25; n++) if (!state.calledNumbers.includes(n)) return n;
+  throw new Error('nothing left to call');
+}
+
+/** The person calls the lowest number left on their turns; the bot plays its own. */
+async function playToTheEnd(host: TestClient, roomCode: string): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (host.latest()!.status === 'in_progress') {
+    if (Date.now() > deadline) throw new Error('game did not finish');
+    const state = host.latest()!;
+    if (state.currentTurnUserId === host.userId) {
+      const n = nextUncalled(state);
+      const ack = await host.emit('game:call', { roomCode, number: n });
+      if (ack.ok) await waitUntil(() => host.latest()!.calledNumbers.includes(n) || host.latest()!.status !== 'in_progress', `call ${n}`);
+    } else {
+      await sleep(10);
+    }
+  }
+}
+
+async function readyAndStart(host: TestClient, roomCode: string): Promise<void> {
+  expect((await host.emit('board:set', { roomCode, layout: IDENTITY })).ok).toBe(true);
+  expect((await host.emit('board:ready', { roomCode })).ok).toBe(true);
+  await waitUntil(() => host.latest()!.players.every((p) => p.ready), 'bots ready');
+  expect((await host.emit('game:start', { roomCode })).ok).toBe(true);
+  await waitUntil(() => host.latest()?.status === 'in_progress', 'game started');
+}
+
+beforeAll(() => {
+  configureTiming(TEST_TIMING);
+  configureRateLimits({ eventBurst: 10_000, eventsPerSec: 10_000, joinBurst: 10_000, joinsPerMin: 10_000 });
+});
+
+beforeEach(async () => {
+  vi.mocked(userStore.recordGame).mockReset();
+  dir = mkdtempSync(path.join(os.tmpdir(), 'bingo-bots-'));
+  await boot();
+});
+
+afterEach(async () => {
+  for (const client of clients.splice(0)) client.close();
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+  port = 0;
+});
+
+afterAll(() => {
+  configureTiming(DEFAULT_TIMING);
+  configureRateLimits(DEFAULT_RATE_LIMITS);
+});
+
+describe('practice bots over sockets', () => {
+  it('party:practice opens a room hosted by the caller with one bot, and a game against it plays to the end with nothing recorded', async () => {
+    const host = await connect('host');
+    const practice = await host.emit('party:practice', { level: 'easy' });
+    expect(practice.ok).toBe(true);
+    const roomCode = practice.roomCode!;
+    await waitUntil(() => host.latest()?.players.length === 2, 'bot seated');
+    const state = host.latest()!;
+    expect(state).toMatchObject({ roomCode, adminUserId: host.userId, status: 'setup', practice: true });
+    const bot = state.players.find((p) => p.userId !== host.userId)!;
+    expect(bot.userId.startsWith('bot-')).toBe(true);
+    expect(bot).toMatchObject({ bot: { level: 'easy' }, guest: false, connected: true });
+
+    await readyAndStart(host, roomCode);
+    await playToTheEnd(host, roomCode);
+    const end = host.latest()!;
+    expect(end.status).toBe('finished');
+    expect(end.calls.some((c) => c.byUserId === bot.userId && !c.auto)).toBe(true);
+    expect(userStore.recordGame).not.toHaveBeenCalled();
+    expect(server!.bots.metrics()).toMatchObject({ active: 0, games: 0 });
+  });
+
+  it('party:addBot is for the host in setup; a kick removes the bot', async () => {
+    const host = await connect('host');
+    const other = await connect('p');
+    const created = await host.emit('party:create', {});
+    const roomCode = created.roomCode!;
+    expect((await other.emit('party:join', { roomCode })).ok).toBe(true);
+
+    expect(await other.emit('party:addBot', { roomCode, level: 'easy' })).toEqual({ ok: false, error: 'Only the host can add bots.' });
+    expect(await host.emit('party:addBot', { roomCode, level: 'impossible' })).toEqual({ ok: false, error: 'Pick a bot level: easy, normal or hard.' });
+    const added = await host.emit('party:addBot', { roomCode, level: 'hard' });
+    expect(added.ok).toBe(true);
+    await waitUntil(() => other.latest()?.players.some((p) => p.userId === added.botUserId && p.bot?.level === 'hard') ?? false, 'everyone sees the bot');
+    expect(other.latest()!.practice).toBe(true);
+    expect(server!.bots.metrics().active).toBe(1);
+
+    expect((await host.emit('party:kick', { roomCode, targetUserId: added.botUserId })).ok).toBe(true);
+    await waitUntil(() => host.latest()!.players.length === 2, 'bot gone');
+    expect(host.latest()!.practice).toBe(false);
+    expect(server!.bots.metrics().active).toBe(0);
+  });
+
+  it('guests can neither add bots nor start practice', async () => {
+    const host = await connect('host');
+    const created = await host.emit('party:create', {});
+    const roomCode = created.roomCode!;
+    const guest = await connect('guest', roomCode);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    expect(await guest.emit('party:addBot', { roomCode, level: 'easy' })).toEqual({ ok: false, error: "Guests can't add bots." });
+    const practice = await guest.emit('party:practice', { level: 'easy' });
+    expect(practice.ok).toBe(false);
+    expect(server!.bots.metrics().active).toBe(0);
+  });
+
+  it('a bot game survives a restart: the bot is back in its seat and keeps playing', async () => {
+    const host = await connect('host');
+    const roomCode = (await host.emit('party:practice', { level: 'normal' })).roomCode!;
+    await waitUntil(() => host.latest()?.players.length === 2, 'bot seated');
+    const botId = host.latest()!.players.find((p) => p.bot)!.userId;
+    await readyAndStart(host, roomCode);
+    // A few calls each.
+    await waitUntil(() => {
+      const s = host.latest()!;
+      if (s.currentTurnUserId === host.userId) void host.emit('game:call', { roomCode, number: nextUncalled(s) });
+      return s.calledNumbers.length >= 4;
+    }, 'a few calls');
+    await sleep(50);
+
+    await shutdown();
+    await waitUntil(() => !host.socket.connected, 'client notices the server is gone');
+    const before = host.latest()!.calledNumbers.length;
+    const statesBefore = host.states.length;
+    await boot();
+    await waitUntil(() => host.states.length > statesBefore && host.latest()!.players.every((p) => p.connected), 'back in the room');
+    const seat = host.latest()!.players.find((p) => p.userId === botId)!;
+    expect(seat.bot).toEqual({ level: 'normal' });
+    expect(host.latest()!.adminUserId).toBe(host.userId);
+    expect(server!.bots.metrics().active).toBe(1);
+
+    await playToTheEnd(host, roomCode);
+    const end = host.latest()!;
+    expect(end.status).toBe('finished');
+    expect(end.calls.slice(before).some((c) => c.byUserId === botId && !c.auto)).toBe(true);
+    expect(userStore.recordGame).not.toHaveBeenCalled();
+  });
+});

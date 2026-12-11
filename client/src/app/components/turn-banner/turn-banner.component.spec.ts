@@ -87,4 +87,11 @@ describe('TurnBannerComponent', () => {
     const { fixture } = render({ isMyTurn: true, secondsLeft: 15, totalSeconds: 30 });
     expect(fixture.componentInstance.fraction()).toBeCloseTo(0.5, 3);
   });
+
+  it("says a bot's turn with its level", () => {
+    const { el } = render({ player: player({ userId: 'bot-1', displayName: 'Bot 1', bot: { level: 'easy' } }), secondsLeft: 20 });
+    expect(el.querySelector('.turn__h')?.textContent).toBe("Bot 1's turn");
+    expect(el.querySelector('.turn__s')?.textContent).toBe('Easy bot. Wait for its call.');
+    expect(live(el)).toBe("Bot 1's turn (easy bot).");
+  });
 });

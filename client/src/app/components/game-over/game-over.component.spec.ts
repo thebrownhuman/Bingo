@@ -164,4 +164,19 @@ describe('GameOverComponent', () => {
     fixture.destroy();
     expect(stopped).toBe(1);
   });
+
+  it('tags guests and bots in the standings and says a practice game was not saved', () => {
+    const list = [p('me', 'Maya', 5), p('guest-1', 'Visitor', 2, { guest: true }), p('bot-1', 'Bot 1', 4, { bot: { level: 'normal' } })];
+    const { el, text } = render({ winnerUserIds: ['me'], meId: 'me', practice: true }, list);
+    const rows = el.querySelectorAll('.stand li');
+    expect(rows[1].querySelector('.chip--bot')?.textContent?.trim()).toBe('Normal bot');
+    expect(rows[2].querySelector('.chip--guest')?.textContent?.trim()).toBe('Guest');
+    expect(text('.js-practice')).toBe("Practice game with a bot: not saved to anyone's history or stats.");
+    expect(render({ winnerUserIds: ['a'], meId: 'c' }).el.querySelector('.js-practice')).toBeNull();
+  });
+
+  it('names a winning bot', () => {
+    const list = [p('me', 'Maya', 3), p('bot-1', 'Bot 1', 5, { bot: { level: 'hard' } })];
+    expect(render({ winnerUserIds: ['bot-1'], meId: 'me', practice: true }, list).text('h1')).toBe('Bot 1 wins');
+  });
 });

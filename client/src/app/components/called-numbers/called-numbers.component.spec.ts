@@ -62,4 +62,9 @@ describe('CalledNumbersComponent', () => {
   it('describes calls by a player who left', () => {
     expect(describeCall(call(5, 'gone'), players, 'me')).toBe('5 called by a player who left');
   });
+
+  it('tags calls by a bot with its level', () => {
+    const withBot = [...players, { ...players[1], userId: 'bot-1', displayName: 'Bot 1', bot: { level: 'hard' as const } }];
+    expect(describeCall(call(7, 'bot-1'), withBot, 'me')).toBe('7 called by Bot 1 (hard bot)');
+  });
 });

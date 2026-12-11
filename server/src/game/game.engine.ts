@@ -1,8 +1,18 @@
-import { PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
+import { BotLevel, PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
 import { partyStore } from '../party/party.store';
 import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import { userStore } from '../db/userStore';
 import { GUEST_CREATE_ERROR, GUEST_NAME_TAKEN_ERROR, isGuestId, sameDisplayName } from '../guest/guest.identity';
+import {
+  BOT_HOST_ONLY_ERROR,
+  BOT_LEVEL_ERROR,
+  BOT_ROOM_FULL_ERROR,
+  BOT_SETUP_ONLY_ERROR,
+  BOT_UNAVAILABLE_ERROR,
+  isBotId,
+  isBotLevel,
+  newBotId,
+} from '../bot/bot.identity';
 
 export const DISCONNECT_GRACE_MS = 30_000;
 /** If no heartbeat ping arrives within this window, treat the player as disconnected even though their socket never fired a "disconnect" event (e.g. a phone screen turning off can leave the socket half-open for a long time). Client pings every 2s, so this tolerates a couple of missed beats before flipping. */
@@ -67,12 +77,55 @@ const turnDeadlines = new Map<string, number>();
 /** Running while a game in progress has nobody connected; closes the party when it fires. key: roomCode */
 const abandonTimers = new Map<string, NodeJS.Timeout>();
 
+type StateChangeListener = (party: PartyState) => void;
+type PartyClosedListener = (roomCode: string) => void;
+type PlayerRemovedListener = (roomCode: string, userId: string, reason: RemovalReason) => void;
+
 /** Registered once by the socket layer so internal timers can push a fresh broadcast without every caller having to thread a callback through. */
-let stateChangeListener: ((party: PartyState) => void) | null = null;
+let stateChangeListener: StateChangeListener | null = null;
 /** Registered once by the socket layer to tell anyone still in the room that it's gone. */
-let partyClosedListener: ((roomCode: string) => void) | null = null;
+let partyClosedListener: PartyClosedListener | null = null;
 /** Registered once by the socket layer so a removed player's sockets hear `party:removed` and leave the room. */
-let playerRemovedListener: ((roomCode: string, userId: string, reason: RemovalReason) => void) | null = null;
+let playerRemovedListener: PlayerRemovedListener | null = null;
+
+/** Extra listeners (the practice bots), called after the socket layer's own. See `gameEngine.subscribe`. */
+export interface EngineObserver {
+  stateChange?: StateChangeListener;
+  partyClosed?: PartyClosedListener;
+  playerRemoved?: PlayerRemovedListener;
+}
+const observers = new Set<EngineObserver>();
+
+/**
+ * Plays the bot seats. Registered by the bot service (bot.service.ts), so
+ * the engine never imports the bot code. Without one, `addBot` is refused.
+ */
+export interface BotDriver {
+  /** Throws (with a message fit for players) when no bot is free to play another seat. */
+  assertCapacity(): void;
+  /** Starts a bot playing this seat, which already exists in the room. */
+  attach(roomCode: string, userId: string, level: BotLevel): void;
+}
+let botDriver: BotDriver | null = null;
+
+/** Runs one listener; a listener that throws never stops the others or the engine. */
+function callSafely(label: string, fn: () => void): void {
+  try {
+    fn();
+  } catch (err) {
+    console.error(`[game] ${label} listener failed:`, err);
+  }
+}
+
+function emitStateChange(party: PartyState): void {
+  if (stateChangeListener) callSafely('stateChange', () => stateChangeListener!(party));
+  for (const o of [...observers]) if (o.stateChange) callSafely('stateChange', () => o.stateChange!(party));
+}
+
+function emitPartyClosed(roomCode: string): void {
+  if (partyClosedListener) callSafely('partyClosed', () => partyClosedListener!(roomCode));
+  for (const o of [...observers]) if (o.partyClosed) callSafely('partyClosed', () => o.partyClosed!(roomCode));
+}
 
 export class GameError extends Error {}
 
@@ -89,9 +142,14 @@ function emptyLayout(): (number | null)[] {
   return Array.from({ length: 25 }, () => null);
 }
 
-/** recordGame saves in the background and logs its own disk errors; this guard is a backstop so nothing there can ever take a game, or the process, down with it. Guests have no account, so nothing is ever written for them. */
-function safeRecordGame(player: PlayerState, record: Parameters<typeof userStore.recordGame>[1]): void {
-  if (isGuestSeat(player)) return;
+/**
+ * recordGame saves in the background and logs its own disk errors; this
+ * guard is a backstop so nothing there can ever take a game, or the process,
+ * down with it. Guests and bots have no account, so nothing is ever written
+ * for them, and a practice game (any bot seated) is written for nobody.
+ */
+function safeRecordGame(party: PartyState, player: PlayerState, record: Parameters<typeof userStore.recordGame>[1]): void {
+  if (isGuestSeat(player) || isBotSeat(player) || isPracticeGame(party)) return;
   const userId = player.userId;
   try {
     userStore.recordGame(userId, record);
@@ -112,11 +170,8 @@ function guardTimer(label: string, fn: () => void): () => void {
 }
 
 function notifyRemoved(roomCode: string, userId: string, reason: RemovalReason): void {
-  try {
-    playerRemovedListener?.(roomCode, userId, reason);
-  } catch (err) {
-    console.error('[game] playerRemoved listener failed:', err);
-  }
+  if (playerRemovedListener) callSafely('playerRemoved', () => playerRemovedListener!(roomCode, userId, reason));
+  for (const o of [...observers]) if (o.playerRemoved) callSafely('playerRemoved', () => o.playerRemoved!(roomCode, userId, reason));
 }
 
 /** A seat held on a guest pass. The id prefix is checked too, so a seat can never be treated as an account by mistake. */
@@ -124,19 +179,43 @@ export function isGuestSeat(player: PlayerState): boolean {
   return player.guest || isGuestId(player.userId);
 }
 
-/** Who may hold the host role: a real account still in the game. */
-function canHost(player: PlayerState): boolean {
-  return !player.quit && !isGuestSeat(player);
+/** A seat played by a practice bot. The id prefix is checked too, like guests. */
+export function isBotSeat(player: PlayerState): boolean {
+  return player.bot !== null || isBotId(player.userId);
+}
+
+/** A game with any bot seat (quit or kicked bots included) is practice: no history for anyone. */
+export function isPracticeGame(party: PartyState): boolean {
+  return [...party.players.values()].some(isBotSeat);
+}
+
+/** Who may hold the host role: a real account still in the game. Never a guest or a bot. */
+export function canHost(player: PlayerState): boolean {
+  return !player.quit && !isGuestSeat(player) && !isBotSeat(player);
 }
 
 export interface JoinOptions {
   /** Joining on a guest pass. */
   guest?: boolean;
+  /** A practice bot of this level takes the seat (see `addBot`). */
+  bot?: BotLevel;
 }
 
-/** Is any player still in the game (not quit) connected right now? Quit spectators don't count. */
+/**
+ * Is any person (not a bot) still in the game (not quit) connected right
+ * now? Quit spectators don't count, and neither do bots: they are always
+ * "connected", so counting them would keep an empty room alive forever.
+ */
 function anyLivePlayerConnected(party: PartyState): boolean {
-  return [...party.players.values()].some((p) => !p.quit && p.connected);
+  return [...party.players.values()].some((p) => !p.quit && p.connected && !isBotSeat(p));
+}
+
+/** The lowest free "Bot N" name in this room. */
+function nextBotName(party: PartyState): string {
+  for (let n = 1; ; n++) {
+    const name = `Bot ${n}`;
+    if (![...party.players.values()].some((p) => sameDisplayName(p.displayName, name))) return name;
+  }
 }
 
 export const gameEngine = {
@@ -158,7 +237,9 @@ export const gameEngine = {
   },
 
   joinParty(roomCode: string, userId: string, displayName: string, role: Role, options: JoinOptions = {}): PartyState {
-    const guest = options.guest === true || isGuestId(userId);
+    // A bot id always gets a bot seat, like a guest id always gets a guest seat.
+    const botLevel: BotLevel | null = options.bot ?? (isBotId(userId) ? 'normal' : null);
+    const guest = botLevel === null && (options.guest === true || isGuestId(userId));
     const party = partyStore.get(roomCode);
     if (!party) throw new GameError(JOIN_ERROR);
     this.assertNotInOtherParty(userId, party.roomCode);
@@ -191,9 +272,36 @@ export const gameEngine = {
       quit: false,
       away: false,
       guest,
+      bot: botLevel === null ? null : { level: botLevel },
     };
     party.players.set(userId, player);
     return party;
+  },
+
+  /**
+   * The host seats a practice bot of `level` (setup only, within the seat
+   * cap). The bot service then plays it: it arranges its board, readies up
+   * and calls on its turns through the same engine calls a player's socket
+   * uses. Refused when every pool bot is busy, with the pool's message.
+   * Returns the bot's user id.
+   */
+  addBot(roomCode: string, requesterUserId: string, level: BotLevel): { party: PartyState; botUserId: string } {
+    const party = this.requireParty(roomCode);
+    if (party.adminUserId !== requesterUserId) throw new GameError(BOT_HOST_ONLY_ERROR);
+    if (party.status !== 'setup') throw new GameError(BOT_SETUP_ONLY_ERROR);
+    if (!isBotLevel(level)) throw new GameError(BOT_LEVEL_ERROR);
+    if (party.players.size >= party.maxPlayers) throw new GameError(BOT_ROOM_FULL_ERROR);
+    if (!botDriver) throw new GameError(BOT_UNAVAILABLE_ERROR);
+    botDriver.assertCapacity();
+    const botUserId = newBotId();
+    this.joinParty(party.roomCode, botUserId, nextBotName(party), 'player', { bot: level });
+    try {
+      botDriver.attach(party.roomCode, botUserId, level);
+    } catch (err) {
+      party.players.delete(botUserId);
+      throw err;
+    }
+    return { party, botUserId };
   },
 
   setLayout(roomCode: string, userId: string, layout: (number | null)[]): PartyState {
@@ -297,12 +405,13 @@ export const gameEngine = {
     // otherwise linger as an unready ghost and block Start forever. A player
     // whose heartbeat has gone stale counts as disconnected too, even if the
     // watchdog hasn't flipped them yet (it skips finished parties). The host
-    // always stays.
+    // always stays. Bots leave too: their game is over, and the host adds
+    // bots again for the next one.
     const now = Date.now();
     for (const player of [...party.players.values()]) {
       if (player.userId === party.adminUserId) continue;
       const stale = now - player.lastSeenAt > timing.heartbeatTimeoutMs;
-      if (player.quit || !player.connected || stale) {
+      if (player.quit || !player.connected || stale || isBotSeat(player)) {
         this.clearDisconnectTimer(party.roomCode, player.userId);
         party.players.delete(player.userId);
         notifyRemoved(party.roomCode, player.userId, reason);
@@ -414,7 +523,7 @@ export const gameEngine = {
       if (!party.players.has(userId)) continue;
       this.leaveParty(party.roomCode, userId);
       left.push(party.roomCode);
-      if (partyStore.get(party.roomCode) === party) stateChangeListener?.(party);
+      if (partyStore.get(party.roomCode) === party) emitStateChange(party);
     }
     return left;
   },
@@ -446,8 +555,8 @@ export const gameEngine = {
    * earliest-joined player still in the game (Map insertion order),
    * preferring one who's connected. A finished game only hands off to a
    * connected player, since nobody else can press "Play again". Guests are
-   * never candidates: the host is always a real account. With no one to
-   * take over (nobody left, or only guests), the party is closed, which
+   * and bots are never candidates: the host is always a real account. With
+   * no one to take over (nobody left, or only guests and bots), the party is closed, which
    * ends any game in progress with no winner and no history.
    */
   handOffHost(party: PartyState): void {
@@ -486,7 +595,7 @@ export const gameEngine = {
     this.clearAbandonTimer(party.roomCode);
     for (const userId of party.players.keys()) this.clearDisconnectTimer(party.roomCode, userId);
     partyStore.remove(party.roomCode);
-    partyClosedListener?.(party.roomCode);
+    emitPartyClosed(party.roomCode);
   },
 
   /**
@@ -513,7 +622,7 @@ export const gameEngine = {
     }
 
     const opponents = [...party.players.values()].filter((p) => p.userId !== userId).map((p) => p.displayName);
-    safeRecordGame(player, {
+    safeRecordGame(party, player, {
       roomCode: party.roomCode,
       playedAt: new Date().toISOString(),
       opponents,
@@ -567,7 +676,7 @@ export const gameEngine = {
     const playedAt = new Date().toISOString();
     for (const player of players) {
       const opponents = allPlayers.filter((p) => p.userId !== player.userId).map((p) => p.displayName);
-      safeRecordGame(player, {
+      safeRecordGame(party, player, {
         roomCode: party.roomCode,
         playedAt,
         opponents,
@@ -623,6 +732,7 @@ export const gameEngine = {
       linesCompleted: p.linesCompleted,
       quit: p.quit,
       guest: isGuestSeat(p),
+      bot: p.bot ? { level: p.bot.level } : null,
     }));
     const you = party.players.get(forUserId);
     return {
@@ -636,6 +746,7 @@ export const gameEngine = {
       calls: party.calls.map((call) => ({ ...call })),
       winnerUserIds: party.winnerUserIds,
       turnEndsAt: party.status === 'in_progress' ? (turnDeadlines.get(party.roomCode) ?? null) : null,
+      practice: isPracticeGame(party),
       serverNow: Date.now(),
       yourLayout: you ? you.layout : emptyLayout(),
     };
@@ -669,6 +780,7 @@ export const gameEngine = {
     if (!party) return;
     const player = party.players.get(userId);
     if (!player || player.away) return; // already away: nothing more to start
+    if (isBotSeat(player)) return; // bots have no connection to lose
     player.connected = false;
     player.disconnectedAt = Date.now();
     this.syncPresence(party);
@@ -716,14 +828,38 @@ export const gameEngine = {
   restoreParty(party: PartyState): void {
     partyStore.add(party);
     const now = Date.now();
-    const broadcast = (p: PartyState) => stateChangeListener?.(p);
+    const broadcast = (p: PartyState) => emitStateChange(p);
     for (const player of party.players.values()) {
+      if (isBotSeat(player)) {
+        // Always connected; a pool bot picks the seat up again below.
+        player.connected = true;
+        player.away = false;
+        player.lastSeenAt = now;
+        player.disconnectedAt = null;
+        continue;
+      }
       player.connected = false;
       player.lastSeenAt = now;
       player.disconnectedAt = player.away ? null : now;
       if (!player.away && !player.quit) this.startDisconnectGrace(party.roomCode, player.userId, timing.restoreGraceMs, broadcast);
     }
     this.syncPresence(party);
+    // A finished game's bots have nothing left to do (they leave on Play again).
+    if (party.status === 'finished') return;
+    for (const player of [...party.players.values()]) {
+      if (!player.bot || player.quit) continue;
+      if (!botDriver) {
+        console.warn(`[game] no bot service: bot seat ${player.userId} in ${party.roomCode} is left to the turn timer`);
+        continue;
+      }
+      try {
+        botDriver.assertCapacity();
+        botDriver.attach(party.roomCode, player.userId, player.bot.level);
+      } catch (err) {
+        // The turn timer still auto-calls for an unplayed seat, so the game can finish.
+        console.warn(`[game] could not restart bot ${player.userId} in ${party.roomCode}:`, (err as Error).message);
+      }
+    }
   },
 
   /** Cancels every game timer in every party (server shutdown, before the final snapshot). Party state is left as is. */
@@ -839,6 +975,41 @@ export const gameEngine = {
     stateChangeListener = listener;
   },
 
+  /**
+   * Tells everyone about a change to this room: the socket layer's listener
+   * (which sends each player their state) and then every observer (the
+   * bots). The socket layer calls this after every action it handles, and
+   * the bot seats after theirs, so bots see human calls and humans see bot
+   * calls the same way. Timers use it too.
+   */
+  publishStateChange(party: PartyState): void {
+    emitStateChange(party);
+  },
+
+  /**
+   * Adds a listener on top of the socket layer's single slots, for the bots.
+   * Returns a function that removes it.
+   */
+  subscribe(observer: EngineObserver): () => void {
+    observers.add(observer);
+    return () => {
+      observers.delete(observer);
+    };
+  },
+
+  /** Observers currently subscribed (for leak checks). */
+  observerCount(): number {
+    return observers.size;
+  },
+
+  /** Registers what plays bot seats. Returns a function that removes it again (if it is still the one registered). */
+  setBotDriver(driver: BotDriver): () => void {
+    botDriver = driver;
+    return () => {
+      if (botDriver === driver) botDriver = null;
+    };
+  },
+
   /** Registered once by the socket layer; called whenever a player is removed from a party (restart/end drop, setup timeout, kick). */
   onPlayerRemoved(listener: (roomCode: string, userId: string, reason: RemovalReason) => void): void {
     playerRemovedListener = listener;
@@ -877,7 +1048,7 @@ export const gameEngine = {
       if (autoNumber !== null) {
         this.resolveCall(currentParty, autoNumber, expectedUserId, true); // reschedules the next turn's timer itself
       }
-      stateChangeListener?.(currentParty);
+      emitStateChange(currentParty);
     }), delayMs);
     turnTimers.set(roomCode, timer);
     turnDeadlines.set(roomCode, Date.now() + delayMs);

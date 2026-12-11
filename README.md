@@ -76,6 +76,24 @@ connected keeps the host role (End game and kicks wait until an account is back)
   that game (they can't rejoin it mid-game); in setup they could mint a new pass and join
   again, as a kicked account can rejoin in setup.
 
+## Practice bots
+
+Signed-in players can play against bots. **Practice vs bot** in the lobby opens a room
+with one bot; in room setup the host can **Add bot** to any free seat (and remove one
+with the usual remove-player button). Each bot has a level:
+
+- **Easy** calls numbers at random.
+- **Normal** calls the numbers that help its own board most.
+- **Hard** is Normal, plus an edge against predictable boards.
+
+Bots play like anyone else: they see only what any player sees (their own board, the
+calls and everyone's line counts), take 0.8–2.5 s to call, never go away and never host.
+A room left with only bots (or bots and guests) closes. **Any game with a bot is
+practice:** nobody's history or stats record it. Bots leave when the game ends; the host
+adds them again for a rematch. Guests can't add bots or start practice games. The server
+runs at most 50 bots at once and says so when they're all busy. Details:
+[docs/bot-poc.md](docs/bot-poc.md).
+
 ## On a phone
 
 Bingo Party installs to a phone's home screen and opens full screen like an app, with no

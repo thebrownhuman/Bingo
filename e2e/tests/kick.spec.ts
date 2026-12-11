@@ -26,8 +26,9 @@ test('host removes players during setup, from the players dialog and the room me
 
   // Players dialog from the seats pill: a remove button on everyone but the host.
   await seatsPill(ava.page).click();
-  await expect(ava.page.getByRole('button', { name: 'Remove Ava from the party' })).toHaveCount(0);
-  await ava.page.getByRole('button', { name: 'Remove Ben from the party' }).click();
+  await expect(ava.page.getByRole('dialog').getByRole('button', { name: 'Remove Ben from the party' })).toBeVisible();
+  await expect(ava.page.getByRole('dialog').getByRole('button', { name: 'Remove Ava from the party' })).toHaveCount(0);
+  await ava.page.getByRole('dialog').getByRole('button', { name: 'Remove Ben from the party' }).click();
   await expect(confirmDialog(ava.page, 'Remove Ben?')).toBeVisible();
   await confirmButton(ava.page).click();
 
@@ -37,7 +38,7 @@ test('host removes players during setup, from the players dialog and the room me
   // The room menu's "Remove a player…" opens the same dialog.
   await openRoomMenu(ava.page);
   await ava.page.getByRole('menuitem', { name: 'Remove a player…' }).click();
-  await ava.page.getByRole('button', { name: 'Remove Cleo from the party' }).click();
+  await ava.page.getByRole('dialog').getByRole('button', { name: 'Remove Cleo from the party' }).click();
   await expect(confirmDialog(ava.page, 'Remove Cleo?')).toBeVisible();
   await confirmButton(ava.page).click();
 

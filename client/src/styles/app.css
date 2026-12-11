@@ -498,3 +498,11 @@ button{cursor:pointer}
   .burst{display:none}
   .dots i{animation:none!important}
 }
+.chip--bot{background:transparent;border-color:var(--ink-2)}
+.levels{display:grid;gap:8px;margin:0;padding:0;border:0}
+.level{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:var(--bw-line) solid var(--line);border-radius:14px;background:var(--inset);cursor:pointer}
+.level.is-on{background:var(--paper);border-color:var(--edge);box-shadow:var(--lift-1)}
+.level input{margin-top:3px;accent-color:var(--red)}
+.level b{display:block}
+.level small{display:block;color:var(--ink-2);font-size:var(--fs-xs)}
+.room__addbot{align-self:flex-start;justify-self:start}
