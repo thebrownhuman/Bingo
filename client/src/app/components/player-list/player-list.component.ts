@@ -5,6 +5,7 @@ import { LINES_TO_WIN, Presence, presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
+import { botTag } from '../shared/bots';
 
 export interface PlayerRow {
   player: PublicPlayer;
@@ -14,6 +15,8 @@ export interface PlayerRow {
   isHost: boolean;
   /** Joined by invite link without an account. */
   isGuest: boolean;
+  /** "Easy bot" for a practice bot, null for a person. */
+  bot: string | null;
   isTurn: boolean;
   presence: Presence;
   quit: boolean;
@@ -31,6 +34,7 @@ export function playerRows(
     isMe: p.userId === opts.meId,
     isHost: p.userId === opts.adminUserId,
     isGuest: p.guest === true,
+    bot: botTag(p),
     isTurn: inGame && !p.quit && p.userId === opts.currentTurnUserId,
     presence: presenceOf(p),
     quit: p.quit,
@@ -48,7 +52,7 @@ export function gameStatus(r: PlayerRow): string {
 
 export function stripLabel(r: PlayerRow): string {
   const who = r.isMe ? `${r.player.displayName} (you)` : r.player.displayName;
-  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
+  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
 }
 
 const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
@@ -73,6 +77,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
               @if (r.isMe) {<span class="chip chip--you">You</span>}
               @if (r.isHost && inSetup()) {<span class="chip chip--host"><svg icon="crown" />Host</span>}
               @if (r.isGuest) {<span class="chip chip--guest">Guest</span>}
+              @if (r.bot) {<span class="chip chip--bot">{{ r.bot }}</span>}
             </span>
             <span class="prow__s">
               @if (r.presence === 'dropped' && !r.quit) {

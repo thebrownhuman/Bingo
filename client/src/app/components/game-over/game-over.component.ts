@@ -16,6 +16,7 @@ import { LINES_TO_WIN, presenceOf } from '../../core/game-rules';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { joinNames } from '../shared/names';
+import { botTag } from '../shared/bots';
 
 export interface Standing {
   player: PublicPlayer;
@@ -24,6 +25,10 @@ export interface Standing {
   rank: number;
   isWinner: boolean;
   isMe: boolean;
+  /** Joined by invite link without an account. */
+  isGuest: boolean;
+  /** "Easy bot" for a practice bot, null for a person. */
+  bot: string | null;
   /** "4 of 5 lines · away" */
   detail: string;
 }
@@ -72,6 +77,9 @@ const CONFETTI = [
         }
         <h1 id="over-heading" class="over__h" tabindex="-1" #heading>{{ headline() }}</h1>
         <p class="over__sub" [innerHTML]="subline()"></p>
+        @if (practice()) {
+          <p class="sm muted js-practice">Practice game with a bot: not saved to anyone's history or stats.</p>
+        }
       </section>
 
       <ol class="card stand" aria-label="Final standings">
@@ -82,6 +90,8 @@ const CONFETTI = [
             <span class="nm">
               {{ s.player.displayName }}
               @if (s.isMe) {<span class="chip chip--you">You</span>}
+              @if (s.isGuest) {<span class="chip chip--guest">Guest</span>}
+              @if (s.bot) {<span class="chip chip--bot">{{ s.bot }}</span>}
               <small>{{ s.detail }}</small>
             </span>
             @if (s.isWinner) {<span class="win">Winner</span>}
@@ -114,6 +124,8 @@ export class GameOverComponent implements AfterViewInit {
   /** A guest has no lobby: the button leaves the room instead. */
   readonly guest = input(false);
   readonly adminUserId = input<string | null>(null);
+  /** A bot played: nothing is recorded. */
+  readonly practice = input(false);
   /** Every call of the game, to say on which call the game was won. */
   readonly calls = input<CallRecord[]>([]);
 
@@ -198,6 +210,8 @@ export class GameOverComponent implements AfterViewInit {
         rank,
         isWinner: winnerIds.has(p.userId),
         isMe: p.userId === me,
+        isGuest: p.guest === true,
+        bot: botTag(p),
         detail: lines + note,
       };
     });

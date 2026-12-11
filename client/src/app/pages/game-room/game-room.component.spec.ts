@@ -12,6 +12,9 @@ import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { GHOST_CLICK_MS, OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { ToastService } from '../../ui/toast.service';
+import { DialogRef } from '@angular/cdk/dialog';
+import { of } from 'rxjs';
+import { BotLevelDialogComponent } from '../../components/bot-level/bot-level-dialog.component';
 
 const p = (over: Partial<PublicPlayer>): PublicPlayer => ({
   userId: 'x',
@@ -66,6 +69,7 @@ class FakeSocket {
   readonly callNumber = jasmine.createSpy('callNumber').and.resolveTo({ ok: true });
   readonly endGame = jasmine.createSpy('endGame').and.resolveTo({ ok: true });
   readonly kickPlayer = jasmine.createSpy('kickPlayer').and.resolveTo({ ok: true });
+  readonly addBot = jasmine.createSpy('addBot').and.resolveTo({ ok: true, botUserId: 'bot-1' });
   readonly startGame = jasmine.createSpy('startGame').and.resolveTo({ ok: true });
   readonly setNotReady = jasmine.createSpy('setNotReady').and.resolveTo({ ok: true });
   readonly setBoard = jasmine.createSpy('setBoard').and.resolveTo({ ok: true });
@@ -199,6 +203,50 @@ describe('GameRoomComponent', () => {
       expect(opts.title).toBe('Remove Lena?');
       expect(opts.body).toBe('Lena goes back to the lobby and leaves this party.');
       expect(socket.kickPlayer).toHaveBeenCalledWith('7K4P', 'l');
+    });
+  });
+
+  describe('practice bots', () => {
+    const hostState = (over: Partial<PublicPartyState> = {}) =>
+      state({ adminUserId: 'me', players: [p({ userId: 'me', displayName: 'Ben' }), p({ userId: 'l', displayName: 'Lena' })], ...over });
+
+    async function waitFor(check: () => boolean): Promise<void> {
+      for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+      expect(check()).toBeTrue();
+    }
+
+    it('lets the host add a bot at the level picked', async () => {
+      render(hostState());
+      dialogs.open.and.returnValue({ closed: of('normal') } as unknown as DialogRef<unknown, unknown>);
+      el.querySelector<HTMLButtonElement>('.js-add-bot')!.click();
+      await waitFor(() => socket.addBot.calls.count() > 0);
+      expect(dialogs.open.calls.mostRecent().args[0]).toBe(BotLevelDialogComponent);
+      expect(socket.addBot).toHaveBeenCalledOnceWith('7K4P', 'normal');
+    });
+
+    it('shows a refused bot as an error', async () => {
+      render(hostState());
+      dialogs.open.and.returnValue({ closed: of('easy') } as unknown as DialogRef<unknown, unknown>);
+      socket.addBot.and.resolveTo({ ok: false, error: 'The room is full.' });
+      el.querySelector<HTMLButtonElement>('.js-add-bot')!.click();
+      await waitFor(() => toasts.error.calls.count() > 0);
+      expect(toasts.error.calls.mostRecent().args[0]).toBe('The room is full.');
+    });
+
+    it('offers Add bot only to the host, with a free seat, in setup', () => {
+      render(hostState({ maxPlayers: 2 }));
+      expect(el.querySelector('.js-add-bot')).toBeNull();
+      update(hostState({ adminUserId: 'l' }));
+      expect(el.querySelector('.js-add-bot')).toBeNull();
+      update(hostState());
+      expect(el.querySelector('.js-add-bot')).not.toBeNull();
+    });
+
+    it('removes a bot in setup without asking', async () => {
+      render(hostState({ players: [p({ userId: 'me', displayName: 'Ben' }), p({ userId: 'bot-1', displayName: 'Bot 1', bot: { level: 'easy' } })] }));
+      await fixture.componentInstance.confirmKick('bot-1');
+      expect(dialogs.confirm).not.toHaveBeenCalled();
+      expect(socket.kickPlayer).toHaveBeenCalledWith('7K4P', 'bot-1');
     });
   });
 

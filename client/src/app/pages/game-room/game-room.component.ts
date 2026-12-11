@@ -145,6 +145,9 @@ function andList(items: string[]): string {
                   <h2 class="card__title" id="room-players-h">Players</h2>
                   <span class="chip">{{ s.players.length }} of {{ s.maxPlayers }} seats</span>
                 </div>
+                @if (canAddBot()) {
+                  <button type="button" class="btn btn--sm room__addbot js-add-bot" [disabled]="busy()" (click)="addBot()"><svg icon="plus" />Add bot</button>
+                }
                 <app-player-list
                   [players]="s.players"
                   [adminUserId]="s.adminUserId"
@@ -205,6 +208,9 @@ function andList(items: string[]): string {
                     <h2 class="card__title" id="ready-h">Who's ready</h2>
                     <span class="chip">{{ readyCount() }} of {{ s.players.length }}</span>
                   </div>
+                  @if (canAddBot()) {
+                    <button type="button" class="btn btn--sm room__addbot js-add-bot" [disabled]="busy()" (click)="addBot()"><svg icon="plus" />Add bot</button>
+                  }
                   <app-player-list
                     [players]="s.players"
                     [adminUserId]="s.adminUserId"
@@ -296,6 +302,7 @@ function andList(items: string[]): string {
             [meId]="meId()"
             [isHost]="isHost()"
             [guest]="isGuest()"
+            [practice]="s.practice === true"
             [adminUserId]="s.adminUserId"
             [calls]="s.calls"
             (playAgain)="playAgain()"
@@ -343,6 +350,11 @@ export class GameRoomComponent implements OnInit {
   readonly isHost = computed(() => this.meId() !== null && this.meId() === this.state()?.adminUserId);
   /** Signed in with a guest pass: no lobby to step back to, so no back button. */
   readonly isGuest = computed(() => this.auth.isGuest);
+  /** Host in setup with a free seat (a host is never a guest). */
+  readonly canAddBot = computed(() => {
+    const s = this.state();
+    return !!s && s.status === 'setup' && this.isHost() && s.players.length < s.maxPlayers;
+  });
   readonly me = computed(() => this.state()?.players.find((p) => p.userId === this.meId()));
   readonly hasQuit = computed(() => this.me()?.quit ?? false);
   readonly hostName = computed(
@@ -834,7 +846,8 @@ export class GameRoomComponent implements OnInit {
     if (!s || !player) return;
     const name = player.displayName;
     const inGame = s.status === 'in_progress';
-    const ok = await this.dialogs.confirm({
+    // A bot in setup has nothing to lose: no confirm. Add it back any time.
+    const ok = (player.bot && !inGame) || await this.dialogs.confirm({
       title: inGame ? `Remove ${name} from this game?` : `Remove ${name}?`,
       body: inGame
         ? `${name} counts as having lost this game. Everyone else keeps playing.`
@@ -848,6 +861,21 @@ export class GameRoomComponent implements OnInit {
     await this.withBusy(async () => {
       const ack = await this.socket.kickPlayer(this.roomCode, userId);
       if (!ack.ok) this.showError(ack.error ?? 'Could not remove that player.');
+    });
+  }
+
+  /** Host only, in setup: pick a level and seat a practice bot. Remove it with the kick button. */
+  async addBot(): Promise<void> {
+    const { pickBotLevel } = await import('../../components/bot-level/bot-level-dialog.component');
+    const level = await pickBotLevel(this.dialogs, {
+      heading: 'Add a bot',
+      body: 'A bot takes a seat and plays like anyone else, from what everyone can see. Games with a bot are practice: nothing is saved.',
+      confirmLabel: 'Add bot',
+    });
+    if (!level) return;
+    await this.withBusy(async () => {
+      const ack = await this.socket.addBot(this.roomCode, level);
+      if (!ack.ok) this.showError(ack.error ?? 'Could not add a bot.');
     });
   }
 

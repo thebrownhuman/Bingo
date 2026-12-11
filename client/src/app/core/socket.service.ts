@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { io, Socket } from 'socket.io-client';
 import { AuthService } from './auth.service';
 import { SOCKET_IO_PATH } from './server.config';
-import { PublicPartyState, SocketAck } from './models';
+import { BotLevel, PublicPartyState, SocketAck } from './models';
 import {
   ACK_TIMEOUT_MS,
   NOT_CONNECTED_MESSAGE,
@@ -382,6 +382,18 @@ export class SocketService {
     const ack = await this.emitWithAck('party:create', { maxPlayers });
     if (ack.ok && typeof ack['roomCode'] === 'string') this.setActiveRoom(ack['roomCode']);
     return ack;
+  }
+
+  /** A new room you host with one practice bot in it, left in setup. Nothing is recorded. */
+  async startPractice(level: BotLevel) {
+    const ack = await this.emitWithAck('party:practice', { level });
+    if (ack.ok && typeof ack['roomCode'] === 'string') this.setActiveRoom(ack['roomCode']);
+    return ack;
+  }
+
+  /** Host only, in setup. Remove a bot with `kickPlayer`. */
+  addBot(roomCode: string, level: BotLevel) {
+    return this.emitWithAck('party:addBot', { roomCode, level });
   }
 
   async joinParty(roomCode: string) {

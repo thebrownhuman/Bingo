@@ -1,19 +1,12 @@
 import { DialogRef } from '@angular/cdk/dialog';
-import { Component, effect, inject, untracked } from '@angular/core';
+import { Component, PendingTasks, effect, inject, untracked } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
 import { CHANGE_PASSWORD_PATH } from './core/auth.guard';
 import { FlashService } from './core/flash.service';
 import { GUEST_PASS_ENDED_MESSAGE, SESSION_EXPIRED_MESSAGE } from './core/socket-utils';
-import {
-  ConflictChoice,
-  guestRemovalMessage,
-  PartyRemovedDialogComponent,
-  RemovalChoice,
-  SessionConflictDialogComponent,
-  SessionRevokedDialogComponent,
-} from './core/session-dialogs.component';
+import type { ConflictChoice, RemovalChoice } from './core/session-dialogs.component';
 import { AppDialog } from './ui/app-dialog.service';
 import { ToastHostComponent } from './ui/toast-host.component';
 
@@ -28,10 +21,14 @@ export class AppComponent {
   private router = inject(Router);
   private flash = inject(FlashService);
   private dialogs = inject(AppDialog);
+  private pendingTasks = inject(PendingTasks);
 
   private conflictRef: DialogRef<ConflictChoice> | null = null;
   private revokedRef: DialogRef<void> | null = null;
   private removedRef: DialogRef<RemovalChoice> | null = null;
+  /** A conflict or signed-out dialog is on its way (its code is still loading). */
+  private conflictOpening = false;
+  private revokedOpening = false;
 
   constructor() {
     // If we're still a live participant in a party that hasn't finished —
@@ -58,19 +55,24 @@ export class AppComponent {
         this.removedRef?.close();
         this.removedRef = null;
         if (!removal) return;
-        // A guest's pass ends with the room they were in: say why on its join screen.
-        if (this.auth.isGuest) {
-          this.endGuestSession(guestRemovalMessage(removal));
-          return;
-        }
-        if (this.router.url.startsWith('/room')) this.router.navigate(['/lobby']);
-        const ref = this.dialogs.open<RemovalChoice>(PartyRemovedDialogComponent, { data: removal });
-        this.removedRef = ref;
-        ref.closed.subscribe((choice) => {
-          if (this.removedRef === ref) this.removedRef = null;
-          // Only acknowledge the removal this dialog was about, not a newer one.
-          if (this.socket.removed() === removal) this.socket.acknowledgeRemoved();
-          if (choice === 'rejoin' && removal.roomCode) this.router.navigate(['/room', removal.roomCode]);
+        const guest = this.auth.isGuest;
+        if (!guest && this.router.url.startsWith('/room')) this.router.navigate(['/lobby']);
+        this.withSessionDialogs((m) => {
+          // A newer removal (or its acknowledgement) took over while the dialog code loaded.
+          if (this.socket.removed() !== removal) return;
+          // A guest's pass ends with the room they were in: say why on its join screen.
+          if (guest) {
+            this.endGuestSession(m.guestRemovalMessage(removal));
+            return;
+          }
+          const ref = this.dialogs.open<RemovalChoice>(m.PartyRemovedDialogComponent, { data: removal });
+          this.removedRef = ref;
+          ref.closed.subscribe((choice) => {
+            if (this.removedRef === ref) this.removedRef = null;
+            // Only acknowledge the removal this dialog was about, not a newer one.
+            if (this.socket.removed() === removal) this.socket.acknowledgeRemoved();
+            if (choice === 'rejoin' && removal.roomCode) this.router.navigate(['/room', removal.roomCode]);
+          });
         });
       });
     });
@@ -85,15 +87,20 @@ export class AppComponent {
           this.conflictRef = null;
           return;
         }
-        if (this.conflictRef) return;
-        const ref = this.dialogs.open<ConflictChoice>(SessionConflictDialogComponent, {
-          data: () => this.socket.takeOverSession(),
-          disableClose: true,
-        });
-        this.conflictRef = ref;
-        ref.closed.subscribe((choice) => {
-          if (this.conflictRef === ref) this.conflictRef = null;
-          if (choice === 'decline') this.declineTakeover();
+        if (this.conflictRef || this.conflictOpening) return;
+        this.conflictOpening = true;
+        this.withSessionDialogs((m) => {
+          this.conflictOpening = false;
+          if (!this.socket.sessionConflict() || this.conflictRef) return;
+          const ref = this.dialogs.open<ConflictChoice>(m.SessionConflictDialogComponent, {
+            data: () => this.socket.takeOverSession(),
+            disableClose: true,
+          });
+          this.conflictRef = ref;
+          ref.closed.subscribe((choice) => {
+            if (this.conflictRef === ref) this.conflictRef = null;
+            if (choice === 'decline') this.declineTakeover();
+          });
         });
       });
     });
@@ -102,12 +109,17 @@ export class AppComponent {
     effect(() => {
       if (!this.socket.sessionKicked()) return;
       untracked(() => {
-        if (this.revokedRef) return;
-        const ref = this.dialogs.open<void>(SessionRevokedDialogComponent, { disableClose: true });
-        this.revokedRef = ref;
-        ref.closed.subscribe(() => {
-          this.revokedRef = null;
-          this.acknowledgeSessionKicked();
+        if (this.revokedRef || this.revokedOpening) return;
+        this.revokedOpening = true;
+        this.withSessionDialogs((m) => {
+          this.revokedOpening = false;
+          if (!this.socket.sessionKicked() || this.revokedRef) return;
+          const ref = this.dialogs.open<void>(m.SessionRevokedDialogComponent, { disableClose: true });
+          this.revokedRef = ref;
+          ref.closed.subscribe(() => {
+            this.revokedRef = null;
+            this.acknowledgeSessionKicked();
+          });
         });
       });
     });
@@ -133,6 +145,16 @@ export class AppComponent {
         if (!this.router.url.startsWith(CHANGE_PASSWORD_PATH)) this.router.navigateByUrl(CHANGE_PASSWORD_PATH);
       });
     });
+  }
+
+  /**
+   * The session dialogs load on first use: they are rare, and keeping them
+   * out of the first download keeps the initial bundle under budget. Pending
+   * so the app is not "stable" while one is on its way.
+   */
+  private withSessionDialogs(use: (dialogs: typeof import('./core/session-dialogs.component')) => void): void {
+    const done = this.pendingTasks.add();
+    import('./core/session-dialogs.component').then(use).finally(done);
   }
 
   private declineTakeover(): void {

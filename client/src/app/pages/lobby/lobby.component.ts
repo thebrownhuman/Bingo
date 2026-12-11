@@ -102,6 +102,10 @@ export const DEFAULT_SEATS = 6;
                 [disabled]="inParty()" [attr.aria-describedby]="inParty() ? 'leave-h' : null" (click)="createParty()">
           <svg icon="plus" />Create party
         </button>
+        <button type="button" class="btn btn--ghost btn--block js-practice" [busy]="busy() === 'practice'"
+                [disabled]="inParty()" (click)="practice()">
+          <svg icon="bolt" />Practice vs bot
+        </button>
         @if (inParty()) {
           <p class="field__hint" id="leave-h">Leave room {{ socket.liveRoomCode() }} before you host or join another.</p>
         }
@@ -241,7 +245,7 @@ export class LobbyComponent implements OnInit {
   readonly seats = signal(DEFAULT_SEATS);
   readonly roomCodeInput = signal('');
   /** Which lobby action is in flight, if any (one at a time). */
-  readonly busy = signal<'create' | 'join' | null>(null);
+  readonly busy = signal<'create' | 'join' | 'practice' | null>(null);
   readonly createError = signal<string | null>(null);
   readonly joinError = signal<string | null>(null);
   readonly profile = signal<PlayerProfile | null>(null);
@@ -345,6 +349,31 @@ export class LobbyComponent implements OnInit {
     }
     if (!ack.ok) {
       this.createError.set(ack.error ?? 'Could not create a party.');
+      return;
+    }
+    this.router.navigate(['/room', ack['roomCode']]);
+  }
+
+  /** A room of your own with one bot, at the level you pick. Nothing is recorded. */
+  async practice(): Promise<void> {
+    if (this.busy() || this.inParty()) return;
+    const { pickBotLevel } = await import('../../components/bot-level/bot-level-dialog.component');
+    const level = await pickBotLevel(this.dialogs, {
+      heading: 'Practice vs bot',
+      body: 'Play a game against a bot in a room of your own. Practice games are not saved to your history or stats.',
+      confirmLabel: 'Start practice',
+    });
+    if (!level || this.busy() || this.inParty()) return;
+    this.busy.set('practice');
+    this.createError.set(null);
+    let ack;
+    try {
+      ack = await this.socket.startPractice(level);
+    } finally {
+      this.busy.set(null);
+    }
+    if (!ack.ok) {
+      this.createError.set(ack.error ?? 'Could not start a practice game.');
       return;
     }
     this.router.navigate(['/room', ack['roomCode']]);

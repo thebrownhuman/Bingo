@@ -11,6 +11,9 @@ import { FlashService } from '../../core/flash.service';
 import { AuthUser, PublicPartyState, Role } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { ToastService } from '../../ui/toast.service';
+import { DialogRef } from '@angular/cdk/dialog';
+import { of } from 'rxjs';
+import { BotLevelDialogComponent } from '../../components/bot-level/bot-level-dialog.component';
 
 class FakeSocket {
   readonly state = signal<PublicPartyState | null>(null);
@@ -20,6 +23,7 @@ class FakeSocket {
   readonly disconnect = jasmine.createSpy('disconnect');
   readonly createParty = jasmine.createSpy('createParty').and.resolveTo({ ok: true, roomCode: 'Q7RM' });
   readonly joinParty = jasmine.createSpy('joinParty').and.resolveTo({ ok: true });
+  readonly startPractice = jasmine.createSpy('startPractice').and.resolveTo({ ok: true, roomCode: 'B0T5' });
 }
 
 const PROFILE: PlayerProfile = {
@@ -74,6 +78,12 @@ describe('LobbyComponent', () => {
     await settle();
   }
 
+  /** The bot picker loads on first use: wait for it. */
+  async function waitFor(check: () => boolean): Promise<void> {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(check()).toBeTrue();
+  }
+
   async function settle(): Promise<void> {
     await new Promise((r) => setTimeout(r));
     fixture.detectChanges();
@@ -112,6 +122,34 @@ describe('LobbyComponent', () => {
     await settle();
     expect(socket.createParty).toHaveBeenCalledOnceWith(3);
     expect(router.navigate).toHaveBeenCalledWith(['/room', 'Q7RM']);
+  });
+
+  it('starts a practice game against a bot at the level picked', async () => {
+    await setup();
+    dialogs.open.and.returnValue({ closed: of('hard') } as unknown as DialogRef<unknown, unknown>);
+    btn('.js-practice').click();
+    await waitFor(() => socket.startPractice.calls.count() > 0);
+    expect(dialogs.open.calls.mostRecent().args[0]).toBe(BotLevelDialogComponent);
+    expect(socket.startPractice).toHaveBeenCalledOnceWith('hard');
+    await settle();
+    expect(router.navigate).toHaveBeenCalledWith(['/room', 'B0T5']);
+  });
+
+  it('does nothing when the bot picker is cancelled, and shows a refused practice', async () => {
+    await setup();
+    dialogs.open.and.returnValue({ closed: of(undefined) } as unknown as DialogRef<unknown, unknown>);
+    btn('.js-practice').click();
+    await waitFor(() => dialogs.open.calls.count() > 0);
+    await settle();
+    expect(socket.startPractice).not.toHaveBeenCalled();
+
+    dialogs.open.and.returnValue({ closed: of('easy') } as unknown as DialogRef<unknown, unknown>);
+    socket.startPractice.and.resolveTo({ ok: false, error: 'All practice bots are busy right now (50 games). Try again in a minute.' });
+    btn('.js-practice').click();
+    await waitFor(() => socket.startPractice.calls.count() > 0);
+    await settle();
+    expect(text('.lobby__create [role="alert"]')).toBe('All practice bots are busy right now (50 games). Try again in a minute.');
+    expect(router.navigate).not.toHaveBeenCalled();
   });
 
   it('shows why a party could not be created', async () => {
