@@ -98,8 +98,8 @@ function andList(items: string[]): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (state(); as s) {
-      <header class="topbar" [class.topbar--back]="s.status === 'setup'">
-        @if (s.status === 'setup') {
+      <header class="topbar" [class.topbar--back]="s.status === 'setup' && !isGuest()">
+        @if (s.status === 'setup' && !isGuest()) {
           <button type="button" class="icon-btn icon-btn--plain" aria-label="Back to lobby, you stay in the room" (click)="backToLobby()">
             <svg icon="back" />
           </button>
@@ -295,6 +295,7 @@ function andList(items: string[]): string {
             [winnerUserIds]="s.winnerUserIds"
             [meId]="meId()"
             [isHost]="isHost()"
+            [guest]="isGuest()"
             [adminUserId]="s.adminUserId"
             [calls]="s.calls"
             (playAgain)="playAgain()"
@@ -340,6 +341,8 @@ export class GameRoomComponent implements OnInit {
   readonly meId = computed(() => this.auth.user?.userId ?? null);
   /** Whoever hosts this room right now: starts, ends, restarts and removes. */
   readonly isHost = computed(() => this.meId() !== null && this.meId() === this.state()?.adminUserId);
+  /** Signed in with a guest pass: no lobby to step back to, so no back button. */
+  readonly isGuest = computed(() => this.auth.isGuest);
   readonly me = computed(() => this.state()?.players.find((p) => p.userId === this.meId()));
   readonly hasQuit = computed(() => this.me()?.quit ?? false);
   readonly hostName = computed(
@@ -728,8 +731,19 @@ export class GameRoomComponent implements OnInit {
     void this.callNumber(cell.number);
   }
 
-  /** Leaves to the home screen without leaving the party: the lobby offers a way back. */
+  /**
+   * Leaves to the home screen without leaving the party: the lobby offers a
+   * way back. A guest has no lobby: they leave the finished room instead, and
+   * their guest pass ends (the app sends them to the room's join screen).
+   */
   backToLobby(): void {
+    if (this.isGuest()) {
+      void this.withBusy(async () => {
+        await this.socket.leaveParty(this.roomCode);
+        this.router.navigate(['/lobby']);
+      });
+      return;
+    }
     this.router.navigate(['/lobby']);
   }
 

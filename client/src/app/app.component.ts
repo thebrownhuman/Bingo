@@ -5,9 +5,10 @@ import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
 import { CHANGE_PASSWORD_PATH } from './core/auth.guard';
 import { FlashService } from './core/flash.service';
-import { SESSION_EXPIRED_MESSAGE } from './core/socket-utils';
+import { GUEST_PASS_ENDED_MESSAGE, SESSION_EXPIRED_MESSAGE } from './core/socket-utils';
 import {
   ConflictChoice,
+  guestRemovalMessage,
   PartyRemovedDialogComponent,
   RemovalChoice,
   SessionConflictDialogComponent,
@@ -57,6 +58,11 @@ export class AppComponent {
         this.removedRef?.close();
         this.removedRef = null;
         if (!removal) return;
+        // A guest's pass ends with the room they were in: say why on its join screen.
+        if (this.auth.isGuest) {
+          this.endGuestSession(guestRemovalMessage(removal));
+          return;
+        }
         if (this.router.url.startsWith('/room')) this.router.navigate(['/lobby']);
         const ref = this.dialogs.open<RemovalChoice>(PartyRemovedDialogComponent, { data: removal });
         this.removedRef = ref;
@@ -138,10 +144,24 @@ export class AppComponent {
   }
 
   private signOut(flash?: string): void {
+    if (this.auth.isGuest) {
+      this.endGuestSession(flash === SESSION_EXPIRED_MESSAGE ? GUEST_PASS_ENDED_MESSAGE : flash);
+      return;
+    }
     this.socket.disconnect();
     this.auth.logout();
     this.dialogs.closeAll();
     if (flash) this.flash.set(flash);
     this.router.navigate(['/login']);
+  }
+
+  /** Drops a guest pass and goes to its room's join screen (sign in, or join again). */
+  private endGuestSession(flash?: string): void {
+    const roomCode = this.auth.guestRoomCode;
+    this.socket.disconnect();
+    this.auth.logout();
+    this.dialogs.closeAll();
+    if (flash) this.flash.set(flash);
+    this.router.navigate(roomCode ? ['/join', roomCode] : ['/login']);
   }
 }

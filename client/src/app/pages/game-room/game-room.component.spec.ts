@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { GameRoomComponent } from './game-room.component';
 import { AuthService } from '../../core/auth.service';
 import { GameEnded, SocketService } from '../../core/socket.service';
@@ -416,5 +416,30 @@ describe('GameRoomComponent', () => {
     render(state({ status: 'finished', winnerUserIds: ['me'], calls: calls([1, 2, 3]) }));
     expect(el.querySelector('app-game-over')).not.toBeNull();
     expect(text('#over-heading')).toBe('You win!');
+  });
+  describe('as a guest', () => {
+    beforeEach(() => {
+      TestBed.inject(AuthService).current.set({
+        token: 't',
+        user: { userId: 'guest-1', username: '', displayName: 'Visitor', role: 'player', guest: true, roomCode: '7K4P' },
+      });
+    });
+
+    it('has no back-to-lobby button in setup', () => {
+      render(state({ players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'guest-1', displayName: 'Visitor' })] }));
+      expect(el.querySelector('[aria-label^="Back to lobby"]')).toBeNull();
+      expect(el.querySelector('.topbar--back')).toBeNull();
+    });
+
+    it('leaves the finished room from the game over screen', async () => {
+      render(state({ status: 'finished', winnerUserIds: ['maya'], calls: calls([1, 2, 3]), players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'guest-1', displayName: 'Visitor' })] }));
+      const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+      const leave = el.querySelector<HTMLButtonElement>('app-game-over .js-lobby')!;
+      expect(leave.textContent?.trim()).toBe('Leave room');
+      leave.click();
+      await settle();
+      expect(socket.leaveParty).toHaveBeenCalledWith('7K4P');
+      expect(navigate).toHaveBeenCalledWith(['/lobby']);
+    });
   });
 });

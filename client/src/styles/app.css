@@ -143,6 +143,7 @@ button{cursor:pointer}
 .chip--host{background:var(--mus);color:var(--on-mus);border-color:var(--edge)}
 .chip--away{background:var(--warn-bg);color:var(--warn-fg);border-color:transparent}
 .chip--live{background:var(--paper);border-style:dashed;border-color:var(--ink-2)}
+.chip--guest{background:transparent;border-style:dashed;border-color:var(--ink-2)}
 .chip--you{background:transparent;text-transform:uppercase;letter-spacing:.06em;font-size:11px;height:22px;padding:0 6px}
 .badge{min-width:22px;height:22px;padding:0 6px;border-radius:var(--r-pill);display:inline-grid;place-items:center;background:var(--red);color:var(--on-red);font-size:12px;font-weight:800}
 .avatar{--size:40px;position:relative;width:var(--size);height:var(--size);flex:none;border-radius:50%;display:grid;place-items:center;background:var(--c,var(--p4));color:#fff;

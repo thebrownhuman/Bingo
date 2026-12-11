@@ -61,6 +61,11 @@ describe('GameOverComponent', () => {
     expect(text('.over__sub')).toBe('You finished line five on call 21.');
   });
 
+  it('offers "Leave room" instead of the lobby to a guest', () => {
+    expect(render({ winnerUserIds: ['a'], meId: 'c' }).text('.js-lobby')).toBe('Back to lobby');
+    expect(render({ winnerUserIds: ['a'], meId: 'c', guest: true }).text('.js-lobby')).toBe('Leave room');
+  });
+
   it('names another winner and tells me my lines', () => {
     const { text } = render({ winnerUserIds: ['a'], meId: 'c' });
     expect(text('h1')).toBe('Ann wins');

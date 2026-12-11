@@ -3,18 +3,39 @@ import { ActivatedRouteSnapshot, convertToParamMap, provideRouter, Router, Route
 import { authGuard, guestGuard, joinGuard, passwordChangeGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { FlashService } from './flash.service';
+import { SocketService } from './socket.service';
 
 describe('route guards (join links)', () => {
   let token: string | null;
   let mustChange: boolean;
+  /** The room of a guest pass, or null for an account session. */
+  let guestRoom: string | null;
+  let logout: jasmine.Spy;
+  let disconnect: jasmine.Spy;
 
   beforeEach(() => {
     token = null;
     mustChange = false;
+    guestRoom = null;
+    logout = jasmine.createSpy('logout').and.callFake(() => {
+      token = null;
+      guestRoom = null;
+    });
+    disconnect = jasmine.createSpy('disconnect');
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: AuthService, useValue: { get token() { return token; }, get mustChangePassword() { return mustChange; } } },
+        {
+          provide: AuthService,
+          useValue: {
+            get token() { return token; },
+            get mustChangePassword() { return mustChange; },
+            get isGuest() { return guestRoom !== null; },
+            get guestRoomCode() { return guestRoom; },
+            logout,
+          },
+        },
+        { provide: SocketService, useValue: { disconnect } },
       ],
     });
   });
@@ -34,10 +55,61 @@ describe('route guards (join links)', () => {
     expect(serialize(run(guestGuard, { queryParamMap: convertToParamMap({ redirect: 'https://evil.example' }) }))).toBe('/lobby');
   });
 
-  it('joinGuard routes valid codes to the room and bad ones to the lobby', () => {
+  it('joinGuard routes a signed-in account to the room and bad codes to the lobby', () => {
+    token = 't';
     expect(serialize(run(joinGuard, { paramMap: convertToParamMap({ code: '7k4p' }) }))).toBe('/room/7K4P');
     expect(serialize(run(joinGuard, { paramMap: convertToParamMap({ code: 'nope!' }) }))).toBe('/lobby');
     expect(TestBed.inject(FlashService).consume()).toContain('valid room code');
+  });
+
+  it('joinGuard shows the join screen (sign in or guest) to a signed-out visitor', () => {
+    expect(run(joinGuard, { paramMap: convertToParamMap({ code: '7k4p' }) })).toBeTrue();
+    expect(serialize(run(joinGuard, { paramMap: convertToParamMap({ code: 'nope!' }) }))).toBe('/lobby');
+  });
+
+  it('joinGuard sends an account that must change its password to the change screen first', () => {
+    token = 't';
+    mustChange = true;
+    expect(serialize(run(joinGuard, { paramMap: convertToParamMap({ code: '7k4p' }) }))).toBe('/change-password?redirect=%2Fjoin%2F7K4P');
+  });
+
+  describe('guest sessions', () => {
+    beforeEach(() => {
+      token = 'guest-pass';
+      guestRoom = '7K4P';
+    });
+
+    it('authGuard lets a guest into their own room only', () => {
+      expect(run(authGuard, {}, '/room/7K4P')).toBeTrue();
+      expect(logout).not.toHaveBeenCalled();
+    });
+
+    it('authGuard ends the guest pass anywhere else and sends them to their join screen', () => {
+      expect(serialize(run(authGuard, {}, '/lobby'))).toBe('/join/7K4P');
+      expect(logout).toHaveBeenCalled();
+      expect(disconnect).toHaveBeenCalled();
+    });
+
+    it('authGuard ends the guest pass on another room too', () => {
+      expect(serialize(run(authGuard, {}, '/room/ZZZZ'))).toBe('/join/7K4P');
+      expect(logout).toHaveBeenCalled();
+    });
+
+    it('joinGuard sends a guest on to their own room', () => {
+      expect(serialize(run(joinGuard, { paramMap: convertToParamMap({ code: '7k4p' }) }))).toBe('/room/7K4P');
+      expect(logout).not.toHaveBeenCalled();
+    });
+
+    it("joinGuard drops a guest pass for another room and shows that room's join screen", () => {
+      expect(run(joinGuard, { paramMap: convertToParamMap({ code: 'ZZZZ' }) })).toBeTrue();
+      expect(logout).toHaveBeenCalled();
+      expect(disconnect).toHaveBeenCalled();
+    });
+
+    it('guestGuard drops the guest pass and shows the sign-in screen', () => {
+      expect(run(guestGuard, { queryParamMap: convertToParamMap({}) })).toBeTrue();
+      expect(logout).toHaveBeenCalled();
+    });
   });
 
   describe('forced password change', () => {
