@@ -1,0 +1,215 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../db/userStore', () => ({
+  userStore: { recordGame: vi.fn() },
+}));
+
+import { DEFAULT_TIMING, configureTiming, gameEngine } from '../game/game.engine';
+import { partyStore } from './party.store';
+import { parseRoomSnapshot, ROOM_SNAPSHOT_VERSION, snapshotBody } from './room.snapshot';
+import { PartyState } from '../types';
+
+const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
+const REVERSED = [...IDENTITY].reverse();
+
+function startedParty(): PartyState {
+  const party = gameEngine.createParty('ann', 'Ann', 'admin');
+  gameEngine.joinParty(party.roomCode, 'bob', 'Bob', 'player');
+  gameEngine.joinParty(party.roomCode, 'cat', 'Cat', 'player');
+  gameEngine.setLayout(party.roomCode, 'ann', IDENTITY);
+  gameEngine.setLayout(party.roomCode, 'bob', REVERSED);
+  gameEngine.setLayout(party.roomCode, 'cat', IDENTITY);
+  for (const id of ['ann', 'bob', 'cat']) gameEngine.setReady(party.roomCode, id);
+  gameEngine.startGame(party.roomCode, 'ann');
+  for (const n of [1, 2, 3]) gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+  return party;
+}
+
+/** A JSON round trip, the way the file goes to disk and back. */
+function fileFor(party: PartyState, savedAt = 1_000): unknown {
+  return JSON.parse(JSON.stringify({ version: ROOM_SNAPSHOT_VERSION, savedAt, room: snapshotBody(party) }));
+}
+
+beforeEach(() => vi.useFakeTimers());
+
+afterEach(() => {
+  gameEngine.stopAllTimers();
+  partyStore.clear();
+  configureTiming(DEFAULT_TIMING);
+  vi.useRealTimers();
+});
+
+describe('room snapshot: serialize', () => {
+  it('keeps game state and leaves out presence', () => {
+    const party = startedParty();
+    const body = snapshotBody(party);
+    expect(body.players.map((p) => p.userId)).toEqual(['ann', 'bob', 'cat']);
+    expect(body.calledNumbers).toEqual([1, 2, 3]);
+    expect(body.calls).toHaveLength(3);
+    expect(body.turnOrder).toEqual(party.turnOrder);
+    const json = JSON.stringify(body);
+    for (const key of ['connected', 'lastSeenAt', 'disconnectedAt', 'linesCompleted', 'token', 'socket']) {
+      expect(json).not.toContain(key);
+    }
+  });
+
+  it('is a copy: later changes to the party do not leak into it', () => {
+    const party = startedParty();
+    const body = snapshotBody(party);
+    gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], 4);
+    expect(body.calledNumbers).toEqual([1, 2, 3]);
+  });
+});
+
+describe('room snapshot: parse and validate', () => {
+  it('round-trips a game in progress, with everyone offline', () => {
+    const party = startedParty();
+    party.players.get('bob')!.away = true;
+    const parsed = parseRoomSnapshot(fileFor(party, 5_000), party.roomCode, 9_000);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const restored = parsed.party;
+    expect(parsed.savedAt).toBe(5_000);
+    expect(restored.roomCode).toBe(party.roomCode);
+    expect(restored.status).toBe('in_progress');
+    expect(restored.adminUserId).toBe('ann');
+    expect(restored.turnOrder).toEqual(party.turnOrder);
+    expect(restored.currentTurnIndex).toBe(party.currentTurnIndex);
+    expect(restored.calledNumbers).toEqual([1, 2, 3]);
+    expect(restored.calls).toEqual(party.calls);
+    expect([...restored.players.keys()]).toEqual(['ann', 'bob', 'cat']);
+    expect(restored.players.get('bob')!.layout).toEqual(REVERSED);
+    expect(restored.players.get('bob')!.away).toBe(true);
+    for (const p of restored.players.values()) {
+      expect(p.connected).toBe(false);
+      expect(p.lastSeenAt).toBe(9_000);
+    }
+  });
+
+  it('round-trips setup and finished rooms', () => {
+    const setup = gameEngine.createParty('dan', 'Dan', 'player', 4);
+    gameEngine.joinParty(setup.roomCode, 'eve', 'Eve', 'player');
+    gameEngine.setLayout(setup.roomCode, 'eve', IDENTITY);
+    gameEngine.setReady(setup.roomCode, 'eve');
+    const parsedSetup = parseRoomSnapshot(fileFor(setup), setup.roomCode);
+    expect(parsedSetup.ok && parsedSetup.party.maxPlayers).toBe(4);
+    expect(parsedSetup.ok && parsedSetup.party.players.get('eve')!.ready).toBe(true);
+
+    const finished = startedParty();
+    gameEngine.quitGame(finished.roomCode, 'bob');
+    gameEngine.quitGame(finished.roomCode, 'cat');
+    expect(finished.status).toBe('finished');
+    const parsedFinished = parseRoomSnapshot(fileFor(finished), finished.roomCode);
+    expect(parsedFinished.ok && parsedFinished.party.winnerUserIds).toEqual(['ann']);
+  });
+
+  it('recomputes lines instead of trusting the file', () => {
+    const party = startedParty();
+    const file = fileFor(party) as { room: { players: Record<string, unknown>[] } };
+    file.room.players[0].linesCompleted = 5;
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    expect(parsed.ok && parsed.party.players.get('ann')!.linesCompleted).toBe(0);
+  });
+
+  const mutations: [string, (room: Record<string, any>) => void][] = [
+    ['an unknown status', (r) => (r.status = 'paused')],
+    ['a bad room code', (r) => (r.roomCode = '../x')],
+    ['too many players', (r) => (r.maxPlayers = 2)],
+    ['duplicate players', (r) => (r.players[1].userId = r.players[0].userId)],
+    ['a host not in the room', (r) => (r.adminUserId = 'zed')],
+    ['a board number out of range', (r) => (r.players[0].layout[0] = 26)],
+    ['a repeated board number', (r) => (r.players[0].layout[1] = r.players[0].layout[0])],
+    ['a short board', (r) => r.players[0].layout.pop()],
+    ['a turn out of range', (r) => (r.currentTurnIndex = 3)],
+    ['a stranger in the turn order', (r) => (r.turnOrder[0] = 'zed')],
+    ['a repeated call', (r) => (r.calledNumbers[1] = r.calledNumbers[0])],
+    ['calls out of step with calledNumbers', (r) => r.calls.pop()],
+    ['a string where a boolean goes', (r) => (r.players[0].ready = 'yes')],
+    ['an unknown role', (r) => (r.players[0].role = 'root')],
+    ['winners while still playing', (r) => (r.winnerUserIds = ['ann'])],
+    ['a missing players list', (r) => delete r.players],
+  ];
+  it.each(mutations)('rejects %s', (_label, mutate) => {
+    const party = startedParty();
+    const file = fileFor(party) as { room: Record<string, unknown> };
+    mutate(file.room);
+    const parsed = parseRoomSnapshot(file, file.room.roomCode as string);
+    expect(parsed.ok).toBe(false);
+  });
+
+  it('rejects junk, other versions and a file named for another room', () => {
+    const party = startedParty();
+    expect(parseRoomSnapshot(null).ok).toBe(false);
+    expect(parseRoomSnapshot('hello').ok).toBe(false);
+    expect(parseRoomSnapshot({ ...(fileFor(party) as object), version: 2 }).ok).toBe(false);
+    expect(parseRoomSnapshot({ ...(fileFor(party) as object), savedAt: 'now' }).ok).toBe(false);
+    expect(parseRoomSnapshot(fileFor(party), 'ZZZZ').ok).toBe(false);
+  });
+});
+
+describe('room snapshot: restore into the engine', () => {
+  const restore = (party: PartyState): PartyState => {
+    const file = fileFor(party);
+    gameEngine.stopAllTimers();
+    partyStore.clear();
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    if (!parsed.ok) throw new Error(parsed.error);
+    gameEngine.restoreParty(parsed.party);
+    return parsed.party;
+  };
+
+  it('pauses a game until someone reconnects, then gives the current player a fresh turn window', () => {
+    configureTiming({ turnTimeoutMs: 10_000, restoreGraceMs: 60_000, abandonedGameMs: 300_000 });
+    const party = restore(startedParty());
+    const view = gameEngine.toPublicState(party, 'ann');
+    expect(view.turnEndsAt).toBeNull();
+    expect(view.players.every((p) => !p.connected && !p.away)).toBe(true);
+
+    // Nobody back: no auto-calls, however long it takes.
+    vi.advanceTimersByTime(59_000);
+    expect(party.calledNumbers).toEqual([1, 2, 3]);
+
+    gameEngine.heartbeat(undefined, 'ann');
+    const deadline = gameEngine.toPublicState(party, 'ann').turnEndsAt;
+    expect(deadline).toBe(Date.now() + 10_000);
+  });
+
+  it('marks players who never came back away once the restore grace runs out, and auto-calls their turns', () => {
+    configureTiming({ turnTimeoutMs: 1_000_000, restoreGraceMs: 60_000, awayTurnDelayMs: 1_500, abandonedGameMs: 300_000 });
+    const party = restore(startedParty());
+    // The player up next never comes back; the other two do.
+    const absent = party.turnOrder[(party.currentTurnIndex + 1) % party.turnOrder.length];
+    for (const id of party.turnOrder) if (id !== absent) gameEngine.heartbeat(undefined, id);
+    vi.advanceTimersByTime(59_000);
+    expect(party.players.get(absent)!.away).toBe(false);
+    vi.advanceTimersByTime(1_001);
+    expect(party.players.get(absent)!.away).toBe(true);
+    expect(party.calls).toHaveLength(3);
+    // The current player calls; the turn passes to the away player and is auto-called after 1.5s.
+    gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], 4);
+    vi.advanceTimersByTime(1_499);
+    expect(party.calls).toHaveLength(4);
+    vi.advanceTimersByTime(2);
+    expect(party.calls[4]).toMatchObject({ byUserId: absent, auto: true });
+  });
+
+  it('removes setup players who do not come back, and closes the room once nobody is left', () => {
+    configureTiming({ restoreGraceMs: 60_000 });
+    const setup = gameEngine.createParty('dan', 'Dan', 'player');
+    gameEngine.joinParty(setup.roomCode, 'eve', 'Eve', 'player');
+    const party = restore(setup);
+    expect(partyStore.get(party.roomCode)).toBe(party);
+    vi.advanceTimersByTime(60_001);
+    expect(partyStore.get(party.roomCode)).toBeUndefined();
+  });
+
+  it('keeps players who were already away as away, with their turns still owed', () => {
+    const source = startedParty();
+    source.players.get('cat')!.away = true;
+    const party = restore(source);
+    expect(party.players.get('cat')!.away).toBe(true);
+    gameEngine.heartbeat(undefined, 'cat');
+    expect(party.players.get('cat')!.away).toBe(false);
+    expect(party.players.get('cat')!.connected).toBe(true);
+  });
+});

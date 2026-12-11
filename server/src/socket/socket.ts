@@ -407,7 +407,27 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       }
     });
 
-    onActiveSession('party:leave', (payload: { roomCode?: unknown }, ack) => {
+    /**
+     * A client that was on a room's screen when its connection dropped asks,
+     * after reconnecting, whether it still has a seat there. It never adds a
+     * player (unlike party:join): a member is put back in the room and sent
+     * the current state; anyone else gets `present: false`, so the client can
+     * say the room is gone (closed, expired across a server restart, or they
+     * were removed while offline) instead of showing a frozen board.
+     *   emit `party:rejoin` `{ roomCode }`  ack `{ ok: true, present: boolean }`
+     */
+    onActiveSession('party:rejoin', (payload: { roomCode?: unknown }, ack) => {
+      const party = partyStore.get(payload.roomCode);
+      if (!party || !party.players.has(user.userId)) {
+        ack({ ok: true, present: false });
+        return;
+      }
+      socket.join(roomOf(party.roomCode));
+      ack({ ok: true, present: true });
+      socket.emit('state', gameEngine.toPublicState(party, user.userId));
+    });
+
+    onActiveSession('party:leave',(payload: { roomCode?: unknown }, ack) => {
       const party = partyStore.get(payload.roomCode);
       const room = party ? roomOf(party.roomCode) : undefined;
       const wasInRoom = room ? socket.rooms.has(room) : false;
