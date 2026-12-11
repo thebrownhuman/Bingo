@@ -41,7 +41,8 @@ export class PasswordJobLimiter {
   }
 }
 
-function envCap(value: string | undefined): number {
+/** The cap from PASSWORD_JOBS_PER_IP; unset, empty or not a positive integer -> the default. */
+export function envCap(value: string | undefined): number {
   const n = Number(value);
   return value !== undefined && Number.isInteger(n) && n > 0 ? n : MAX_PASSWORD_JOBS_PER_IP;
 }

@@ -185,7 +185,8 @@ export class PasswordHasherPool {
   }
 }
 
-function envInt(value: string | undefined): number | undefined {
+/** A positive integer from an env value; unset, empty or anything else -> undefined (the default). */
+export function envInt(value: string | undefined): number | undefined {
   const n = Number(value);
   return value !== undefined && Number.isInteger(n) && n > 0 ? n : undefined;
 }

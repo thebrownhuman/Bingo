@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import bcrypt from 'bcryptjs';
-import { BCRYPT_ROUNDS, PasswordHasherBusyError, PasswordHasherPool } from './passwordHasher';
+import { BCRYPT_ROUNDS, PasswordHasherBusyError, PasswordHasherPool, envInt } from './passwordHasher';
 
 const pools: PasswordHasherPool[] = [];
 function pool(options: ConstructorParameters<typeof PasswordHasherPool>[0] = {}): PasswordHasherPool {
@@ -118,5 +118,12 @@ describe('PasswordHasherPool', () => {
     });
     // It printed the hash, and execFileSync returning at all means the idle worker didn't hold the process open.
     expect(out).toContain('hashed $2a$10$');
+  });
+});
+
+describe('envInt (BCRYPT_WORKERS, BCRYPT_QUEUE)', () => {
+  it('reads a positive integer; unset, empty (compose passes "") or invalid means the default', () => {
+    expect(envInt('3')).toBe(3);
+    for (const value of [undefined, '', ' ', '0', '-1', '1.5', 'two']) expect(envInt(value)).toBeUndefined();
   });
 });
