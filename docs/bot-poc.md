@@ -22,7 +22,7 @@ Commands (from `server/`):
 npm run bot:bench            # 4000 games per mixed table + 20000 per all-hard table, ~90 s
 npm run bot:bench -- 500     # quicker
 npm run bot:demo             # ~9 s
-npx vitest run src/bot       # 25 tests
+npx vitest run src/bot       # 28 tests
 ```
 
 ## 1. Strategy
@@ -369,7 +369,8 @@ What this means for the rules (product decision, not changed here):
   seat, starts its agent and refills the warm slot. A game may have several bots.
 - `release(gameId)` stops that game's agents; the pool drops back to the warm
   bot. Agents release their game themselves when it finishes or the room
-  closes (`autoRelease`, default on).
+  closes (`autoRelease`, default on). On a finish with the room still open
+  the bot first leaves its seat, so the host's restart is not blocked.
 - Cap: `maxActive` (default 50). Past it `acquire` throws `BotPoolFullError`:
   "All practice bots are busy right now (50 games). Try again in a minute."
 - Metrics: `active`, `idle`, `size`, `peak`, `spawned`, `released`, `refused`, `games`.
@@ -508,6 +509,11 @@ never host, no history" plumbing.
 - Bot seats in room snapshots, with a bot badge in the player list.
 - A bot never becomes host (hook 3).
 - Practice games out of win/loss stats unless the user decides otherwise (hook 5).
+- **Rematches.** Today a pooled bot leaves its seat when its game finishes
+  (auto-release calls `BotSeat.leave()`, then releases), so a host restart is
+  never stuck on an unready bot; the host adds a bot again for the next game.
+  A "keep bots for rematch" option (the agent's `stayForRematch`, with the
+  pool holding the bot across restarts) comes later.
 - Think delay 0.8-2.5 s in product (`PRODUCT_THINK_MS`).
 - Pool metrics on the admin/ops page (`active`, `peak`, `refused`).
 - Later and optional: a socket.io `BotSeat` so bots can run in a separate

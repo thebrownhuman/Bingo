@@ -19,10 +19,13 @@ class FakeSeat implements BotSeat {
     this.turnUserId = 'human';
     this.emit();
   }
-  async leave() {}
+  left = 0;
+  async leave() {
+    this.left++;
+  }
   snapshot(): BotPublicState {
     const player = (userId: string) => ({
-      userId, displayName: userId, role: 'player' as const, ready: true, connected: true, away: false, linesCompleted: 0, quit: false,
+      userId, displayName: userId, role: 'player' as const, ready: true, connected: true, away: false, linesCompleted: 0, quit: false, guest: false,
     });
     return {
       roomCode: this.roomCode,
@@ -128,8 +131,26 @@ describe('BotPool', () => {
     seat.botsTurn();
     seat.status = 'finished';
     seat.emit();
+    await flush();
+    expect(seat.left).toBe(1); // gave the seat back before releasing
     expect(pool.metrics()).toMatchObject({ active: 0, size: 1, released: 1 });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('still releases when leaving the seat fails, and logs it', async () => {
+    const log = vi.fn();
+    const pool = new BotPool({ seed: 1, thinkMs: [1000, 1000], log });
+    const seat = new FakeSeat('A', 'a');
+    seat.leave = async () => {
+      throw new Error('room gone');
+    };
+    pool.acquire('ga', { seat, level: 'normal' });
+    await flush();
+    seat.status = 'finished';
+    seat.emit();
+    await flush();
+    expect(pool.metrics()).toMatchObject({ active: 0, released: 1 });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('could not leave ga: room gone'));
   });
 
   it('shutdown stops everything, drops the warm bot and refuses new work', async () => {

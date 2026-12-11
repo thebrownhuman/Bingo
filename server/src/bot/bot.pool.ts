@@ -114,8 +114,12 @@ export class BotPool {
       thinkMs: this.options.thinkMs,
       chooser: opts.chooser,
       log: this.options.log,
-      onFinished: () => {
-        if (this.autoRelease) this.release(gameId);
+      onFinished: (_agent, snapshot) => {
+        if (!this.autoRelease) return;
+        // Game over but the room is still open: give the seat back first, so
+        // a host restart is not stuck waiting for a bot that will never ready.
+        if (snapshot) void this.leaveThenRelease(gameId, instance, opts.seat);
+        else this.releaseInstance(gameId, instance);
       },
     });
     instance.agent = agent;
@@ -168,6 +172,15 @@ export class BotPool {
   /** Agents currently bound (for leak checks). */
   agents(): BotAgent[] {
     return [...this.games.values()].flat().map((i) => i.agent!).filter(Boolean);
+  }
+
+  private async leaveThenRelease(gameId: string, instance: BotInstance, seat: BotSeat): Promise<void> {
+    try {
+      await seat.leave();
+    } catch (err) {
+      this.options.log?.(`[pool] bot ${instance.id} could not leave ${gameId}: ${(err as Error).message}`);
+    }
+    this.releaseInstance(gameId, instance);
   }
 
   private releaseInstance(gameId: string, instance: BotInstance): void {
