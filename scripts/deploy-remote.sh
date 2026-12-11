@@ -16,6 +16,11 @@
 # never touches the data volume, never prints .env.
 set -uo pipefail
 
+# The ssh session can die mid-deploy (laptop sleep, wifi). Keep going regardless:
+# ignore hangup/broken-pipe (inherited by children) and read the whole script
+# before running any of the deploy flow (it lives in main(), called on the last line).
+trap '' HUP PIPE
+
 FORCE=0 DRY=0 ROLLBACK=0 SHA=unknown
 for a in "$@"; do
   case $a in
@@ -47,6 +52,25 @@ log() { printf '== %s\n' "$*"; }
 warn() { printf '!! %s\n' "$*" >&2; }
 die() { warn "$*"; exit 1; }
 dc() { docker compose -p "$COMPOSE_PROJECT" "$@"; }
+
+# Output goes to the terminal and to $APP_DIR.deploy.log (outside the app dir), so the
+# result can be read after a disconnect. Real runs only.
+if [ "$DRY" = 0 ]; then
+  exec > >(tee -a "$APP_DIR.deploy.log") 2>&1
+  TEE_PID=$!
+  printf '\n===== %s  %s  sha=%s%s =====\n' "$(date '+%F %T')" "$([ "$ROLLBACK" = 1 ] && echo rollback || echo deploy)" "$SHA" "$([ "$FORCE" = 1 ] && echo ' --force')"
+fi
+
+HAVE_LOCK=0
+cleanup() {
+  [ "$HAVE_LOCK" = 1 ] && rmdir "$LOCK_DIR" 2>/dev/null
+  if [ -n "${TEE_PID:-}" ]; then
+    exec >&- 2>&-
+    wait "$TEE_PID" 2>/dev/null
+  fi
+  return 0
+}
+trap cleanup EXIT
 
 # ---------------------------------------------------------------- health ----
 
@@ -146,9 +170,9 @@ live_games_check() {
   log "saw: $lines socket.io log lines${last:+ (latest $last)}, ${conns:-0} open non-loopback connections"
   if [ "${lines:-0}" -gt 0 ] || [ "${conns:-0}" -gt 0 ]; then
     if [ "$FORCE" = 1 ]; then
-      warn "players may be mid-game; continuing because of --force (their sockets will drop)"
+      warn "players may be mid-game; continuing because of --force (their connections will drop briefly)"
     else
-      die "players look active. Parties live in memory and a deploy ends them. Retry later or pass --force."
+      die "players look active. A deploy drops everyone's connection for a moment. Retry later or pass --force."
     fi
   else
     log "no recent activity"
@@ -175,9 +199,18 @@ sync_realip() { # carry nginx-local over; refresh from the repo copy if it chang
   fi
 }
 
+main() {
 # ----------------------------------------------------------------- modes ----
 
+take_lock() {
+  if [ "${DEPLOY_LOCK_HELD:-0}" != 1 ]; then
+    mkdir "$LOCK_DIR" 2>/dev/null || die "another deploy is running (or stale lock: remove $LOCK_DIR)"
+  fi
+  HAVE_LOCK=1
+}
+
 if [ "$ROLLBACK" = 1 ]; then
+  [ "$DRY" = 1 ] || take_lock
   preflight
   if [ "$DRY" = 1 ]; then
     log "[dry-run] would: retag $IMAGES :prev -> :latest; move $APP_DIR -> $FAIL_DIR and $PREV_DIR -> $APP_DIR;"
@@ -193,13 +226,14 @@ if [ "$ROLLBACK" = 1 ]; then
   die "rollback FAILED; check 'docker compose -p $COMPOSE_PROJECT ps' and $APP_DIR"
 fi
 
+[ "$DRY" = 1 ] || take_lock
 preflight
 live_games_check
 
 if [ "$DRY" = 1 ]; then
   log "[dry-run] would, in order:"
   cat <<EOF
-  1. back up the data volume: VOLUME=${COMPOSE_PROJECT}_bingo-data scripts/backup-data.sh $BACKUP_DIR  (abort if it fails)
+  1. back up the data volume: VOLUME=${COMPOSE_PROJECT}_bingo-data bash scripts/backup-data.sh $BACKUP_DIR  (abort if it fails)
   2. carry .env, docker-compose.override.yml, nginx-local/ from $APP_DIR into $NEW_DIR;
      refresh nginx-local/cloudflare-realip.conf if the repo file changed (re-append $RESTORE_LINE)
   3. tag $IMAGES as :prev
@@ -208,29 +242,23 @@ if [ "$DRY" = 1 ]; then
   6. compose -p $COMPOSE_PROJECT up -d --wait (no 'down', volume untouched)
   7. health: containers healthy, http://127.0.0.1:$PORT/bingo/api/health, ${PUBLIC_URL:-<public URL skipped>}
   8. on any failure after 5: automatic rollback to $PREV_DIR and the :prev images, exit non-zero
-  9. write DEPLOYED_COMMIT=$SHA
+  9. write DEPLOYED_COMMIT=$SHA, prune dangling images
 EOF
   exit 0
 fi
 
 [ -d "$NEW_DIR" ] || die "$NEW_DIR missing (source upload did not happen)"
 [ -f "$NEW_DIR/docker-compose.yml" ] || die "$NEW_DIR has no docker-compose.yml"
-mkdir "$LOCK_DIR" 2>/dev/null || die "another deploy is running (or stale lock: remove $LOCK_DIR)"
-trap 'rmdir "$LOCK_DIR" 2>/dev/null' EXIT
-
 # 1. backup ------------------------------------------------------------------
 log "backup -> $BACKUP_DIR"
-mkdir -p "$BACKUP_DIR" || die "cannot create $BACKUP_DIR"
-marker=$(mktemp)
-# Run the staged copy of the script (it exists even if the live dir predates it).
-if ! VOLUME="${COMPOSE_PROJECT}_bingo-data" sh "$NEW_DIR/scripts/backup-data.sh" "$BACKUP_DIR"; then
-  rm -f "$marker"
-  die "backup failed; deploy aborted, nothing changed"
+# Staged copy of the script (the live dir may predate it). It is bash and prints the
+# archive path as its last stdout line.
+archive=$(export VOLUME="${COMPOSE_PROJECT}_bingo-data"; bash "$NEW_DIR/scripts/backup-data.sh" "$BACKUP_DIR" | tail -n1; exit "${PIPESTATUS[0]}") \
+  || die "backup failed; deploy aborted, nothing changed"
+if [ ! -s "$archive" ] || ! gzip -t "$archive" 2>/dev/null; then
+  die "backup archive '$archive' missing or unreadable; deploy aborted, nothing changed"
 fi
-newest=$(find "$BACKUP_DIR" -name 'bingo-data-*.tar.gz' -newer "$marker" 2>/dev/null | sort | tail -n1)
-rm -f "$marker"
-if [ -z "$newest" ] || ! tar -tzf "$newest" >/dev/null 2>&1; then die "no readable new backup archive in $BACKUP_DIR; deploy aborted, nothing changed"; fi
-log "backup verified: $newest"
+log "backup verified: $archive"
 
 # 2. carry over --------------------------------------------------------------
 log "carrying over .env, override, nginx-local"
@@ -251,8 +279,13 @@ done
 # 4. build -------------------------------------------------------------------
 log "building (live app still running the old version)"
 if ! (cd "$NEW_DIR" && dc build); then
+  # A partial build may have re-tagged :latest (server built, client failed). Put the
+  # old images back so a later compose up / reboot does not start a half-new stack.
+  for img in $IMAGES; do
+    if docker image inspect "$img:prev" >/dev/null 2>&1; then docker tag "$img:prev" "$img:latest"; fi
+  done
   rm -rf "$NEW_DIR"
-  die "build failed; live app untouched"
+  die "build failed; live app untouched, :latest images restored from :prev"
 fi
 
 # 5. swap --------------------------------------------------------------------
@@ -280,4 +313,8 @@ fi
 
 # 9. done --------------------------------------------------------------------
 printf '%s\n' "$SHA" > "$APP_DIR/DEPLOYED_COMMIT"
+docker image prune -f >/dev/null 2>&1 || true   # dangling only, never -a
 log "deployed $SHA; previous version kept in $PREV_DIR (rollback: scripts/deploy.sh --rollback)"
+}
+
+main

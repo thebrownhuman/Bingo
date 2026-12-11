@@ -318,18 +318,27 @@ this machine, which is how it is tested.
 What it does, in order: refuses a ref that is not on origin and prints the SHA; streams
 `git archive` into `APP_DIR-incoming`; checks docker, `.env` and disk; **refuses while
 players look active** (socket.io lines in the client nginx log within `LIVE_WINDOW`, or
-open non-loopback connections: parties live in memory and a deploy ends them; `--force`
-overrides and prints what it saw); backs up the data volume with
-`scripts/backup-data.sh` (a failed backup aborts); carries over `.env`,
+open non-loopback connections: a deploy drops everyone's connection for a moment;
+`--force` overrides and prints what it saw); backs up the data volume with
+`scripts/backup-data.sh` (run with bash; the archive path is its last output line, and a
+failed or unreadable backup aborts); carries over `.env`,
 `docker-compose.override.yml` and `nginx-local/` (if the repo's
 `cloudflare-realip.conf` changed, it refreshes the copy and re-appends the
 `set_real_ip_from 172.22.0.1;` gateway line); tags the current images `:prev`; builds
-while the old version keeps serving; moves the old dir to `APP_DIR-prev`; runs
+while the old version keeps serving (a failed build puts the `:prev` images back as
+`:latest`, so a later `compose up` cannot start a half-new stack); moves the old dir to `APP_DIR-prev`; runs
 `compose up -d --wait`; then checks container health, `/bingo/api/health` on
 `localhost:PORT` and the public URL. Any failure after the swap restores `APP_DIR-prev`
 and the `:prev` images automatically and exits non-zero (the failed tree is kept as
-`APP_DIR-failed`). On success it writes `DEPLOYED_COMMIT`. It never runs `compose down`
+`APP_DIR-failed`). On success it writes `DEPLOYED_COMMIT` and prunes dangling images. It never runs `compose down`
 (that recreates the network and breaks the realip gateway) and never touches the volume.
+
+The host half ignores hangup, so a dropped ssh session (laptop sleep, wifi) does not stop a
+deploy halfway: it carries on to the health checks or the rollback. Everything it prints is
+also appended to `APP_DIR.deploy.log` (next to the app dir, not inside it); after a
+disconnect, `ssh homelab 'tail -n 40 ~/apps/bingo.deploy.log'` shows the result. A lock
+directory `APP_DIR.deploy.lock` stops two deploys at once; remove it only if a deploy died
+hard and left it behind.
 
 Host-side files that must survive deploys and are never in the repo: `.env`,
 `docker-compose.override.yml`, `nginx-local/`.

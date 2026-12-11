@@ -22,6 +22,7 @@
 #   BACKUP_DIR       backup dir on the host (default ~/backups/bingo)
 #   LIVE_WINDOW      how far back socket.io traffic counts as "live" (default 10m)
 #   HEALTH_TRIES     health check attempts, 3 s apart (default 30)
+#   MIN_FREE_MB      free disk required on the host (default 2048)
 set -euo pipefail
 
 REF=origin/main
@@ -58,7 +59,7 @@ PRO="APP_DIR=$(printf %q "$APP_DIR"); case \$APP_DIR in '~'*) APP_DIR=\$HOME\${A
 
 # Settings forwarded to the remote half.
 ENVS=""
-for v in APP_DIR COMPOSE_PROJECT PORT BACKUP_DIR LIVE_WINDOW HEALTH_TRIES; do
+for v in APP_DIR COMPOSE_PROJECT PORT BACKUP_DIR LIVE_WINDOW HEALTH_TRIES MIN_FREE_MB; do
   if [ -n "${!v+x}" ]; then ENVS="$ENVS $v=$(printf %q "${!v}")"; fi
 done
 if [ -n "${PUBLIC_URL+x}" ]; then ENVS="$ENVS PUBLIC_URL=$(printf %q "$PUBLIC_URL")"; fi
@@ -95,9 +96,21 @@ if [ "$DRY" = 1 ]; then
   exit
 fi
 
+# Take the host-side lock before touching the incoming dir, so a second deploy cannot
+# wipe the first one's build dir. The remote half releases it when it ends.
+rsh "$PRO; mkdir \"\$APP_DIR.deploy.lock\"" 2>/dev/null ||
+  { echo "error: another deploy holds $APP_DIR.deploy.lock (remove it if stale)" >&2; exit 1; }
+LOCKED=1
+unlock() { [ "$LOCKED" = 1 ] && rsh "$PRO; rmdir \"\$APP_DIR.deploy.lock\"" 2>/dev/null; return 0; }
+trap unlock EXIT
+
 echo "uploading source..."
 git archive --format=tar "$SHA" |
   rsh "$PRO; rm -rf \"\$APP_DIR-incoming\" && mkdir -p \"\$APP_DIR-incoming\" && tar -x -C \"\$APP_DIR-incoming\""
+
+# From here the remote half owns the lock and releases it itself.
+LOCKED=0
+ENVS="$ENVS DEPLOY_LOCK_HELD=1"
 
 # shellcheck disable=SC2086
 run_remote --sha="$SHA" $REMOTE_ARGS
