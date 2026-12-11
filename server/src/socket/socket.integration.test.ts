@@ -836,7 +836,8 @@ describe('room settings over the socket', () => {
     expect(settingsOf(p2)).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
     expect(settingsOf(host)).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
     await waitUntil(() => notices.length === 1, 'p2 hears the change');
-    expect(notices[0]).toEqual({ roomCode, message: `${host.userId.toUpperCase()} set the turn limit to 15 seconds and bot speed to fast.` });
+    // No bot seated: the bot speed is saved but only the turn limit is announced.
+    expect(notices[0]).toEqual({ roomCode, message: `${host.userId.toUpperCase()} set the turn limit to 15 seconds.` });
     expect(hostNotices).toEqual([]);
 
     await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER]]));

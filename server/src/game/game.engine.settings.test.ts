@@ -146,10 +146,28 @@ describe('room settings: notices', () => {
     expect(notices).toHaveBeenCalledTimes(1);
     expect(notices).toHaveBeenCalledWith(party.roomCode, 'Ann set the turn limit to 15 seconds.', ['bob', 'cat']);
     gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: 90, botSpeed: 'fast' });
+    // No bot seated: the bot speed is saved but not announced.
+    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann set the turn limit to 90 seconds.', ['bob', 'cat']);
+    expect(party.settings.botSpeed).toBe('fast');
+  });
+
+  it('a bot speed change is announced only with a bot seated', () => {
+    const party = room();
+    gameEngine.updateSettings(party.roomCode, 'ann', { botSpeed: 'relaxed' });
+    expect(notices).not.toHaveBeenCalled();
+    expect(party.settings.botSpeed).toBe('relaxed');
+    // A driver that only accepts the seat: enough for the engine to seat a bot.
+    const detach = gameEngine.setBotDriver({ assertCapacity: () => {}, attach: () => {}, isPlaying: () => true });
+    try {
+      gameEngine.addBot(party.roomCode, 'ann', 'normal');
+    } finally {
+      detach();
+    }
+    gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: 60, botSpeed: 'fast' });
     expect(notices).toHaveBeenLastCalledWith(
       party.roomCode,
-      'Ann set the turn limit to 90 seconds and bot speed to fast.',
-      ['bob', 'cat']
+      'Ann set the turn limit to 60 seconds and bot speed to fast.',
+      ['bob']
     );
   });
 

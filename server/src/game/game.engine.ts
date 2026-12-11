@@ -463,7 +463,10 @@ export const gameEngine = {
     party.settings = { ...before, ...changes };
     touchActivity(party, requesterUserId);
     const hostName = party.players.get(requesterUserId)?.displayName ?? 'The host';
-    const message = describeSettingsChange(hostName, before, party.settings);
+    // Bot speed only matters once a bot is seated: a room of people isn't told about it.
+    const hasBot = [...party.players.values()].some((p) => !isHuman(p));
+    const told = hasBot ? party.settings : { ...party.settings, botSpeed: before.botSpeed };
+    const message = describeSettingsChange(hostName, before, told);
     const others = [...party.players.values()].filter((p) => p.userId !== requesterUserId && isHuman(p)).map((p) => p.userId);
     if (message && others.length > 0) emitNotice(party.roomCode, message, others);
     return party;
