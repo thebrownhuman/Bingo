@@ -168,6 +168,21 @@ describe('hard: opponent modelling', () => {
     }
   });
 
+  it('an opponent who called and then quit has no effect on hard', () => {
+    const quitView: BotView = {
+      ...view,
+      players: [
+        { userId: 'me', linesCompleted: 0, quit: false },
+        { userId: 'opp', linesCompleted: 0, quit: true },
+      ],
+    };
+    expect(opponentBeliefs(quitView, 'me').has('opp')).toBe(false);
+    for (let seed = 0; seed < 20; seed++) {
+      expect(chooseCall(quitView, 'me', 'hard', seededRng(seed))).toBe(chooseCall(quitView, 'me', 'normal', seededRng(seed)));
+      expect(chooseCall(quitView, 'me', 'hard', seededRng(seed))).toBe(5);
+    }
+  });
+
   it('a public line count that contradicts a board guess rules it out', () => {
     // Row-major predicts 0 lines for the opponent; claiming 1 rules out every patterned board here.
     const contradicted = opponentBeliefs(pv(botLayout, view.calledNumbers, calls, { opp: 1 }), 'me').get('opp')!;

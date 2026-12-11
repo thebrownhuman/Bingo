@@ -364,9 +364,9 @@ function opponentGreedy(pos: Int8Array, marks: Int8Array, done: number, n: numbe
 export function opponentBeliefs(publicView: BotView, selfId: string): Map<string, number[]> {
   const view = toCtx(publicView, selfId);
   const calls = view.calls;
+  // Only players still in the game: a caller who quit or was kicked can no
+  // longer win, so their old calls must not make us avoid numbers.
   const opponents = new Set<string>(view.opponentIds);
-  for (const c of calls) if (c.byUserId !== view.selfId) opponents.add(c.byUserId);
-  opponents.delete(view.selfId);
 
   // log-likelihood per opponent per hypothesis (index 0..5 patterns, 6 = random)
   const logLik = new Map<string, number[]>();
