@@ -80,7 +80,7 @@ mapfile -t ARCHIVES < <(
   for f in "$DIR"/bingo-data-*; do
     [ -e "$f" ] || continue
     [[ "$(basename "$f")" =~ ^bingo-data-[0-9]{8}-[0-9]{6}\.(tgz|tar\.gz)$ ]] && printf '%s\n' "$f"
-  done | sort -t- -k3,3 -k4,4
+  done | sort
 )
 if [ "${#ARCHIVES[@]}" -gt "$KEEP" ]; then
   for f in "${ARCHIVES[@]:0:${#ARCHIVES[@]}-KEEP}"; do rm -f -- "$f"; done

@@ -12,7 +12,6 @@ umask 077
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-cd "$HERE/.."
 
 ARCHIVE=""; YES=0
 for a in "$@"; do
@@ -27,6 +26,8 @@ if [ -z "$ARCHIVE" ] || [ "$YES" -ne 1 ]; then
   exit 2
 fi
 [ -f "$ARCHIVE" ] || { echo "archive not found: $ARCHIVE" >&2; exit 1; }
+ARCHIVE="$(cd "$(dirname "$ARCHIVE")" && pwd)/$(basename "$ARCHIVE")"
+cd "$HERE/.."
 
 PROJECT=${COMPOSE_PROJECT:-bingo}
 VOLUME=${VOLUME:-}
@@ -78,7 +79,8 @@ rollback_help() {
 trap rollback_help EXIT
 
 # 2. Safety backup (reuse backup-data.sh)
-SAFETY=$("$HERE/backup-data.sh" | tail -n 1)
+# Safety backup goes in its own dir so retention can never delete the archive being restored.
+SAFETY=$(BACKUP_DIR="${BACKUP_DIR:-$HOME/backups/bingo}/pre-restore" KEEP=5 "$HERE/backup-data.sh" | tail -n 1)
 echo "safety backup: $SAFETY"
 
 # 3. Stop (keeps network and volume)

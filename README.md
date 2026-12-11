@@ -194,12 +194,12 @@ throwaway container, so it works with the server running or stopped and needs no
 kept, and the newest 14 are retained. Install the cron line on the host:
 
 ```cron
-30 3 * * * $HOME/apps/bingo/scripts/backup-data.sh
+30 3 * * * $HOME/apps/bingo/scripts/backup-data.sh >> $HOME/backups/bingo/cron.log 2>&1
 ```
 
 Settings (env): `VOLUME`, `COMPOSE_PROJECT` (default `bingo`), `BACKUP_DIR`, `KEEP`,
 `BACKUP_IMAGE` (or pass `[backup_dir] [keep]` as arguments). Each run appends one line (time, OK/FAIL, file, size, player count) to
-`$HOME/backups/bingo/backup.log`. Copy backups off the host too.
+`$HOME/backups/bingo/backup.log` (failure reasons: `cron.log` next to it). Copy backups off the host too.
 
 Restore (replaces all current player data):
 
