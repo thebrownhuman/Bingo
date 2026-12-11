@@ -41,7 +41,7 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const user = (name: string): User => ({ id: `id-${name}`, username: name, passwordHash: 'h', displayName: name.toUpperCase(), role: 'player', tokenVersion: 0, games: [] });
+const user = (name: string): User => ({ id: `id-${name}`, username: name, passwordHash: 'h', displayName: name.toUpperCase(), role: 'player', tokenVersion: 0, mustChangePassword: false, games: [] });
 const onDisk = (name: string): User => JSON.parse(fs.readFileSync(path.join(dir, `${name}.json`), 'utf-8'));
 
 /** Two players, identical cards: both finish five lines on the same call. */
@@ -63,8 +63,8 @@ function playToTheEnd() {
 describe('game end while the disk refuses the save', () => {
   it('finishes the game, logs the failure, keeps the result in memory, and saves it next time', async () => {
     const { userStore } = store;
-    userStore.upsert(user('ann'));
-    userStore.upsert(user('ben'));
+    await userStore.upsert(user('ann'));
+    await userStore.upsert(user('ben'));
     const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }));
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 

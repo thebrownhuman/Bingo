@@ -26,7 +26,7 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const alice = (): User => ({ id: 'id-alice', username: 'alice', passwordHash: 'h', displayName: 'Alice', role: 'player', tokenVersion: 0, games: [] });
+const alice = (): User => ({ id: 'id-alice', username: 'alice', passwordHash: 'h', displayName: 'Alice', role: 'player', tokenVersion: 0, mustChangePassword: false, games: [] });
 const game = (n: number, won = false): GameRecord => ({ roomCode: `R${n}`, playedAt: `t${n}`, opponents: ['Bob'], won });
 const onDisk = (): User => JSON.parse(fs.readFileSync(path.join(dir, 'alice.json'), 'utf-8'));
 
@@ -49,7 +49,7 @@ describe('game history cap', () => {
   it(`keeps the newest ${200} games and counts every game in the totals`, async () => {
     const { userStore, GAME_HISTORY_LIMIT } = store;
     expect(GAME_HISTORY_LIMIT).toBe(200);
-    userStore.upsert(alice());
+    await userStore.upsert(alice());
     for (let n = 1; n <= 205; n++) userStore.recordGame('id-alice', game(n, n % 5 === 0));
     const user = userStore.byId('id-alice')!;
     expect(user.games).toHaveLength(200);
@@ -79,7 +79,7 @@ describe('game history cap', () => {
 describe('background game-end saves', () => {
   it('recordGame returns without touching the disk on the event loop', async () => {
     const { userStore } = store;
-    userStore.upsert(alice());
+    await userStore.upsert(alice());
     const writeSync = vi.spyOn(fs, 'writeFileSync');
     const renameSync = vi.spyOn(fs, 'renameSync');
     const readSync = vi.spyOn(fs, 'readFileSync');
@@ -95,7 +95,7 @@ describe('background game-end saves', () => {
 
   it('coalesces games recorded while a save is in flight into one follow-up save, newest state last', async () => {
     const { userStore } = store;
-    userStore.upsert(alice());
+    await userStore.upsert(alice());
     const { spy, releaseNext } = holdWrites();
     userStore.recordGame('id-alice', game(1));
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
@@ -116,39 +116,111 @@ describe('background game-end saves', () => {
 
   it('keeps saves of different players independent', async () => {
     const { userStore } = store;
-    userStore.upsert(alice());
-    userStore.upsert({ ...alice(), id: 'id-bob', username: 'bob', displayName: 'Bob' });
+    await userStore.upsert(alice());
+    await userStore.upsert({ ...alice(), id: 'id-bob', username: 'bob', displayName: 'Bob' });
     userStore.recordGame('id-alice', game(1, true));
     userStore.recordGame('id-bob', game(1));
-    expect(userStore.writeStats()).toMatchObject({ started: 2, coalesced: 0 });
     await userStore.flush();
+    expect(userStore.writeStats()).toMatchObject({ started: 2, coalesced: 0, failed: 0 });
     expect(onDisk().gamesWon).toBe(1);
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'bob.json'), 'utf-8')).gamesWon).toBe(0);
   });
 
-  it('an account change made while a game save is in flight is not overwritten by it', async () => {
+  it('an account change waits for a game save already in flight and keeps the games recorded so far', async () => {
     const { userStore } = store;
-    userStore.upsert(alice());
-    const { releaseNext } = holdWrites();
+    await userStore.upsert(alice());
+    const { spy, releaseNext } = holdWrites();
     userStore.recordGame('id-alice', game(1));
-    // A password change that read the account before the game ended: its copy has no games.
-    userStore.upsert({ ...alice(), passwordHash: 'new-hash', tokenVersion: 1 });
-    expect(onDisk().passwordHash).toBe('new-hash');
-    await releaseNext();
-    await releaseNext();
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    // A password change that read the account before the games ended: its copy has none.
+    let landed = false;
+    const saving = userStore.upsert({ ...alice(), passwordHash: 'new-hash', tokenVersion: 1 }).then(() => (landed = true));
+    userStore.recordGame('id-alice', game(2));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(landed).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(1);
+    // Until the change is on disk, reads return the account as it was.
+    expect(userStore.byUsername('alice')!.passwordHash).toBe('h');
+
+    await releaseNext(); // game 1's save, with the old account
+    await releaseNext(); // the account change
+    await saving;
+    expect(onDisk()).toMatchObject({ passwordHash: 'new-hash', tokenVersion: 1, gamesPlayed: 2 });
+    expect(onDisk().games.map((g) => g.roomCode)).toEqual(['R2', 'R1']);
+    expect(userStore.byUsername('alice')).toMatchObject({ passwordHash: 'new-hash', tokenVersion: 1, gamesPlayed: 2 });
+
+    await releaseNext(); // game 2's own save, queued behind the account change
     await userStore.flush();
-    const saved = onDisk();
-    expect(saved.passwordHash).toBe('new-hash');
-    expect(saved.tokenVersion).toBe(1);
-    expect(saved.games.map((g) => g.roomCode)).toEqual(['R1']);
-    expect(userStore.byUsername('alice')!.passwordHash).toBe('new-hash');
+    expect(onDisk()).toMatchObject({ passwordHash: 'new-hash', tokenVersion: 1, gamesPlayed: 2 });
+  });
+
+  it('a game save stalled before its rename never lands over a newer account save, even when the next save fails', async () => {
+    // The stale copy used to be renamed over the new password hash, and only
+    // a follow-up save put the hash back. If that save failed, or the process
+    // died first, a restart loaded the old hash and tokenVersion: a password
+    // change undone, a revoked session valid again.
+    const { userStore } = store;
+    await userStore.upsert(alice());
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const realRename = fs.promises.rename.bind(fs.promises);
+    const stall: { release?: () => void } = {};
+    let renames = 0;
+    let accountSaved = false;
+    vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+      renames += 1;
+      // The game save: its copy, with the old account, is written and waits here.
+      if (renames === 1) await new Promise<void>((release) => (stall.release = release));
+      // Every rename after the account change has returned fails, as on a full disk.
+      else if (accountSaved) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      return realRename(from, to);
+    });
+
+    userStore.recordGame('id-alice', game(1));
+    await vi.waitFor(() => expect(stall.release).toBeDefined());
+    const saving = userStore.upsert({ ...alice(), passwordHash: 'new-hash', tokenVersion: 1 });
+    void saving.then(() => (accountSaved = true));
+    userStore.recordGame('id-alice', game(2));
+    stall.release!();
+    await saving;
+    userStore.recordGame('id-alice', game(3));
+    await userStore.flush();
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining('could not save alice'), expect.any(Error));
+
+    // What a restart would load.
+    expect(onDisk()).toMatchObject({ passwordHash: 'new-hash', tokenVersion: 1 });
+    expect(onDisk().games.map((g) => g.roomCode)).toEqual(['R2', 'R1']);
+    vi.resetModules();
+    const restarted = (await import('./userStore')).userStore;
+    expect(restarted.byId('id-alice')).toMatchObject({ passwordHash: 'new-hash', tokenVersion: 1 });
+  });
+
+  it('an account deleted while its account save is in flight stays deleted', async () => {
+    const { userStore } = store;
+    await userStore.upsert(alice());
+    const { spy, releaseNext } = holdWrites();
+    const saving = userStore.upsert({ ...alice(), passwordHash: 'new-hash', tokenVersion: 1 });
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    expect(userStore.remove('id-alice')).toBe(true);
+    await releaseNext();
+    await saving;
+    await userStore.flush();
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(userStore.byUsername('alice')).toBeUndefined();
+    expect(userStore.byId('id-alice')).toBeUndefined();
+
+    // The name can be taken again.
+    spy.mockRestore();
+    await userStore.upsert({ ...alice(), id: 'id-alice-2' });
+    expect(userStore.byUsername('alice')!.id).toBe('id-alice-2');
+    expect(onDisk().id).toBe('id-alice-2');
   });
 
   it('a save in flight when the account is removed does not bring the file back', async () => {
     const { userStore } = store;
-    userStore.upsert(alice());
-    const { releaseNext } = holdWrites();
+    await userStore.upsert(alice());
+    const { spy, releaseNext } = holdWrites();
     userStore.recordGame('id-alice', game(1));
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
     expect(userStore.remove('id-alice')).toBe(true);
     await releaseNext();
     await userStore.flush();
@@ -161,7 +233,7 @@ describe('background game-end saves', () => {
 describe('failed game-end saves', () => {
   it('are logged, never thrown, leave the old file intact, and the next save writes everything', async () => {
     const { userStore } = store;
-    userStore.upsert(alice());
+    await userStore.upsert(alice());
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('EIO'), { code: 'EIO' }));
 
@@ -181,7 +253,7 @@ describe('failed game-end saves', () => {
 
   it('a missing players directory is recreated, and an unwritable one only logs', async () => {
     const { userStore } = store;
-    userStore.upsert(alice());
+    await userStore.upsert(alice());
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.spyOn(fs.promises, 'mkdir').mockRejectedValueOnce(new Error('EACCES'));
     userStore.recordGame('id-alice', game(1));
@@ -196,9 +268,9 @@ describe('failed game-end saves', () => {
 });
 
 describe('reads are served from memory', () => {
-  it('byId and byUsername do not read the disk after the first load, and hand out copies', () => {
+  it('byId and byUsername do not read the disk after the first load, and hand out copies', async () => {
     const { userStore } = store;
-    userStore.upsert(alice());
+    await userStore.upsert(alice());
     const readdir = vi.spyOn(fs, 'readdirSync');
     const read = vi.spyOn(fs, 'readFileSync');
     const a = userStore.byId('id-alice')!;

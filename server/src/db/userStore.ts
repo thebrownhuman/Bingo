@@ -29,14 +29,19 @@ const keyById = new Map<string, string>();
 /** Accounts removed while the server runs, so a late write or the disk fallback can't bring them back. */
 const removedKeys = new Set<string>();
 
-/** Per-player background save: at most one write in flight, and any number of changes made meanwhile share one follow-up write. */
+/**
+ * Per-player save queue. Every save of a player, account change or game end,
+ * starts only once the one before it has finished, rename included, so an
+ * older snapshot can never land on top of a newer one.
+ */
 interface Writer {
-  /** Callers waiting for the follow-up write, or null when none is queued. */
-  queued: Array<() => void> | null;
-  /** Settles once this player has no write in flight or queued. */
-  idle: Promise<void>;
+  /** Settles once every save queued so far has finished. */
+  tail: Promise<void>;
+  /** A game-end save that has not started yet: later game ends join it instead of queueing their own. */
+  queuedSave: Promise<void> | null;
 }
 const writers = new Map<string, Writer>();
+const ignore = (): void => undefined;
 const writeStats = { started: 0, coalesced: 0, failed: 0 };
 let tmpSeq = 0;
 
@@ -125,29 +130,44 @@ function tmpPathFor(filePath: string): string {
   return `${filePath}.${process.pid}.${tmpSeq}.tmp`;
 }
 
-/** Synchronous save, for account changes whose caller must know it failed. Write-then-rename, so a crash never leaves a truncated file. */
-function writeNow(user: User): void {
-  const filePath = filePathFor(user.username);
-  if (!filePath) throw new Error(`Refusing to save player with invalid username: ${JSON.stringify(user.username)}`);
-  ensureDir();
+/**
+ * Write-then-rename, so a crash never leaves a truncated file, and all of it
+ * off the event loop: a slow disk here once froze every room for 10 s.
+ * Throws on failure, after removing the temp file.
+ */
+async function writeAtomic(filePath: string, data: string): Promise<void> {
   const tmpPath = tmpPathFor(filePath);
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(user, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, filePath);
+    await fs.promises.mkdir(PLAYERS_DIR, { recursive: true });
+    await fs.promises.writeFile(tmpPath, data, 'utf-8');
+    await fs.promises.rename(tmpPath, filePath);
   } catch (err) {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {
-      // best effort
-    }
+    await fs.promises.rm(tmpPath, { force: true }).catch(ignore);
     throw err;
   }
 }
 
+/** Runs a save of one player once every save of that player queued before it has finished. */
+function enqueue<T>(key: string, save: (writer: Writer) => Promise<T>): Promise<T> {
+  let writer = writers.get(key);
+  if (!writer) {
+    writer = { tail: Promise.resolve(), queuedSave: null };
+    writers.set(key, writer);
+  }
+  const own = writer;
+  const result = own.tail.then(() => save(own));
+  const tail = result.then(ignore, ignore);
+  own.tail = tail;
+  void tail.then(() => {
+    if (own.tail === tail) writers.delete(key);
+  });
+  return result;
+}
+
 /**
- * Saves the player's current in-memory state without blocking the event
- * loop: same write-then-rename as writeNow. Never throws. On failure the
- * change stays in memory and the next save of that player writes it.
+ * Saves the player's in-memory state, game history included. Never throws:
+ * on failure the change stays in memory and the next save of that player
+ * writes it.
  */
 async function writeLatest(key: string): Promise<void> {
   const user = cache().get(key);
@@ -158,54 +178,43 @@ async function writeLatest(key: string): Promise<void> {
     console.error(`[userStore] not saving player with invalid username: ${JSON.stringify(user.username)}`);
     return;
   }
-  const tmpPath = tmpPathFor(filePath);
   writeStats.started += 1;
+  // Serialized before the first await, so changes made while the write is in flight go in the next one.
+  const data = JSON.stringify(user, null, 2);
   try {
-    // Serialized before the first await, so changes made while the write is in flight go in the next one.
-    const data = JSON.stringify(user, null, 2);
-    await fs.promises.mkdir(PLAYERS_DIR, { recursive: true });
-    await fs.promises.writeFile(tmpPath, data, 'utf-8');
-    await fs.promises.rename(tmpPath, filePath);
+    await writeAtomic(filePath, data);
   } catch (err) {
     writeStats.failed += 1;
-    await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
     console.error(`[userStore] could not save ${user.username}; kept in memory, the next save retries:`, err);
     return;
   }
   // Removed while this write was in flight: the rename may have put the file back.
-  if (removedKeys.has(key)) await fs.promises.rm(filePath, { force: true }).catch(() => undefined);
+  if (removedKeys.has(key)) await fs.promises.rm(filePath, { force: true }).catch(ignore);
 }
 
-/** Queues a background save of one player, coalescing with any save already waiting. */
+/** Queues a game-end save of one player, or joins the one already waiting to start. */
 function scheduleWrite(key: string): Promise<void> {
-  const existing = writers.get(key);
-  if (existing) {
-    return new Promise<void>((resolve) => {
-      if (existing.queued) writeStats.coalesced += 1;
-      else existing.queued = [];
-      existing.queued.push(resolve);
-    });
+  const waiting = writers.get(key)?.queuedSave;
+  if (waiting) {
+    writeStats.coalesced += 1;
+    return waiting;
   }
-  let markIdle!: () => void;
-  const writer: Writer = { queued: null, idle: new Promise<void>((r) => (markIdle = r)) };
-  writers.set(key, writer);
-  return new Promise<void>((resolve) => {
-    void (async () => {
-      let waiters: Array<() => void> = [resolve];
-      try {
-        for (;;) {
-          await writeLatest(key);
-          for (const done of waiters) done();
-          if (!writer.queued) break;
-          waiters = writer.queued;
-          writer.queued = null;
-        }
-      } finally {
-        writers.delete(key);
-        markIdle();
-      }
-    })();
+  const save = enqueue(key, (writer) => {
+    // From here on a game end needs a save of its own: this one may already have serialized.
+    writer.queuedSave = null;
+    return writeLatest(key);
   });
+  // Saves never start in the call that queues them, so this is set before the save above clears it.
+  writers.get(key)!.queuedSave = save;
+  return save;
+}
+
+/** An account save keeps the history the store holds for that account: games and totals belong to recordGame. */
+function keepHistory(next: User, current: User | undefined): void {
+  if (!current || current.id !== next.id) return;
+  next.games = current.games;
+  next.gamesPlayed = current.gamesPlayed;
+  next.gamesWon = current.gamesWon;
 }
 
 export const userStore = {
@@ -232,24 +241,35 @@ export const userStore = {
     return entry ? copy(entry[1]) : undefined;
   },
   /**
-   * Creates or updates an account and saves it before returning, so a
-   * failed save reaches the caller. Game history belongs to recordGame: an
-   * existing account keeps its stored games and totals, so a password change
-   * that read the account before a game ended can't drop that game.
+   * Creates or updates an account and resolves once it is on disk. The save
+   * waits for any save of this player already in flight, so no older copy can
+   * be renamed over it afterwards. Reads keep returning the old account until
+   * it lands; a failed save rejects and leaves memory as it was.
+   *
+   * Game history belongs to recordGame: an existing account keeps its stored
+   * games and totals, so a password change that read the account before a
+   * game ended can't drop that game.
    */
-  upsert(user: User): void {
+  async upsert(user: User): Promise<void> {
+    const filePath = filePathFor(user.username);
+    if (!filePath) throw new Error(`Refusing to save player with invalid username: ${JSON.stringify(user.username)}`);
+    const key = keyOf(user.username);
     const next = normalize(copy({ ...user, games: user.games ?? [] }));
-    const current = cache().get(keyOf(next.username));
-    if (current && current.id === next.id) {
-      next.games = current.games;
-      next.gamesPlayed = current.gamesPlayed;
-      next.gamesWon = current.gamesWon;
-    }
-    writeNow(next);
-    remember(next);
-    // A background save started before this one could still rename an older copy over it; queue the newest again behind it.
-    const key = keyOf(next.username);
-    if (writers.has(key)) void scheduleWrite(key);
+    // An account deleted after this call stays deleted: the later delete wins.
+    const removedAtCall = removedKeys.has(key);
+    const removedSince = () => !removedAtCall && removedKeys.has(key);
+    await enqueue(key, async () => {
+      if (removedSince()) return;
+      keepHistory(next, cache().get(key));
+      await writeAtomic(filePath, JSON.stringify(next, null, 2));
+      if (removedSince()) {
+        await fs.promises.rm(filePath, { force: true }).catch(ignore);
+        return;
+      }
+      // Games that ended during the write stay in memory; the save they queued runs next and writes them.
+      keepHistory(next, cache().get(key));
+      remember(next);
+    });
   },
   remove(id: string): boolean {
     const entry = entryById(id);
@@ -279,9 +299,9 @@ export const userStore = {
     if (record.won) user.gamesWon = (user.gamesWon ?? 0) + 1;
     void scheduleWrite(key);
   },
-  /** Resolves once every queued background save has finished (or failed and been logged). */
+  /** Resolves once every queued save has finished (or failed). */
   async flush(): Promise<void> {
-    while (writers.size) await Promise.all([...writers.values()].map((w) => w.idle));
+    while (writers.size) await Promise.all([...writers.values()].map((w) => w.tail));
   },
   /** Background save counters, for tests and the load harness. */
   writeStats(): { started: number; coalesced: number; failed: number; inFlight: number } {

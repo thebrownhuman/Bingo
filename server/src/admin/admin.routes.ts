@@ -60,7 +60,7 @@ adminRouter.post(
       mustChangePassword: true,
       games: [],
     };
-    userStore.upsert(user);
+    await userStore.upsert(user);
     res.json({ user: toPublicUser(user) });
   })
 );
@@ -92,7 +92,7 @@ adminRouter.post(
     target.passwordHash = await bcrypt.hash(String(newPassword), 10);
     target.mustChangePassword = true;
     bumpTokenVersion(target);
-    userStore.upsert(target);
+    await userStore.upsert(target);
     notifySessionsRevoked(target.id);
     res.json({ ok: true });
   })

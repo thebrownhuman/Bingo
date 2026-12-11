@@ -86,7 +86,7 @@ authRouter.post(
     user.passwordHash = await bcrypt.hash(newPassword, 10);
     user.mustChangePassword = false;
     bumpTokenVersion(user);
-    userStore.upsert(user);
+    await userStore.upsert(user);
     notifySessionsRevoked(user.id, typeof socketId === 'string' ? socketId : undefined);
     // Same lifetime as the token it replaces, so "remember me" survives a password change.
     const remember = req.authToken ? authService.isRememberToken(req.authToken) : false;

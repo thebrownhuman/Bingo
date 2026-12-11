@@ -45,7 +45,7 @@ afterAll(async () => {
 
 let seq = 0;
 /** Creates a user with a cheap hash; unique username per call so limiter state never leaks between tests. */
-function createUser(prefix: string, password: string, role: User['role'] = 'player', mustChangePassword = false): User {
+async function createUser(prefix: string, password: string, role: User['role'] = 'player', mustChangePassword = false): Promise<User> {
   seq += 1;
   const username = `${prefix}${seq}`;
   const user: User = {
@@ -58,7 +58,7 @@ function createUser(prefix: string, password: string, role: User['role'] = 'play
     mustChangePassword,
     games: [],
   };
-  userStore.upsert(user);
+  await userStore.upsert(user);
   return user;
 }
 
@@ -128,7 +128,7 @@ async function waitUntil(check: () => boolean, label: string, timeoutMs = 2_000)
 
 describe('token revocation', () => {
   it('a password change revokes the old token on REST and socket, keeps the caller signed in', async () => {
-    const alice = createUser('alice', 'old-password-1');
+    const alice = await createUser('alice', 'old-password-1');
     const oldToken = await tokenOf(alice.username, 'old-password-1');
 
     const caller = await openSocket(oldToken, { deviceId: 'device-a' });
@@ -169,7 +169,7 @@ describe('token revocation', () => {
   });
 
   it('without a socketId, a password change drops every socket of the account', async () => {
-    const user = createUser('dora', 'old-password-1');
+    const user = await createUser('dora', 'old-password-1');
     const token = await tokenOf(user.username, 'old-password-1');
     const probe = await openSocket(token);
     const changed = await request('POST', '/api/auth/change-password', {
@@ -181,8 +181,8 @@ describe('token revocation', () => {
   });
 
   it('an admin password reset signs the player out everywhere', async () => {
-    const admin = createUser('boss', 'admin-password-1', 'admin');
-    const bob = createUser('bob', 'bob-password-1');
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const bob = await createUser('bob', 'bob-password-1');
     const adminToken = await tokenOf(admin.username, 'admin-password-1');
     const bobToken = await tokenOf(bob.username, 'bob-password-1');
     const bobSocket = await openSocket(bobToken);
@@ -199,8 +199,8 @@ describe('token revocation', () => {
   });
 
   it('deleting an account invalidates its tokens and drops its sockets', async () => {
-    const admin = createUser('boss', 'admin-password-1', 'admin');
-    const carl = createUser('carl', 'carl-password-1');
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const carl = await createUser('carl', 'carl-password-1');
     const adminToken = await tokenOf(admin.username, 'admin-password-1');
     const carlToken = await tokenOf(carl.username, 'carl-password-1');
     const carlSocket = await openSocket(carlToken);
@@ -213,10 +213,10 @@ describe('token revocation', () => {
   });
 
   it('a role change in the store takes effect without a new token', async () => {
-    const eve = createUser('eve', 'eve-password-1');
+    const eve = await createUser('eve', 'eve-password-1');
     const token = await tokenOf(eve.username, 'eve-password-1');
     expect((await request('GET', '/api/admin/users', { token })).status).toBe(403);
-    userStore.upsert({ ...userStore.byUsername(eve.username)!, role: 'admin' });
+    await userStore.upsert({ ...userStore.byUsername(eve.username)!, role: 'admin' });
     expect((await request('GET', '/api/admin/users', { token })).status).toBe(200);
   });
 });
@@ -225,7 +225,7 @@ describe('forced password change', () => {
   const REQUIRED = { error: { message: 'Password change required.', code: 'password_change_required' } };
 
   it('login says so, and every other route refuses the token with a 403', async () => {
-    const admin = createUser('fresh', 'given-password-1', 'super_admin', true);
+    const admin = await createUser('fresh', 'given-password-1', 'super_admin', true);
     const reply = await login(admin.username, 'given-password-1');
     expect(reply.status).toBe(200);
     expect(reply.body.user).toMatchObject({ username: admin.username, mustChangePassword: true });
@@ -251,7 +251,7 @@ describe('forced password change', () => {
   });
 
   it('refuses the socket handshake with the same error and a code', async () => {
-    const user = createUser('sockfresh', 'given-password-1', 'player', true);
+    const user = await createUser('sockfresh', 'given-password-1', 'player', true);
     const token = await tokenOf(user.username, 'given-password-1');
     const socket = connectClient(base, {
       path: app.SOCKET_IO_PATH,
@@ -270,7 +270,7 @@ describe('forced password change', () => {
   });
 
   it('still allows login, health and change-password; the change clears the flag and opens everything', async () => {
-    const user = createUser('opens', 'given-password-1', 'player', true);
+    const user = await createUser('opens', 'given-password-1', 'player', true);
     const token = await tokenOf(user.username, 'given-password-1');
     expect((await request('GET', '/api/health', { token })).status).toBe(200);
 
@@ -308,8 +308,8 @@ describe('forced password change', () => {
   });
 
   it('a revoked token is refused as revoked even while the flag is set', async () => {
-    const admin = createUser('boss', 'admin-password-1', 'admin');
-    const pat = createUser('patty', 'pat-password-1', 'player', true);
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const pat = await createUser('patty', 'pat-password-1', 'player', true);
     const adminToken = await tokenOf(admin.username, 'admin-password-1');
     const patToken = await tokenOf(pat.username, 'pat-password-1');
     expect((await request('POST', '/api/admin/users/password', { token: adminToken, body: { userId: pat.id, newPassword: 'reset-password-1' } })).status).toBe(200);
@@ -322,8 +322,8 @@ describe('forced password change', () => {
   });
 
   it('an admin reset makes the player change it at next sign-in; the admin is not affected', async () => {
-    const admin = createUser('boss', 'admin-password-1', 'admin');
-    const bob = createUser('bobby', 'bob-password-1');
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
+    const bob = await createUser('bobby', 'bob-password-1');
     const adminToken = await tokenOf(admin.username, 'admin-password-1');
     const reset = await request('POST', '/api/admin/users/password', {
       token: adminToken,
@@ -340,7 +340,7 @@ describe('forced password change', () => {
   });
 
   it('an account created by an admin must change its password too', async () => {
-    const admin = createUser('boss', 'admin-password-1', 'admin');
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
     const adminToken = await tokenOf(admin.username, 'admin-password-1');
     seq += 1;
     const username = `made${seq}`;
@@ -356,7 +356,7 @@ describe('forced password change', () => {
 
 describe('players endpoint', () => {
   it('does not expose role', async () => {
-    const user = createUser('pat', 'pat-password-1', 'admin');
+    const user = await createUser('pat', 'pat-password-1', 'admin');
     const token = await tokenOf(user.username, 'pat-password-1');
     const reply = await request('GET', `/api/players/${user.username}`, { token });
     expect(reply.status).toBe(200);
@@ -367,7 +367,7 @@ describe('players endpoint', () => {
 
 describe('login rate limits', () => {
   it('caps failures per username across IPs (20 an hour) with the same 429 shape', async () => {
-    const user = createUser('target', 'right-password-1');
+    const user = await createUser('target', 'right-password-1');
     for (let i = 0; i < 20; i++) {
       const reply = await login(user.username, 'wrong', `10.0.0.${i + 1}`);
       expect(reply.status).toBe(401);
@@ -377,12 +377,12 @@ describe('login rate limits', () => {
     expect(blocked.body).toEqual({ error: { message: expect.stringMatching(/Too many attempts, try again in \d+ minutes?\./) } });
     expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(15 * 60);
     // Another username from the same IP is unaffected.
-    const other = createUser('bystander', 'right-password-1');
+    const other = await createUser('bystander', 'right-password-1');
     expect((await login(other.username, 'right-password-1', '10.0.1.1')).status).toBe(200);
   });
 
   it('limits currentPassword guesses on change-password', async () => {
-    const user = createUser('guessme', 'right-password-1');
+    const user = await createUser('guessme', 'right-password-1');
     const token = await tokenOf(user.username, 'right-password-1');
     for (let i = 0; i < 10; i++) {
       const reply = await request('POST', '/api/auth/change-password', {
@@ -402,7 +402,7 @@ describe('login rate limits', () => {
 
 describe('password rules', () => {
   it('change-password needs 10+ characters and at most 72 bytes', async () => {
-    const user = createUser('rules', 'right-password-1');
+    const user = await createUser('rules', 'right-password-1');
     const token = await tokenOf(user.username, 'right-password-1');
     const attempt = (newPassword: string) =>
       request('POST', '/api/auth/change-password', { token, body: { currentPassword: 'right-password-1', newPassword } });
@@ -419,7 +419,7 @@ describe('password rules', () => {
   });
 
   it('admin create and reset enforce the same rules', async () => {
-    const admin = createUser('boss', 'admin-password-1', 'admin');
+    const admin = await createUser('boss', 'admin-password-1', 'admin');
     const token = await tokenOf(admin.username, 'admin-password-1');
     seq += 1;
     const create = (password: string) =>
@@ -436,7 +436,7 @@ describe('password rules', () => {
   });
 
   it('an existing short password still logs in', async () => {
-    const user = createUser('legacy', 'abc123');
+    const user = await createUser('legacy', 'abc123');
     expect((await login(user.username, 'abc123')).status).toBe(200);
   });
 });
@@ -459,7 +459,7 @@ describe('CORS / allowed origins', () => {
   });
 
   it('refuses a socket handshake from a foreign origin', async () => {
-    const user = createUser('sock', 'sock-password-1');
+    const user = await createUser('sock', 'sock-password-1');
     const token = await tokenOf(user.username, 'sock-password-1');
     const evil = await openSocket(token, { origin: 'https://evil.example' });
     expect(evil.error).toBeDefined();

@@ -35,7 +35,7 @@ export interface SeedEnv {
 
 export interface SeedStore {
   byUsername(username: string): User | undefined;
-  upsert(user: User): void;
+  upsert(user: User): Promise<void>;
 }
 
 /** 18 random bytes → 24 URL-safe characters. */
@@ -49,12 +49,12 @@ function passwordFor(role: Role, env: SeedEnv): { password: string; generated: b
   return { password: randomPassword(), generated: true };
 }
 
-export function runSeed(
+export async function runSeed(
   argv: readonly string[],
   env: SeedEnv,
   store: SeedStore = userStore,
   log: (line: string) => void = console.log
-): void {
+): Promise<void> {
   if (env.NODE_ENV === 'production' && !argv.includes('--force')) {
     throw new Error('Refusing to seed with NODE_ENV=production. Pass --force if you really mean it.');
   }
@@ -80,7 +80,7 @@ export function runSeed(
       mustChangePassword: true,
       games: [],
     };
-    store.upsert(user);
+    await store.upsert(user);
     log(
       generated
         ? `Created user: ${account.username} (${account.role}), generated password: ${password}  <- shown once, save it now`
@@ -90,10 +90,8 @@ export function runSeed(
 }
 
 if (require.main === module) {
-  try {
-    runSeed(process.argv.slice(2), process.env);
-  } catch (err) {
+  runSeed(process.argv.slice(2), process.env).catch((err: unknown) => {
     console.error(err instanceof Error ? err.message : err);
     process.exit(1);
-  }
+  });
 }
