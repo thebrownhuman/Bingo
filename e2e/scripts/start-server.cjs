@@ -34,18 +34,25 @@ serverRequire('ts-node').register({
 });
 
 const { runSeed } = serverRequire('./src/db/seed.ts');
-runSeed([], process.env, undefined, (line) => console.log(`[seed] ${line}`));
-
 const { userStore } = serverRequire('./src/db/userStore.ts');
-const seededAdmin = userStore.byUsername('admin');
-for (const username of (process.env.E2E_EXTRA_ADMINS ?? '').split(',').filter(Boolean)) {
-  if (userStore.byUsername(username)) continue;
-  userStore.upsert({ ...seededAdmin, id: randomUUID(), username, displayName: `Admin ${username}`, games: [] });
-  console.log(`[seed] Copied admin to: ${username}`);
-}
-for (const user of userStore.all()) {
-  if (user.mustChangePassword) userStore.upsert({ ...user, mustChangePassword: false });
-}
-console.log('[seed] Cleared the forced password change on the seeded accounts');
 
-serverRequire('./src/index.ts');
+// Seeding and account saves are async: wait for every one before the server starts.
+(async () => {
+  await runSeed([], process.env, undefined, (line) => console.log(`[seed] ${line}`));
+
+  const seededAdmin = userStore.byUsername('admin');
+  for (const username of (process.env.E2E_EXTRA_ADMINS ?? '').split(',').filter(Boolean)) {
+    if (userStore.byUsername(username)) continue;
+    await userStore.upsert({ ...seededAdmin, id: randomUUID(), username, displayName: `Admin ${username}`, games: [] });
+    console.log(`[seed] Copied admin to: ${username}`);
+  }
+  for (const user of userStore.all()) {
+    if (user.mustChangePassword) await userStore.upsert({ ...user, mustChangePassword: false });
+  }
+  console.log('[seed] Cleared the forced password change on the seeded accounts');
+
+  serverRequire('./src/index.ts');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
