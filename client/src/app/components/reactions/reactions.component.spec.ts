@@ -42,7 +42,11 @@ type Handler = (payload: unknown) => void;
 /** Stands in for the socket.io connection `SocketService.raw()` hands out. */
 class FakeRaw {
   connected = true;
-  readonly emit = jasmine.createSpy('emit');
+  /** What the server acks each `party:react` with. */
+  ackWith: { ok: boolean; error?: string } = { ok: true };
+  readonly emit = jasmine
+    .createSpy('emit')
+    .and.callFake((_event: string, _payload: unknown, ack?: (res: unknown) => void) => ack?.(this.ackWith));
   readonly handlers = new Map<string, Set<Handler>>();
   on(event: string, fn: Handler): void {
     if (!this.handlers.has(event)) this.handlers.set(event, new Set());
@@ -140,9 +144,9 @@ describe('ReactionsComponent', () => {
     expect(el.querySelector('[aria-live]')).toBeNull();
   });
 
-  it('sends the id and shows my own reaction at once', fakeAsync(() => {
+  it('sends the id and shows my own reaction once the server accepts it', fakeAsync(() => {
     tap('fire');
-    expect(socket.live!.emit).toHaveBeenCalledOnceWith('party:react', { roomCode: '7K4P', emoji: 'fire' });
+    expect(socket.live!.emit).toHaveBeenCalledOnceWith('party:react', { roomCode: '7K4P', emoji: 'fire' }, jasmine.any(Function));
     expect(floats()).toEqual(['🔥You']);
     expect(el.querySelector('.rx-float--mine')).not.toBeNull();
     // The server's echo of my own reaction is not shown twice.
@@ -150,6 +154,13 @@ describe('ReactionsComponent', () => {
     expect(floats().length).toBe(1);
     tick(REACTION_SHOW_MS);
     fixture.detectChanges();
+    expect(floats()).toEqual([]);
+  }));
+
+  it('shows nothing for a tap the server refuses (its rate limit can be emptier than ours after a reload)', fakeAsync(() => {
+    socket.live!.ackWith = { ok: false, error: 'Too many reactions. Wait a moment.' };
+    tap('clap');
+    expect(socket.live!.emit).toHaveBeenCalledTimes(1);
     expect(floats()).toEqual([]);
   }));
 

@@ -122,9 +122,12 @@ export class ReactionsComponent {
     // sent late after a reconnect.
     const live = this.socket.raw();
     if (!live?.connected) return;
-    live.emit('party:react', { roomCode: this.roomCode(), emoji });
-    // Our own shows at once; its echo from the server is skipped in `receive`.
-    this.show(reactionGlyph(emoji), 'You', true);
+    // Our own shows once the server accepts it (its ack), so a tap the server
+    // drops never looks sent: after a reload this throttle starts full while
+    // the server's bucket may not be. The broadcast echo is skipped in `receive`.
+    live.emit('party:react', { roomCode: this.roomCode(), emoji }, (ack?: { ok?: boolean }) => {
+      if (ack?.ok) this.show(reactionGlyph(emoji), 'You', true);
+    });
   }
 
   private receive(raw: unknown): void {
