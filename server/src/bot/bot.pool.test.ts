@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BotSeat, SeatSnapshot, SeatStatus } from './bot.adapter';
+import { BotPublicState, BotSeat } from './bot.adapter';
+import type { PartyStatus } from '../types';
 import { BotPool, BotPoolFullError } from './bot.pool';
 
 /** A seat with no engine behind it: the test sets the room state and emits. */
 class FakeSeat implements BotSeat {
-  status: SeatStatus = 'setup';
+  status: PartyStatus = 'setup';
   turnUserId: string | null = null;
   calledNumbers: number[] = [];
-  private listeners = new Set<(s: SeatSnapshot) => void>();
+  private listeners = new Set<(s: BotPublicState | null) => void>();
   constructor(readonly roomCode: string, readonly userId: string) {}
   async join() {}
   async setLayout() {}
@@ -19,22 +20,26 @@ class FakeSeat implements BotSeat {
     this.emit();
   }
   async leave() {}
-  snapshot(): SeatSnapshot {
+  snapshot(): BotPublicState {
+    const player = (userId: string) => ({
+      userId, displayName: userId, role: 'player' as const, ready: true, connected: true, away: false, linesCompleted: 0, quit: false,
+    });
     return {
       roomCode: this.roomCode,
-      selfId: this.userId,
-      status: this.status,
       adminUserId: 'human',
-      turnUserId: this.turnUserId,
-      layout: Array.from({ length: 25 }, (_, i) => i + 1),
-      ready: true,
+      status: this.status,
+      maxPlayers: 8,
+      players: [player('human'), player(this.userId)],
+      currentTurnUserId: this.turnUserId,
       calledNumbers: this.calledNumbers,
       calls: [],
-      opponents: [{ userId: 'human', linesCompleted: 0, quit: false, ready: true }],
       winnerUserIds: [],
+      turnEndsAt: null,
+      serverNow: Date.now(),
+      yourLayout: Array.from({ length: 25 }, (_, i) => i + 1),
     };
   }
-  subscribe(listener: (s: SeatSnapshot) => void) {
+  subscribe(listener: (s: BotPublicState | null) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }

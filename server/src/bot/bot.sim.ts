@@ -4,7 +4,7 @@
  * board, 5 lines wins, simultaneous winners are co-winners.
  */
 import { LINES_TO_WIN } from '../game/board.util';
-import { CallEntry, Level, LayoutStyle, PATTERNED_LAYOUTS, Rng, chooseCall, chooseLayout, linesOn, shuffleWith, uncalledNumbers } from './bot.strategy';
+import { BotView, CallEntry, Level, LayoutStyle, PATTERNED_LAYOUTS, Rng, chooseCall, chooseLayout, linesOn, shuffleWith, uncalledNumbers } from './bot.strategy';
 
 /** Who sits in a seat: a bot level, or a scripted human-like caller. */
 export type SeatKind =
@@ -24,6 +24,12 @@ export function seatLabel(seat: SeatKind): string {
 export interface SimResult {
   /** Share of the win per seat: 1 for a sole winner, 1/k for each of k co-winners, 0 otherwise. */
   score: number[];
+  /** Turn order as seat indexes: order[0] called first. */
+  order: number[];
+  /** How many players won together (1 = sole winner). */
+  winners: number;
+  /** Each seat's board (for checks after the game; never shown to another seat during it). */
+  layouts: number[][];
   calls: number;
 }
 
@@ -33,6 +39,11 @@ function layoutFor(seat: SeatKind, rng: Rng): number[] {
   return chooseLayout(rng, 'random');
 }
 
+/**
+ * Same information boundary as the live bot: each seat's strategy sees only
+ * its own board, the called numbers, the call log and every player's public
+ * line count. Other boards stay inside this function.
+ */
 export function simulateGame(seats: readonly SeatKind[], rng: Rng): SimResult {
   const ids = seats.map((_, i) => `p${i}`);
   const layouts = seats.map((s) => layoutFor(s, rng));
@@ -46,18 +57,13 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng): SimResult {
     let n: number;
     if (seat.kind === 'bot' || seat.kind === 'lazy') {
       const level: Level = seat.kind === 'bot' ? seat.level : 'normal';
-      n = chooseCall(
-        {
-          selfId: ids[seatIndex],
-          layout: layouts[seatIndex],
-          called,
-          calls,
-          opponentIds: ids.filter((_, i) => i !== seatIndex),
-          opponentLines: Object.fromEntries(ids.map((id, i) => [id, linesOn(layouts[i], called)]).filter(([id]) => id !== ids[seatIndex])),
-        },
-        level,
-        rng
-      );
+      const view: BotView = {
+        yourLayout: layouts[seatIndex],
+        calledNumbers: called,
+        calls,
+        players: ids.map((userId, i) => ({ userId, linesCompleted: linesOn(layouts[i], called), quit: false })),
+      };
+      n = chooseCall(view, ids[seatIndex], level, rng);
     } else if (seat.kind === 'lowFirst') {
       n = uncalledNumbers(called)[0];
     } else {
@@ -69,12 +75,12 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng): SimResult {
     const winners = layouts.map((l, i) => (linesOn(l, called) >= LINES_TO_WIN ? i : -1)).filter((i) => i >= 0);
     if (winners.length > 0) {
       const score = seats.map((_, i) => (winners.includes(i) ? 1 / winners.length : 0));
-      return { score, calls: called.length };
+      return { score, order, winners: winners.length, calls: called.length, layouts };
     }
     turn++;
   }
   // Unreachable: with all 25 called every board has 12 lines.
-  return { score: seats.map(() => 0), calls: 25 };
+  return { score: seats.map(() => 0), order, winners: 0, calls: 25, layouts };
 }
 
 export interface SeatStats {
@@ -108,4 +114,46 @@ export function runTable(seats: readonly SeatKind[], games: number, rng: Rng): S
     const variance = Math.max(0, perLabel[li].sumSq / games - mean * mean);
     return { label, mean, ci95: 1.96 * Math.sqrt(variance / games), fair: 1 / seats.length };
   });
+}
+
+export interface PositionStats {
+  players: number;
+  games: number;
+  /** Win share by turn position (index 0 = first caller), with 95% CI half-widths. */
+  byPosition: { mean: number; ci95: number }[];
+  fair: number;
+  /** Fraction of games won by more than one player together. */
+  coWinRate: number;
+  /** Average number of calls until someone won. */
+  avgCalls: number;
+}
+
+/** Equal seats (e.g. all hard): win share by turn position, co-win rate and game length. */
+export function runPositions(seat: SeatKind, players: number, games: number, rng: Rng): PositionStats {
+  const seats = Array.from({ length: players }, () => seat);
+  const sum = new Array(players).fill(0);
+  const sumSq = new Array(players).fill(0);
+  let coWins = 0;
+  let totalCalls = 0;
+  for (let g = 0; g < games; g++) {
+    const r = simulateGame(seats, rng);
+    r.order.forEach((seatIndex, position) => {
+      const v = r.score[seatIndex];
+      sum[position] += v;
+      sumSq[position] += v * v;
+    });
+    if (r.winners > 1) coWins++;
+    totalCalls += r.calls;
+  }
+  return {
+    players,
+    games,
+    byPosition: sum.map((s, i) => {
+      const mean = s / games;
+      return { mean, ci95: 1.96 * Math.sqrt(Math.max(0, sumSq[i] / games - mean * mean) / games) };
+    }),
+    fair: 1 / players,
+    coWinRate: coWins / games,
+    avgCalls: totalCalls / games,
+  };
 }

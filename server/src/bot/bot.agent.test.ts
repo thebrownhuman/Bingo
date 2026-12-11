@@ -11,7 +11,7 @@ import { InProcessHub } from './bot.inprocess';
 import { BotPool } from './bot.pool';
 import { seededRng, uncalledNumbers } from './bot.strategy';
 
-const lowFirst = (view: { called: readonly number[] }) => uncalledNumbers(view.called)[0];
+const lowFirst = (view: { calledNumbers: readonly number[] }) => uncalledNumbers(view.calledNumbers)[0];
 
 let hub: InProcessHub;
 
@@ -96,7 +96,7 @@ describe('BotAgent on the real engine', () => {
       rng: seededRng(4),
       displayName: 'Human',
       thinkMs: [100, 100],
-      chooser: (v, rng) => { const left = uncalledNumbers(v.called); return left[Math.floor(rng() * left.length)]; },
+      chooser: (v, _id, rng) => { const left = uncalledNumbers(v.calledNumbers); return left[Math.floor(rng() * left.length)]; },
       startWhenPlayers: 3,
     });
     await human.start();

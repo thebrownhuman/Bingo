@@ -7,27 +7,16 @@
  * `party:state` broadcast, with no change to the agent. Every action returns
  * a Promise for that reason, even though the in-process one is synchronous.
  */
-import { CallEntry } from './bot.strategy';
+import type { PublicPartyState } from '../types';
 
-export type SeatStatus = 'setup' | 'in_progress' | 'finished' | 'closed';
-
-/** What a player in the seat can see. Never another player's layout. */
-export interface SeatSnapshot {
-  roomCode: string;
-  selfId: string;
-  /** 'closed': the room is gone, or this seat was removed from it. */
-  status: SeatStatus;
-  adminUserId: string | null;
-  turnUserId: string | null;
-  /** The seat's own layout, or null while it isn't fully arranged. */
-  layout: number[] | null;
-  ready: boolean;
-  calledNumbers: number[];
-  calls: CallEntry[];
-  /** Everyone else in the room, with public info only. */
-  opponents: { userId: string; linesCompleted: number; quit: boolean; ready: boolean }[];
-  winnerUserIds: string[];
-}
+/**
+ * Exactly what a player's own socket receives: the shape returned by
+ * `gameEngine.toPublicState(party, userId)`. This is the only thing a seat
+ * ever hands a bot. It holds the seat's own board (`yourLayout`) and only
+ * public fields for everyone else; there is no field for another player's
+ * board.
+ */
+export type BotPublicState = PublicPartyState & { yourLayout: (number | null)[] };
 
 export interface BotSeat {
   readonly roomCode: string;
@@ -39,7 +28,8 @@ export interface BotSeat {
   start(): Promise<void>;
   call(n: number): Promise<void>;
   leave(): Promise<void>;
-  snapshot(): SeatSnapshot;
+  /** The room as this seat's player sees it, or null once the room is gone or the seat was removed from it. */
+  snapshot(): BotPublicState | null;
   /** Called after anything changes in the room. Returns an unsubscribe function. */
-  subscribe(listener: (snapshot: SeatSnapshot) => void): () => void;
+  subscribe(listener: (snapshot: BotPublicState | null) => void): () => void;
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { countCompletedLines } from '../game/board.util';
 import {
   BotView,
+  CallEntry,
   LEVELS,
   MIN_FIVE_LINE_CELLS,
   chooseCall,
@@ -15,6 +16,22 @@ import {
 import { simulateGame } from './bot.sim';
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
+
+/** A public view as toPublicState would give it to seat 'me' (opponents: 'opp', 'o1', 'o2'). */
+function pv(
+  yourLayout: readonly number[],
+  calledNumbers: readonly number[],
+  calls: readonly CallEntry[] = [],
+  lines: Record<string, number> = {}
+): BotView {
+  const ids = new Set(['me', ...calls.map((c) => c.byUserId), ...Object.keys(lines)]);
+  return {
+    yourLayout,
+    calledNumbers,
+    calls,
+    players: [...ids].map((userId) => ({ userId, linesCompleted: lines[userId] ?? 0, quit: false })),
+  };
+}
 
 describe('chooseLayout', () => {
   it('returns each of 1-25 exactly once, for both styles', () => {
@@ -47,7 +64,7 @@ describe('chooseCall', () => {
       const called = shuffleWith(IDENTITY, rng).slice(0, calledCount);
       const calls = called.map((number, i) => ({ number, byUserId: i % 3 === 0 ? 'me' : `o${i % 3}`, auto: i % 7 === 0 }));
       for (const level of LEVELS) {
-        const n = chooseCall({ selfId: 'me', layout, called, calls }, level, rng);
+        const n = chooseCall(pv(layout, called, calls), 'me', level, rng);
         expect(Number.isInteger(n)).toBe(true);
         expect(n).toBeGreaterThanOrEqual(1);
         expect(n).toBeLessThanOrEqual(25);
@@ -58,8 +75,8 @@ describe('chooseCall', () => {
 
   it('returns the last number when only one is left, and throws when none is', () => {
     const called = IDENTITY.filter((n) => n !== 13);
-    for (const level of LEVELS) expect(chooseCall({ selfId: 'me', layout: IDENTITY, called }, level, seededRng(4))).toBe(13);
-    expect(() => chooseCall({ selfId: 'me', layout: IDENTITY, called: IDENTITY }, 'normal')).toThrow();
+    for (const level of LEVELS) expect(chooseCall(pv(IDENTITY, called), 'me', level, seededRng(4))).toBe(13);
+    expect(() => chooseCall(pv(IDENTITY, IDENTITY), 'me', 'normal')).toThrow();
   });
 
   it('normal and hard take an immediate win when one is available', () => {
@@ -73,14 +90,14 @@ describe('chooseCall', () => {
     expect(winning.length).toBeLessThan(uncalledNumbers(called).length);
     for (let seed = 0; seed < 50; seed++) {
       for (const level of ['normal', 'hard'] as const) {
-        expect(winning).toContain(chooseCall({ selfId: 'me', layout: IDENTITY, called }, level, seededRng(seed)));
+        expect(winning).toContain(chooseCall(pv(IDENTITY, called), 'me', level, seededRng(seed)));
       }
     }
   });
 
   it('normal prefers the number on its nearest-complete line', () => {
     // Identity board, 1,2,3 called (row 0 has 3 marks) and 7 (col 2 shares 3): 4 or 5 push row 0 to 4.
-    const n = chooseCall({ selfId: 'me', layout: IDENTITY, called: [1, 2, 3, 12] }, 'normal', seededRng(5));
+    const n = chooseCall(pv(IDENTITY, [1, 2, 3, 12]), 'me', 'normal', seededRng(5));
     expect([4, 5]).toContain(n);
   });
 
@@ -116,23 +133,23 @@ describe('hard: opponent modelling', () => {
     { number: 22, byUserId: 'me' },
     { number: 4, byUserId: 'opp' },
   ];
-  const view: BotView = { selfId: 'me', layout: botLayout, called: calls.map((c) => c.number), calls, opponentLines: { opp: 0 } };
+  const view = pv(botLayout, calls.map((c) => c.number), calls, { opp: 0 });
 
   it('normal calls the obvious opponent-completing number', () => {
-    for (let seed = 0; seed < 20; seed++) expect(chooseCall(view, 'normal', seededRng(seed))).toBe(5);
+    for (let seed = 0; seed < 20; seed++) expect(chooseCall(view, 'me', 'normal', seededRng(seed))).toBe(5);
   });
 
   it('believes the opponent likely has a patterned board where 1-4 form a line', () => {
     // Row-major, column-major and both reversals all put 1-5 on one line.
-    const w = opponentBeliefs(view).get('opp')!;
+    const w = opponentBeliefs(view, 'me').get('opp')!;
     expect(w[0] + w[1] + w[4] + w[5]).toBeGreaterThan(0.5);
-    const danger = dangerScores(view, uncalledNumbers(view.called));
-    const fiveDanger = danger[uncalledNumbers(view.called).indexOf(5)];
+    const danger = dangerScores(view, 'me', uncalledNumbers(view.calledNumbers));
+    const fiveDanger = danger[uncalledNumbers(view.calledNumbers).indexOf(5)];
     expect(fiveDanger).toBe(Math.max(...danger));
   });
 
   it('hard avoids it', () => {
-    for (let seed = 0; seed < 20; seed++) expect(chooseCall(view, 'hard', seededRng(seed))).not.toBe(5);
+    for (let seed = 0; seed < 20; seed++) expect(chooseCall(view, 'me', 'hard', seededRng(seed))).not.toBe(5);
   });
 
   it('hard plays like normal against an opponent whose calls look random (no signal)', () => {
@@ -145,15 +162,15 @@ describe('hard: opponent modelling', () => {
       { number: 22, byUserId: 'me' },
       { number: 9, byUserId: 'opp' },
     ];
-    const v: BotView = { selfId: 'me', layout: botLayout, called: randomish.map((c) => c.number), calls: randomish };
+    const v = pv(botLayout, randomish.map((c) => c.number), randomish);
     for (let seed = 0; seed < 20; seed++) {
-      expect(chooseCall(v, 'hard', seededRng(seed))).toBe(chooseCall(v, 'normal', seededRng(seed)));
+      expect(chooseCall(v, 'me', 'hard', seededRng(seed))).toBe(chooseCall(v, 'me', 'normal', seededRng(seed)));
     }
   });
 
   it('a public line count that contradicts a board guess rules it out', () => {
     // Row-major predicts 0 lines for the opponent; claiming 1 rules out every patterned board here.
-    const contradicted = opponentBeliefs({ ...view, opponentLines: { opp: 1 } }).get('opp')!;
+    const contradicted = opponentBeliefs(pv(botLayout, view.calledNumbers, calls, { opp: 1 }), 'me').get('opp')!;
     expect(contradicted.every((w) => w === 0)).toBe(true);
   });
 });

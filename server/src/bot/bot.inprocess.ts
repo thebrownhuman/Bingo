@@ -12,8 +12,8 @@
  */
 import { gameEngine } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
-import { PartyState } from '../types';
-import { BotSeat, SeatSnapshot } from './bot.adapter';
+import type { PartyState } from '../types';
+import { BotPublicState, BotSeat } from './bot.adapter';
 
 type Listener = () => void;
 
@@ -106,43 +106,22 @@ class InProcessSeat implements BotSeat {
     });
   }
 
-  snapshot(): SeatSnapshot {
+  /**
+   * The information boundary. Built only from `gameEngine.toPublicState` for
+   * this seat's own user id (what this player's socket would receive), then
+   * deep-copied so the bot holds no reference into live engine state. The
+   * PartyState itself, `party.players` and other players' layouts never
+   * leave this class.
+   */
+  snapshot(): BotPublicState | null {
     const party = partyStore.get(this.roomCode);
-    const me = party?.players.get(this.userId);
-    if (!party || !me) {
-      return {
-        roomCode: this.roomCode,
-        selfId: this.userId,
-        status: 'closed',
-        adminUserId: null,
-        turnUserId: null,
-        layout: null,
-        ready: false,
-        calledNumbers: [],
-        calls: [],
-        opponents: [],
-        winnerUserIds: [],
-      };
-    }
-    const full = me.layout.every((n) => n !== null);
-    return {
-      roomCode: party.roomCode,
-      selfId: this.userId,
-      status: party.status,
-      adminUserId: party.adminUserId,
-      turnUserId: party.status === 'in_progress' ? party.turnOrder[party.currentTurnIndex] ?? null : null,
-      layout: full ? (me.layout as number[]).slice() : null,
-      ready: me.ready,
-      calledNumbers: party.calledNumbers.slice(),
-      calls: party.calls.map((c) => ({ number: c.number, byUserId: c.byUserId, auto: c.auto })),
-      opponents: [...party.players.values()]
-        .filter((p) => p.userId !== this.userId)
-        .map((p) => ({ userId: p.userId, linesCompleted: p.linesCompleted, quit: p.quit, ready: p.ready })),
-      winnerUserIds: party.winnerUserIds.slice(),
-    };
+    if (!party) return null;
+    const view = gameEngine.toPublicState(party, this.userId);
+    if (!view.players.some((p) => p.userId === this.userId)) return null;
+    return structuredClone(view);
   }
 
-  subscribe(listener: (snapshot: SeatSnapshot) => void): () => void {
+  subscribe(listener: (snapshot: BotPublicState | null) => void): () => void {
     return this.hub.addListener(this.roomCode, () => listener(this.snapshot()));
   }
 }

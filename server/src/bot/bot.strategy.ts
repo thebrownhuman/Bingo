@@ -6,15 +6,18 @@
  * to 5 completed lines (of 12: 5 rows, 5 cols, 2 diagonals) wins, and
  * simultaneous winners are co-winners.
  *
- * Everything here works from public information only: the bot's own layout,
- * the called numbers, the call log (who called what, in order) and,
- * optionally, each opponent's public `linesCompleted` count. Never another
+ * Everything here works from public information only, typed as `BotView`:
+ * a subset of `gameEngine.toPublicState(party, botUserId)`, i.e. what a
+ * player's own socket receives. The bot's own layout, the called numbers,
+ * the call log (who called what, in order) and each player's public fields
+ * (`linesCompleted` included: humans see it on screen). Never another
  * player's layout.
  *
  * All randomness goes through an injected `Rng` so tests and the benchmark
  * are reproducible.
  */
 import { LINES_TO_WIN, NUMBERS_MAX, NUMBERS_MIN } from '../game/board.util';
+import type { CallRecord, PublicPlayer } from '../types';
 
 export type Level = 'easy' | 'normal' | 'hard';
 export const LEVELS: readonly Level[] = ['easy', 'normal', 'hard'];
@@ -94,10 +97,10 @@ const MIN_FIVE_LINE_UNIONS: readonly (readonly number[])[] = (() => {
 export const MIN_FIVE_LINE_CELLS = MIN_FIVE_LINE_UNIONS[0].length;
 
 /** number -> cell index for a full layout (index 0 unused). */
-function positions(layout: readonly number[]): Int8Array {
+function positions(layout: readonly (number | null)[]): Int8Array {
   const pos = new Int8Array(NUMBERS_MAX + 1).fill(-1);
   layout.forEach((n, cell) => {
-    if (n >= NUMBERS_MIN && n <= NUMBERS_MAX) pos[n] = cell;
+    if (n !== null && n >= NUMBERS_MIN && n <= NUMBERS_MAX) pos[n] = cell;
   });
   return pos;
 }
@@ -219,26 +222,45 @@ export const PATTERNED_LAYOUTS: readonly (readonly number[])[] = (() => {
 // Calling
 // ---------------------------------------------------------------------------
 
-export interface CallEntry {
-  number: number;
-  byUserId: string;
-  /** The server picked it (timeout or away player): random, so it says nothing about that player's board. */
-  auto?: boolean;
+export type CallEntry = Pick<CallRecord, 'number' | 'byUserId'> & Partial<Pick<CallRecord, 'auto'>>;
+
+/**
+ * The strategy's only input: a subset of exactly what a player's socket
+ * receives, `gameEngine.toPublicState(party, botUserId)`. The bot's own
+ * board (`yourLayout`), the called numbers, the call log, and each player's
+ * public fields. There is deliberately no field that could hold another
+ * player's board: `PublicPlayer` has none, and object literals with extra
+ * fields fail to type-check. The full `toPublicState` result is assignable
+ * to this as is.
+ */
+export interface BotView {
+  readonly yourLayout: readonly (number | null)[];
+  readonly calledNumbers: readonly number[];
+  readonly calls: readonly CallEntry[];
+  readonly players: readonly Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'>[];
 }
 
-export interface BotView {
-  /** The bot's own user id, to tell its calls from opponents'. */
+/** Internal, normalised form of a BotView for one seat. */
+interface Ctx {
   selfId: string;
-  /** The bot's own full layout (25 numbers, row-major). */
-  layout: readonly number[];
-  /** Called numbers in order. */
+  layout: readonly (number | null)[];
   called: readonly number[];
-  /** The call log, in order. Defaults to "nobody known" when omitted. */
-  calls?: readonly CallEntry[];
-  /** Opponents still in the game (to model ones who haven't called yet too). */
-  opponentIds?: readonly string[];
-  /** Public `linesCompleted` per opponent, when the room shows it. Used by `hard` to rule out board guesses. */
-  opponentLines?: Readonly<Record<string, number>>;
+  calls: readonly CallEntry[];
+  opponentIds: readonly string[];
+  /** Public linesCompleted per opponent. */
+  opponentLines: Readonly<Record<string, number>>;
+}
+
+function toCtx(view: BotView, selfId: string): Ctx {
+  const others = view.players.filter((p) => p.userId !== selfId);
+  return {
+    selfId,
+    layout: view.yourLayout,
+    called: view.calledNumbers,
+    calls: view.calls,
+    opponentIds: others.filter((p) => !p.quit).map((p) => p.userId),
+    opponentLines: Object.fromEntries(others.map((p) => [p.userId, p.linesCompleted])),
+  };
 }
 
 export function uncalledNumbers(called: readonly number[]): number[] {
@@ -256,7 +278,7 @@ const FLEX_VALUE = 0.01;
  * lines completed now, then progress on the nearest-complete lines, then
  * cell flexibility. Higher is better.
  */
-function normalScores(view: BotView, candidates: readonly number[]): number[] {
+function normalScores(view: Ctx, candidates: readonly number[]): number[] {
   const pos = positions(view.layout);
   const marks = lineMarks(pos, view.called);
   const done = completedLines(marks);
@@ -339,9 +361,10 @@ function opponentGreedy(pos: Int8Array, marks: Int8Array, done: number, n: numbe
 }
 
 /** Per opponent: posterior weights for each patterned board (the rest is "random board", which carries no danger signal). */
-export function opponentBeliefs(view: BotView): Map<string, number[]> {
-  const calls = view.calls ?? [];
-  const opponents = new Set<string>(view.opponentIds ?? []);
+export function opponentBeliefs(publicView: BotView, selfId: string): Map<string, number[]> {
+  const view = toCtx(publicView, selfId);
+  const calls = view.calls;
+  const opponents = new Set<string>(view.opponentIds);
   for (const c of calls) if (c.byUserId !== view.selfId) opponents.add(c.byUserId);
   opponents.delete(view.selfId);
 
@@ -386,7 +409,7 @@ export function opponentBeliefs(view: BotView): Map<string, number[]> {
 
   const beliefs = new Map<string, number[]>();
   for (const [o, ll] of logLik) {
-    const publicLines = view.opponentLines?.[o];
+    const publicLines = view.opponentLines[o];
     const logPost = ll.map((v, i) => {
       const prior = i === PATTERN_POS.length ? RANDOM_PRIOR : PATTERN_PRIOR;
       if (i < PATTERN_POS.length && publicLines !== undefined && doneOnPattern[i] !== publicLines) return -Infinity;
@@ -401,8 +424,9 @@ export function opponentBeliefs(view: BotView): Map<string, number[]> {
 }
 
 /** Expected harm of calling each candidate: lines and wins it hands to opponents with a guessable board. */
-export function dangerScores(view: BotView, candidates: readonly number[]): number[] {
-  const beliefs = opponentBeliefs(view);
+export function dangerScores(publicView: BotView, selfId: string, candidates: readonly number[]): number[] {
+  const view = toCtx(publicView, selfId);
+  const beliefs = opponentBeliefs(publicView, selfId);
   const danger = new Array(candidates.length).fill(0);
   if (beliefs.size === 0) return danger;
   const perPattern = PATTERN_POS.map((pos) => {
@@ -426,13 +450,14 @@ export function dangerScores(view: BotView, candidates: readonly number[]): numb
  * The number the bot calls on its turn. Always a legal (uncalled, 1-25)
  * number while any is left; throws only when none is.
  */
-export function chooseCall(view: BotView, level: Level, rng: Rng = Math.random): number {
+export function chooseCall(publicView: BotView, selfId: string, level: Level, rng: Rng = Math.random): number {
+  const view = toCtx(publicView, selfId);
   const candidates = uncalledNumbers(view.called);
   if (candidates.length === 0) throw new Error('No numbers left to call.');
   if (level === 'easy') return candidates[Math.floor(rng() * candidates.length)];
   const scores = normalScores(view, candidates);
   if (level === 'hard') {
-    const danger = dangerScores(view, candidates);
+    const danger = dangerScores(publicView, selfId, candidates);
     for (let i = 0; i < scores.length; i++) scores[i] -= danger[i];
   }
   return argmaxWithTies(candidates, scores, rng);

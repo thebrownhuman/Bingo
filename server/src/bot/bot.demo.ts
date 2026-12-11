@@ -15,9 +15,9 @@ import { InProcessHub } from './bot.inprocess';
 import { BotPool, BotPoolMetrics } from './bot.pool';
 import { Level, seededRng, uncalledNumbers } from './bot.strategy';
 
-const lowFirst: Chooser = (view) => uncalledNumbers(view.called)[0];
-const randomCaller: Chooser = (view, rng) => {
-  const left = uncalledNumbers(view.called);
+const lowFirst: Chooser = (view) => uncalledNumbers(view.calledNumbers)[0];
+const randomCaller: Chooser = (view, _selfId, rng) => {
+  const left = uncalledNumbers(view.calledNumbers);
   return left[Math.floor(rng() * left.length)];
 };
 
@@ -75,8 +75,8 @@ export async function runDemo(log: (line: string) => void = console.log): Promis
         chooser: plan.human === 'lowFirst' ? lowFirst : randomCaller,
         startWhenPlayers: 1 + plan.bots.length,
         onFinished: (_agent, s) => {
-          const winners = s.winnerUserIds.map((id) => names.get(id) ?? id).join(' + ') || '(none)';
-          const line = `game ${String(g).padStart(2)} [${room}] ${plan.human.padEnd(8)} vs ${plan.bots.join('+').padEnd(11)} -> winner ${winners} after ${s.calledNumbers.length} calls`;
+          const winners = (s?.winnerUserIds ?? []).map((id) => names.get(id) ?? id).join(' + ') || '(none)';
+          const line = `game ${String(g).padStart(2)} [${room}] ${plan.human.padEnd(8)} vs ${plan.bots.join('+').padEnd(11)} -> winner ${winners} after ${s?.calledNumbers.length ?? '?'} calls`;
           log(`${ts()}  ${line}`);
           resolve(line);
         },

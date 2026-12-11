@@ -11,10 +11,11 @@
  * and reports through `onFinished`. stop() is idempotent and leaves no timer
  * or subscription behind.
  */
-import { BotSeat, SeatSnapshot } from './bot.adapter';
+import { BotPublicState, BotSeat } from './bot.adapter';
 import { BotView, Level, LayoutStyle, Rng, chooseCall, chooseLayout } from './bot.strategy';
 
-export type Chooser = (view: BotView, rng: Rng) => number;
+/** Picks a number from the same public view the strategy gets. */
+export type Chooser = (view: BotView, selfId: string, rng: Rng) => number;
 
 export interface BotAgentOptions {
   seat: BotSeat;
@@ -30,7 +31,8 @@ export interface BotAgentOptions {
   startWhenPlayers?: number;
   /** Keep playing after "play again" instead of stopping when the game finishes. */
   stayForRematch?: boolean;
-  onFinished?: (agent: BotAgent, snapshot: SeatSnapshot) => void;
+  /** `snapshot` is null when the room closed or the seat was removed. */
+  onFinished?: (agent: BotAgent, snapshot: BotPublicState | null) => void;
   log?: (message: string) => void;
 }
 
@@ -79,9 +81,13 @@ export class BotAgent {
     this.unsubscribe = null;
   }
 
-  private react(s: SeatSnapshot): void {
+  private me(s: BotPublicState) {
+    return s.players.find((p) => p.userId === this.userId);
+  }
+
+  private react(s: BotPublicState | null): void {
     if (this.state !== 'running' || this.busy) return;
-    if (s.status === 'closed' || (s.status === 'finished' && !this.options.stayForRematch)) {
+    if (s === null || (s.status === 'finished' && !this.options.stayForRematch)) {
       this.stop();
       this.options.onFinished?.(this, s);
       return;
@@ -90,7 +96,7 @@ export class BotAgent {
       void this.prepare(s);
       return;
     }
-    if (s.status === 'in_progress' && s.turnUserId === this.userId && !this.timer) {
+    if (s.status === 'in_progress' && s.currentTurnUserId === this.userId && !this.timer) {
       const [min, max] = this.options.thinkMs ?? PRODUCT_THINK_MS;
       const delay = min + this.options.rng() * Math.max(0, max - min);
       this.timer = setTimeout(() => {
@@ -101,11 +107,11 @@ export class BotAgent {
   }
 
   /** Arrange and ready up (again after a rematch); the scripted host also starts. */
-  private async prepare(s: SeatSnapshot): Promise<void> {
+  private async prepare(s: BotPublicState): Promise<void> {
     const { seat } = this.options;
     this.busy = true;
     try {
-      if (!s.ready) {
+      if (!this.me(s)?.ready) {
         await seat.setLayout(chooseLayout(this.options.rng, this.options.layoutStyle ?? 'exploit'));
         await seat.ready();
       }
@@ -113,10 +119,11 @@ export class BotAgent {
       const want = this.options.startWhenPlayers;
       if (
         want !== undefined &&
+        now !== null &&
         now.status === 'setup' &&
         now.adminUserId === this.userId &&
-        now.opponents.length + 1 >= want &&
-        now.opponents.every((o) => o.ready)
+        now.players.length >= want &&
+        now.players.every((p) => p.ready)
       ) {
         await seat.start();
       }
@@ -127,7 +134,7 @@ export class BotAgent {
     }
     if (this.state === 'running') {
       const after = seat.snapshot();
-      if (after.status !== 'setup') this.react(after); // the game may have started while we were busy
+      if (after === null || after.status !== 'setup') this.react(after); // the game may have started while we were busy
     }
   }
 
@@ -135,19 +142,12 @@ export class BotAgent {
     if (this.state !== 'running') return;
     const { seat, level, rng, chooser } = this.options;
     const s = seat.snapshot();
-    if (s.status !== 'in_progress' || s.turnUserId !== this.userId || !s.layout) {
+    if (s === null || s.status !== 'in_progress' || s.currentTurnUserId !== this.userId || s.yourLayout.some((n) => n === null)) {
       this.react(s);
       return;
     }
-    const view: BotView = {
-      selfId: this.userId,
-      layout: s.layout,
-      called: s.calledNumbers,
-      calls: s.calls,
-      opponentIds: s.opponents.filter((o) => !o.quit).map((o) => o.userId),
-      opponentLines: Object.fromEntries(s.opponents.map((o) => [o.userId, o.linesCompleted])),
-    };
-    const n = chooser ? chooser(view, rng) : chooseCall(view, level, rng);
+    // The strategy gets the public state as is: nothing is added to it.
+    const n = chooser ? chooser(s, this.userId, rng) : chooseCall(s, this.userId, level, rng);
     try {
       this.calls++;
       await seat.call(n);
