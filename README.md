@@ -321,7 +321,7 @@ external origin is needed (fonts, images), add it to the policy in that script.
 The e2e win test serves its pages with this same policy (`e2e/support/csp.ts` runs the
 script on the served `index.html`) and fails on any violation in the console.
 
-### 6. One-command deploy to a remote host
+### 7. One-command deploy to a remote host
 
 `scripts/deploy.sh [git-ref]` ships a commit to a docker host over ssh and rolls back by
 itself if the new version does not come up healthy. Run it from your dev machine
@@ -344,7 +344,8 @@ this machine, which is how it is tested.
 What it does, in order: refuses a ref that is not on origin and prints the SHA; streams
 `git archive` into `APP_DIR-incoming`; checks docker, `.env` and disk; **refuses while
 players look active** (socket.io lines in the client nginx log within `LIVE_WINDOW`, or
-open non-loopback connections: a deploy drops everyone's connection for a moment;
+open non-loopback connections: a deploy drops everyone's connection for a moment, and
+parties come back afterwards (step 5);
 `--force` overrides and prints what it saw); backs up the data volume with
 `scripts/backup-data.sh` (run with bash; the archive path is its last output line, and a
 failed or unreadable backup aborts); carries over `.env`,
