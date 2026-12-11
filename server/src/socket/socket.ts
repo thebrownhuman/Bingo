@@ -413,12 +413,16 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * player (unlike party:join): a member is put back in the room and sent
      * the current state; anyone else gets `present: false`, so the client can
      * say the room is gone (closed, expired across a server restart, or they
-     * were removed while offline) instead of showing a frozen board.
+     * were removed while offline) instead of showing a frozen board. A seat
+     * that quit mid-game (kicked while offline, or quit on another device)
+     * no longer counts: putting it back in the room would skip the removal
+     * notice it missed.
      *   emit `party:rejoin` `{ roomCode }`  ack `{ ok: true, present: boolean }`
      */
     onActiveSession('party:rejoin', (payload: { roomCode?: unknown }, ack) => {
       const party = partyStore.get(payload.roomCode);
-      if (!party || !party.players.has(user.userId)) {
+      const seat = party?.players.get(user.userId);
+      if (!party || !seat || seat.quit) {
         ack({ ok: true, present: false });
         return;
       }

@@ -97,7 +97,7 @@ export function removalCopy(removal: PartyRemoval): RemovalCopy {
     case 'gone':
       return {
         title: `You're no longer in ${room}`,
-        body: 'The room closed, you were offline too long, or it could not be brought back after a server update. You are back in the lobby.',
+        body: 'The room closed, the host removed you, you were offline too long, or it could not be brought back after a server update. You are back in the lobby.',
         canRejoin: false,
       };
     default:

@@ -292,6 +292,33 @@ describe('restart-proof parties', () => {
     expect(partyStore.all()).toHaveLength(0);
   });
 
+  it('a player kicked mid-game is not let back in by party:rejoin', async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'bingo-restart-'));
+    await boot();
+    const host = await connect('host');
+    const stays = await connect('p');
+    const kicked = await connect('p');
+    const all = [host, stays, kicked];
+    const roomCode = await partyOf(host, stays, kicked);
+    for (const [client, layout] of [[host, IDENTITY], [stays, LOSER], [kicked, LOSER]] as const) {
+      expect((await client.emit('board:set', { roomCode, layout })).ok).toBe(true);
+      expect((await client.emit('board:ready', { roomCode })).ok).toBe(true);
+    }
+    expect((await host.emit('game:start', { roomCode })).ok).toBe(true);
+    await waitUntil(() => all.every((c) => c.latest()?.status === 'in_progress'), 'game started');
+
+    expect((await host.emit('party:kick', { roomCode, targetUserId: kicked.userId })).ok).toBe(true);
+    // As if the kicked player had been offline and missed party:removed: the
+    // reconnect check must not put them back in the room.
+    expect(await kicked.emit('party:rejoin', { roomCode })).toEqual({ ok: true, present: false });
+
+    const seen = kicked.states.length;
+    await callInTurn(roomCode, [host, stays], 1);
+    await sleep(100);
+    expect(kicked.states.length).toBe(seen);
+    expect(host.latest()!.status).toBe('in_progress');
+  });
+
   it('players who never come back after a restart go away once the reconnect grace ends, and their turns are auto-called', async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'bingo-restart-'));
     configureTiming({ restoreGraceMs: 300 });

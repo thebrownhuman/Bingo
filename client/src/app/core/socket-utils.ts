@@ -137,7 +137,8 @@ export function getOrCreateDeviceId(storage: Pick<Storage, 'getItem' | 'setItem'
  * Why the server took this account out of a party (`party:removed`'s
  * `reason`). 'gone' is the client's own: after a reconnect the server said we
  * no longer have a seat in the room on screen (`party:rejoin`): it closed,
- * our seat was freed while we were offline, or it did not survive a restart.
+ * our seat was freed or we were kicked while offline, or it did not survive a
+ * restart.
  */
 export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed' | 'gone';
 
