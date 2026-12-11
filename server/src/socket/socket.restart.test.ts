@@ -28,6 +28,8 @@ import { DEFAULT_TIMING, configureTiming } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { userStore } from '../db/userStore';
 import { configureRateLimits } from './rateLimiter';
+import { newGuestId } from '../guest/guest.identity';
+import { guestTokens } from '../guest/guest.token';
 
 /**
  * Restart-proof parties, end to end: a real server with room snapshots on a
@@ -50,7 +52,7 @@ type State = {
   roomCode: string;
   adminUserId: string;
   status: string;
-  players: { userId: string; connected: boolean; away: boolean; ready: boolean }[];
+  players: { userId: string; connected: boolean; away: boolean; ready: boolean; guest: boolean }[];
   currentTurnUserId: string | null;
   calledNumbers: number[];
   calls: { number: number; byUserId: string; auto: boolean }[];
@@ -97,10 +99,16 @@ async function shutdown(): Promise<void> {
 }
 
 /** A client that reconnects by itself and keeps pinging from any screen, like the app. */
-async function connect(name: string): Promise<TestClient> {
+async function connect(name: string, guestOf?: string): Promise<TestClient> {
   seq += 1;
-  const userId = `${name}_${seq}`;
-  const token = jwt.sign({ userId, username: userId, displayName: userId.toUpperCase(), role: 'player' }, secret);
+  let userId = `${name}_${seq}`;
+  let token = jwt.sign({ userId, username: userId, displayName: userId.toUpperCase(), role: 'player' }, secret);
+  if (guestOf) {
+    // A guest pass for that room, as POST /api/guest/join mints it.
+    const party = partyStore.get(guestOf)!;
+    userId = newGuestId();
+    token = guestTokens.issue({ guestId: userId, displayName: `Guest ${seq}`, roomCode: party.roomCode, roomCreatedAt: party.createdAt }).token;
+  }
   const socket = connectClient(`http://127.0.0.1:${port}`, {
     path: SOCKET_IO_PATH,
     auth: { token, deviceId: `device-${userId}` },
@@ -220,6 +228,45 @@ describe('restart-proof parties', () => {
       expect(c.latest()!.calledNumbers).toHaveLength(21);
     }
     expect(vi.mocked(userStore.recordGame)).toHaveBeenCalledWith(host.userId, expect.objectContaining({ roomCode, won: true }));
+  });
+
+  it('a guest gets back into a game after a restart with the same pass, stays a guest and is not recorded', async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'bingo-restart-'));
+    await boot();
+    const host = await connect('host');
+    const created = await host.emit('party:create', {});
+    const roomCode = created.roomCode!;
+    const guest = await connect('guest', roomCode);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    const all = [host, guest];
+    await waitUntil(() => all.every((c) => c.latest()?.players.length === 2), 'both seated');
+    for (const [client, layout] of [[host, LOSER], [guest, IDENTITY]] as const) {
+      expect((await client.emit('board:set', { roomCode, layout })).ok).toBe(true);
+      expect((await client.emit('board:ready', { roomCode })).ok).toBe(true);
+    }
+    expect((await host.emit('game:start', { roomCode })).ok).toBe(true);
+    await waitUntil(() => all.every((c) => c.latest()?.status === 'in_progress'), 'game started');
+    for (const n of [1, 2, 3]) await callInTurn(roomCode, all, n);
+
+    await shutdown();
+    await waitUntil(() => all.every((c) => !c.socket.connected), 'clients notice the server is gone');
+    const statesBefore = all.map((c) => c.states.length);
+    await boot();
+
+    await waitUntil(
+      () => all.every((c, i) => c.states.length > statesBefore[i] && c.latest()!.players.every((p) => p.connected)),
+      'host and guest back in the room'
+    );
+    const seat = host.latest()!.players.find((p) => p.userId === guest.userId)!;
+    expect(seat.guest).toBe(true);
+    expect(host.latest()!.adminUserId).toBe(host.userId);
+    expect(guest.latest()!.yourLayout).toEqual(IDENTITY);
+    expect(await guest.emit('party:rejoin', { roomCode })).toEqual({ ok: true, present: true });
+
+    for (let n = 4; host.latest()!.status === 'in_progress'; n++) await callInTurn(roomCode, all, n);
+    expect(host.latest()!.winnerUserIds).toEqual([guest.userId]);
+    const recorded = vi.mocked(userStore.recordGame).mock.calls.map(([id]) => id);
+    expect(recorded).not.toContain(guest.userId);
   });
 
   it('a rooms folder that cannot be read does not stop the server: it starts with no rooms and games still work', async () => {

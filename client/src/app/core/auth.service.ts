@@ -31,6 +31,17 @@ export class AuthService {
     return this.current()?.user ?? null;
   }
 
+  /** Signed in with a guest pass (see `joinAsGuest`), not an account. */
+  get isGuest(): boolean {
+    return this.current()?.user?.guest === true;
+  }
+
+  /** The room a guest pass is for, or null for an account (or nobody). */
+  get guestRoomCode(): string | null {
+    const user = this.current()?.user;
+    return user?.guest === true && typeof user.roomCode === 'string' ? user.roomCode : null;
+  }
+
   /** The signed-in account has to change its password before anything else (see the change-password route). */
   get mustChangePassword(): boolean {
     return this.current()?.user?.mustChangePassword === true;
@@ -49,6 +60,19 @@ export class AuthService {
       this.http.post<StoredAuth>(`${serverUrl()}/api/auth/login`, { username, password, remember })
     );
     this.store(result);
+  }
+
+  /**
+   * Gets a guest pass for one room (invite links only): no account, no
+   * password, just a display name. The server checks the room is open and
+   * the name is free; the pass works for that room only, for a few hours.
+   */
+  async joinAsGuest(roomCode: string, displayName: string): Promise<void> {
+    const result = await firstValueFrom(
+      this.http.post<StoredAuth>(`${serverUrl()}/api/guest/join`, { roomCode, displayName })
+    );
+    if (!result?.token || result.user?.guest !== true) throw new Error('Unexpected guest pass reply.');
+    this.store({ token: result.token, user: result.user });
   }
 
   logout(): void {

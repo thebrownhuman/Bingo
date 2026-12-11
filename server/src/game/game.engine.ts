@@ -2,6 +2,7 @@ import { PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '.
 import { partyStore } from '../party/party.store';
 import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import { userStore } from '../db/userStore';
+import { GUEST_CREATE_ERROR, GUEST_NAME_TAKEN_ERROR, isGuestId, sameDisplayName } from '../guest/guest.identity';
 
 export const DISCONNECT_GRACE_MS = 30_000;
 /** If no heartbeat ping arrives within this window, treat the player as disconnected even though their socket never fired a "disconnect" event (e.g. a phone screen turning off can leave the socket half-open for a long time). Client pings every 2s, so this tolerates a couple of missed beats before flipping. */
@@ -26,6 +27,8 @@ export const FINISHED_PARTY_TTL_MS = 10 * 60_000;
 export const RESTORE_GRACE_MS = 60_000;
 /** One generic message for every way a join can fail on the room itself, so room codes can't be probed. */
 export const JOIN_ERROR = 'Room not found or not joinable.';
+/** A player who quit or was removed from the game in progress tries to join it again. */
+export const QUIT_REJOIN_ERROR = "You left this game or were removed from it. You can join this room again once the game ends.";
 
 /** Why a player was taken out of a party; sent to them as `party:removed`'s `reason`. 'ended': the host ended the game (`game:end`). */
 export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed';
@@ -86,8 +89,10 @@ function emptyLayout(): (number | null)[] {
   return Array.from({ length: 25 }, () => null);
 }
 
-/** recordGame saves in the background and logs its own disk errors; this guard is a backstop so nothing there can ever take a game, or the process, down with it. */
-function safeRecordGame(userId: string, record: Parameters<typeof userStore.recordGame>[1]): void {
+/** recordGame saves in the background and logs its own disk errors; this guard is a backstop so nothing there can ever take a game, or the process, down with it. Guests have no account, so nothing is ever written for them. */
+function safeRecordGame(player: PlayerState, record: Parameters<typeof userStore.recordGame>[1]): void {
+  if (isGuestSeat(player)) return;
+  const userId = player.userId;
   try {
     userStore.recordGame(userId, record);
   } catch (err) {
@@ -114,6 +119,21 @@ function notifyRemoved(roomCode: string, userId: string, reason: RemovalReason):
   }
 }
 
+/** A seat held on a guest pass. The id prefix is checked too, so a seat can never be treated as an account by mistake. */
+export function isGuestSeat(player: PlayerState): boolean {
+  return player.guest || isGuestId(player.userId);
+}
+
+/** Who may hold the host role: a real account still in the game. */
+function canHost(player: PlayerState): boolean {
+  return !player.quit && !isGuestSeat(player);
+}
+
+export interface JoinOptions {
+  /** Joining on a guest pass. */
+  guest?: boolean;
+}
+
 /** Is any player still in the game (not quit) connected right now? Quit spectators don't count. */
 function anyLivePlayerConnected(party: PartyState): boolean {
   return [...party.players.values()].some((p) => !p.quit && p.connected);
@@ -126,7 +146,8 @@ export const gameEngine = {
     adminRole: Role,
     maxPlayers: number = MAX_PLAYERS
   ): PartyState {
-    // Anyone can host (Among Us style) — whoever creates the room is its host.
+    // Any account can host (Among Us style): whoever creates the room is its host. Never a guest.
+    if (isGuestId(adminUserId)) throw new GameError(GUEST_CREATE_ERROR);
     this.assertNotInOtherParty(adminUserId);
     this.leaveFinishedParties(adminUserId);
     const requested = Number.isInteger(maxPlayers) ? maxPlayers : MAX_PLAYERS;
@@ -136,13 +157,22 @@ export const gameEngine = {
     return party;
   },
 
-  joinParty(roomCode: string, userId: string, displayName: string, role: Role): PartyState {
+  joinParty(roomCode: string, userId: string, displayName: string, role: Role, options: JoinOptions = {}): PartyState {
+    const guest = options.guest === true || isGuestId(userId);
     const party = partyStore.get(roomCode);
     if (!party) throw new GameError(JOIN_ERROR);
     this.assertNotInOtherParty(userId, party.roomCode);
     const existing = party.players.get(userId);
     if (party.status !== 'setup' && !existing) throw new GameError(JOIN_ERROR);
+    // A seat that quit or was kicked mid-game stays out until the game ends
+    // (finished, or the host restarts or ends it back to setup). Same rule
+    // as party:rejoin.
+    if (existing?.quit && party.status === 'in_progress') throw new GameError(QUIT_REJOIN_ERROR);
     if (!existing && party.players.size >= party.maxPlayers) throw new GameError(JOIN_ERROR);
+    // A guest can't take a name someone in the room already shows, so they can't pass as them.
+    if (!existing && guest && [...party.players.values()].some((p) => sameDisplayName(p.displayName, displayName))) {
+      throw new GameError(GUEST_NAME_TAKEN_ERROR);
+    }
     this.leaveFinishedParties(userId, party.roomCode);
     if (existing) {
       this.markPresent(party, existing);
@@ -160,6 +190,7 @@ export const gameEngine = {
       linesCompleted: 0,
       quit: false,
       away: false,
+      guest,
     };
     party.players.set(userId, player);
     return party;
@@ -414,12 +445,14 @@ export const gameEngine = {
    * Among Us style: the room outlives its host. Hands the host role to the
    * earliest-joined player still in the game (Map insertion order),
    * preferring one who's connected. A finished game only hands off to a
-   * connected player, since nobody else can press "Play again". With no one
-   * to take over, the party is closed.
+   * connected player, since nobody else can press "Play again". Guests are
+   * never candidates: the host is always a real account. With no one to
+   * take over (nobody left, or only guests), the party is closed, which
+   * ends any game in progress with no winner and no history.
    */
   handOffHost(party: PartyState): void {
     const leavingHostId = party.adminUserId;
-    const candidates = [...party.players.values()].filter((p) => p.userId !== leavingHostId && !p.quit);
+    const candidates = [...party.players.values()].filter((p) => p.userId !== leavingHostId && canHost(p));
     const nextHost = candidates.find((p) => p.connected) ?? (party.status === 'finished' ? undefined : candidates[0]);
     if (nextHost) {
       party.adminUserId = nextHost.userId;
@@ -432,13 +465,16 @@ export const gameEngine = {
    * Mid-game, an away host still plays but can't run the room (End game,
    * kick), so the role moves to the earliest-joined connected player. The
    * old host keeps their seat. With nobody connected the role stays put
-   * until someone reconnects, and then it moves to them.
+   * until someone reconnects, and then it moves to them. Guests never take
+   * it: with only guests connected the away host keeps the role (the game
+   * plays on with their turns auto-called; End game and kicks wait for an
+   * account to come back).
    */
   migrateHostFromAway(party: PartyState): void {
     if (party.status !== 'in_progress') return;
     const host = party.players.get(party.adminUserId);
     if (host && !host.away) return;
-    const nextHost = [...party.players.values()].find((p) => p.userId !== party.adminUserId && !p.quit && p.connected);
+    const nextHost = [...party.players.values()].find((p) => p.userId !== party.adminUserId && canHost(p) && p.connected);
     if (nextHost) party.adminUserId = nextHost.userId;
   },
 
@@ -477,7 +513,7 @@ export const gameEngine = {
     }
 
     const opponents = [...party.players.values()].filter((p) => p.userId !== userId).map((p) => p.displayName);
-    safeRecordGame(userId, {
+    safeRecordGame(player, {
       roomCode: party.roomCode,
       playedAt: new Date().toISOString(),
       opponents,
@@ -531,7 +567,7 @@ export const gameEngine = {
     const playedAt = new Date().toISOString();
     for (const player of players) {
       const opponents = allPlayers.filter((p) => p.userId !== player.userId).map((p) => p.displayName);
-      safeRecordGame(player.userId, {
+      safeRecordGame(player, {
         roomCode: party.roomCode,
         playedAt,
         opponents,
@@ -586,6 +622,7 @@ export const gameEngine = {
       away: p.away,
       linesCompleted: p.linesCompleted,
       quit: p.quit,
+      guest: isGuestSeat(p),
     }));
     const you = party.players.get(forUserId);
     return {

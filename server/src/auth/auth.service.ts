@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { createHmac } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { userStore } from '../db/userStore';
 import { isValidUsername } from '../db/username';
@@ -36,6 +37,16 @@ export function resolveJwtSecret(
 }
 
 const JWT_SECRET = resolveJwtSecret(process.env);
+
+/**
+ * A separate signing key for another kind of token (guest passes), derived
+ * from JWT_SECRET with HMAC-SHA256 and a fixed label. Tokens signed with it
+ * never verify as account tokens and the other way round, so a guest pass
+ * can't be passed off as an account session even if a claim check were missed.
+ */
+export function derivedTokenKey(label: string): Buffer {
+  return createHmac('sha256', JWT_SECRET).update(`bingo-party/${label}`).digest();
+}
 export const TOKEN_EXPIRY_SECONDS = 60 * 60 * 12; // 12 hours, more than enough for a play session
 /** "Remember me on this device": a longer-lived token instead of storing the password. */
 export const REMEMBER_TOKEN_EXPIRY_SECONDS = 60 * 60 * 24 * 30; // 30 days
@@ -120,7 +131,9 @@ export const authService = {
     try {
       const decoded = jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
       if (!decoded || typeof decoded !== 'object') return null;
-      const { userId, username, tv } = decoded as Record<string, unknown>;
+      const { userId, username, tv, typ } = decoded as Record<string, unknown>;
+      // Account tokens carry no `typ`; anything that does is some other kind of token.
+      if (typ !== undefined) return null;
       if (typeof userId !== 'string' || typeof username !== 'string') return null;
       if (tv !== undefined && typeof tv !== 'number') return null;
       return { userId, username, tv };

@@ -26,9 +26,14 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./pages/game-room/game-room.component').then((m) => m.GameRoomComponent),
   },
-  // Invite link / QR target: `/bingo/join/7K4P`. Signed-out visitors keep it
-  // through login as `?redirect=/join/7K4P`; joinGuard then sends them on to
-  // the room, whose page joins the party.
-  { path: 'join/:code', canActivate: [authGuard, joinGuard], children: [] },
+  // Invite link / QR target: `/bingo/join/7K4P`. Signed in, joinGuard sends
+  // you on to the room, whose page joins the party. Signed out, this screen
+  // offers sign-in (keeping `?redirect=/join/7K4P`) or joining as a guest:
+  // the only way in without an account.
+  {
+    path: 'join/:code',
+    canActivate: [joinGuard],
+    loadComponent: () => import('./pages/guest-join/guest-join.component').then((m) => m.GuestJoinComponent),
+  },
   { path: '**', redirectTo: 'login' },
 ];

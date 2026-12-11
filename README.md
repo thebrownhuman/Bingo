@@ -25,9 +25,56 @@ design export the visual language was pulled from.
   to someone still connected. Only quitting or being kicked can leave one player to win
   by default. If nobody is connected for 5 minutes the game is closed with no history.
 - **Accounts** are created by an admin in the admin panel (there is no public sign-up).
+- **Guests** can play without an account, but only through a room's invite link or QR
+  (see [Guest join](#guest-join)). They can't host or create rooms, and nothing they
+  play is saved.
 - **Remember me** on the login page asks the server for a **30-day session token**
   instead of the default 12-hour one. No password is ever stored on the device; older
   builds that saved the password in `localStorage` have it wiped on startup.
+
+## Guest join
+
+Someone without an account opens the invite link (`/bingo/join/<CODE>`) or scans its QR.
+Signed out, that page offers **Sign in with an account** or **Join as a guest** with just a
+display name. The plain login page has no guest option, so the invite link is the only
+way in. Guest names follow the account display-name rules (2–20 characters: letters,
+numbers, spaces, `_ - . '`), and can't repeat a name already in the room.
+
+A guest takes a normal seat: it counts toward the 2–8 cap and follows every rule
+(ready, turns, away and auto-calls, kick, co-winners). The player list tags it
+**Guest**. Guests never get history or stats: their games are not written anywhere, and
+accounts' history still records the game. A guest has no lobby and no account menu:
+leaving, quitting, being removed or the room closing ends the guest pass and shows the
+room's join screen again, with the reason.
+
+**Hosting.** The host is always an account. Host migration (leave, quit, away) skips
+guests. If no account is left in a room, the room closes with no winner and no history,
+and its guests see "Room X closed". A host who is away mid-game while only guests are
+connected keeps the host role (End game and kicks wait until an account is back).
+
+**The guest pass** (`POST /api/guest/join` `{ roomCode, displayName }`):
+
+- Minted only for a room that exists, is in setup and has a free seat. The answer is the
+  same "Room not found or not joinable." in every one of those cases.
+- A JWT with its own signing key (derived from `JWT_SECRET`, so an account token can't
+  pass as a guest pass or the other way round), audience `bingo-guest`, role guest,
+  bound to that one room (its code and creation time, so a new room that reuses the code
+  doesn't accept it). It **expires after 4 hours** and can't be refreshed.
+- **Every REST route refuses it** (403, code `guest_forbidden`): admin, players/history,
+  change-password, everything. Guests only play, over the socket.
+- On the socket a guest pass can join and rejoin only its own room. `party:create`,
+  joining any other room and every host action (start, restart, end, kick) are
+  refused. A pass whose room is gone is refused at connect (code `guest_pass_ended`).
+- Works with [live rooms across restarts](#5-live-rooms-across-restarts): snapshots keep
+  guest seats, and a guest page reconnects after a restart while its pass is valid.
+- **Rate limit:** 20 mint attempts per IP per 15 minutes in the server (every attempt
+  counts, good or bad), keyed by the real client IP as described in
+  [Behind Cloudflare](#6-behind-cloudflare). nginx adds 10/minute per IP (burst 10) on
+  `/bingo/api/guest/join` in front of that. LAN players behind one NAT address share
+  the bucket, which is plenty for a room of 8.
+- A single guest pass can't be revoked on its own. Kicking a guest ends their seat for
+  that game (they can't rejoin it mid-game); in setup they could mint a new pass and join
+  again, as a kicked account can rejoin in setup.
 
 ## On a phone
 

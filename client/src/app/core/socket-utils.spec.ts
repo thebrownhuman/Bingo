@@ -48,6 +48,10 @@ describe('socket-utils', () => {
       expect(isAuthConnectError(Object.assign(new Error('nope'), { data: { code: 'UNAUTHORIZED' } }))).toBeTrue();
     });
 
+    it('treats an ended guest pass as an auth rejection', () => {
+      expect(isAuthConnectError(Object.assign(new Error('This guest pass has ended: its room is gone.'), { data: { code: 'guest_pass_ended' } }))).toBeTrue();
+    });
+
     it('treats transport and other errors as retryable', () => {
       expect(isAuthConnectError(Object.assign(new Error('websocket error'), { type: 'TransportError' }))).toBeFalse();
       expect(isAuthConnectError(new Error('Server busy'))).toBeFalse();

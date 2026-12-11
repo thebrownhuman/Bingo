@@ -1,6 +1,17 @@
 import { expect, test } from '../support/fixtures';
 import type { Page } from '@playwright/test';
-import { confirmButton, confirmDialog, gameBoard, gatherParty, hostAction, markReady, openRoomMenu, seatsPill, startGame } from '../support/game';
+import {
+  confirmButton,
+  confirmDialog,
+  gameBoard,
+  gatherParty,
+  hostAction,
+  markReady,
+  openRoomMenu,
+  roomCodeField,
+  seatsPill,
+  startGame,
+} from '../support/game';
 
 async function expectRemoved(page: Page, hostName: string): Promise<void> {
   // (The dialog element itself reads as hidden to Playwright, so check its text.)
@@ -37,7 +48,7 @@ test('host removes players during setup, from the players dialog and the room me
 test('host removes a player mid-game; the others play on', async ({ players }) => {
   const all = await players(3);
   const [ava, ben, cleo] = all;
-  await gatherParty(ava, [ben, cleo]);
+  const code = await gatherParty(ava, [ben, cleo]);
   for (const p of all) await markReady(p.page);
   await startGame(ava, all);
 
@@ -48,4 +59,13 @@ test('host removes a player mid-game; the others play on', async ({ players }) =
 
   await expectRemoved(cleo.page, 'Ava');
   for (const p of [ava, ben]) await expect(gameBoard(p.page)).toBeVisible();
+
+  // Cleo can't take her seat back by code while the game runs: the lobby says why.
+  await cleo.page.getByRole('dialog').getByRole('button', { name: 'OK' }).click();
+  await roomCodeField(cleo.page).fill(code);
+  await cleo.page.getByRole('button', { name: 'Join', exact: true }).click();
+  const joinForm = cleo.page.getByRole('form', { name: 'Join a party' });
+  await expect(joinForm.getByText('You left this game or were removed from it.')).toBeVisible();
+  await expect(roomCodeField(cleo.page)).toHaveAttribute('aria-invalid', 'true');
+  await expect(cleo.page).toHaveURL(/\/lobby$/);
 });

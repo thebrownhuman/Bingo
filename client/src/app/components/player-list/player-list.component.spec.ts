@@ -52,6 +52,17 @@ describe('playerRows / gameStatus / stripLabel', () => {
     expect(stripLabel(rows[1])).toBe('Maya (you). Online. 1 of 5 lines.');
   });
 
+  it('says "guest" in the strip label of a guest seat', () => {
+    const [guestRow] = playerRows([p({ userId: 'guest-1', displayName: 'Visitor', guest: true })], {
+      meId: 'me',
+      adminUserId: 'host',
+      currentTurnUserId: null,
+      status: 'in_progress',
+    });
+    expect(guestRow.isGuest).toBeTrue();
+    expect(stripLabel(guestRow)).toBe('Visitor, guest. Online. 0 of 5 lines.');
+  });
+
   it('marks nobody as on turn outside a game', () => {
     const setup = playerRows(players, { meId: 'me', adminUserId: 'host', currentTurnUserId: 'host', status: 'setup' });
     expect(setup.some((r) => r.isTurn)).toBeFalse();
@@ -84,6 +95,15 @@ describe('PlayerListComponent', () => {
     expect(rowText(1)).toContain('You');
     expect(rowText(1)).toContain('Arranging their board…');
     expect(rowText(2)).toContain('Reconnecting…');
+  });
+
+  it('tags guest seats in the list, in setup and in game', () => {
+    const withGuest = [...players.slice(0, 2), p({ userId: 'guest-1', displayName: 'Visitor', guest: true })];
+    setup({ status: 'setup' }, withGuest);
+    expect(el.querySelectorAll('.prow')[2].querySelector('.chip--guest')?.textContent?.trim()).toBe('Guest');
+    expect(el.querySelectorAll('.chip--guest').length).toBe(1);
+    setup({ status: 'in_progress' }, withGuest);
+    expect(el.querySelectorAll('.prow')[2].querySelector('.chip--guest')).not.toBeNull();
   });
 
   it('shows open seats with Invite and emits invite', () => {

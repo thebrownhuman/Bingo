@@ -57,6 +57,12 @@ export interface PlayerState {
   /** Left the game early, by their own choice — counts as a loss and takes them out of the turn order. */
   quit: boolean;
   /**
+   * Joined with a guest pass from an invite link, not an account (user id
+   * `guest-...`). Plays by every rule, but is never host and never gets
+   * game history.
+   */
+  guest: boolean;
+  /**
    * Disconnect grace ran out during a game in progress. The player stays in
    * the game (board, turn order, can still win); their turns are auto-called
    * after a short delay. Cleared the moment they reconnect. Always implies
@@ -106,6 +112,8 @@ export interface PublicPlayer {
   away: boolean;
   linesCompleted: number;
   quit: boolean;
+  /** Playing on a guest pass, not an account: clients show a "Guest" tag. */
+  guest: boolean;
 }
 
 /**
@@ -133,6 +141,12 @@ export interface PublicPlayer {
  *  - Only `game:quit` and host kicks count as quits (loss recorded, out of the turn
  *    order, `away` cleared); only they can leave a single player to win by default.
  *    A host can kick an away player.
+ *
+ * Guests (`guest: true`, joined through an invite link without an account):
+ * every rule above applies to them, and they take a seat like anyone else.
+ * They are never host: host hand-off and the away-host move skip them, and a
+ * room left with only guests (no account to take over) is closed
+ * (`party:removed` reason 'closed'). Their games are never written to history.
  *
  * Calls: `calls` lists every call in order as `{ number, byUserId, auto, at }`.
  * `byUserId` is whose turn it was; `auto: true` means the server picked it (turn timer

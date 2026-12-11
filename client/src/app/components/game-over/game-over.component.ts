@@ -100,7 +100,7 @@ const CONFETTI = [
             <span>{{ hostName() ? hostName() + ' can start a new round.' : 'The host can start a new round.' }}</span>
           </p>
         }
-        <button type="button" class="btn btn--block js-lobby" (click)="backToLobby.emit()">Back to lobby</button>
+        <button type="button" class="btn btn--block js-lobby" (click)="backToLobby.emit()">{{ guest() ? 'Leave room' : 'Back to lobby' }}</button>
       </div>
     </main>
   `,
@@ -111,6 +111,8 @@ export class GameOverComponent implements AfterViewInit {
   readonly winnerUserIds = input<string[]>([]);
   readonly meId = input<string | null>(null);
   readonly isHost = input(false);
+  /** A guest has no lobby: the button leaves the room instead. */
+  readonly guest = input(false);
   readonly adminUserId = input<string | null>(null);
   /** Every call of the game, to say on which call the game was won. */
   readonly calls = input<CallRecord[]>([]);

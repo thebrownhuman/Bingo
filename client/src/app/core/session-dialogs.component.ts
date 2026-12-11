@@ -105,6 +105,16 @@ export function removalCopy(removal: PartyRemoval): RemovalCopy {
   }
 }
 
+/**
+ * A guest has no lobby to land in, so a removal ends their guest pass and
+ * this line goes on the room's join screen instead of a dialog.
+ */
+export function guestRemovalMessage(removal: PartyRemoval): string {
+  const copy = removalCopy(removal);
+  if (removal.reason === 'kicked') return copy.body;
+  return copy.canRejoin ? `${copy.title}. You can join again below.` : `${copy.title}.`;
+}
+
 /** 'rejoin' sends the player back into the room; anything else just acknowledges. */
 export type RemovalChoice = 'rejoin' | 'ok';
 
