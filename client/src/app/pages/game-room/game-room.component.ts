@@ -35,6 +35,7 @@ import {
 import { GameOverComponent } from '../../components/game-over/game-over.component';
 import { InviteActions, RoomInviteComponent } from '../../components/room-invite/room-invite.component';
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
+import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
 import { joinNames } from '../../components/shared/names';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -44,6 +45,7 @@ import { IconComponent } from '../../ui/icon.component';
 import { ProgressComponent } from '../../ui/progress.component';
 
 /** Server turn timeout, in seconds; the countdown ring is measured against this. */
+/** The default turn limit; the room's own is in its settings. */
 export const TURN_SECONDS = 30;
 
 /** What the sound effect last saw, so only real changes (not a reload/resume) make noise. */
@@ -87,6 +89,7 @@ function andList(items: string[]): string {
     TurnBannerComponent,
     CalledNumbersComponent,
     GameOverComponent,
+    RoomSettingsComponent,
     RoomInviteComponent,
     RoomMenuComponent,
     ConnectionBannerComponent,
@@ -161,6 +164,7 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" />
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
                   <div class="grow">
@@ -204,6 +208,7 @@ function andList(items: string[]): string {
           } @else {
             <main class="main setup">
               <app-board-setup [initialLayout]="s.yourLayout" [busy]="busy()" (ready)="submitReady($event)" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -222,6 +227,7 @@ function andList(items: string[]): string {
                     (kick)="confirmKick($event)"
                   />
                 </section>
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" />
                 <app-room-invite [code]="s.roomCode" />
               </aside>
             </main>
@@ -235,11 +241,12 @@ function andList(items: string[]): string {
                 [player]="turnPlayer()"
                 [seat]="turnSeat()"
                 [secondsLeft]="secondsLeft()"
-                [totalSeconds]="turnSeconds"
+                [totalSeconds]="turnSeconds()"
                 [paused]="paused()"
                 [pendingNumber]="pendingNumber()"
                 [offline]="!socket.connected()"
               />
+              <p class="sm muted js-settings-summary">{{ settingsSummary() }}</p>
               <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" (showAll)="openCalls()" />
               @if (hasQuit()) {
                 <p class="notice game__quit" role="status">
@@ -337,7 +344,12 @@ export class GameRoomComponent implements OnInit {
   readonly auth = inject(AuthService);
   readonly socket = inject(SocketService);
 
-  readonly turnSeconds = TURN_SECONDS;
+  /** This room's turn limit (the default when an older server sends no settings). */
+  readonly turnSeconds = computed(() => roomSettingsOf(this.state()).turnSeconds);
+  readonly settingsSummary = computed(() => {
+    const s = this.state();
+    return roomSettingsSummary(roomSettingsOf(s), !!s?.players.some((p) => p.bot));
+  });
   readonly minPlayers = MIN_PLAYERS;
   readonly linesToWin = LINES_TO_WIN;
   readonly letters = LETTERS;
@@ -499,7 +511,7 @@ export class GameRoomComponent implements OnInit {
       const offset = this.socket.clockOffset();
       const now = Date.now();
       this.now.set(now);
-      this.localTurnDeadline.set(endsAt === null ? null : now + turnRemainingMs(endsAt, now, offset, TURN_SECONDS * 1000));
+      this.localTurnDeadline.set(endsAt === null ? null : now + turnRemainingMs(endsAt, now, offset, this.turnSeconds() * 1000));
     });
 
     // Run the 1s tick only while the countdown ring is actually shown.
@@ -647,7 +659,7 @@ export class GameRoomComponent implements OnInit {
       return;
     }
     if (mine.length) {
-      this.toasts.warn(`We called ${mine[0].number} for you`, { icon: 'bolt', detail: 'Your 30 seconds ran out.' });
+      this.toasts.warn(`We called ${mine[0].number} for you`, { icon: 'bolt', detail: `Your ${this.turnSeconds()} seconds ran out.` });
       return;
     }
     // Others: live single calls only; a burst after our own reconnect is old news.
@@ -658,7 +670,7 @@ export class GameRoomComponent implements OnInit {
     const detail =
       presenceOf(player) === 'away'
         ? `${player.displayName} is away. Their turn was called for them.`
-        : `${player.displayName}'s 30 seconds ran out.`;
+        : `${player.displayName}'s ${this.turnSeconds()} seconds ran out.`;
     this.toasts.warn(`Auto-called ${call.number} for ${player.displayName}`, { icon: 'bolt', detail });
   }
 

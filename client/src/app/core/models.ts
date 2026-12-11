@@ -13,6 +13,20 @@ export const MAX_PLAYERS = 8;
 /** Practice bot strength. */
 export type BotLevel = 'easy' | 'normal' | 'hard';
 
+/** Seconds a present player has to call before the server calls for them. */
+export type TurnSeconds = 15 | 30 | 60 | 90;
+export const TURN_SECONDS_OPTIONS: readonly TurnSeconds[] = [15, 30, 60, 90];
+/** How long practice bots think before calling: relaxed is slower, fast is quicker. */
+export type BotSpeed = 'relaxed' | 'normal' | 'fast';
+export const BOT_SPEEDS: readonly BotSpeed[] = ['relaxed', 'normal', 'fast'];
+
+/** Picked by the host in setup, locked once the game starts, kept for Play again. */
+export interface RoomSettings {
+  turnSeconds: TurnSeconds;
+  botSpeed: BotSpeed;
+}
+export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal' };
+
 export interface PublicPlayer {
   userId: string;
   displayName: string;
@@ -50,6 +64,8 @@ export interface PublicPartyState {
   status: PartyStatus;
   /** This room's player cap (MIN_PLAYERS..MAX_PLAYERS). */
   maxPlayers: number;
+  /** Turn limit and bot speed. Missing from older servers: treat as DEFAULT_ROOM_SETTINGS. */
+  settings?: RoomSettings;
   players: PublicPlayer[];
   currentTurnUserId: string | null;
   calledNumbers: number[];

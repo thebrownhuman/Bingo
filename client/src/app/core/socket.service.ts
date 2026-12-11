@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { io, Socket } from 'socket.io-client';
 import { AuthService } from './auth.service';
 import { SOCKET_IO_PATH } from './server.config';
-import { BotLevel, PublicPartyState, SocketAck } from './models';
+import { BotLevel, PublicPartyState, RoomSettings, SocketAck } from './models';
 import {
   ACK_TIMEOUT_MS,
   NOT_CONNECTED_MESSAGE,
@@ -404,6 +404,11 @@ export class SocketService {
   /** Host only, in setup. Remove a bot with `kickPlayer`. */
   addBot(roomCode: string, level: BotLevel) {
     return this.emitWithAck('party:addBot', { roomCode, level });
+  }
+
+  /** Host only, in setup: change the turn limit and/or bot speed. Everyone gets the new state. */
+  updateSettings(roomCode: string, patch: Partial<RoomSettings>) {
+    return this.emitWithAck('party:settings', { roomCode, ...patch });
   }
 
   async joinParty(roomCode: string) {
