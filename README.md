@@ -75,7 +75,8 @@ Tests: `cd server && npm test` (Vitest) and
 (`.github/workflows/ci.yml`) runs the server typecheck + tests, the client unit tests
 and the client production build on every push and PR, plus the end-to-end suite
 below and a Docker smoke test (`docker compose build`/`up`, both healthchecks,
-then `/healthz`, `/bingo/` and `/bingo/api/health` on port 4011).
+then `/healthz`, `/bingo/` and `/bingo/api/health` on port 4011). A separate
+Lighthouse workflow (below) guards phone speed and accessibility on the same stack.
 
 ### End-to-end tests
 
@@ -106,6 +107,37 @@ admin-panel test needs its project's admin account to itself (one live
 session per account), so don't run it with `--repeat-each`. The presence tests wait out the server's real 30-second disconnect
 grace, so the run takes about two minutes. The 5-minute abandoned-game timeout
 is not covered (it has no test hook).
+
+### Lighthouse
+
+`.github/workflows/lighthouse.yml` runs Lighthouse CI (`@lhci/cli`, pinned with
+its lockfile in `.github/lighthouse/`) on every PR and every push to `main`. It
+audits the production Docker stack exactly as nginx serves it on port 4011, never
+the live site: `/bingo/login`, and `/bingo/lobby` signed in as `player1`.
+`.github/lighthouse/run.mjs` seeds the accounts with random passwords, takes
+`player1` through the forced password change via the API, then runs LHCI;
+`.github/lighthouse/sign-in.cjs` signs in through the real login form before the
+lobby runs. Each page is audited 3 times with phone emulation, and
+`lighthouserc.json` asserts on the median:
+
+- performance ≥ 0.8, accessibility and best practices = 1, LCP ≤ 2.5 s, CLS ≤ 0.1;
+- transfer budgets: login script ≤ 540 kB and total ≤ 655 kB, lobby script ≤
+  570 kB and total ≤ 700 kB. nginx serves the files uncompressed, so these are raw
+  sizes, about 5% above today's. If a change really needs more, raise the budget
+  in the same PR so the growth shows up in review.
+
+The HTML and JSON reports are uploaded as the run's `lighthouse-reports`
+artifact; nothing is sent to a public report server. To run it locally (needs
+Docker and Google Chrome; the script refuses a stack that already has accounts,
+so start from an empty volume each time):
+
+```bash
+npm ci --prefix .github/lighthouse --ignore-scripts
+export COMPOSE_PROJECT_NAME=bingo-lhci JWT_SECRET="$(openssl rand -base64 48)"
+docker compose up -d --build --wait
+node .github/lighthouse/run.mjs    # reports in .lighthouseci/reports/
+docker compose down -v
+```
 
 ## Docker deploy
 
@@ -189,16 +221,31 @@ A fresh volume needs nothing: it is initialised from the image with `node` owner
 
 ### 4. Backups
 
-`scripts/backup-data.sh [dir] [keep]` tars the `bingo-data` volume to
-`bingo-data-YYYYmmdd-HHMMSS.tar.gz` (default `./backups`, keeps the newest 14) using a
-read-only mount, so the game can keep running. Windows: `scripts/backup-data.ps1`.
+`scripts/backup-data.sh` snapshots the `bingo-data` volume to
+`$HOME/backups/bingo/bingo-data-YYYYmmdd-HHMMSS.tgz` using a read-only mount in a
+throwaway container, so it works with the server running or stopped and needs no sudo
+(just docker access). `*.tmp` files are skipped, the archive is verified before it is
+kept, and the newest 14 are retained. Install the cron line on the host:
 
 ```cron
-# daily at 03:30, keep two weeks
-30 3 * * * cd /opt/bingo && ./scripts/backup-data.sh /var/backups/bingo 14 >> /var/log/bingo-backup.log 2>&1
+30 3 * * * $HOME/apps/bingo/scripts/backup-data.sh >> $HOME/backups/bingo/cron.log 2>&1
 ```
 
-The restore steps are in the script header. Copy backups off the host too.
+Settings (env): `VOLUME`, `COMPOSE_PROJECT` (default `bingo`), `BACKUP_DIR`, `KEEP`,
+`BACKUP_IMAGE` (or pass `[backup_dir] [keep]` as arguments). Each run appends one line (time, OK/FAIL, file, size, player count) to
+`$HOME/backups/bingo/backup.log` (failure reasons: `cron.log` next to it). Copy backups off the host too.
+Windows: `scripts/backup-data.ps1` is the older script (writes `.tar.gz` to `./backups`, has no restore).
+
+Restore (replaces all current player data):
+
+```bash
+scripts/restore-data.sh ~/backups/bingo/bingo-data-YYYYmmdd-HHMMSS.tgz --yes
+```
+
+It validates the archive, takes a safety backup of the current data, runs
+`docker compose stop`, replaces the volume contents (owner 1000:1000), starts the stack
+and waits for the server to be healthy. If a step fails it prints the safety backup path
+and the command to roll back.
 
 ### 5. Behind Cloudflare
 
