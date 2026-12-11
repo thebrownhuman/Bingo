@@ -3,17 +3,32 @@ import { BROWSER_WINDOW } from './browser-window';
 import { FakeWindow, FakeWindowOptions, fakeWindow } from './testing/fake-window';
 import { VoiceService } from './voice.service';
 
+/** A player who turned Voice on (it is off until they do). */
+const VOICE_ON = { 'bingo-party-voice': '1' };
+
 describe('VoiceService', () => {
-  function setup(options: FakeWindowOptions = { speech: {} }): { svc: VoiceService; browser: FakeWindow } {
+  function setup(options: FakeWindowOptions = { speech: {}, storage: VOICE_ON }): { svc: VoiceService; browser: FakeWindow } {
     const browser = fakeWindow(options);
     TestBed.configureTestingModule({ providers: [{ provide: BROWSER_WINDOW, useValue: browser.win }] });
     return { svc: TestBed.inject(VoiceService), browser };
   }
 
+  it('is off until the player turns it on, then remembers that', () => {
+    const { svc, browser } = setup({ speech: {} });
+    expect(svc.supported).toBeTrue();
+    expect(svc.enabled()).withContext('off with no stored choice').toBeFalse();
+    svc.sayNumber(17);
+    expect(browser.speech!.log).toEqual([]);
+    svc.toggle();
+    expect(svc.enabled()).toBeTrue();
+    expect(browser.store.get('bingo-party-voice')).toBe('1');
+    svc.sayNumber(17);
+    expect(browser.speech!.log).toEqual(['cancel', 'speak:17']);
+  });
+
   it('says the called number, cancelling whatever is still being said first', () => {
     const { svc, browser } = setup();
-    expect(svc.supported).toBeTrue();
-    expect(svc.enabled()).withContext('on by default').toBeTrue();
+    expect(svc.enabled()).withContext('stored on').toBeTrue();
     svc.sayNumber(17);
     svc.sayNumber(4);
     expect(browser.speech!.log).toEqual(['cancel', 'speak:17', 'cancel', 'speak:4']);
@@ -23,7 +38,7 @@ describe('VoiceService', () => {
   it('prefers an English voice', () => {
     const fr = { name: 'Amélie', lang: 'fr-FR', default: true, localService: true };
     const en = { name: 'Samantha', lang: 'en-US', default: false, localService: true };
-    const { svc, browser } = setup({ speech: { voices: [fr, en] } });
+    const { svc, browser } = setup({ speech: { voices: [fr, en] }, storage: VOICE_ON });
     svc.sayNumber(9);
     expect(browser.speech!.spoken[0].voice).toBe(en as SpeechSynthesisVoice);
     expect(browser.speech!.spoken[0].lang).toBe('en-US');
@@ -61,8 +76,8 @@ describe('VoiceService', () => {
     expect(browser.speech!.spoken[0].volume).toBe(0);
   });
 
-  it('still unlocks on the first tap while voice is off, so turning it on later can speak', () => {
-    const { svc, browser } = setup({ speech: {}, storage: { 'bingo-party-voice': '0' } });
+  it('still unlocks on the first tap while voice is off, so turning it on mid-game can speak', () => {
+    const { svc, browser } = setup({ speech: {} });
     browser.win.document.dispatchEvent(new Event('click'));
     expect(browser.speech!.spoken.length).toBe(1);
     svc.toggle();

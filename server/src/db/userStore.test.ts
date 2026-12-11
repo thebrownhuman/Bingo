@@ -9,8 +9,8 @@ describe('userStore path safety', () => {
     expect(userStore.byUsername('../../tsconfig')).toBeUndefined();
   });
 
-  it('refuses to write a user with an invalid username', () => {
-    expect(() =>
+  it('refuses to write a user with an invalid username', async () => {
+    await expect(
       userStore.upsert({
         id: 'x',
         username: '../../evil',
@@ -21,7 +21,7 @@ describe('userStore path safety', () => {
         mustChangePassword: false,
         games: [],
       })
-    ).toThrow();
+    ).rejects.toThrow();
   });
 });
 
@@ -43,7 +43,7 @@ describe('userStore legacy files', () => {
       expect(fresh.byUsername('flagged')!.mustChangePassword).toBe(true);
       expect(fresh.byUsername('odd')!.mustChangePassword).toBe(false);
       // A save writes the flag out, so it survives the next read.
-      fresh.upsert({ ...fresh.byUsername('odd')!, mustChangePassword: true });
+      await fresh.upsert({ ...fresh.byUsername('odd')!, mustChangePassword: true });
       expect(JSON.parse(fs.readFileSync(path.join(dir, 'odd.json'), 'utf-8')).mustChangePassword).toBe(true);
     } finally {
       if (previous === undefined) delete process.env.BINGO_PLAYERS_DIR;

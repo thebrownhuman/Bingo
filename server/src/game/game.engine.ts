@@ -86,7 +86,7 @@ function emptyLayout(): (number | null)[] {
   return Array.from({ length: 25 }, () => null);
 }
 
-/** Game history is sync file IO; a failure there (disk full, bad permissions) must never take a game, or the process, down with it. */
+/** recordGame saves in the background and logs its own disk errors; this guard is a backstop so nothing there can ever take a game, or the process, down with it. */
 function safeRecordGame(userId: string, record: Parameters<typeof userStore.recordGame>[1]): void {
   try {
     userStore.recordGame(userId, record);

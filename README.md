@@ -33,10 +33,10 @@ design export the visual language was pulled from.
 
 Bingo Party installs to a phone's home screen and opens full screen like an app, with no
 app store: **Install app** in the lobby (or the browser menu) on Android, **Share → Add to
-Home Screen** on iPhone. It plays sounds, says each called number aloud, buzzes on your turn
+Home Screen** on iPhone. It plays sounds, can say each called number aloud, buzzes on your turn
 and on a win (Android), keeps the screen on during a game, opens offline, and offers new
 versions with a toast instead of reloading mid-game. Sounds, Voice and Vibration are toggles
-in the room menu. Installing needs
+in the room menu; Voice starts off. Installing needs
 HTTPS (or `localhost`). Details, limits and how it is built: [docs/PHONE-APP.md](docs/PHONE-APP.md).
 
 ## Local development
@@ -69,13 +69,18 @@ npm start      # http://localhost:4200/bingo/
 > a random password that is **printed once** — save it. There are no built-in
 > defaults. The seed refuses to run with `NODE_ENV=production` unless you pass
 > `npm run seed -- --force`.
+>
+> If the server is running while you seed, restart it afterwards: it loads the
+> accounts once at start, so until then seeded accounts may be missing from the
+> admin list.
 
 Tests: `cd server && npm test` (Vitest) and
 `cd client && npx ng test --watch=false --browsers=ChromeHeadless` (Karma). CI
 (`.github/workflows/ci.yml`) runs the server typecheck + tests, the client unit tests
 and the client production build on every push and PR, plus the end-to-end suite
 below and a Docker smoke test (`docker compose build`/`up`, both healthchecks,
-then `/healthz`, `/bingo/` and `/bingo/api/health` on port 4011).
+then `/healthz`, `/bingo/` and `/bingo/api/health` on port 4011). A separate
+Lighthouse workflow (below) guards phone speed and accessibility on the same stack.
 
 ### End-to-end tests
 
@@ -106,6 +111,37 @@ admin-panel test needs its project's admin account to itself (one live
 session per account), so don't run it with `--repeat-each`. The presence tests wait out the server's real 30-second disconnect
 grace, so the run takes about two minutes. The 5-minute abandoned-game timeout
 is not covered (it has no test hook).
+
+### Lighthouse
+
+`.github/workflows/lighthouse.yml` runs Lighthouse CI (`@lhci/cli`, pinned with
+its lockfile in `.github/lighthouse/`) on every PR and every push to `main`. It
+audits the production Docker stack exactly as nginx serves it on port 4011, never
+the live site: `/bingo/login`, and `/bingo/lobby` signed in as `player1`.
+`.github/lighthouse/run.mjs` seeds the accounts with random passwords, takes
+`player1` through the forced password change via the API, then runs LHCI;
+`.github/lighthouse/sign-in.cjs` signs in through the real login form before the
+lobby runs. Each page is audited 3 times with phone emulation, and
+`lighthouserc.json` asserts on the median:
+
+- performance ≥ 0.8, accessibility and best practices = 1, LCP ≤ 2.5 s, CLS ≤ 0.1;
+- transfer budgets: login script ≤ 540 kB and total ≤ 655 kB, lobby script ≤
+  570 kB and total ≤ 700 kB. nginx serves the files uncompressed, so these are raw
+  sizes, about 5% above today's. If a change really needs more, raise the budget
+  in the same PR so the growth shows up in review.
+
+The HTML and JSON reports are uploaded as the run's `lighthouse-reports`
+artifact; nothing is sent to a public report server. To run it locally (needs
+Docker and Google Chrome; the script refuses a stack that already has accounts,
+so start from an empty volume each time):
+
+```bash
+npm ci --prefix .github/lighthouse --ignore-scripts
+export COMPOSE_PROJECT_NAME=bingo-lhci JWT_SECRET="$(openssl rand -base64 48)"
+docker compose up -d --build --wait
+node .github/lighthouse/run.mjs    # reports in .lighthouseci/reports/
+docker compose down -v
+```
 
 ## Docker deploy
 

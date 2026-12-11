@@ -31,8 +31,12 @@ export interface User {
    * existed load with false (see userStore).
    */
   mustChangePassword: boolean;
-  /** Every finished game this player took part in — newest first. */
+  /** Finished games this player took part in, newest first: the last GAME_HISTORY_LIMIT (see userStore). */
   games: GameRecord[];
+  /** Every finished game, including ones the history cap dropped from `games`. Files saved before the cap load with games.length. */
+  gamesPlayed?: number;
+  /** Games won, counted the same way as gamesPlayed. */
+  gamesWon?: number;
 }
 
 export type PartyStatus = 'setup' | 'in_progress' | 'finished';

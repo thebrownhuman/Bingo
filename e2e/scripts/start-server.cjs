@@ -39,19 +39,22 @@ serverRequire('ts-node').register({
 });
 
 const { runSeed } = serverRequire('./src/db/seed.ts');
-runSeed([], process.env, undefined, (line) => console.log(`[seed] ${line}`));
-
 const { userStore } = serverRequire('./src/db/userStore.ts');
-const seededAdmin = userStore.byUsername('admin');
-for (const username of (process.env.E2E_EXTRA_ADMINS ?? '').split(',').filter(Boolean)) {
-  if (userStore.byUsername(username)) continue;
-  userStore.upsert({ ...seededAdmin, id: randomUUID(), username, displayName: `Admin ${username}`, games: [] });
-  console.log(`[seed] Copied admin to: ${username}`);
+
+/** Seeds the accounts; every save is awaited, so the server starts with them all on disk. */
+async function seed() {
+  await runSeed([], process.env, undefined, (line) => console.log(`[seed] ${line}`));
+  const seededAdmin = userStore.byUsername('admin');
+  for (const username of (process.env.E2E_EXTRA_ADMINS ?? '').split(',').filter(Boolean)) {
+    if (userStore.byUsername(username)) continue;
+    await userStore.upsert({ ...seededAdmin, id: randomUUID(), username, displayName: `Admin ${username}`, games: [] });
+    console.log(`[seed] Copied admin to: ${username}`);
+  }
+  for (const user of userStore.all()) {
+    if (user.mustChangePassword) await userStore.upsert({ ...user, mustChangePassword: false });
+  }
+  console.log('[seed] Cleared the forced password change on the seeded accounts');
 }
-for (const user of userStore.all()) {
-  if (user.mustChangePassword) userStore.upsert({ ...user, mustChangePassword: false });
-}
-console.log('[seed] Cleared the forced password change on the seeded accounts');
 
 const http = require('node:http');
 const { startServer } = serverRequire('./src/app.ts');
@@ -74,10 +77,8 @@ async function restart(dropRooms) {
   await start();
 }
 
-start().then(() => {
-  installProcessHandlers({ close: () => server.close() });
-  const controlPort = Number(process.env.E2E_CONTROL_PORT);
-  if (!controlPort) return;
+/** Test-only control: POST /restart, on localhost (see the header comment). */
+function listenForRestarts(controlPort) {
   http
     .createServer((req, res) => {
       const url = new URL(req.url, 'http://localhost');
@@ -94,4 +95,16 @@ start().then(() => {
       );
     })
     .listen(controlPort, '127.0.0.1', () => console.log(`[e2e] restart control on port ${controlPort}`));
-});
+}
+
+seed()
+  .then(start)
+  .then(() => {
+    installProcessHandlers({ close: () => server.close() });
+    const controlPort = Number(process.env.E2E_CONTROL_PORT);
+    if (controlPort) listenForRestarts(controlPort);
+  })
+  .catch((err) => {
+    console.error('[e2e] server failed to start:', err);
+    process.exit(1);
+  });

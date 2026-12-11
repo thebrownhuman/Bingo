@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { authRouter } from './auth/auth.routes';
 import { adminRouter } from './admin/admin.routes';
 import { playersRouter } from './players/players.routes';
+import { userStore } from './db/userStore';
 import { registerSocketHandlers, SocketOptions } from './socket/socket';
 import { allowedOriginsFromEnv, corsDelegate, requestOriginAllowed } from './security/origins';
 import { gameEngine } from './game/game.engine';
@@ -105,6 +106,8 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
           partyStore.clear();
         }
         await ioClosed;
+        // Then let game-end saves still in flight finish.
+        await userStore.flush().catch(() => undefined);
       })()),
     restoreRooms: async () => {
       if (!persistence) return 0;

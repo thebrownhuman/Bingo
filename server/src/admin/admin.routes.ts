@@ -2,11 +2,11 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import { requireAdmin, AuthedRequest } from '../auth/auth.middleware';
-import { userStore } from '../db/userStore';
+import { AccountSaveRefused, userStore } from '../db/userStore';
 import { User } from '../types';
 import { isValidUsername, USERNAME_RULE_MESSAGE } from '../db/username';
 import { newPasswordError } from '../auth/passwordRules';
-import { bumpTokenVersion, notifySessionsRevoked } from '../auth/sessionRevocation';
+import { notifySessionsRevoked } from '../auth/sessionRevocation';
 import { asyncRoute } from '../auth/asyncRoute';
 
 const DISPLAY_NAME_MAX = 40;
@@ -60,7 +60,14 @@ adminRouter.post(
       mustChangePassword: true,
       games: [],
     };
-    userStore.upsert(user);
+    try {
+      await userStore.upsert(user);
+    } catch (err) {
+      // Another create of this name landed while this one was hashing.
+      if (!(err instanceof AccountSaveRefused && err.reason === 'username_taken')) throw err;
+      res.status(409).json({ error: { message: 'That username is already taken.' } });
+      return;
+    }
     res.json({ user: toPublicUser(user) });
   })
 );
@@ -91,8 +98,15 @@ adminRouter.post(
     }
     target.passwordHash = await bcrypt.hash(String(newPassword), 10);
     target.mustChangePassword = true;
-    bumpTokenVersion(target);
-    userStore.upsert(target);
+    try {
+      // The bump comes from the version stored when the save runs, so a password change the player made meanwhile is signed out too.
+      await userStore.upsert(target, { revokeSessions: true });
+    } catch (err) {
+      // Deleted while the new password was hashing: it stays deleted.
+      if (!(err instanceof AccountSaveRefused && err.reason === 'account_gone')) throw err;
+      res.status(404).json({ error: { message: 'That account no longer exists.' } });
+      return;
+    }
     notifySessionsRevoked(target.id);
     res.json({ ok: true });
   })

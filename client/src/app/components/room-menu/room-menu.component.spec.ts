@@ -137,15 +137,15 @@ describe('RoomMenuComponent', () => {
     expect(labels(open('setup'))).not.toContain('Vibration');
   });
 
-  it('adds Voice after Sounds where the browser can speak, on by default', () => {
+  it('adds Voice after Sounds where the browser can speak, off by default', () => {
     browser = fakeWindow({ speech: {}, vibrate: () => true });
     const items = open('setup');
     expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Voice', 'Vibration', 'Dark mode', 'Leave party']);
     expect(items[3].getAttribute('role')).toBe('menuitemcheckbox');
-    expect(items[3].getAttribute('aria-checked')).toBe('true');
+    expect(items[3].getAttribute('aria-checked')).toBe('false');
   });
 
-  it('turns the voice off and on, and remembers the choice', () => {
+  it('turns the voice on and off, and remembers the choice', () => {
     browser = fakeWindow({ speech: {} });
     open('in_progress');
     const voice = () =>
@@ -153,13 +153,13 @@ describe('RoomMenuComponent', () => {
         .find((b) => b.textContent?.includes('Voice'))!;
     voice().click();
     fixture.detectChanges();
-    expect(browser.store.get('bingo-party-voice')).toBe('0');
+    expect(browser.store.get('bingo-party-voice')).toBe('1');
     fixture.nativeElement.querySelector('[aria-label="Room menu"]').click();
     fixture.detectChanges();
-    expect(voice().getAttribute('aria-checked')).toBe('false');
+    expect(voice().getAttribute('aria-checked')).toBe('true');
     voice().click();
     fixture.detectChanges();
-    expect(browser.store.get('bingo-party-voice')).toBe('1');
+    expect(browser.store.get('bingo-party-voice')).toBe('0');
   });
 
   it('keeps Voice out of the menu where the browser cannot speak', () => {

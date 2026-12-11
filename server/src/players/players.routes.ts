@@ -12,8 +12,9 @@ playersRouter.get('/:username', requireAuth, (req, res) => {
     res.status(404).json({ error: { message: 'No player with that username.' } });
     return;
   }
-  const gamesPlayed = user.games.length;
-  const gamesWon = user.games.filter((g) => g.won).length;
+  // Totals, not games.length: the stored history is capped (see userStore).
+  const gamesPlayed = user.gamesPlayed ?? user.games.length;
+  const gamesWon = user.gamesWon ?? user.games.filter((g) => g.won).length;
   res.json({
     username: user.username,
     displayName: user.displayName,
