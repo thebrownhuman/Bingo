@@ -133,6 +133,10 @@ cleanup() {
     dc start server >&2 || warn "could not start it: run 'docker compose -p $COMPOSE_PROJECT start server' in $APP_DIR"
   fi
   [ "$HAVE_LOCK" = 1 ] && rmdir "$LOCK_DIR" 2>/dev/null
+  # A reset owns its upload (this script, backup-data.sh, reset-password.js): the local
+  # script hands it over and doesn't remove it, so an ssh drop can't pull the files out
+  # from under a reset that keeps going. Only ever the temp dir it was uploaded to.
+  case $HERE in */bingo-reset.*) rm -rf -- "$HERE" ;; esac
   return 0
 }
 

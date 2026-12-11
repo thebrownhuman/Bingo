@@ -91,7 +91,10 @@ REMOTE_DIR=$(
     rsh 'd=$(mktemp -d "${TMPDIR:-/tmp}/bingo-reset.XXXXXX") && tar -xf - -C "$d" && chmod 755 "$d" && chmod 644 "$d"/* && printf "%s\n" "$d"'
 ) || die "could not upload the reset scripts to $DEPLOY_HOST"
 case $REMOTE_DIR in */bingo-reset.*) ;; *) die "unexpected temp dir from $DEPLOY_HOST: '$REMOTE_DIR'" ;; esac
-remove_upload() { rsh "rm -rf $(printf %q "$REMOTE_DIR")" </dev/null || true; }
+# Until the reset starts; from then on the host half removes it itself when it ends,
+# even if this ssh session drops first (see cleanup in reset-password-remote.sh).
+UPLOAD_HANDED_OVER=0
+remove_upload() { [ "$UPLOAD_HANDED_OVER" = 1 ] || rsh "rm -rf $(printf %q "$REMOTE_DIR")" </dev/null || true; }
 trap remove_upload EXIT
 
 remote() { # mode args...: run the host half; stdin passes through
@@ -153,6 +156,7 @@ done
 mode_args=(reset "$ACCOUNT")
 [ "$DRY" = 0 ] || mode_args+=(--dry-run)
 # printf is a shell builtin: the password goes down the pipe, never on a command line.
+UPLOAD_HANDED_OVER=1
 if printf '%s\n' "$PW" | remote "${mode_args[@]}"; then
   PW=''
   if [ "$DRY" = 1 ]; then
