@@ -80,7 +80,7 @@ test('the host adds a bot in setup and removes it again', async ({ players }) =>
 
   // Removing a bot in setup needs no confirm.
   await seatsPill(ava.page).click();
-  await ava.page.getByRole('button', { name: 'Remove Bot 1 from the party' }).click();
+  await ava.page.getByRole('dialog').getByRole('button', { name: 'Remove Bot 1 from the party' }).click();
   await expect(seatsPill(ava.page)).toHaveAccessibleName('Players: 2 of 6 seats filled');
   await expect(seatsPill(ben.page)).toHaveAccessibleName('Players: 2 of 6 seats filled');
   await expect(ava.page.getByRole('alertdialog')).toHaveCount(0);
