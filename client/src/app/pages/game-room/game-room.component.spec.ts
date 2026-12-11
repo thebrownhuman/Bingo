@@ -79,6 +79,7 @@ class FakeSocket {
   readonly restartGame = jasmine.createSpy('restartGame').and.resolveTo({ ok: true });
   readonly quitGame = jasmine.createSpy('quitGame').and.resolveTo({ ok: true });
   readonly leaveParty = jasmine.createSpy('leaveParty').and.resolveTo({ ok: true });
+  readonly emitWithAck = jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true });
 }
 
 describe('GameRoomComponent', () => {
@@ -517,6 +518,64 @@ describe('GameRoomComponent', () => {
       await settle();
       expect(socket.leaveParty).toHaveBeenCalledWith('7K4P');
       expect(navigate).toHaveBeenCalledWith(['/lobby']);
+    });
+  });
+
+  describe('room settings', () => {
+    const pressed = (sel: string) =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>(sel)).filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent!.trim());
+
+    it('lets the host pick them in setup, starting from the defaults', () => {
+      render(state({ adminUserId: 'me' }));
+      expect(el.querySelectorAll('app-room-settings').length).toBe(1);
+      expect(pressed('.js-turn')).toEqual(['30 s']);
+      expect(pressed('.js-bots')).toEqual(['Normal']);
+      el.querySelectorAll<HTMLButtonElement>('.js-turn')[0].click();
+      expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: '7K4P', turnSeconds: 15 });
+    });
+
+    it('shows them read-only to everyone else', () => {
+      render(state({ settings: { turnSeconds: 15, botSpeed: 'fast' } }));
+      expect(el.querySelector('.js-turn')).toBeNull();
+      expect(text('.js-turn-ro')).toBe('15 seconds');
+      expect(text('.js-bots-ro')).toBe('Fast');
+    });
+
+    it('shows the card beside the board while I arrange it too', () => {
+      render(state({ adminUserId: 'me', players: [p({ userId: 'me', displayName: 'Ben', role: 'admin', ready: false })] }));
+      // One for phones under the board, one in the desktop side column; CSS shows one of them.
+      expect(el.querySelectorAll('app-room-settings').length).toBe(2);
+      expect(el.querySelectorAll('app-room-settings.rs--mobile').length).toBe(1);
+    });
+
+    it('sums them up in the game, with the bot pace only when bots play', () => {
+      render(playing({ settings: { turnSeconds: 15, botSpeed: 'fast' } }));
+      expect(text('.js-settings-summary')).toBe('15 s turns');
+      expect(el.querySelector('app-room-settings')).toBeNull();
+      update(
+        playing({
+          settings: { turnSeconds: 15, botSpeed: 'fast' },
+          players: [...state().players, p({ userId: 'bot-1', displayName: 'Bot', bot: { level: 'easy' } })],
+        }),
+      );
+      expect(text('.js-settings-summary')).toBe('15 s turns · Fast bots');
+    });
+
+    it('counts down from the room turn limit', () => {
+      render(playing({ turnEndsAt: Date.now() + 50_000 }));
+      expect(fixture.componentInstance.secondsLeft()!).toBeLessThanOrEqual(30);
+      update(playing({ turnEndsAt: Date.now() + 50_000, settings: { turnSeconds: 60, botSpeed: 'normal' } }));
+      expect(fixture.componentInstance.secondsLeft()!).toBeGreaterThan(45);
+      expect(fixture.componentInstance.turnSeconds()).toBe(60);
+    });
+
+    it('names the room turn limit when a turn is auto-called', () => {
+      const fast = { turnSeconds: 15 as const, botSpeed: 'normal' as const };
+      render(playing({ currentTurnUserId: 'maya', settings: fast }));
+      update(playing({ currentTurnUserId: 'me', settings: fast, calledNumbers: [16], calls: calls([16], 'maya', true) }));
+      expect(toasts.warn).toHaveBeenCalledOnceWith('Auto-called 16 for Maya', { icon: 'bolt', detail: "Maya's 15 seconds ran out." });
+      update(playing({ currentTurnUserId: 'maya', settings: fast, calledNumbers: [16, 3], calls: [...calls([16], 'maya', true), ...calls([3], 'me', true)] }));
+      expect(toasts.warn).toHaveBeenCalledWith('We called 3 for you', { icon: 'bolt', detail: 'Your 15 seconds ran out.' });
     });
   });
 });

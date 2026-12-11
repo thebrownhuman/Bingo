@@ -376,8 +376,11 @@ export class SocketService {
    * Never rejects and never hangs: a missing socket, a lost connection or no
    * ack within ACK_TIMEOUT_MS all resolve to `{ ok: false, error }`, so the
    * caller's busy state always clears.
+   *
+   * Public so features in lazy chunks can send their own events without
+   * growing this service, which ships in the initial bundle.
    */
-  private async emitWithAck<T extends Record<string, unknown>>(event: string, payload: T): Promise<SocketAck> {
+  async emitWithAck<T extends Record<string, unknown>>(event: string, payload: T): Promise<SocketAck> {
     if (!this.socket) return { ok: false, error: NOT_CONNECTED_MESSAGE };
     try {
       const ack = (await this.socket.timeout(ACK_TIMEOUT_MS).emitWithAck(event, payload)) as SocketAck | undefined;

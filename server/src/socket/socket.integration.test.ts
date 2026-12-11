@@ -29,6 +29,7 @@ import { partyStore } from '../party/party.store';
 import { userStore } from '../db/userStore';
 import { RATE_LIMIT_ERROR, configureRateLimits, resetJoinBuckets } from './rateLimiter';
 import { GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR, newGuestId } from '../guest/guest.identity';
+import { BOT_SPEED_ERROR, SETTINGS_HOST_ONLY_ERROR, SETTINGS_SETUP_ONLY_ERROR, TURN_SECONDS_ERROR } from '../party/room.settings';
 import { guestTokens } from '../guest/guest.token';
 import { GUEST_PASS_ENDED_CODE } from './socket';
 
@@ -762,11 +763,20 @@ describe('guests over the socket', () => {
     const roomCode = await partyOf(host, p2);
     const guest = await connectGuest(roomCode);
     expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
-    for (const event of ['game:start', 'game:restart', 'game:end']) {
+    for (const event of ['game:start', 'game:restart', 'game:end', 'party:settings']) {
       expect(await guest.emit(event, { roomCode })).toEqual({ ok: false, error: GUEST_HOST_ONLY_ERROR });
     }
     expect(await guest.emit('party:kick', { roomCode, targetUserId: p2.userId })).toEqual({ ok: false, error: GUEST_HOST_ONLY_ERROR });
     expect(partyStore.get(roomCode)!.players.has(p2.userId)).toBe(true);
+  });
+
+  it('a guest cannot change room settings', async () => {
+    const host = await connect(newUserId('host'));
+    const { roomCode } = await host.emit('party:create', {});
+    const guest = await connectGuest(roomCode!);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    expect(await guest.emit('party:settings', { roomCode, turnSeconds: 15 })).toEqual({ ok: false, error: GUEST_HOST_ONLY_ERROR });
+    expect(partyStore.get(roomCode!)!.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
   });
 
   it('the host can kick a guest mid-game; the guest cannot party:join back in until the game ends', async () => {
@@ -803,5 +813,36 @@ describe('guests over the socket', () => {
     expect((await handshake(stale))?.data?.code).toBe(GUEST_PASS_ENDED_CODE);
     gameEngine.closeParty(party);
     expect((await handshake(token))?.data?.code).toBe(GUEST_PASS_ENDED_CODE);
+  });
+});
+
+describe('room settings over the socket', () => {
+  it('the host changes them in setup: everyone gets the new state, the others a notice; they lock on start', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const notices: { roomCode: string; message: string }[] = [];
+    const hostNotices: unknown[] = [];
+    p2.socket.on('party:notice', (n: { roomCode: string; message: string }) => notices.push(n));
+    host.socket.on('party:notice', (n: unknown) => hostNotices.push(n));
+    const roomCode = await partyOf(host, p2);
+    expect((p2.latest() as unknown as { settings: unknown }).settings).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+
+    expect(await p2.emit('party:settings', { roomCode, turnSeconds: 15 })).toEqual({ ok: false, error: SETTINGS_HOST_ONLY_ERROR });
+    expect(await host.emit('party:settings', { roomCode, turnSeconds: 45 })).toEqual({ ok: false, error: TURN_SECONDS_ERROR });
+    expect(await host.emit('party:settings', { roomCode, botSpeed: 'warp' })).toEqual({ ok: false, error: BOT_SPEED_ERROR });
+    expect(await host.emit('party:settings', { roomCode, turnSeconds: 15, botSpeed: 'fast' })).toEqual({ ok: true });
+    const settingsOf = (c: TestClient) => (c.latest() as unknown as { settings: { turnSeconds: number; botSpeed: string } }).settings;
+    await waitUntil(() => settingsOf(p2).turnSeconds === 15, 'p2 sees the new turn limit');
+    expect(settingsOf(p2)).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
+    expect(settingsOf(host)).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
+    await waitUntil(() => notices.length === 1, 'p2 hears the change');
+    // No bot seated: the bot speed is saved but only the turn limit is announced.
+    expect(notices[0]).toEqual({ roomCode, message: `${host.userId.toUpperCase()} set the turn limit to 15 seconds.` });
+    expect(hostNotices).toEqual([]);
+
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER]]));
+    const state = host.latest()!;
+    expect(state.turnEndsAt! - state.serverNow).toBeGreaterThan(0);
+    expect(await host.emit('party:settings', { roomCode, turnSeconds: 60 })).toEqual({ ok: false, error: SETTINGS_SETUP_ONLY_ERROR });
   });
 });

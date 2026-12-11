@@ -22,6 +22,13 @@ import {
   isBotLevel,
   newBotId,
 } from '../bot/bot.identity';
+import {
+  SETTINGS_HOST_ONLY_ERROR,
+  SETTINGS_SETUP_ONLY_ERROR,
+  describeSettingsChange,
+  parseSettingsPatch,
+  turnTimeoutFor,
+} from '../party/room.settings';
 
 export const DISCONNECT_GRACE_MS = 30_000;
 /** If no heartbeat ping arrives within this window, treat the player as disconnected even though their socket never fired a "disconnect" event (e.g. a phone screen turning off can leave the socket half-open for a long time). Client pings every 2s, so this tolerates a couple of missed beats before flipping. */
@@ -439,6 +446,30 @@ export const gameEngine = {
       throw err;
     }
     return { party, botUserId };
+  },
+
+  /**
+   * The host changes the room settings (turn limit, bot pace), in setup only.
+   * `patch` comes straight from the socket: unknown values are refused with
+   * a GameError. Everyone else in the room hears what changed (`party:notice`).
+   * The settings stay for Play again and End game.
+   */
+  updateSettings(roomCode: string, requesterUserId: string, patch: unknown): PartyState {
+    const party = this.requireParty(roomCode);
+    if (!isHost(party, requesterUserId)) throw new GameError(SETTINGS_HOST_ONLY_ERROR);
+    if (party.status !== 'setup') throw new GameError(SETTINGS_SETUP_ONLY_ERROR);
+    const changes = parseSettingsPatch(patch, (message) => new GameError(message));
+    const before = party.settings;
+    party.settings = { ...before, ...changes };
+    touchActivity(party, requesterUserId);
+    const hostName = party.players.get(requesterUserId)?.displayName ?? 'The host';
+    // Bot speed only matters once a bot is seated: a room of people isn't told about it.
+    const hasBot = [...party.players.values()].some((p) => !isHuman(p));
+    const told = hasBot ? party.settings : { ...party.settings, botSpeed: before.botSpeed };
+    const message = describeSettingsChange(hostName, before, told);
+    const others = [...party.players.values()].filter((p) => p.userId !== requesterUserId && isHuman(p)).map((p) => p.userId);
+    if (message && others.length > 0) emitNotice(party.roomCode, message, others);
+    return party;
   },
 
   setLayout(roomCode: string, userId: string, layout: (number | null)[]): PartyState {
@@ -975,6 +1006,7 @@ export const gameEngine = {
       adminUserId: party.adminUserId,
       status: party.status,
       maxPlayers: party.maxPlayers,
+      settings: { ...party.settings },
       players,
       currentTurnUserId: party.status === 'in_progress' ? party.turnOrder[party.currentTurnIndex] : null,
       calledNumbers: party.calledNumbers,
@@ -1263,8 +1295,9 @@ export const gameEngine = {
 
   /**
    * Starts (or restarts) the window for whoever is currently up to take
-   * their turn: `timing.turnTimeoutMs` normally, `timing.awayTurnDelayMs`
-   * when that player is away. If it fires and it's still that same player's
+   * their turn: the room's turn limit normally (`timing.turnTimeoutMs` at
+   * the default 30 s, scaled for other limits), `timing.awayTurnDelayMs`
+   * when that player is away, whatever the limit. If it fires and it's still that same player's
    * turn, a random remaining number is auto-called on their behalf
    * (`auto: true` in the call log) and the game keeps moving; nobody is
    * kicked for it. While no player is connected the game is paused and no
@@ -1276,7 +1309,9 @@ export const gameEngine = {
     if (!anyLivePlayerConnected(party)) return; // paused
     const roomCode = party.roomCode;
     const expectedUserId = party.turnOrder[party.currentTurnIndex];
-    const delayMs = party.players.get(expectedUserId)?.away ? timing.awayTurnDelayMs : timing.turnTimeoutMs;
+    const delayMs = party.players.get(expectedUserId)?.away
+      ? timing.awayTurnDelayMs
+      : turnTimeoutFor(party.settings, timing.turnTimeoutMs);
     const timer = setTimeout(guardTimer('turn', () => {
       turnTimers.delete(roomCode);
       turnDeadlines.delete(roomCode);

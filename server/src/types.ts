@@ -56,6 +56,23 @@ export type PartyStatus = 'setup' | 'in_progress' | 'finished';
 export type BotLevel = 'easy' | 'normal' | 'hard';
 export const BOT_LEVELS: readonly BotLevel[] = ['easy', 'normal', 'hard'];
 
+/** Seconds a present player gets to call before the server calls for them (see room.settings.ts). */
+export type TurnSeconds = 15 | 30 | 60 | 90;
+export const TURN_SECONDS_OPTIONS: readonly TurnSeconds[] = [15, 30, 60, 90];
+
+/** How long practice bots "think" before calling, relative to the normal pace. */
+export type BotSpeed = 'relaxed' | 'normal' | 'fast';
+export const BOT_SPEEDS: readonly BotSpeed[] = ['relaxed', 'normal', 'fast'];
+
+/** Per-room choices the host makes in setup. Locked once the game starts, kept on Play again. */
+export interface RoomSettings {
+  turnSeconds: TurnSeconds;
+  botSpeed: BotSpeed;
+}
+
+/** Today's behaviour: a 30 s turn limit and the normal bot pace. */
+export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal' };
+
 /** A seat played by a server-side practice bot. */
 export interface BotInfo {
   level: BotLevel;
@@ -150,6 +167,8 @@ export interface PartyState {
   lastHumanActivityAt: number;
   status: PartyStatus;
   maxPlayers: number;
+  /** The host's choices for this room (turn limit, bot pace). Only changed in setup. */
+  settings: RoomSettings;
   players: Map<string, PlayerState>;
   /** fixed round-robin order, decided once the game starts */
   turnOrder: string[];
@@ -237,6 +256,14 @@ export interface PublicPlayer {
  * with no human action for `idleSetupBotsMs` (20 min) sends its bots away to
  * free their pool slots; the room hears `party:notice`.
  *
+ * Room settings (`settings`): the turn limit (15, 30, 60 or 90 s) and the
+ * practice bot pace ('relaxed', 'normal', 'fast'). Only the host changes
+ * them, only in setup:
+ *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed? }`  ack `{ ok: true }` | `{ ok: false, error }`
+ * Unknown values are refused. Everyone else in the room hears `party:notice`.
+ * They stay for Play again and End game. Away players keep the short
+ * auto-call delay whatever the limit.
+ *
  * Calls: `calls` lists every call in order as `{ number, byUserId, auto, at }`.
  * `byUserId` is whose turn it was; `auto: true` means the server picked it (turn timer
  * or away player), so a client can show "auto-called for X". `calledNumbers` is the same
@@ -259,6 +286,8 @@ export interface PublicPartyState {
   status: PartyStatus;
   /** This room's player cap (2..MAX_PLAYERS). */
   maxPlayers: number;
+  /** The host's room settings. See the contract above. */
+  settings: RoomSettings;
   players: PublicPlayer[];
   currentTurnUserId: string | null;
   calledNumbers: number[];

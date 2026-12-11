@@ -362,3 +362,68 @@ describe('room snapshot: party follow-ups (kicked guests, host-less rooms, idle 
     expect(parseRoomSnapshot(fileFor(party), party.roomCode, 2_000).ok).toBe(true);
   });
 });
+
+describe('room snapshot: room settings', () => {
+  function setupRoom(): PartyState {
+    const party = gameEngine.createParty('dan', 'Dan', 'admin');
+    gameEngine.joinParty(party.roomCode, 'eve', 'Eve', 'player');
+    return party;
+  }
+
+  it('round-trips the settings of a room in setup and of a game in progress', () => {
+    const setup = setupRoom();
+    gameEngine.updateSettings(setup.roomCode, 'dan', { turnSeconds: 15, botSpeed: 'fast' });
+    expect(snapshotBody(setup).settings).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
+    const parsed = parseRoomSnapshot(fileFor(setup), setup.roomCode);
+    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
+
+    const started = startedParty();
+    started.settings = { turnSeconds: 90, botSpeed: 'relaxed' };
+    const parsedStarted = parseRoomSnapshot(fileFor(started), started.roomCode);
+    expect(parsedStarted.ok && parsedStarted.party.settings).toEqual({ turnSeconds: 90, botSpeed: 'relaxed' });
+  });
+
+  it('reads a file from before settings existed with the defaults', () => {
+    const party = setupRoom();
+    const file = fileFor(party) as { room: Record<string, unknown> };
+    delete file.room.settings;
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+  });
+
+  it('fills a missing field with its default', () => {
+    const party = setupRoom();
+    const file = fileFor(party) as { room: Record<string, unknown> };
+    file.room.settings = { turnSeconds: 60 };
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 60, botSpeed: 'normal' });
+  });
+
+  it('rejects unknown values', () => {
+    const party = setupRoom();
+    for (const settings of [{ turnSeconds: 45 }, { turnSeconds: '30' }, { botSpeed: 'warp' }, 'fast', [30], null]) {
+      const file = fileFor(party) as { room: Record<string, unknown> };
+      file.room.settings = settings;
+      expect(parseRoomSnapshot(file, party.roomCode).ok).toBe(false);
+    }
+  });
+
+  it('a restored game uses its turn limit', () => {
+    const party = startedParty();
+    party.settings = { turnSeconds: 15, botSpeed: 'normal' };
+    const file = fileFor(party);
+    gameEngine.stopAllTimers();
+    partyStore.clear();
+    const parsed = parseRoomSnapshot(file, undefined, Date.now());
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    gameEngine.restoreParty(parsed.party);
+    const restored = parsed.party;
+    gameEngine.heartbeat(restored.roomCode, 'ann');
+    gameEngine.heartbeat(restored.roomCode, 'bob');
+    gameEngine.heartbeat(restored.roomCode, 'cat');
+    const turnEndsAt = gameEngine.toPublicState(restored, 'ann').turnEndsAt;
+    expect(turnEndsAt).not.toBeNull();
+    expect(turnEndsAt! - Date.now()).toBe(15_000);
+  });
+});

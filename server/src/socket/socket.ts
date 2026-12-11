@@ -408,6 +408,25 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     });
 
     /**
+     * Host only, in setup: changes the room settings (turn limit, bot pace).
+     * Unknown values are refused; everyone else hears `party:notice`.
+     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed? }`  ack `{ ok: true }` | `{ ok: false, error }`
+     */
+    onActiveSession('party:settings', (payload: { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
+      try {
+        const party = gameEngine.updateSettings(payload.roomCode as string, user.userId, {
+          turnSeconds: payload.turnSeconds,
+          botSpeed: payload.botSpeed,
+        });
+        ack({ ok: true });
+        gameEngine.publishStateChange(party);
+      } catch (err) {
+        ack({ ok: false, error: errorMessage(err) });
+      }
+    });
+
+    /**
      * Practice vs a bot: a new room hosted by the caller with one bot of
      * `level` already seated (and readying itself). The room stays in setup:
      * the player arranges their board, readies and starts like any game.
