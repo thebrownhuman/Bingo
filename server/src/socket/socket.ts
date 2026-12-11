@@ -2,7 +2,7 @@ import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
 import { PASSWORD_CHANGE_REQUIRED_CODE, PASSWORD_CHANGE_REQUIRED_MESSAGE } from '../auth/auth.middleware';
 import { onSessionsRevoked } from '../auth/sessionRevocation';
-import { gameEngine, JOIN_ERROR, MAX_PLAYERS, RemovalReason, timing } from '../game/game.engine';
+import { gameEngine, JOIN_ERROR, MAX_PLAYERS, RemovalReason } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
 import { AckFn, safeHandler, whenActiveSession } from '../session/session.guard';
@@ -13,6 +13,7 @@ import { GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } fro
 import { BOT_LEVEL_ERROR, GUEST_BOT_ERROR, isBotId, isBotLevel } from '../bot/bot.identity';
 import { PushAlerts } from '../push/push.alerts';
 import { PushAlert, pushService } from '../push/push.service';
+import { startPresenceWatchdog } from './presenceWatchdog';
 
 /** How often to scan every party for players whose heartbeat has gone stale. Kept well under the heartbeat timeout so "away" shows up within about a second of actually going stale. */
 const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
@@ -119,37 +120,6 @@ function socketsForUserInRoom(io: Server, room: string, userId: string): AuthedS
   return matches;
 }
 
-/**
- * Backstop for the case a socket never fires "disconnect" in a timely way —
- * a phone locking its screen, for instance, can leave the underlying
- * connection half-open for a long time. Runs continuously so a stale player
- * gets marked disconnected (and after the grace, away mid-game or removed in
- * setup, same as a real disconnect) even though no socket-level event ever
- * told us they left.
- */
-function startPresenceWatchdog(io: Server, intervalMs: number): NodeJS.Timeout {
-  return setInterval(() => {
-    try {
-      // Idle finished parties are closed here too, so abandoned results
-      // screens don't pile up in memory.
-      gameEngine.sweepFinishedParties();
-      for (const party of partyStore.all()) {
-        if (party.status === 'finished') continue;
-        for (const player of party.players.values()) {
-          // Bots have no socket or heartbeat: they are always connected.
-          if (player.quit || !player.connected || player.bot) continue;
-          if (Date.now() - player.lastSeenAt <= timing.heartbeatTimeoutMs) continue;
-
-          gameEngine.handleDisconnect(party.roomCode, player.userId, (resolvedParty) => gameEngine.publishStateChange(resolvedParty));
-          gameEngine.publishStateChange(party);
-        }
-      }
-    } catch (err) {
-      console.error('[socket] presence watchdog failed:', err);
-    }
-  }, intervalMs);
-}
-
 /** Tells a removed player's sockets why, and stops them receiving that room's traffic. */
 function removeFromRoom(io: Server, roomCode: string, userId: string, reason: RemovalReason): void {
   const room = roomOf(roomCode);
@@ -173,7 +143,7 @@ function socketsOfUser(io: Server, userId: string, exceptSocketId: string): Auth
 
 /** Wires every socket event. Returns a function that stops the background presence watchdog. */
 export function registerSocketHandlers(io: Server, options: SocketOptions = {}): () => void {
-  const watchdog = startPresenceWatchdog(io, options.presenceWatchdogIntervalMs ?? PRESENCE_WATCHDOG_INTERVAL_MS);
+  const stopWatchdog = startPresenceWatchdog(options.presenceWatchdogIntervalMs ?? PRESENCE_WATCHDOG_INTERVAL_MS);
   // Every change goes out through the engine (publishStateChange), which
   // calls this first and then its observers, the practice bots.
   gameEngine.onStateChange((party) => broadcastState(io, party));
@@ -697,7 +667,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   });
 
   return () => {
-    clearInterval(watchdog);
+    stopWatchdog();
     stopRevocations();
     stopPushAlerts();
   };
