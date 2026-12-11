@@ -225,16 +225,31 @@ A fresh volume needs nothing: it is initialised from the image with `node` owner
 
 ### 4. Backups
 
-`scripts/backup-data.sh [dir] [keep]` tars the `bingo-data` volume to
-`bingo-data-YYYYmmdd-HHMMSS.tar.gz` (default `./backups`, keeps the newest 14) using a
-read-only mount, so the game can keep running. Windows: `scripts/backup-data.ps1`.
+`scripts/backup-data.sh` snapshots the `bingo-data` volume to
+`$HOME/backups/bingo/bingo-data-YYYYmmdd-HHMMSS.tgz` using a read-only mount in a
+throwaway container, so it works with the server running or stopped and needs no sudo
+(just docker access). `*.tmp` files are skipped, the archive is verified before it is
+kept, and the newest 14 are retained. Install the cron line on the host:
 
 ```cron
-# daily at 03:30, keep two weeks
-30 3 * * * cd /opt/bingo && ./scripts/backup-data.sh /var/backups/bingo 14 >> /var/log/bingo-backup.log 2>&1
+30 3 * * * $HOME/apps/bingo/scripts/backup-data.sh >> $HOME/backups/bingo/cron.log 2>&1
 ```
 
-The restore steps are in the script header. Copy backups off the host too.
+Settings (env): `VOLUME`, `COMPOSE_PROJECT` (default `bingo`), `BACKUP_DIR`, `KEEP`,
+`BACKUP_IMAGE` (or pass `[backup_dir] [keep]` as arguments). Each run appends one line (time, OK/FAIL, file, size, player count) to
+`$HOME/backups/bingo/backup.log` (failure reasons: `cron.log` next to it). Copy backups off the host too.
+Windows: `scripts/backup-data.ps1` is the older script (writes `.tar.gz` to `./backups`, has no restore).
+
+Restore (replaces all current player data):
+
+```bash
+scripts/restore-data.sh ~/backups/bingo/bingo-data-YYYYmmdd-HHMMSS.tgz --yes
+```
+
+It validates the archive, takes a safety backup of the current data, runs
+`docker compose stop`, replaces the volume contents (owner 1000:1000), starts the stack
+and waits for the server to be healthy. If a step fails it prints the safety backup path
+and the command to roll back.
 
 ### 5. Behind Cloudflare
 
