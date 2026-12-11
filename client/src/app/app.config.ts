@@ -19,8 +19,9 @@ export const appConfig: ApplicationConfig = {
       registrationStrategy: 'registerWhenStable:5000',
     }),
     // Phone features. The install prompt starts with the app, since the
-    // browser's install event can come early; the update toast and game
-    // effects (wake lock, vibration, join chime) load in their own chunk.
+    // browser's install event can come early; the update toast, game
+    // effects (wake lock, vibration, join chime) and the voice, which must
+    // hear the first tap anywhere to unlock iPhone speech, load in their own chunk.
     provideAppInitializer(() => {
       inject(InstallPromptService);
       const injector = inject(Injector);

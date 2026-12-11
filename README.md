@@ -33,9 +33,10 @@ design export the visual language was pulled from.
 
 Bingo Party installs to a phone's home screen and opens full screen like an app, with no
 app store: **Install app** in the lobby (or the browser menu) on Android, **Share → Add to
-Home Screen** on iPhone. It plays sounds, buzzes on your turn and on a win (Android), keeps
-the screen on during a game, opens offline, and offers new versions with a toast instead of
-reloading mid-game. Sounds and Vibration are toggles in the room menu. Installing needs
+Home Screen** on iPhone. It plays sounds, says each called number aloud, buzzes on your turn
+and on a win (Android), keeps the screen on during a game, opens offline, and offers new
+versions with a toast instead of reloading mid-game. Sounds, Voice and Vibration are toggles
+in the room menu. Installing needs
 HTTPS (or `localhost`). Details, limits and how it is built: [docs/PHONE-APP.md](docs/PHONE-APP.md).
 
 ## Local development
@@ -80,12 +81,13 @@ Lighthouse workflow (below) guards phone speed and accessibility on the same sta
 ### End-to-end tests
 
 `e2e/` holds a Playwright suite that plays real games in the browser, one
-browser context per player: tap-to-swap and ready, a win, co-winners on the same
+browser context per player: tap-to-swap and ready, a win (played under the production
+CSP, failing on any violation), co-winners on the same
 call, the 8-seat cap, kicks, "End game", a dropped player going away and being
 auto-called (and still winning on return), host hand-over, the pause with
 nobody online, invite links, reload, leaving, the admin panel, the forced
 password change after an admin reset, the dark theme, the app manifest, and the
-Sounds and Vibration switches. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
+Sounds, Voice and Vibration switches. Every test runs on a desktop (1280×800) and a phone (390×844) viewport.
 
 ```bash
 cd server && npm install && cd ../client && npm install && cd ../e2e
@@ -275,6 +277,8 @@ node scripts/csp-hashes.mjs dist/client/browser/index.html
 
 If the browser console reports a CSP violation, rebuild the client image; if a new
 external origin is needed (fonts, images), add it to the policy in that script.
+The e2e win test serves its pages with this same policy (`e2e/support/csp.ts` runs the
+script on the served `index.html`) and fails on any violation in the console.
 
 ## Implementation notes
 
