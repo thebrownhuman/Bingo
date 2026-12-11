@@ -264,6 +264,7 @@ here; set it only if the client is served from a different host than the API.
   every API call except change-password with 403 `Password change required.` (code
   `password_change_required`) and refuses the socket, and the app shows only the
   change-password screen. Accounts stored before this existed are not affected.
+- Nobody can sign in as an admin any more? See [Forgotten password](#10-forgotten-password).
 - Failed logins are limited to 10 per IP + username per 15 minutes and 20 per
   username per hour (from any IP). Wrong current-password attempts on change-password
   count toward the same limits.
@@ -531,6 +532,33 @@ Where the alert reaches you:
 GitHub may delay scheduled runs by several minutes, and it disables schedules after 60
 days without repo activity. To pause it, disable the workflow in the repo's Actions tab
 (or `gh workflow disable Uptime`). Run it on demand with `gh workflow run Uptime`.
+
+### 10. Forgotten password
+
+There is no sign-up email, so a forgotten password cannot be recovered. For a player,
+any admin can reset it from the **Admin** page: that sets a temporary password, which
+the player must change at the next sign-in. When no admin can sign in (or for any
+account), the owner resets it on the host from the dev machine, in Git Bash:
+
+```bash
+scripts/reset-password.sh --list            # usernames, roles, display names
+scripts/reset-password.sh admin --dry-run   # check everything, change nothing
+scripts/reset-password.sh admin             # reset it
+```
+
+It asks twice, hidden, for the new password (10–72 bytes; pick a long one and save it
+in a password manager). The password travels only on stdin (ssh's, then a one-off
+container's), never on a command line, in an env var or in a log. On the host it checks
+the account and the password with the app's own code, backs up the data volume, stops
+the server (it keeps accounts in memory and would write a stale copy back), writes the
+new hash with `mustChangePassword` cleared and `tokenVersion` bumped, which signs out
+every old session, then starts the server and waits until it is healthy. Live parties
+come back after the restart; if players look active it asks first. It holds the deploy
+lock while the server is down, and takes the same settings as `deploy.sh`
+(`DEPLOY_HOST`, `APP_DIR`, ...).
+
+`scripts/test-reset-password.sh` runs it end to end against a throwaway local Docker
+stack (`DEPLOY_HOST=local`), never the live host.
 
 ## Implementation notes
 
