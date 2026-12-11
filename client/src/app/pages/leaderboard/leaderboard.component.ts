@@ -86,7 +86,7 @@ export function rowDetail(row: LeaderboardRow): string {
           @if (meBelow(); as me) {
             <p class="eyebrow lb__gap">Your place</p>
             <ol class="lb__list">
-              <ng-container *ngTemplateOutlet="row; context: { $implicit: me, i: 0 }" />
+              <ng-container *ngTemplateOutlet="row; context: { $implicit: me, i: me.rank - 1 }" />
             </ol>
           }
         }

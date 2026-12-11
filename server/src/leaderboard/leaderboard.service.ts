@@ -131,7 +131,9 @@ async function ranking(period: LeaderboardPeriod): Promise<CacheEntry> {
   if (running && running.version === version) return running.promise;
   const promise = compute(period, version).then(
     (entry) => {
-      cached.set(period, entry);
+      // A slower ranking started before a newer one must not replace it.
+      const current = cached.get(period);
+      if (!current || current.version <= entry.version) cached.set(period, entry);
       if (inFlight.get(period)?.promise === promise) inFlight.delete(period);
       return entry;
     },
