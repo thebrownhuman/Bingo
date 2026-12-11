@@ -15,11 +15,13 @@ ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
-# Player data lives in the `bingo-data` volume mounted at /app/data. Creating
+# Player data (and live room snapshots, data/rooms, which the server also
+# creates itself as `node` on first save) lives in the `bingo-data` volume
+# mounted at /app/data. Creating
 # it here owned by `node` means a FRESH named volume is initialised with that
 # ownership. A volume created by an older (root) image keeps root ownership —
 # see README "Upgrading an existing volume" for the one-time chown.
-RUN mkdir -p /app/data/players && chown -R node:node /app/data
+RUN mkdir -p /app/data/players /app/data/rooms && chown -R node:node /app/data
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
