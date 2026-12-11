@@ -1,6 +1,7 @@
 import { countCompletedLines } from '../game/board.util';
 import { CallRecord, PartyState, PartyStatus, PlayerState, Role } from '../types';
 import { isRoomCode } from './party.store';
+import { isGuestId } from '../guest/guest.identity';
 
 /**
  * On-disk shape of one live room (`<rooms dir>/<CODE>.json`), so a party
@@ -18,6 +19,8 @@ export interface PlayerSnapshot {
   ready: boolean;
   quit: boolean;
   away: boolean;
+  /** Guest seat (see PlayerState.guest). Missing in files written before guests existed, which means false. */
+  guest?: boolean;
 }
 
 export interface RoomSnapshotBody {
@@ -57,6 +60,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       ready: p.ready,
       quit: p.quit,
       away: p.away,
+      guest: p.guest,
     })),
     turnOrder: [...party.turnOrder],
     currentTurnIndex: party.currentTurnIndex,
@@ -125,14 +129,20 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
   if (!isObject(value)) fail(`${label} must be an object`);
   const role = value.role;
   if (!ROLES.includes(role as Role)) fail(`${label}.role is unknown`);
+  const userId = shortString(value.userId, MAX_ID_LENGTH, `${label}.userId`);
+  const guest = value.guest === undefined ? false : bool(value.guest, `${label}.guest`);
+  // The flag and the id must agree: a guest id is never an account, and an account id never a guest.
+  if (guest !== isGuestId(userId)) fail(`${label}.guest does not match its userId`);
+  if (guest && role !== 'player') fail(`${label} is a guest with an account role`);
   return {
-    userId: shortString(value.userId, MAX_ID_LENGTH, `${label}.userId`),
+    userId,
     displayName: shortString(value.displayName, MAX_NAME_LENGTH, `${label}.displayName`),
     role: role as Role,
     layout: parseLayout(value.layout, `${label}.layout`),
     ready: bool(value.ready, `${label}.ready`),
     quit: bool(value.quit, `${label}.quit`),
     away: bool(value.away, `${label}.away`),
+    guest,
     // Presence is never restored: everyone starts offline until they reconnect.
     connected: false,
     disconnectedAt: null,
@@ -161,6 +171,7 @@ function parseBody(room: unknown, now: number): PartyState {
 
   const adminUserId = shortString(room.adminUserId, MAX_ID_LENGTH, 'adminUserId');
   if (!known.has(adminUserId)) fail('adminUserId is not in the room');
+  if (byId.get(adminUserId)!.guest) fail('the host is a guest');
 
   const turnOrder = uniqueIds(room.turnOrder, known, 'turnOrder');
   const currentTurnIndex = room.currentTurnIndex;

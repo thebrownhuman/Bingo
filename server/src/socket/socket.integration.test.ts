@@ -28,6 +28,9 @@ import { DEFAULT_TIMING, QUIT_REJOIN_ERROR, configureTiming, gameEngine } from '
 import { partyStore } from '../party/party.store';
 import { userStore } from '../db/userStore';
 import { RATE_LIMIT_ERROR, configureRateLimits, resetJoinBuckets } from './rateLimiter';
+import { GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR, newGuestId } from '../guest/guest.identity';
+import { guestTokens } from '../guest/guest.token';
+import { GUEST_PASS_ENDED_CODE } from './socket';
 
 /** Integration clients ping every 50ms, far above the real client's 2s, so the default limits are lifted here and lowered per test. */
 const TEST_RATE_LIMITS = { eventBurst: 10_000, eventsPerSec: 10_000, joinBurst: 10_000, joinsPerMin: 10_000 };
@@ -107,10 +110,13 @@ async function waitUntil(check: () => boolean, label: string, timeoutMs = 2_000)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Connects as `userId` and resolves once the server says whether this is the active session. */
-async function connect(userId: string, { ping = true, deviceId }: { ping?: boolean; deviceId?: string } = {}): Promise<TestClient> {
+async function connect(
+  userId: string,
+  { ping = true, deviceId, token = tokenFor(userId) }: { ping?: boolean; deviceId?: string; token?: string } = {}
+): Promise<TestClient> {
   const socket = connectClient(url, {
     path: SOCKET_IO_PATH,
-    auth: deviceId ? { token: tokenFor(userId), deviceId } : { token: tokenFor(userId) },
+    auth: deviceId ? { token, deviceId } : { token },
     transports: ['websocket'],
     forceNew: true,
     reconnection: false,
@@ -680,5 +686,122 @@ describe('hardening: party:removed and room hygiene', () => {
     expect(typeof state.serverNow).toBe('number');
     expect(Math.abs(state.serverNow - Date.now())).toBeLessThan(1_000);
     expect(state.turnEndsAt! - state.serverNow).toBeGreaterThan(0);
+  });
+});
+
+describe('guests over the socket', () => {
+  /** Mints a pass for `roomCode` the way POST /api/guest/join does, and connects with it. */
+  async function connectGuest(roomCode: string, name = 'Visitor'): Promise<TestClient> {
+    const party = partyStore.get(roomCode)!;
+    const guestId = newGuestId();
+    const { token } = guestTokens.issue({ guestId, displayName: name, roomCode: party.roomCode, roomCreatedAt: party.createdAt });
+    return connect(guestId, { token });
+  }
+
+  /** Tries a handshake and resolves with the connect_error, or null if it connected. */
+  function handshake(token: string): Promise<{ message: string; data?: { code?: string } } | null> {
+    const socket = connectClient(url, { path: SOCKET_IO_PATH, auth: { token }, transports: ['websocket'], forceNew: true, reconnection: false });
+    return new Promise((resolve) => {
+      socket.on('connect', () => {
+        socket.disconnect();
+        resolve(null);
+      });
+      socket.on('connect_error', (err: Error & { data?: { code?: string } }) => {
+        socket.disconnect();
+        resolve({ message: err.message, data: err.data });
+      });
+    });
+  }
+
+  it('a guest joins the room their pass names, shows as a guest, and plays a game to the end; nothing is recorded for them', async () => {
+    const host = await connect(newUserId('host'));
+    const created = await host.emit('party:create', {});
+    const roomCode = created.roomCode!;
+    const guest = await connectGuest(roomCode);
+    expect(await guest.emit('party:join', { roomCode: roomCode.toLowerCase() })).toMatchObject({ ok: true });
+    await waitUntil(() => host.latest()?.players.length === 2, 'host sees the guest');
+    const seat = host.latest()!.players.find((p) => p.userId === guest.userId) as unknown as { guest: boolean; displayName: string };
+    expect(seat.guest).toBe(true);
+    expect(seat.displayName).toBe('Visitor');
+
+    await readyAndStart(roomCode, host, new Map([[host, LOSER], [guest, IDENTITY]]));
+    const byId = new Map([host, guest].map((c) => [c.userId, c]));
+    for (let n = 1; host.latest()!.status === 'in_progress'; n++) {
+      const turn = host.latest()!.currentTurnUserId!;
+      expect((await byId.get(turn)!.emit('game:call', { roomCode, number: n })).ok).toBe(true);
+      await waitUntil(() => host.latest()!.calledNumbers.length === n, `call ${n}`);
+    }
+    expect(host.latest()!.winnerUserIds).toEqual([guest.userId]);
+    const recorded = vi.mocked(userStore.recordGame).mock.calls.map(([id]) => id);
+    expect(recorded).toContain(host.userId);
+    expect(recorded).not.toContain(guest.userId);
+  });
+
+  it('a guest cannot create a room', async () => {
+    const host = await connect(newUserId('host'));
+    const { roomCode } = await host.emit('party:create', {});
+    const guest = await connectGuest(roomCode!);
+    expect(await guest.emit('party:create', {})).toEqual({ ok: false, error: GUEST_CREATE_ERROR });
+    expect(partyStore.all()).toHaveLength(1);
+  });
+
+  it("a guest's pass is refused for any other room, on join and on rejoin", async () => {
+    const host = await connect(newUserId('host'));
+    const other = await connect(newUserId('host'));
+    const { roomCode } = await host.emit('party:create', {});
+    const { roomCode: otherRoom } = await other.emit('party:create', {});
+    const guest = await connectGuest(roomCode!);
+    expect(await guest.emit('party:join', { roomCode: otherRoom })).toEqual({ ok: false, error: GUEST_OTHER_ROOM_ERROR });
+    expect(partyStore.get(otherRoom!)!.players.has(guest.userId)).toBe(false);
+    expect(await guest.emit('party:rejoin', { roomCode: otherRoom })).toMatchObject({ ok: true, present: false });
+  });
+
+  it('a guest cannot use host actions, even on their own room', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2);
+    const guest = await connectGuest(roomCode);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    for (const event of ['game:start', 'game:restart', 'game:end']) {
+      expect(await guest.emit(event, { roomCode })).toEqual({ ok: false, error: GUEST_HOST_ONLY_ERROR });
+    }
+    expect(await guest.emit('party:kick', { roomCode, targetUserId: p2.userId })).toEqual({ ok: false, error: GUEST_HOST_ONLY_ERROR });
+    expect(partyStore.get(roomCode)!.players.has(p2.userId)).toBe(true);
+  });
+
+  it('the host can kick a guest mid-game; the guest cannot party:join back in until the game ends', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const roomCode = await partyOf(host, p2);
+    const guest = await connectGuest(roomCode);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    await waitUntil(() => host.latest()?.players.length === 3, 'host sees the guest');
+    await readyAndStart(roomCode, host, new Map([[host, IDENTITY], [p2, LOSER], [guest, LOSER]]));
+    expect((await host.emit('party:kick', { roomCode, targetUserId: guest.userId })).ok).toBe(true);
+    await waitUntil(() => guest.removed.some((r) => r.reason === 'kicked'), 'guest told they were kicked');
+    expect(await guest.emit('party:join', { roomCode })).toEqual({ ok: false, error: QUIT_REJOIN_ERROR });
+  });
+
+  it('when the host leaves a room of only guests, the room closes for them', async () => {
+    const host = await connect(newUserId('host'));
+    const { roomCode } = await host.emit('party:create', {});
+    const guest = await connectGuest(roomCode!);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    expect((await host.emit('party:leave', { roomCode })).ok).toBe(true);
+    await waitUntil(() => guest.removed.some((r) => r.reason === 'closed') || guest.events.includes('party:closed'), 'guest told the room closed');
+    expect(partyStore.get(roomCode!)).toBeUndefined();
+  });
+
+  it('a pass for a room that is gone is refused at the handshake, also when a new room reuses the code', async () => {
+    const host = await connect(newUserId('host'));
+    const { roomCode } = await host.emit('party:create', {});
+    const party = partyStore.get(roomCode!)!;
+    const { token } = guestTokens.issue({ guestId: newGuestId(), displayName: 'Visitor', roomCode: party.roomCode, roomCreatedAt: party.createdAt });
+    expect(await handshake(token)).toBeNull();
+    // Same code, different room instance.
+    const { token: stale } = guestTokens.issue({ guestId: newGuestId(), displayName: 'Visitor', roomCode: party.roomCode, roomCreatedAt: party.createdAt - 1 });
+    expect((await handshake(stale))?.data?.code).toBe(GUEST_PASS_ENDED_CODE);
+    gameEngine.closeParty(party);
+    expect((await handshake(token))?.data?.code).toBe(GUEST_PASS_ENDED_CODE);
   });
 });

@@ -8,6 +8,8 @@ import { sessionRegistry } from '../session/session.registry';
 import { AckFn, safeHandler, whenActiveSession } from '../session/session.guard';
 import { PartyState } from '../types';
 import { RATE_LIMIT_ERROR, newEventBucket, tryTakeJoin } from './rateLimiter';
+import { guestTokens, GuestPass } from '../guest/guest.token';
+import { GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } from '../guest/guest.identity';
 
 /** How often to scan every party for players whose heartbeat has gone stale. Kept well under the heartbeat timeout so "away" shows up within about a second of actually going stale. */
 const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
@@ -23,6 +25,17 @@ interface AuthedSocket extends Socket {
   deviceId?: string;
   /** Set just before the server drops this socket because its token was revoked. */
   revoked?: boolean;
+  /** Set when this socket signed in with a guest pass: the one room it may be in. */
+  guestPass?: GuestPass;
+}
+
+/** Message and `data.code` on a refused handshake for a guest pass whose room is gone (closed, or a new room reused the code). */
+export const GUEST_PASS_ENDED_MESSAGE = 'This guest pass has ended: its room is gone.';
+export const GUEST_PASS_ENDED_CODE = 'guest_pass_ended';
+
+/** Whether a guest pass is for this very room: same code and same room instance (createdAt). */
+function passFitsParty(pass: GuestPass, party: PartyState | undefined): party is PartyState {
+  return !!party && party.roomCode === pass.roomCode && party.createdAt === pass.roomCreatedAt;
 }
 
 /** Sent to a socket right before it is dropped because its account's tokens were revoked. */
@@ -181,6 +194,20 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     const token = socket.handshake.auth?.token as string | undefined;
     if (!token) return next(new Error('Missing auth token.'));
     const result = authService.authenticate(token);
+    // Not an account token: maybe a guest pass. It only gets in while the
+    // room it was minted for still exists (a restored room counts).
+    const pass = result.ok ? null : guestTokens.verify(token);
+    if (pass) {
+      if (!passFitsParty(pass, partyStore.get(pass.roomCode))) {
+        const refused = new Error(GUEST_PASS_ENDED_MESSAGE) as Error & { data?: unknown };
+        refused.data = { code: GUEST_PASS_ENDED_CODE };
+        return next(refused);
+      }
+      socket.user = { userId: pass.guestId, username: '', displayName: pass.displayName, role: 'player', mustChangePassword: false };
+      socket.guestPass = pass;
+      socket.deviceId = parseDeviceId(socket.handshake.auth?.deviceId);
+      return next();
+    }
     if (!result.ok) {
       return next(new Error(result.reason === 'revoked' ? 'Session revoked. Sign in again.' : 'Invalid or expired token.'));
     }
@@ -199,7 +226,20 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
 
   io.on('connection', (socket: AuthedSocket) => {
     const user = socket.user!;
+    const guestPass = socket.guestPass;
     const events = newEventBucket();
+
+    /**
+     * Guests may only act inside the room their pass names, and never as
+     * host. These checks sit in front of the engine, which enforces the same
+     * rules again (a guest can't create a room or be handed the host role).
+     */
+    const guestMayUse = (roomCode: unknown): boolean => !guestPass || passFitsParty(guestPass, partyStore.get(roomCode));
+    const refuseGuestHostAction = (ack: AckFn): boolean => {
+      if (!guestPass) return false;
+      ack({ ok: false, error: GUEST_HOST_ONLY_ERROR });
+      return true;
+    };
 
     /** Claims the account's session for this socket and tells it so. */
     const becomeActive = (target: AuthedSocket) => {
@@ -302,6 +342,10 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     );
 
     onActiveSession('party:create', (payload: { maxPlayers?: unknown }, ack) => {
+      if (guestPass) {
+        ack({ ok: false, error: GUEST_CREATE_ERROR });
+        return;
+      }
       const reattach = detachFromFinishedParties();
       try {
         const maxPlayers = typeof payload.maxPlayers === 'number' ? payload.maxPlayers : MAX_PLAYERS;
@@ -325,9 +369,13 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         ack({ ok: false, error: JOIN_ERROR });
         return;
       }
+      if (!guestMayUse(payload.roomCode)) {
+        ack({ ok: false, error: GUEST_OTHER_ROOM_ERROR });
+        return;
+      }
       const reattach = detachFromFinishedParties(payload.roomCode);
       try {
-        const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role);
+        const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role, { guest: !!guestPass });
         leaveOtherPartyRooms(party.roomCode);
         socket.join(roomOf(party.roomCode));
         ack({ ok: true, roomCode: party.roomCode });
@@ -379,6 +427,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     });
 
     onActiveSession('game:start', (payload: { roomCode: string }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
       try {
         const party = gameEngine.startGame(payload.roomCode, user.userId);
         ack({ ok: true });
@@ -422,7 +471,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     onActiveSession('party:rejoin', (payload: { roomCode?: unknown }, ack) => {
       const party = partyStore.get(payload.roomCode);
       const seat = party?.players.get(user.userId);
-      if (!party || !seat || seat.quit) {
+      if (!party || !seat || seat.quit || !guestMayUse(party.roomCode)) {
         ack({ ok: true, present: false });
         return;
       }
@@ -459,6 +508,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     });
 
     onActiveSession('game:restart', (payload: { roomCode: string }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
       try {
         const party = gameEngine.restartGame(payload.roomCode, user.userId);
         ack({ ok: true });
@@ -475,6 +525,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * party get the fresh state and `game:ended`.
      */
     onActiveSession('game:end', (payload: { roomCode?: unknown }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
       try {
         const party = gameEngine.endGame(payload.roomCode as string, user.userId);
         ack({ ok: true });
@@ -499,6 +550,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     });
 
     onActiveSession('party:kick', (payload: { roomCode: string; targetUserId: string }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
       try {
         // The engine's onPlayerRemoved hook sends the kicked player
         // `party:removed` and pulls them out of the room; `party:kicked` is

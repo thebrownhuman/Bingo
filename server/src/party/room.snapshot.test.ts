@@ -147,6 +147,59 @@ describe('room snapshot: parse and validate', () => {
   });
 });
 
+describe('room snapshot: guest seats', () => {
+  const GUEST = 'guest-0b6c3c56-8f0e-4c4f-9c51-2d7b0c1f4a11';
+
+  function withGuest(): PartyState {
+    const party = gameEngine.createParty('ann', 'Ann', 'admin');
+    gameEngine.joinParty(party.roomCode, GUEST, 'Visitor', 'player', { guest: true });
+    return party;
+  }
+
+  type Raw = { room: { adminUserId: string; players: Array<Record<string, unknown>> } };
+
+  it('round-trips a guest seat with its guest flag', () => {
+    const party = withGuest();
+    const parsed = parseRoomSnapshot(fileFor(party), party.roomCode, 2_000);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.players.get(GUEST)!.guest).toBe(true);
+    expect(parsed.party.players.get('ann')!.guest).toBe(false);
+  });
+
+  it('reads a file from before guests existed (no guest field) as all accounts', () => {
+    const party = startedParty();
+    const file = fileFor(party) as Raw;
+    for (const p of file.room.players) delete p.guest;
+    const parsed = parseRoomSnapshot(file, party.roomCode, 2_000);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect([...parsed.party.players.values()].every((p) => p.guest === false)).toBe(true);
+  });
+
+  it('rejects a guest flag that does not match the id, either way', () => {
+    const party = withGuest();
+    const unflagged = fileFor(party) as Raw;
+    unflagged.room.players.find((p) => p.userId === GUEST)!.guest = false;
+    expect(parseRoomSnapshot(unflagged, party.roomCode, 2_000).ok).toBe(false);
+    const flagged = fileFor(party) as Raw;
+    flagged.room.players.find((p) => p.userId === 'ann')!.guest = true;
+    expect(parseRoomSnapshot(flagged, party.roomCode, 2_000).ok).toBe(false);
+    const junk = fileFor(party) as Raw;
+    junk.room.players.find((p) => p.userId === GUEST)!.guest = 'yes';
+    expect(parseRoomSnapshot(junk, party.roomCode, 2_000).ok).toBe(false);
+  });
+
+  it('rejects a guest host and a guest with an admin role', () => {
+    const party = withGuest();
+    const guestHost = fileFor(party) as Raw;
+    guestHost.room.adminUserId = GUEST;
+    expect(parseRoomSnapshot(guestHost, party.roomCode, 2_000).ok).toBe(false);
+    const guestAdmin = fileFor(party) as Raw;
+    guestAdmin.room.players.find((p) => p.userId === GUEST)!.role = 'admin';
+    expect(parseRoomSnapshot(guestAdmin, party.roomCode, 2_000).ok).toBe(false);
+  });
+});
+
 describe('room snapshot: restore into the engine', () => {
   const restore = (party: PartyState): PartyState => {
     const file = fileFor(party);
