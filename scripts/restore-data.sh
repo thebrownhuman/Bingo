@@ -54,6 +54,10 @@ LIST=$(gzip -dc "$ARCHIVE" | tar -tf -) || { echo "archive is not a valid tar" >
 if printf '%s\n' "$LIST" | grep -qE '(^/|(^|/)\.\.(/|$))'; then
   echo "archive has absolute or parent paths, refusing" >&2; exit 1
 fi
+# Extraction runs as root: only regular files and directories are allowed.
+if gzip -dc "$ARCHIVE" | tar -tvf - | grep -qvE '^[-d]'; then
+  echo "archive has links or special files, refusing" >&2; exit 1
+fi
 N=$(printf '%s\n' "$LIST" | grep -cE '(^|/)players/[^/]+\.json$' || true)
 [ "$N" -ge 1 ] || { echo "archive has no players/*.json, refusing" >&2; exit 1; }
 echo "archive ok: $N player files"
@@ -82,7 +86,7 @@ trap rollback_help EXIT
 
 # 2. Safety backup (reuse backup-data.sh)
 # Safety backup goes in its own dir so retention can never delete the archive being restored.
-SAFETY=$(BACKUP_DIR="${BACKUP_DIR:-$HOME/backups/bingo}/pre-restore" KEEP=5 "$HERE/backup-data.sh" | tail -n 1)
+SAFETY=$(ALLOW_EMPTY=1 BACKUP_DIR="${BACKUP_DIR:-$HOME/backups/bingo}/pre-restore" KEEP=5 "$HERE/backup-data.sh" | tail -n 1)
 echo "safety backup: $SAFETY"
 
 # 3. Stop (keeps network and volume)
@@ -95,13 +99,17 @@ echo "volume restored"
 
 # 5. Start and wait for health
 "${DC[@]}" up -d --no-build
-CID=$("${DC[@]}" ps -q server)
-[ -n "$CID" ] || { echo "server container not found" >&2; exit 1; }
+mapfile -t CIDS < <("${DC[@]}" ps -q)
+[ "${#CIDS[@]}" -gt 0 ] || { echo "no containers found after start" >&2; exit 1; }
 end=$((SECONDS + HEALTH_TIMEOUT))
 while :; do
-  st=$(docker inspect -f '{{.State.Health.Status}}' "$CID" 2>/dev/null || echo unknown)
-  [ "$st" = healthy ] && break
-  [ "$SECONDS" -ge "$end" ] && { echo "server not healthy after ${HEALTH_TIMEOUT}s (status: $st)" >&2; exit 1; }
+  bad=""
+  for c in "${CIDS[@]}"; do
+    st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c" 2>/dev/null || echo unknown)
+    case "$st" in healthy|running) ;; *) bad="$(docker inspect -f '{{.Name}}' "$c" 2>/dev/null) ($st)";; esac
+  done
+  [ -z "$bad" ] && break
+  [ "$SECONDS" -ge "$end" ] && { echo "not healthy after ${HEALTH_TIMEOUT}s: $bad" >&2; exit 1; }
   sleep 2
 done
-echo "restore complete, server healthy"
+echo "restore complete, all services healthy"

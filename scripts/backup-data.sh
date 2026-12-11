@@ -8,6 +8,7 @@
 #                    else the volume labelled com.docker.compose.volume=bingo-data
 #   BACKUP_DIR       where archives go (default: $HOME/backups/bingo)
 #   KEEP             newest N archives to keep (default: 14)
+#   ALLOW_EMPTY      1 = accept a volume with no players (used by restore-data.sh only)
 #   BACKUP_IMAGE     image used for tar (default: ${COMPOSE_PROJECT}-server if present, else alpine:3)
 #
 # Usage: backup-data.sh [backup_dir] [keep]   (args override BACKUP_DIR / KEEP)
@@ -24,7 +25,7 @@ KEEP=${2:-${KEEP:-14}}
 VOLUME=${VOLUME:-}
 LOG="$DIR/backup.log"
 
-case "$KEEP" in ''|*[!0-9]*|0) echo "BACKUP_KEEP must be a positive integer" >&2; exit 2;; esac
+case "$KEEP" in ''|*[!0-9]*|0) echo "KEEP must be a positive integer" >&2; exit 2;; esac
 
 mkdir -p "$DIR"
 STAMP=$(date +%Y%m%d-%H%M%S)
@@ -65,7 +66,7 @@ docker run --rm -u 0 -v "$VOLUME":/data:ro --entrypoint tar "$IMAGE" \
 
 gzip -t "$PARTIAL"
 PLAYERS=$(gzip -dc "$PARTIAL" | tar -tf - | grep -cE '(^|/)players/[^/]+\.json$' || true)
-if [ "$PLAYERS" -lt 1 ]; then
+if [ "$PLAYERS" -lt 1 ] && [ "${ALLOW_EMPTY:-0}" != 1 ]; then
   echo "archive has no players/*.json" >&2; exit 1
 fi
 
