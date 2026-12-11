@@ -61,6 +61,15 @@ describe('VoiceService', () => {
     expect(browser.speech!.spoken[0].volume).toBe(0);
   });
 
+  it('still unlocks on the first tap while voice is off, so turning it on later can speak', () => {
+    const { svc, browser } = setup({ speech: {}, storage: { 'bingo-party-voice': '0' } });
+    browser.win.document.dispatchEvent(new Event('click'));
+    expect(browser.speech!.spoken.length).toBe(1);
+    svc.toggle();
+    svc.sayNumber(8);
+    expect(browser.speech!.log.at(-1)).toBe('speak:8');
+  });
+
   it('is unsupported, and does nothing, without speechSynthesis', () => {
     const { svc } = setup({});
     expect(svc.supported).toBeFalse();
