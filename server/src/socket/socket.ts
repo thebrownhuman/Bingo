@@ -472,13 +472,15 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         return;
       }
       const reattach = detachFromFinishedParties(payload.roomCode);
+      // A seated guest reopening the invite link rejoins the same seat: no second host alert.
+      const newGuestSeat = !!guestPass && !partyStore.get(payload.roomCode)?.players.has(user.userId);
       try {
         const party = gameEngine.joinParty(payload.roomCode, user.userId, user.displayName, user.role, { guest: !!guestPass });
         leaveOtherPartyRooms(party.roomCode);
         socket.join(roomOf(party.roomCode));
         ack({ ok: true, roomCode: party.roomCode });
         gameEngine.publishStateChange(party);
-        if (guestPass) pushAlerts.onGuestJoined(party, user.displayName);
+        if (newGuestSeat) pushAlerts.onGuestJoined(party, user.displayName);
       } catch (err) {
         reattach();
         ack({ ok: false, error: errorMessage(err) });

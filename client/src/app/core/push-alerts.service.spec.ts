@@ -1,5 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { SwPush } from '@angular/service-worker';
 import { BehaviorSubject } from 'rxjs';
@@ -41,18 +42,28 @@ function setup(options: Options = {}) {
     requestSubscription: jasmine.createSpy('requestSubscription'),
     unsubscribe: jasmine.createSpy('unsubscribe').and.callFake(async () => subscription.next(null)),
   };
+  const current = signal<{ token: string; user: { userId: string; guest?: boolean } } | null>({
+    token: 't',
+    user: { userId: 'ava', guest: options.guest === true },
+  });
+  const auth = {
+    current,
+    get isGuest() {
+      return current()?.user.guest === true;
+    },
+  };
   TestBed.configureTestingModule({
     providers: [
       provideHttpClient(),
       provideHttpClientTesting(),
       { provide: BROWSER_WINDOW, useValue: fake.win },
-      { provide: AuthService, useValue: { isGuest: options.guest === true } },
+      { provide: AuthService, useValue: auth },
       ...(options.noSw ? [] : [{ provide: SwPush, useValue: swPush }]),
     ],
   });
   const http = TestBed.inject(HttpTestingController);
   const svc = TestBed.inject(PushAlertsService);
-  return { svc, http, swPush, subscription, win, notification: win['Notification'] as { permission: NotificationPermission } };
+  return { svc, http, swPush, subscription, win, current, notification: win['Notification'] as { permission: NotificationPermission } };
 }
 
 /** Answers the key request (if one was made), then lets the service settle. */
@@ -191,5 +202,34 @@ describe('PushAlertsService', () => {
     await done;
     expect(swPush.unsubscribe).toHaveBeenCalled();
     expect(svc.state()).toBe('off');
+  });
+
+  it('starts over when the account signs out, and loads again for the next one', async () => {
+    const { svc, http, current } = setup();
+    await load(svc, http);
+    expect(svc.state()).toBe('off');
+
+    current.set(null);
+    TestBed.tick();
+    expect(svc.state()).toBe('loading');
+    expect(svc.visible()).toBeFalse();
+
+    current.set({ token: 't2', user: { userId: 'guest-1', guest: true } });
+    TestBed.tick();
+    await svc.load();
+    expect(svc.state()).toBe('unavailable'); // a guest now: not the last account's switch
+  });
+
+  it('a load still running for the last account does not set the next one\'s state', async () => {
+    const { svc, http, current } = setup();
+    TestBed.tick();
+    const done = svc.load();
+    await Promise.resolve();
+    const req = http.expectOne((r) => r.url.endsWith('/api/push/key'));
+    current.set(null);
+    TestBed.tick();
+    req.flush({ enabled: true, publicKey: KEY });
+    await done;
+    expect(svc.state()).toBe('loading');
   });
 });

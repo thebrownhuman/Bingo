@@ -237,6 +237,20 @@ describe('push alerts over sockets', () => {
     expect(sent.filter((s) => s.userId.startsWith('guest-'))).toEqual([]);
   });
 
+  it('alerts the host once per guest seat, not again when a seated guest rejoins', async () => {
+    const host = await connect('host');
+    const roomCode = await room(host);
+    await hide(host);
+    const guest = await connect('guest', roomCode);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    await waitUntil(() => to(host.userId).length === 1, 'guest alert');
+
+    // Same guest opens the invite link again: same seat, no second alert.
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    await sleep(100);
+    expect(to(host.userId)).toHaveLength(1);
+  });
+
   it('never alerts a bot seat', async () => {
     const host = await connect('host');
     const practice = await host.emit('party:practice', { level: 'easy' });

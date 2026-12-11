@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { SwPush } from '@angular/service-worker';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from './auth.service';
@@ -55,6 +55,33 @@ export class PushAlertsService {
 
   private publicKey: string | null = null;
   private loaded: Promise<void> | null = null;
+  /** Bumped by `reset`, so a load still running for the last account can't set this one's state. */
+  private session = 0;
+
+  constructor() {
+    // Signed out, or someone else signed in (this service outlives both):
+    // work the state out again for whoever is signed in next.
+    let account = untracked(() => this.accountKey());
+    effect(() => {
+      const now = this.accountKey();
+      if (now !== account) untracked(() => this.reset());
+      account = now;
+    });
+  }
+
+  private accountKey(): string | null {
+    const user = this.auth.current()?.user;
+    return user ? `${user.guest === true ? 'guest' : 'account'}:${user.userId}` : null;
+  }
+
+  /** Forgets everything worked out so far; the next `load` starts over. */
+  reset(): void {
+    this.session += 1;
+    this.loaded = null;
+    this.publicKey = null;
+    this.error.set(null);
+    this._state.set('loading');
+  }
 
   /** Works out the state once (later calls share the first). */
   load(): Promise<void> {
@@ -68,8 +95,13 @@ export class PushAlertsService {
   }
 
   private async refresh(): Promise<void> {
+    const session = this.session;
+    const current = () => session === this.session;
+    const set = (state: PushAlertsState) => {
+      if (current()) this._state.set(state);
+    };
     if (this.auth.isGuest) {
-      this._state.set('unavailable');
+      set('unavailable');
       return;
     }
     let reply: KeyReply | null = null;
@@ -79,25 +111,27 @@ export class PushAlertsService {
       reply = null;
     }
     if (!reply?.enabled || !reply.publicKey) {
-      this._state.set('unavailable');
+      set('unavailable');
       return;
     }
+    if (!current()) return;
     this.publicKey = reply.publicKey;
     if (!this.browserCanPush()) {
-      this._state.set(isIos(this.browser.navigator) && !isStandalone(this.browser) ? 'ios-install' : 'unsupported');
+      set(isIos(this.browser.navigator) && !isStandalone(this.browser) ? 'ios-install' : 'unsupported');
       return;
     }
     if (this.permission() === 'denied') {
-      this._state.set('blocked');
+      set('blocked');
       return;
     }
     const existing = await this.currentSubscription();
+    if (!current()) return;
     if (existing && this.permission() === 'granted') {
-      this._state.set('on');
+      set('on');
       // Re-send it: the server may have dropped it (signed out everywhere, restore).
       void this.saveOnServer(existing).catch(() => undefined);
     } else {
-      this._state.set('off');
+      set('off');
     }
   }
 
