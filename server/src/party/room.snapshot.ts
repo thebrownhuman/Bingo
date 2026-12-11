@@ -1,5 +1,6 @@
 import { countCompletedLines } from '../game/board.util';
-import { BotInfo, CallRecord, PartyState, PartyStatus, PlayerState, Role } from '../types';
+import { BotInfo, CallRecord, PartyState, PartyStatus, PlayerState, Role, RoomSettings } from '../types';
+import { defaultRoomSettings, isBotSpeed, isTurnSeconds } from './room.settings';
 import { isRoomCode } from './party.store';
 import { MAX_KICKED_GUESTS, isGuestId } from '../guest/guest.identity';
 import { isBotId, isBotLevel } from '../bot/bot.identity';
@@ -48,6 +49,8 @@ export interface RoomSnapshotBody {
   kickedGuests?: { guestIds: string[]; deviceKeys: string[] };
   /** See PartyState.lastHumanActivityAt. Missing in older files: restore time. */
   lastHumanActivityAt?: number;
+  /** See PartyState.settings. Missing in older files (or a missing field): the defaults. */
+  settings?: Partial<RoomSettings>;
 }
 
 export interface RoomSnapshotFile {
@@ -85,6 +88,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
     hostLeft: party.hostLeft,
     kickedGuests: { guestIds: [...party.kickedGuests.guestIds], deviceKeys: [...party.kickedGuests.deviceKeys] },
     lastHumanActivityAt: party.lastHumanActivityAt,
+    settings: { turnSeconds: party.settings.turnSeconds, botSpeed: party.settings.botSpeed },
   };
 }
 
@@ -231,6 +235,19 @@ function parseBody(room: unknown, now: number): PartyState {
       kickedGuests.deviceKeys.add(key);
     }
   }
+  const settings = defaultRoomSettings();
+  if (room.settings !== undefined) {
+    const raw = room.settings;
+    if (!isObject(raw)) fail('settings must be an object');
+    if (raw.turnSeconds !== undefined) {
+      if (!isTurnSeconds(raw.turnSeconds)) fail('settings.turnSeconds is unknown');
+      settings.turnSeconds = raw.turnSeconds;
+    }
+    if (raw.botSpeed !== undefined) {
+      if (!isBotSpeed(raw.botSpeed)) fail('settings.botSpeed is unknown');
+      settings.botSpeed = raw.botSpeed;
+    }
+  }
   const lastHumanActivityAt = room.lastHumanActivityAt === undefined ? now : room.lastHumanActivityAt;
   if (!isEpochMs(lastHumanActivityAt)) fail('lastHumanActivityAt is invalid');
 
@@ -291,6 +308,7 @@ function parseBody(room: unknown, now: number): PartyState {
     lastHumanActivityAt: lastHumanActivityAt as number,
     status,
     maxPlayers: maxPlayers as number,
+    settings,
     players: byId,
     turnOrder,
     currentTurnIndex: currentTurnIndex as number,

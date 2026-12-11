@@ -13,6 +13,7 @@
  */
 import { BotPublicState, BotSeat } from './bot.adapter';
 import { BotView, Level, LayoutStyle, Rng, chooseCall, chooseLayout } from './bot.strategy';
+import { BOT_SPEED_FACTOR } from '../party/room.settings';
 
 /** Picks a number from the same public view the strategy gets. */
 export type Chooser = (view: BotView, selfId: string, rng: Rng) => number;
@@ -22,7 +23,7 @@ export interface BotAgentOptions {
   level: Level;
   rng: Rng;
   displayName: string;
-  /** Think delay range in ms; product ~[800, 2500], tests [0, 0]. */
+  /** Think delay range in ms; product ~[800, 2500], tests [0, 0]. The room's bot speed scales it. */
   thinkMs?: readonly [number, number];
   layoutStyle?: LayoutStyle;
   /** Overrides the strategy (the demo's scripted "humans" use this). */
@@ -99,7 +100,9 @@ export class BotAgent {
     // A null turnEndsAt mid-game means the game is paused (no person connected): wait, like a player would.
     if (s.status === 'in_progress' && s.currentTurnUserId === this.userId && s.turnEndsAt !== null && !this.timer) {
       const [min, max] = this.options.thinkMs ?? PRODUCT_THINK_MS;
-      const delay = min + this.options.rng() * Math.max(0, max - min);
+      // The host's bot speed for this room scales the pace (normal: as is).
+      const factor = BOT_SPEED_FACTOR[s.settings?.botSpeed] ?? 1;
+      const delay = (min + this.options.rng() * Math.max(0, max - min)) * factor;
       this.timer = setTimeout(() => {
         this.timer = null;
         void this.takeTurn();

@@ -1,5 +1,6 @@
 import { randomInt } from 'crypto';
 import { PartyState } from '../types';
+import { defaultRoomSettings } from './room.settings';
 
 const parties = new Map<string, PartyState>();
 
@@ -29,6 +30,7 @@ export const partyStore = {
       lastHumanActivityAt: Date.now(),
       status: 'setup',
       maxPlayers,
+      settings: defaultRoomSettings(),
       players: new Map(),
       turnOrder: [],
       currentTurnIndex: 0,

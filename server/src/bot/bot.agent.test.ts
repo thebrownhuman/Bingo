@@ -109,3 +109,34 @@ describe('BotAgent on the real engine', () => {
     expect(pool.metrics()).toMatchObject({ active: 0, released: 2 });
   });
 });
+
+describe('BotAgent pace: the room bot speed', () => {
+  for (const [speed, thinkMs] of [
+    ['relaxed', 2_000],
+    ['normal', 1_000],
+    ['fast', 400],
+  ] as const) {
+    it(`thinks ${thinkMs} ms on a 1 s base when the room's bot speed is ${speed}`, async () => {
+      const party = gameEngine.createParty('human', 'Human', 'admin');
+      const room = party.roomCode;
+      gameEngine.updateSettings(room, 'human', { botSpeed: speed });
+      const bot = new BotAgent({ seat: hub.seat(room, 'bot-1'), level: 'easy', rng: seededRng(4), displayName: 'Bot 1', thinkMs: [1_000, 1_000] });
+      await bot.start();
+      await runUntil(() => party.players.get('bot-1')?.ready === true);
+      gameEngine.setLayout(room, 'human', Array.from({ length: 25 }, (_, i) => i + 1));
+      gameEngine.setReady(room, 'human');
+      gameEngine.startGame(room, 'human');
+      // The bot is up first.
+      party.turnOrder = ['bot-1', 'human'];
+      party.currentTurnIndex = 0;
+      gameEngine.scheduleTurnTimer(party);
+      gameEngine.publishStateChange(party);
+
+      await vi.advanceTimersByTimeAsync(thinkMs - 1);
+      expect(party.calls).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(party.calls).toEqual([expect.objectContaining({ byUserId: 'bot-1', auto: false })]);
+      bot.stop();
+    });
+  }
+});
