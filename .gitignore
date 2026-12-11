@@ -35,3 +35,6 @@ telerik-license.txt
 
 # Local data backups (scripts/backup-data.sh)
 backups/
+
+# Lighthouse CI output (.github/lighthouse/run.mjs)
+.lighthouseci/

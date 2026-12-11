@@ -1,0 +1,12 @@
+{
+  "name": "bingo-party-lighthouse",
+  "private": true,
+  "description": "Lighthouse CI for the production docker compose stack (see lighthouserc.json at the repo root).",
+  "scripts": {
+    "lighthouse": "node run.mjs"
+  },
+  "devDependencies": {
+    "@lhci/cli": "0.16.1",
+    "puppeteer-core": "25.18.1"
+  }
+}
