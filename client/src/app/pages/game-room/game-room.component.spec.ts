@@ -80,6 +80,9 @@ class FakeSocket {
   readonly quitGame = jasmine.createSpy('quitGame').and.resolveTo({ ok: true });
   readonly leaveParty = jasmine.createSpy('leaveParty').and.resolveTo({ ok: true });
   readonly emitWithAck = jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true });
+  raw(): null {
+    return null;
+  }
 }
 
 describe('GameRoomComponent', () => {
@@ -495,6 +498,18 @@ describe('GameRoomComponent', () => {
     expect(el.querySelector('app-game-over')).not.toBeNull();
     expect(text('#over-heading')).toBe('You win!');
   });
+
+  it('shows the reaction bar in setup, in game and on results, and hides it once I quit', () => {
+    render(state());
+    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    update(playing());
+    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    update(state({ status: 'finished', winnerUserIds: ['maya'] }));
+    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    update(playing({ players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
+    expect(el.querySelector('app-reactions .rx-bar')).toBeNull();
+  });
+
   describe('as a guest', () => {
     beforeEach(() => {
       TestBed.inject(AuthService).current.set({
