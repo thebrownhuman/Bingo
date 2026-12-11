@@ -16,6 +16,7 @@ import {
   REMEMBER_TOKEN_EXPIRY_SECONDS,
   TOKEN_EXPIRY_SECONDS,
 } from './auth.service';
+import { passwordHasher } from './passwordHasher';
 
 const secret = resolveJwtSecret(process.env, () => {});
 
@@ -95,7 +96,7 @@ describe('authService.login', () => {
   });
 
   it('still runs one bcrypt compare, against a dummy hash, for an unknown username', async () => {
-    const compare = vi.spyOn(bcrypt, 'compare');
+    const compare = vi.spyOn(passwordHasher, 'compare');
     expect(await authService.login('nobody', 'whatever')).toBeNull();
     expect(compare).toHaveBeenCalledTimes(1);
     const [password, hash] = compare.mock.calls[0] as unknown as [string, string];
@@ -104,17 +105,21 @@ describe('authService.login', () => {
   });
 
   it('runs the dummy compare for an invalid username too', async () => {
-    const compare = vi.spyOn(bcrypt, 'compare');
+    const compare = vi.spyOn(passwordHasher, 'compare');
     expect(await authService.login('../../package', 'x')).toBeNull();
     expect(compare).toHaveBeenCalledTimes(1);
   });
 
-  it('never uses the sync bcrypt calls', async () => {
+  it('never runs bcrypt on the main thread: compares go to the worker pool', async () => {
     const compareSync = vi.spyOn(bcrypt, 'compareSync');
+    const compareAsync = vi.spyOn(bcrypt, 'compare');
+    const pooled = vi.spyOn(passwordHasher, 'compare');
     addUser({ username: 'alice' });
-    await authService.login('alice', 'secret1');
-    await authService.login('nobody', 'secret1');
+    expect(await authService.login('alice', 'secret1')).not.toBeNull();
+    expect(await authService.login('nobody', 'secret1')).toBeNull();
     expect(compareSync).not.toHaveBeenCalled();
+    expect(compareAsync).not.toHaveBeenCalled();
+    expect(pooled).toHaveBeenCalledTimes(2);
   });
 });
 

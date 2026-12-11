@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { createHmac } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { userStore } from '../db/userStore';
+import { BCRYPT_ROUNDS, passwordHasher } from './passwordHasher';
 import { isValidUsername } from '../db/username';
 import { User } from '../types';
 
@@ -55,9 +56,9 @@ export const REMEMBER_TOKEN_EXPIRY_SECONDS = 60 * 60 * 24 * 30; // 30 days
  * bcrypt hash of a throwaway password, compared against when the username
  * doesn't exist so a miss costs the same time as a wrong password and login
  * timing doesn't reveal which usernames are real. Same cost factor (10) as
- * real hashes.
+ * real hashes. Made once at startup, so on the main thread.
  */
-const DUMMY_PASSWORD_HASH = bcrypt.hashSync('timing-equaliser-not-a-real-password', 10);
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('timing-equaliser-not-a-real-password', BCRYPT_ROUNDS);
 
 /** What goes inside a token. Role and display name are deliberately left out: they are read from the store on every request. */
 export interface TokenClaims {
@@ -108,7 +109,7 @@ export const authService = {
   async login(username: string, password: string, remember = false): Promise<LoginResult | null> {
     const user = isValidUsername(username) ? userStore.byUsername(username) : undefined;
     const hash = user && typeof user.passwordHash === 'string' ? user.passwordHash : undefined;
-    const valid = await bcrypt.compare(password, hash ?? DUMMY_PASSWORD_HASH);
+    const valid = await passwordHasher.compare(password, hash ?? DUMMY_PASSWORD_HASH);
     if (!user || !hash || !valid) return null;
     return { token: this.issueToken(user, remember), user: publicUser(user) };
   },

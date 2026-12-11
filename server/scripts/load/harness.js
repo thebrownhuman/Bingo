@@ -361,13 +361,17 @@ const STALL = (() => {
 function scheduleStalls() {
   if (!STALL) return;
   for (const t of STALL.at) {
-    setTimeout(() => {
+    // The block runs from setImmediate, after the I/O phase, like a slow
+    // socket or HTTP handler would. Blocking inside a timer callback instead
+    // lets the pings queued during the stall be read before the presence
+    // watchdog's overdue tick, which hides the stall from presence entirely.
+    setTimeout(() => setImmediate(() => {
       console.log(`[harness] injected stall: blocking the event loop for ${STALL.ms} ms at ${Math.round(process.uptime())} s`);
       const until = Date.now() + STALL.ms;
       while (Date.now() < until) {
         // busy wait: fault injection
       }
-    }, Math.max(0, t * 1000 - process.uptime() * 1000)).unref();
+    }), Math.max(0, t * 1000 - process.uptime() * 1000)).unref();
   }
 }
 
