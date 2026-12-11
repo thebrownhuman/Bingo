@@ -124,6 +124,48 @@ describe('a kicked guest stays out of the room', () => {
     expect(() => gameEngine.joinParty(party.roomCode, 'amy', 'Amy', 'player')).not.toThrow();
   });
 
+  it('a refused kick on the results screen bans nobody; the guest rejoins on its pass after Play again', () => {
+    const party = hostParty();
+    gameEngine.joinParty(party.roomCode, 'amy', 'Amy', 'player');
+    const guestId = addGuest(party, 'Visitor', 'device-a');
+    start(party);
+    for (let n = 1; party.status === 'in_progress'; n++) {
+      gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+    }
+    expect(party.status).toBe('finished');
+    const before = party.lastHumanActivityAt;
+    vi.advanceTimersByTime(1_000);
+
+    expect(() => gameEngine.kickPlayer(party.roomCode, 'host', guestId)).toThrow('There is nobody to remove right now.');
+    expect(party.kickedGuests.guestIds.size).toBe(0);
+    expect(party.kickedGuests.deviceKeys.size).toBe(0);
+    expect(party.lastHumanActivityAt).toBe(before);
+
+    gameEngine.leaveParty(party.roomCode, guestId);
+    gameEngine.restartGame(party.roomCode, 'host');
+    expect(party.status).toBe('setup');
+    gameEngine.joinParty(party.roomCode, guestId, 'Visitor', 'player', { guest: true, deviceKey: deviceKey('device-a') });
+    expect(party.players.has(guestId)).toBe(true);
+  });
+
+  it('a refused kick of a guest who already quit mid-game bans nobody', () => {
+    const party = hostParty();
+    gameEngine.joinParty(party.roomCode, 'amy', 'Amy', 'player');
+    const guestId = addGuest(party, 'Visitor', 'device-a');
+    start(party);
+    gameEngine.quitGame(party.roomCode, guestId);
+
+    expect(() => gameEngine.kickPlayer(party.roomCode, 'host', guestId)).toThrow('That player already left the game.');
+    expect(party.kickedGuests.guestIds.size).toBe(0);
+    expect(party.kickedGuests.deviceKeys.size).toBe(0);
+
+    gameEngine.endGame(party.roomCode, 'host');
+    expect(party.status).toBe('setup');
+    expect(() =>
+      gameEngine.joinParty(party.roomCode, guestId, 'Visitor', 'player', { guest: true, deviceKey: deviceKey('device-a') })
+    ).not.toThrow();
+  });
+
   it('the device id is stored hashed, never as given', () => {
     const party = hostParty();
     const guestId = addGuest(party, 'Visitor', 'device-a');

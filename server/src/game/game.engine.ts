@@ -643,14 +643,19 @@ export const gameEngine = {
     if (!isHost(party, requesterUserId)) throw new GameError('Only the host can remove players.');
     if (targetUserId === requesterUserId) throw new GameError('You cannot kick yourself.');
     const player = this.requirePlayer(party, targetUserId);
-    touchActivity(party, requesterUserId);
-    // A kicked guest can't come back: neither this pass nor this browser.
-    if (isGuestSeat(player)) {
-      remember(party.kickedGuests.guestIds, player.userId);
-      if (player.deviceKey) remember(party.kickedGuests.deviceKeys, player.deviceKey);
-    }
+    // Only a kick that goes through counts: a refused one (results screen,
+    // target already quit) neither bans a guest nor counts as activity.
+    const accept = (): void => {
+      touchActivity(party, requesterUserId);
+      // A kicked guest can't come back: neither this pass nor this browser.
+      if (isGuestSeat(player)) {
+        remember(party.kickedGuests.guestIds, player.userId);
+        if (player.deviceKey) remember(party.kickedGuests.deviceKeys, player.deviceKey);
+      }
+    };
 
     if (party.status === 'setup') {
+      accept();
       this.clearDisconnectTimer(party.roomCode, targetUserId);
       party.players.delete(targetUserId);
       notifyRemoved(party.roomCode, targetUserId, 'kicked');
@@ -659,6 +664,7 @@ export const gameEngine = {
 
     if (party.status === 'in_progress') {
       if (player.quit) throw new GameError('That player already left the game.');
+      accept();
       this.clearDisconnectTimer(party.roomCode, targetUserId);
       this.forceQuit(party, targetUserId);
       notifyRemoved(party.roomCode, targetUserId, 'kicked');
