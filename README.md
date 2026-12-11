@@ -187,24 +187,24 @@ A fresh volume needs nothing: it is initialised from the image with `node` owner
 
 ### 4. Backups
 
-`scripts/backup.sh` snapshots the `bingo-data` volume to
+`scripts/backup-data.sh` snapshots the `bingo-data` volume to
 `$HOME/backups/bingo/bingo-data-YYYYmmdd-HHMMSS.tgz` using a read-only mount in a
 throwaway container, so it works with the server running or stopped and needs no sudo
 (just docker access). `*.tmp` files are skipped, the archive is verified before it is
 kept, and the newest 14 are retained. Install the cron line on the host:
 
 ```cron
-30 3 * * * $HOME/apps/bingo/scripts/backup.sh
+30 3 * * * $HOME/apps/bingo/scripts/backup-data.sh
 ```
 
-Settings (env): `COMPOSE_PROJECT` (default `bingo`), `BACKUP_DIR`, `BACKUP_KEEP`,
-`BACKUP_IMAGE`. Each run appends one line (time, OK/FAIL, file, size, player count) to
+Settings (env): `VOLUME`, `COMPOSE_PROJECT` (default `bingo`), `BACKUP_DIR`, `KEEP`,
+`BACKUP_IMAGE` (or pass `[backup_dir] [keep]` as arguments). Each run appends one line (time, OK/FAIL, file, size, player count) to
 `$HOME/backups/bingo/backup.log`. Copy backups off the host too.
 
 Restore (replaces all current player data):
 
 ```bash
-scripts/restore.sh ~/backups/bingo/bingo-data-YYYYmmdd-HHMMSS.tgz --yes
+scripts/restore-data.sh ~/backups/bingo/bingo-data-YYYYmmdd-HHMMSS.tgz --yes
 ```
 
 It validates the archive, takes a safety backup of the current data, runs

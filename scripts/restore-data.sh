@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Restore the bingo-data volume from a backup archive, replacing its contents.
 #
-# Usage: scripts/restore.sh <archive.tgz> --yes
-# Env: COMPOSE_PROJECT (default bingo), BACKUP_DIR, BACKUP_IMAGE as in backup.sh;
+# Usage: scripts/restore-data.sh <archive.tgz> --yes
+# Env: VOLUME, COMPOSE_PROJECT (default bingo), BACKUP_DIR, BACKUP_IMAGE as in backup-data.sh;
 #      HEALTH_TIMEOUT seconds to wait for the server to be healthy (default 120).
 #
 # Steps: validate archive -> safety backup of current data -> docker compose stop
@@ -29,7 +29,19 @@ fi
 [ -f "$ARCHIVE" ] || { echo "archive not found: $ARCHIVE" >&2; exit 1; }
 
 PROJECT=${COMPOSE_PROJECT:-bingo}
-VOLUME="${PROJECT}_bingo-data"
+VOLUME=${VOLUME:-}
+if [ -z "$VOLUME" ]; then
+  if docker volume inspect "${PROJECT}_bingo-data" >/dev/null 2>&1; then
+    VOLUME="${PROJECT}_bingo-data"
+  else
+    VOLUME=$(docker volume ls -q --filter label=com.docker.compose.volume=bingo-data | head -n1)
+  fi
+fi
+[ -n "$VOLUME" ] || { echo "no bingo-data volume found (set VOLUME=<name>)" >&2; exit 1; }
+# Use the compose project the volume belongs to, if it says so.
+LBL=$(docker volume inspect -f '{{index .Labels "com.docker.compose.project"}}' "$VOLUME" 2>/dev/null || true)
+[ -n "$LBL" ] && PROJECT=$LBL
+export VOLUME
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-120}
 DC=(docker compose -p "$PROJECT")
 
@@ -65,8 +77,8 @@ rollback_help() {
 }
 trap rollback_help EXIT
 
-# 2. Safety backup (reuse backup.sh)
-SAFETY=$("$HERE/backup.sh" | tail -n 1)
+# 2. Safety backup (reuse backup-data.sh)
+SAFETY=$("$HERE/backup-data.sh" | tail -n 1)
 echo "safety backup: $SAFETY"
 
 # 3. Stop (keeps network and volume)
