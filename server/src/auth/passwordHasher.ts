@@ -65,6 +65,7 @@ export class PasswordHasherPool {
   private readonly slots: Slot[] = [];
   private readonly queue: Pending[] = [];
   private nextId = 1;
+  private holders = 0;
 
   constructor(options: PasswordHasherOptions = {}) {
     this.size = Math.max(1, Math.floor(options.workers ?? DEFAULT_HASHER_WORKERS));
@@ -82,6 +83,21 @@ export class PasswordHasherPool {
   /** Jobs running plus jobs waiting. */
   get pending(): number {
     return this.queue.length + this.slots.filter((slot) => slot.current).length;
+  }
+
+  /**
+   * One per live server sharing this pool (the pool is a process singleton).
+   * Pair with `release`, which closes the pool only when the last holder lets
+   * go, so one server closing never kills another server's jobs.
+   */
+  retain(): void {
+    this.holders += 1;
+  }
+
+  /** Drops one holder; closes the pool when none are left. */
+  async release(): Promise<void> {
+    if (this.holders > 0) this.holders -= 1;
+    if (this.holders === 0) await this.close();
   }
 
   /**
@@ -123,13 +139,13 @@ export class PasswordHasherPool {
 
   private dispatch(slot: Slot, pending: Pending): void {
     slot.current = pending;
+    // Busy workers keep the process alive until the answer is back; idle ones don't.
+    slot.worker.ref();
     slot.worker.postMessage(pending.job);
   }
 
   private spawn(): Slot {
     const worker = new Worker(WORKER_SOURCE, { eval: true, workerData: { bcryptPath: require.resolve('bcryptjs') } });
-    // Idle workers never keep the process alive on their own.
-    worker.unref();
     const slot: Slot = { worker, current: null };
     worker.on('message', (reply: { id: number; result?: string | boolean; error?: string }) => {
       const pending = slot.current;
@@ -154,6 +170,10 @@ export class PasswordHasherPool {
       lost(err instanceof Error ? err : new Error(String(err)));
     });
     worker.on('exit', (code) => lost(new Error(`Password worker exited with code ${code}.`)));
+    // Adding a 'message' listener refs a Worker again, so unref after the
+    // listeners: an idle worker never keeps the process alive on its own,
+    // and dispatch refs it while a job is in flight.
+    worker.unref();
     this.slots.push(slot);
     return slot;
   }
@@ -161,6 +181,7 @@ export class PasswordHasherPool {
   private pump(slot: Slot): void {
     const next = this.queue.shift();
     if (next) this.dispatch(slot, next);
+    else slot.worker.unref();
   }
 }
 

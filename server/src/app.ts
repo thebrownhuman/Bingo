@@ -94,6 +94,7 @@ export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
 export function createBingoServer(options: ServerOptions = {}): BingoServer {
   const allowedOrigins = options.allowedOrigins ?? allowedOriginsFromEnv();
   pushService.configure();
+  passwordHasher.retain();
   // Signed out everywhere (password change or reset, account deleted): stop
   // alerting that account's devices. A device still signed in subscribes
   // again the next time the app starts.
@@ -147,8 +148,9 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
         // Then let game-end saves still in flight finish.
         await userStore.flush().catch(() => undefined);
         await pushStore.flush().catch(() => undefined);
-        // Every HTTP request is done by now: stop the password workers.
-        await passwordHasher.close();
+        // Every HTTP request is done by now. The pool is shared by every
+        // server in the process: it stops only when the last one closes.
+        await passwordHasher.release();
       })()),
     restoreRooms: async () => {
       if (!persistence) return 0;

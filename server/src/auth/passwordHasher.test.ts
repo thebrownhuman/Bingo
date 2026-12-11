@@ -1,3 +1,5 @@
+import { execFileSync } from 'child_process';
+import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import bcrypt from 'bcryptjs';
 import { BCRYPT_ROUNDS, PasswordHasherBusyError, PasswordHasherPool } from './passwordHasher';
@@ -88,5 +90,33 @@ describe('PasswordHasherPool', () => {
     await waiting;
     expect(hasher.pending).toBe(0);
     expect(await hasher.compare('closing-1', hash)).toBe(true);
+  });
+
+  it('release closes only when the last holder lets go', async () => {
+    const hasher = pool({ workers: 1 });
+    hasher.retain();
+    hasher.retain();
+    const hash = bcrypt.hashSync('shared-1', 10);
+    const running = hasher.compare('shared-1', hash);
+    await hasher.release(); // One server closes; the other still holds the pool.
+    expect(await running).toBe(true);
+    const last = expect(hasher.compare('shared-1', hash)).rejects.toThrow('Password hasher closed.');
+    await hasher.release(); // The last one closes it.
+    await last;
+  });
+
+  it('keeps the process alive while a job runs, and lets it exit once idle', () => {
+    // A script whose only pending work is a hash must still get the answer.
+    const script = [
+      "const { passwordHasher } = require('./src/auth/passwordHasher');",
+      "passwordHasher.hash('alive-password-1').then((h) => console.log('hashed ' + h.slice(0, 7)));",
+    ].join('\n');
+    const out = execFileSync(process.execPath, ['-r', 'ts-node/register/transpile-only', '-e', script], {
+      cwd: path.resolve(__dirname, '../..'),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    // It printed the hash, and execFileSync returning at all means the idle worker didn't hold the process open.
+    expect(out).toContain('hashed $2a$10$');
   });
 });
