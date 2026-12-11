@@ -5,13 +5,13 @@ import { ToastService } from '../../ui/toast.service';
 import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from './room-settings.component';
 
 describe('RoomSettingsComponent', () => {
-  let socket: { updateSettings: jasmine.Spy };
+  let socket: { emitWithAck: jasmine.Spy };
   let toasts: jasmine.SpyObj<ToastService>;
   let fixture: ComponentFixture<RoomSettingsComponent>;
   let el: HTMLElement;
 
   beforeEach(() => {
-    socket = { updateSettings: jasmine.createSpy('updateSettings').and.resolveTo({ ok: true }) };
+    socket = { emitWithAck: jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true }) };
     toasts = jasmine.createSpyObj<ToastService>('ToastService', ['error']);
     TestBed.configureTestingModule({
       imports: [RoomSettingsComponent],
@@ -55,7 +55,7 @@ describe('RoomSettingsComponent', () => {
     render({ turnSeconds: 30, botSpeed: 'normal' }, true);
     buttons('.js-bots')[2].click();
     fixture.detectChanges();
-    expect(socket.updateSettings).toHaveBeenCalledOnceWith('ABCD', { botSpeed: 'fast' });
+    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', botSpeed: 'fast' });
     expect(buttons('.js-turn').every((b) => b.disabled)).toBeTrue();
     expect(pressed('.js-bots')).toEqual(['Normal']);
     await fixture.whenStable();
@@ -67,11 +67,11 @@ describe('RoomSettingsComponent', () => {
     render({ turnSeconds: 30, botSpeed: 'normal' }, true);
     buttons('.js-turn')[1].click();
     buttons('.js-bots')[1].click();
-    expect(socket.updateSettings).not.toHaveBeenCalled();
+    expect(socket.emitWithAck).not.toHaveBeenCalled();
   });
 
   it('shows a refused change as an error', async () => {
-    socket.updateSettings.and.resolveTo({ ok: false, error: 'Room settings are locked once the game starts.' });
+    socket.emitWithAck.and.resolveTo({ ok: false, error: 'Room settings are locked once the game starts.' });
     render({ turnSeconds: 30, botSpeed: 'normal' }, true);
     buttons('.js-turn')[0].click();
     await fixture.whenStable();

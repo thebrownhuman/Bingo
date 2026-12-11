@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { io, Socket } from 'socket.io-client';
 import { AuthService } from './auth.service';
 import { SOCKET_IO_PATH } from './server.config';
-import { BotLevel, PublicPartyState, RoomSettings, SocketAck } from './models';
+import { BotLevel, PublicPartyState, SocketAck } from './models';
 import {
   ACK_TIMEOUT_MS,
   NOT_CONNECTED_MESSAGE,
@@ -376,8 +376,11 @@ export class SocketService {
    * Never rejects and never hangs: a missing socket, a lost connection or no
    * ack within ACK_TIMEOUT_MS all resolve to `{ ok: false, error }`, so the
    * caller's busy state always clears.
+   *
+   * Public so features in lazy chunks can send their own events without
+   * growing this service, which ships in the initial bundle.
    */
-  private async emitWithAck<T extends Record<string, unknown>>(event: string, payload: T): Promise<SocketAck> {
+  async emitWithAck<T extends Record<string, unknown>>(event: string, payload: T): Promise<SocketAck> {
     if (!this.socket) return { ok: false, error: NOT_CONNECTED_MESSAGE };
     try {
       const ack = (await this.socket.timeout(ACK_TIMEOUT_MS).emitWithAck(event, payload)) as SocketAck | undefined;
@@ -404,11 +407,6 @@ export class SocketService {
   /** Host only, in setup. Remove a bot with `kickPlayer`. */
   addBot(roomCode: string, level: BotLevel) {
     return this.emitWithAck('party:addBot', { roomCode, level });
-  }
-
-  /** Host only, in setup: change the turn limit and/or bot speed. Everyone gets the new state. */
-  updateSettings(roomCode: string, patch: Partial<RoomSettings>) {
-    return this.emitWithAck('party:settings', { roomCode, ...patch });
   }
 
   async joinParty(roomCode: string) {

@@ -79,7 +79,7 @@ class FakeSocket {
   readonly restartGame = jasmine.createSpy('restartGame').and.resolveTo({ ok: true });
   readonly quitGame = jasmine.createSpy('quitGame').and.resolveTo({ ok: true });
   readonly leaveParty = jasmine.createSpy('leaveParty').and.resolveTo({ ok: true });
-  readonly updateSettings = jasmine.createSpy('updateSettings').and.resolveTo({ ok: true });
+  readonly emitWithAck = jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true });
 }
 
 describe('GameRoomComponent', () => {
@@ -531,7 +531,7 @@ describe('GameRoomComponent', () => {
       expect(pressed('.js-turn')).toEqual(['30 s']);
       expect(pressed('.js-bots')).toEqual(['Normal']);
       el.querySelectorAll<HTMLButtonElement>('.js-turn')[0].click();
-      expect(socket.updateSettings).toHaveBeenCalledOnceWith('7K4P', { turnSeconds: 15 });
+      expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: '7K4P', turnSeconds: 15 });
     });
 
     it('shows them read-only to everyone else', () => {

@@ -8,6 +8,7 @@ import {
   TurnSeconds,
 } from '../../core/models';
 import { SocketService } from '../../core/socket.service';
+import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
 
 const BOT_SPEED_LABELS: Record<BotSpeed, string> = { relaxed: 'Relaxed', normal: 'Normal', fast: 'Fast' };
@@ -36,12 +37,13 @@ let nextId = 0;
  */
 @Component({
   selector: 'app-room-settings',
+  imports: [IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="card card--flat rs" [attr.aria-labelledby]="id + '-h'">
       <div class="card__head">
         <h2 class="h3" [id]="id + '-h'">Room settings</h2>
-        @if (!canEdit()) {<span class="sm muted">Set by the host</span>}
+        @if (!canEdit()) {<span class="sm muted rs__lock"><svg icon="lock" class="ic--sm" />Set by the host</span>}
       </div>
       @if (canEdit()) {
         <div class="rs__field">
@@ -73,6 +75,7 @@ let nextId = 0;
   `,
   styles: `
     .rs{gap:12px}
+    .rs__lock{display:inline-flex;align-items:center;gap:4px}
     .rs__field{display:flex;flex-direction:column;gap:6px}
     .rs__label,.rs__list dt{font-weight:600;font-size:var(--fs-sm);color:var(--ink-2)}
     .seg button{height:36px;font-size:var(--fs-sm)}
@@ -106,7 +109,8 @@ export class RoomSettingsComponent {
     if (unchanged || this.pending()) return;
     this.pending.set(true);
     try {
-      const ack = await this.socket.updateSettings(this.roomCode(), patch);
+      // Host only, in setup. The server pushes the new state to everyone.
+      const ack = await this.socket.emitWithAck('party:settings', { roomCode: this.roomCode(), ...patch });
       if (!ack.ok) this.toasts.error(ack.error ?? 'Could not change the room settings.');
     } finally {
       this.pending.set(false);
