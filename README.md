@@ -46,6 +46,27 @@ design export the visual language was pulled from.
   instead of the default 12-hour one. No password is ever stored on the device; older
   builds that saved the password in `localStorage` have it wiped on startup.
 
+## Scan to join
+
+In setup, the room's invite (header, invite card, room menu **Show QR code**) opens a
+dialog with a large QR of the join link (`/bingo/join/<CODE>`) and the room code under it.
+The QR is dark on white in both themes, error correction M, with a 4-module quiet zone.
+
+Because the QR is just the join link, any phone camera can scan it. Inside the app,
+**Scan to join** (in the lobby next to the room-code box, and on the login page) opens the
+back camera. It decodes frames with the browser's `BarcodeDetector` where it reads QR
+codes, and otherwise with `jsqr`. Both the dialog and `jsqr` are lazy chunks, so neither
+is in the initial bundle. Only this app's own join links (same origin, `<base>join/<CODE>`)
+or a bare 4-character code are accepted. Anything else shows "That's not a Bingo room code"
+and scanning carries on. A good scan stops the camera and goes to `/join/<CODE>`, where the
+usual join, guest and sign-in flow takes over.
+
+The camera needs a secure context. On plain http over a LAN address, browsers hide
+`navigator.mediaDevices`, so the dialog says so and offers typing the code instead. It does
+the same for a blocked permission, no camera, a camera busy in another app, or a decoder
+that fails to load. No `Permissions-Policy` header is sent. If one is ever added, it must
+allow `camera=(self)`.
+
 ## Guest join
 
 Someone without an account opens the invite link (`/bingo/join/<CODE>`) or scans its QR.

@@ -92,7 +92,7 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
           <p class="auth__foot">No account? Your host adds players.</p>
           <p class="guest-or" aria-hidden="true">or</p>
           <button #guestButton type="button" class="btn btn--block js-play-guest" (click)="openGuest()">Play as guest</button>
-          <button type="button" class="btn btn--ghost btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
+          <button type="button" class="btn btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
           <p class="auth__foot">Have a room code from a friend? Guests play in that room only; nothing is saved.</p>
         </form>
       }

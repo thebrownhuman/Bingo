@@ -128,7 +128,7 @@ export const DEFAULT_SEATS = 6;
                  [ngModel]="roomCodeInput()" (ngModelChange)="roomCodeInput.set($event.toUpperCase())" />
         </app-field>
         <button type="submit" class="btn btn--block js-join" [busy]="busy() === 'join'" [disabled]="inParty()"><svg icon="arrow" />Join</button>
-        <button type="button" class="btn btn--ghost btn--block js-scan" [disabled]="inParty()" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
+        <button type="button" class="btn btn--block js-scan" [disabled]="inParty()" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
       </form>
 
       <app-install-app />
