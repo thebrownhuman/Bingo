@@ -666,15 +666,16 @@ describe('GameRoomComponent', () => {
     expect(text('#over-heading')).toBe('You win!');
   });
 
-  it('shows the reaction bar in setup, in game and on results, and hides it once I quit', () => {
+  it('shows the reaction button in the top bar in setup, in game and on results, and hides it once I quit', () => {
+    const react = () => el.querySelectorAll('.topbar app-reactions .rx-open');
     render(state());
-    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    expect(react().length).toBe(1);
     update(playing());
-    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    expect(react().length).toBe(1);
     update(state({ status: 'finished', winnerUserIds: ['maya'] }));
-    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    expect(react().length).toBe(1);
     update(playing({ players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
-    expect(el.querySelector('app-reactions .rx-bar')).toBeNull();
+    expect(react().length).toBe(0);
   });
 
   describe('as a guest', () => {

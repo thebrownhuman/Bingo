@@ -1,8 +1,11 @@
+import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu';
+import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, DestroyRef, ViewEncapsulation, computed, effect, inject, input, signal } from '@angular/core';
 import type { Socket } from 'socket.io-client';
 import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
-import { REACTIONS, ReactionId, ReactionThrottle, isReactionId, reactionGlyph, toReaction } from '../../core/reactions';
+import { REACTIONS, ReactionId, ReactionThrottle, reactionGlyph, toReaction } from '../../core/reactions';
+import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 
 /** How long a reaction floats before it is gone; matches the CSS animation. */
 export const REACTION_SHOW_MS = 2_000;
@@ -19,20 +22,20 @@ export interface FloatingReaction {
 }
 
 /**
- * Reaction bar plus the reactions floating up over the room. Any person
- * seated in the room (not quit, not kicked) can tap one; the server checks
- * the same and drops what it can't send. Floats are decoration for sighted
- * users only (aria-hidden, no live region) so screen readers aren't spammed.
+ * The reaction button plus the reactions floating up over the room. The
+ * button sits in the room's top bar on every screen (it never takes a row of
+ * its own); it opens a small tray (CDK Menu: arrow keys, Esc, focus return),
+ * and picking an emoji sends it and closes the tray. Any person seated in the
+ * room (not quit, not kicked) gets the button; the server checks the same and
+ * drops what it can't send. Floats are decoration for sighted users only
+ * (aria-hidden, no live region) so screen readers aren't spammed.
  */
 @Component({
   selector: 'app-reactions',
+  imports: [CdkMenuTrigger, CdkMenu, CdkMenuItem],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
-  // One delegated click listener on the host instead of `(click)` on each
-  // button: a template listener here would compile to `ɵɵdomListener`, which
-  // nothing else uses yet and which lands in the initial bundle's shared
-  // Angular chunk (~0.1 kB over budget).
-  host: { class: 'rx', '(click)': 'onTap($event)' },
+  host: { class: 'rx' },
   template: `
     <div class="rx-floats" aria-hidden="true">
       @for (f of floating(); track f.id) {
@@ -42,31 +45,34 @@ export interface FloatingReaction {
       }
     </div>
     @if (canReact()) {
-      <div class="rx-bar" role="group" aria-label="Send a reaction">
-        @for (r of reactions; track r.id) {
-          <button
-            type="button"
-            class="rx-btn"
-            [attr.data-reaction]="r.id"
-            [attr.aria-label]="'React with ' + r.label"
-            [disabled]="!socket.connected()"
-          >{{ r.glyph }}</button>
-        }
-      </div>
+      <button type="button" class="icon-btn rx-open js-react" aria-label="Send a reaction" [disabled]="!socket.connected()"
+              [cdkMenuTriggerFor]="tray" [cdkMenuPosition]="positions" (cdkMenuClosed)="closeGuard.markClosed()">
+        <span class="rx-open__e" aria-hidden="true">😀</span>
+      </button>
+      <ng-template #tray>
+        <div class="menu rx-tray" cdkMenu aria-label="Send a reaction">
+          @for (r of reactions; track r.id) {
+            <button type="button" class="rx-btn" cdkMenuItem [attr.data-reaction]="r.id" [attr.aria-label]="'React with ' + r.label"
+                    (cdkMenuItemTriggered)="send(r.id)">{{ r.glyph }}</button>
+          }
+        </div>
+      </ng-template>
     }
   `,
   styles: `
-    .rx-floats{position:absolute;left:0;right:0;bottom:calc(56px + env(safe-area-inset-bottom));height:min(60%,420px);z-index:30;pointer-events:none;overflow:hidden}
+    .rx{display:contents}
+    .rx-floats{position:fixed;left:0;right:0;bottom:calc(72px + env(safe-area-inset-bottom));height:min(60%,420px);z-index:30;pointer-events:none;overflow:hidden}
     .rx-float{position:absolute;bottom:0;left:var(--x,50%);display:flex;flex-direction:column;align-items:center;gap:2px;translate:-50% 0;animation:rx-up 2s var(--ease-out) forwards}
     .rx-float__e{font-size:34px;line-height:1;filter:drop-shadow(0 2px 0 var(--edge))}
     .rx-float__n{max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 8px;border-radius:var(--r-pill);background:var(--inverse);color:var(--on-inverse);font-size:var(--fs-xs);font-weight:700}
     .rx-float--mine .rx-float__n{background:var(--mus);color:var(--on-mus)}
-    .rx-bar{flex:none;display:flex;justify-content:center;gap:var(--s-1);padding:4px max(var(--s-3),env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(var(--s-3),env(safe-area-inset-left));border-top:var(--bw-line) solid var(--line);background:var(--paper)}
-    .rx-btn{flex:0 1 48px;min-width:40px;height:44px;border:0;border-radius:var(--r-md);background:transparent;font-size:24px;line-height:1;transition:transform var(--dur-1) var(--ease-out),background var(--dur-1)}
+    .rx-open__e{font-size:22px;line-height:1}
+    .rx-open:disabled{opacity:.45;cursor:default}
+    .rx-tray{width:auto;display:grid;grid-template-columns:repeat(3,52px);gap:4px}
+    .rx-btn{width:52px;height:52px;display:grid;place-items:center;padding:0;border:0;border-radius:var(--r-md);background:transparent;font-size:28px;line-height:1;transition:transform var(--dur-1) var(--ease-out),background var(--dur-1)}
     .rx-btn:hover{background:var(--inset)}
     .rx-btn:active{transform:scale(.88)}
-    .rx-btn:disabled{opacity:.45;cursor:default}
-    .app:has(.rx-bar) .main{padding-bottom:var(--s-4)}
+    .rx-btn:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
     @keyframes rx-up{0%{opacity:0;transform:translateY(12px) scale(.7)}12%{opacity:1;transform:translateY(0) scale(1)}70%{opacity:1}100%{opacity:0;transform:translateY(-240px)}}
     @keyframes rx-fade{0%,100%{opacity:0}15%,70%{opacity:1}}
     @media (prefers-reduced-motion:reduce){.rx-float{animation-name:rx-fade;animation-timing-function:linear}.rx-btn{transition:none}.rx-btn:active{transform:none}}
@@ -81,7 +87,15 @@ export class ReactionsComponent {
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private seq = 0;
 
+  /** A tap that picks an emoji can come back as a click on the board under the tray. */
+  protected readonly closeGuard = inject(OverlayCloseGuard);
+
   readonly reactions = REACTIONS;
+  /** Below the button, right edges aligned; flips above when there's no room. */
+  protected readonly positions: ConnectedPosition[] = [
+    { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 8 },
+    { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -8 },
+  ];
   readonly floating = signal<FloatingReaction[]>([]);
 
   /** A person seated in this room who hasn't quit or been kicked (the server checks the same). */
@@ -109,11 +123,6 @@ export class ReactionsComponent {
       for (const t of this.timers) clearTimeout(t);
       this.timers.clear();
     });
-  }
-
-  onTap(event: Event): void {
-    const id = (event.target as Element | null)?.closest('[data-reaction]')?.getAttribute('data-reaction');
-    if (isReactionId(id)) this.send(id);
   }
 
   send(emoji: ReactionId): void {
