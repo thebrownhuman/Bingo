@@ -95,7 +95,7 @@ test('the host adds a bot in setup and removes it again', async ({ players }) =>
 });
 
 test("a guest can't add a bot or start a practice game", async ({ players, newGuest }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'protocol check: desktop only (guest mint limit)');
+  test.skip(testInfo.project.name !== 'desktop', 'protocol check: desktop only');
   const [ava] = await players(1);
   const code = await createParty(ava.page);
   const { page } = await newGuest();

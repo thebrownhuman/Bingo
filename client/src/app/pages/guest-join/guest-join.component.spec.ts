@@ -85,6 +85,21 @@ describe('GuestJoinComponent', () => {
     expect(alert.textContent).toContain('already uses that name');
   });
 
+  it('offers a different room code once the server turns this one down, back on the login code step', async () => {
+    await setup();
+    expect(el.querySelector('.js-other-code')).toBeNull();
+    auth.joinAsGuest.and.rejectWith(
+      new HttpErrorResponse({ status: 404, error: { error: { message: 'Room not found or not joinable.' } } }),
+    );
+    await submitName('Maya');
+    expect(text('.js-error')).toBe('Room not found or not joinable.');
+    const link = el.querySelector<HTMLAnchorElement>('.js-other-code')!;
+    expect(link.getAttribute('href')).toBe('/login?guest=1&code=7K4P');
+    const navigate = spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    link.click();
+    expect(router.serializeUrl(navigate.calls.mostRecent().args[0] as never)).toBe('/login?guest=1&code=7K4P');
+  });
+
   it('says so when the server is unreachable', async () => {
     await setup();
     auth.joinAsGuest.and.rejectWith(new HttpErrorResponse({ status: 0 }));
