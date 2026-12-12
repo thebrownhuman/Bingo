@@ -1,0 +1,156 @@
+import { gameEngine, isBotSeat, isGuestSeat, setGodModeCheck } from '../game/game.engine';
+import { isGuestId } from '../guest/guest.identity';
+import { userStore } from '../db/userStore';
+import { partyStore } from '../party/party.store';
+import { AckFn } from '../session/session.guard';
+import { PartyState, PlayerState } from '../types';
+import { TokenBucket } from '../socket/rateLimiter';
+
+/**
+ * The swap power ("God mode"): its holder may swap two numbers on their own
+ * board during a game. It is a secret, so:
+ *  - who holds it and whether it is on go only to the holder, in their own
+ *    `state` (`yourGodMode`, see gameEngine.toPublicState), never in shared
+ *    state, snapshots, history or logs;
+ *  - a swap that doesn't win sends nothing to anyone but the holder, and the
+ *    public `linesCompleted` waits for the next call (see swapOwnCells);
+ *  - a swap that wins ends the game like any winning call.
+ *
+ * Holders: admin-tier accounts, and player accounts an admin granted it to
+ * (POST /api/admin/users/god-mode). Read from the store on every event, so a
+ * revoke counts mid-game. Never guests or bots.
+ *
+ *   emit `party:godMode` `{ roomCode, on }`  ack `{ ok: true, on }` | `{ ok: false, error }`
+ *   emit `party:swap` `{ roomCode, a, b }`   ack `{ ok: true, won }` | `{ ok: false, error }`
+ *
+ * Both need a game in progress with the caller seated and not quit; a swap
+ * also needs it switched on for this game (it starts off in every game),
+ * two different cell indices 0-24, and stays within SWAP_BURST in a row,
+ * then SWAP_PER_SEC a second.
+ */
+
+// Who holds the power is read fresh from the store each time, so a revoke
+// takes effect mid-game.
+setGodModeCheck((userId) => userStore.hasGodMode(userId));
+
+export const SWAP_BURST = 4;
+export const SWAP_PER_SEC = 4;
+
+/** Anyone without the power hears only this, whatever the reason. */
+export const GOD_MODE_DENIED_ERROR = 'Not allowed.';
+export const GOD_MODE_NO_GAME_ERROR = 'There is no game in progress.';
+export const GOD_MODE_OFF_ERROR = 'Switch it on first.';
+export const GOD_MODE_BAD_TOGGLE_ERROR = 'Say on or off.';
+export const SWAP_CELLS_ERROR = 'Pick two different cells.';
+export const SWAP_RATE_ERROR = 'Too fast. Wait a moment.';
+
+const CELLS = 25;
+
+function isCellIndex(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < CELLS;
+}
+
+/** Buckets idle this long are full again, so they can be forgotten. */
+const IDLE_FORGET_MS = Math.ceil((SWAP_BURST / SWAP_PER_SEC) * 1_000);
+/** Sweep idle buckets once the map holds this many players. */
+const SWEEP_AT = 500;
+
+/** Per-account swap buckets, keyed by user id so a reconnect doesn't refill them. */
+export class SwapLimiter {
+  private readonly buckets = new Map<string, { bucket: TokenBucket; lastAt: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  tryTake(userId: string): boolean {
+    const at = this.now();
+    let entry = this.buckets.get(userId);
+    if (!entry) {
+      if (this.buckets.size >= SWEEP_AT) this.sweep(at);
+      entry = { bucket: new TokenBucket(SWAP_BURST, SWAP_PER_SEC, this.now), lastAt: at };
+      this.buckets.set(userId, entry);
+    }
+    entry.lastAt = at;
+    return entry.bucket.tryTake();
+  }
+
+  clear(): void {
+    this.buckets.clear();
+  }
+
+  private sweep(at: number): void {
+    for (const [userId, entry] of this.buckets) {
+      if (at - entry.lastAt >= IDLE_FORGET_MS) this.buckets.delete(userId);
+    }
+  }
+}
+
+export const swapLimiter = new SwapLimiter();
+
+type Seated = { ok: true; party: PartyState; seat: PlayerState } | { ok: false; error: string };
+
+/**
+ * The checks both events share. Refusals that would tell a non-holder
+ * anything (no power, guest, no seat) all give GOD_MODE_DENIED_ERROR.
+ */
+export function holderSeat(userId: string, isGuestSocket: boolean, roomCode: unknown): Seated {
+  if (isGuestSocket || isGuestId(userId) || !userStore.hasGodMode(userId)) return { ok: false, error: GOD_MODE_DENIED_ERROR };
+  const party = partyStore.get(roomCode);
+  const seat = party?.players.get(userId);
+  if (!party || !seat || isGuestSeat(seat) || isBotSeat(seat)) return { ok: false, error: GOD_MODE_DENIED_ERROR };
+  if (party.status !== 'in_progress' || seat.quit) return { ok: false, error: GOD_MODE_NO_GAME_ERROR };
+  return { ok: true, party, seat };
+}
+
+export interface GodModeContext {
+  /** The connection's `onActiveSession`: active-session check, payload sanitising, per-socket event limit. */
+  onActiveSession: (event: string, handler: (payload: any, ack: AckFn) => void) => void;
+  userId: string;
+  /** This socket signed in with a guest pass. */
+  isGuest: boolean;
+  /** Sends `state` to this account's own sockets in the room, and nobody else. */
+  sendOwnState: (party: PartyState) => void;
+}
+
+/** Wires `party:godMode` and `party:swap` for one connection. */
+export function registerGodModeHandlers({ onActiveSession, userId, isGuest, sendOwnState }: GodModeContext): void {
+  onActiveSession('party:godMode', (payload: { roomCode?: unknown; on?: unknown }, ack) => {
+    const seated = holderSeat(userId, isGuest, payload.roomCode);
+    if (!seated.ok) {
+      ack({ ok: false, error: seated.error });
+      return;
+    }
+    if (typeof payload.on !== 'boolean') {
+      ack({ ok: false, error: GOD_MODE_BAD_TOGGLE_ERROR });
+      return;
+    }
+    if (payload.on) seated.seat.godModeOn = true;
+    else delete seated.seat.godModeOn;
+    ack({ ok: true, on: payload.on });
+    sendOwnState(seated.party);
+  });
+
+  onActiveSession('party:swap', (payload: { roomCode?: unknown; a?: unknown; b?: unknown }, ack) => {
+    const seated = holderSeat(userId, isGuest, payload.roomCode);
+    if (!seated.ok) {
+      ack({ ok: false, error: seated.error });
+      return;
+    }
+    if (seated.seat.godModeOn !== true) {
+      ack({ ok: false, error: GOD_MODE_OFF_ERROR });
+      return;
+    }
+    if (!isCellIndex(payload.a) || !isCellIndex(payload.b) || payload.a === payload.b) {
+      ack({ ok: false, error: SWAP_CELLS_ERROR });
+      return;
+    }
+    if (!swapLimiter.tryTake(userId)) {
+      ack({ ok: false, error: SWAP_RATE_ERROR });
+      return;
+    }
+    const won = gameEngine.swapOwnCells(seated.party, userId, payload.a, payload.b);
+    ack({ ok: true, won });
+    // A win is public like any winning call; anything else is the holder's alone.
+    if (won) gameEngine.publishStateChange(seated.party);
+    else sendOwnState(seated.party);
+  });
+}

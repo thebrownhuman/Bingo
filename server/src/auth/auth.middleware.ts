@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { authService, TokenPayload } from './auth.service';
 import { guestTokens } from '../guest/guest.token';
+import { isAdminTier } from '../types';
 
 export interface AuthedRequest extends Request {
   user?: TokenPayload;
@@ -72,7 +73,7 @@ export function requireAuthAllowingPasswordChange(req: AuthedRequest, res: Respo
 
 export function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
   requireAuth(req, res, () => {
-    if (req.user?.role !== 'admin' && req.user?.role !== 'super_admin') {
+    if (!isAdminTier(req.user?.role)) {
       res.status(403).json({ error: { message: 'Only an admin can do that.' } });
       return;
     }

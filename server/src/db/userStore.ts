@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { GameRecord, RecentResult, User } from '../types';
+import { GameRecord, RecentResult, User, isAdminTier } from '../types';
 import { isValidUsername } from './username';
 
 // One JSON file per player, named after their username, kept outside src/ so
@@ -122,6 +122,8 @@ function normalize(user: User): User {
   if (typeof user.tokenVersion !== 'number') user.tokenVersion = 0;
   // Anything but an explicit true (missing on older files) means no forced change.
   user.mustChangePassword = user.mustChangePassword === true;
+  // Only an explicit true grants the swap power; anything else is dropped so files stay as they were.
+  if (user.godMode !== true) delete user.godMode;
   // Totals are counted before the cap, so a long history trimmed on load keeps its real counts.
   if (typeof user.gamesPlayed !== 'number') user.gamesPlayed = user.games.length;
   if (typeof user.gamesWon !== 'number') user.gamesWon = user.games.filter((g) => g.won).length;
@@ -375,6 +377,18 @@ export const userStore = {
   byId(id: string): User | undefined {
     const entry = entryById(id);
     return entry ? copy(entry[1]) : undefined;
+  },
+  /**
+   * Whether this account holds the in-game swap power: admin tier, or granted
+   * by an admin. Read from the stored account on every call without copying
+   * it, so it is cheap enough for every state broadcast and a revoke counts
+   * straight away. Guests, bots and unknown ids have no account: false.
+   */
+  hasGodMode(id: string): boolean {
+    const entry = entryById(id);
+    if (!entry) return false;
+    const user = entry[1];
+    return isAdminTier(user.role) || user.godMode === true;
   },
   /**
    * Creates or updates an account and resolves with it, as saved, once it is

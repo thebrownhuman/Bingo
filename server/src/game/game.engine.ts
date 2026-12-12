@@ -160,6 +160,12 @@ function emitPartyClosed(roomCode: string): void {
 
 export class GameError extends Error {}
 
+/** Per-recipient only, never shared: sent to a holder of the swap power while they play a game (see godmode/godMode.ts). */
+export interface YourGodMode {
+  /** Switched on for this game. */
+  on: boolean;
+}
+
 function timerKey(roomCode: string, userId: string) {
   return `${roomCode}:${userId}`;
 }
@@ -339,6 +345,17 @@ function guestNameFor(party: PartyState, displayName: string): string {
   if (clashes.length === 0) return displayName;
   if (clashes.some((p) => isGuestSeat(p) || isBotSeat(p))) throw new GameError(GUEST_NAME_TAKEN_ERROR);
   return freeName(party, `${displayName} (guest)`);
+}
+
+/**
+ * Says whether an account holds God mode. Off for everyone until the god-mode
+ * module installs the real check (reading the user store) at load, so the
+ * engine, and any test that drives it alone, needs nothing from that feature.
+ */
+let holdsGodMode: (userId: string) => boolean = () => false;
+
+export function setGodModeCheck(check: (userId: string) => boolean): void {
+  holdsGodMode = check;
 }
 
 export const gameEngine = {
@@ -533,6 +550,8 @@ export const gameEngine = {
     party.turnOrder = shuffle([...party.players.keys()]);
     party.currentTurnIndex = 0;
     party.status = 'in_progress';
+    // The swap power starts off in every game (see godmode/godMode.ts).
+    for (const player of party.players.values()) delete player.godModeOn;
     this.scheduleTurnTimer(party);
     return party;
   },
@@ -598,6 +617,7 @@ export const gameEngine = {
       player.linesCompleted = 0;
       player.quit = false;
       player.away = false;
+      delete player.godModeOn;
     }
     this.rejoinBots(party, reason);
   },
@@ -935,6 +955,30 @@ export const gameEngine = {
     this.scheduleTurnTimer(party);
   },
 
+  /**
+   * Swaps two numbers on one player's own board mid-game (the swap power, see
+   * godmode/godMode.ts, which checks who may). Marks follow the numbers,
+   * since a cell is marked exactly when its number was called. If the board
+   * now wins, the game ends as on any call: every non-quit player who has
+   * won is a co-winner and history is recorded as usual. Otherwise nothing
+   * public changes: the stored `linesCompleted` (which everyone sees) waits
+   * for the next call to be recomputed, and only the player's own state
+   * (yourLayout, their own line count) shows the swap. Returns whether the
+   * game finished.
+   */
+  swapOwnCells(party: PartyState, userId: string, a: number, b: number): boolean {
+    if (party.status !== 'in_progress') throw new GameError('Game is not in progress.');
+    const player = party.players.get(userId);
+    if (!player || player.quit) throw new GameError('You are not in this game.');
+    const layout = player.layout;
+    [layout[a], layout[b]] = [layout[b], layout[a]];
+    if (!hasWon(layout, party.calledNumbers)) return false;
+    for (const p of party.players.values()) p.linesCompleted = countCompletedLines(p.layout, party.calledNumbers);
+    const winners = [...party.players.values()].filter((p) => !p.quit && hasWon(p.layout, party.calledNumbers));
+    this.finishGame(party, winners.map((w) => w.userId));
+    return true;
+  },
+
   /** Permanently appends this finished game to every remaining participant's player file — anyone who quit early already got their loss recorded at quit time. */
   recordGameHistory(party: PartyState): void {
     const allPlayers = [...party.players.values()];
@@ -987,7 +1031,8 @@ export const gameEngine = {
     return player;
   },
 
-  toPublicState(party: PartyState, forUserId: string): PublicPartyState & { yourLayout: (number | null)[] } {
+  toPublicState(party: PartyState, forUserId: string): PublicPartyState & { yourLayout: (number | null)[]; yourGodMode?: YourGodMode } {
+    const inGame = party.status === 'in_progress';
     const players: PublicPlayer[] = [...party.players.values()].map((p) => ({
       userId: p.userId,
       displayName: p.displayName,
@@ -995,12 +1040,19 @@ export const gameEngine = {
       ready: p.ready,
       connected: p.connected,
       away: p.away,
-      linesCompleted: p.linesCompleted,
+      // Your own count straight from your board, so a swap shows at once to
+      // you alone; it is the stored count in any game without one.
+      linesCompleted: inGame && p.userId === forUserId ? countCompletedLines(p.layout, party.calledNumbers) : p.linesCompleted,
       quit: p.quit,
       guest: isGuestSeat(p),
       bot: p.bot ? { level: p.bot.level } : null,
     }));
     const you = party.players.get(forUserId);
+    // Only a holder seated in a game in progress ever gets this field.
+    const godMode =
+      inGame && !!you && !you.quit && !isBotSeat(you) && !isGuestSeat(you) && holdsGodMode(forUserId)
+        ? { yourGodMode: { on: you.godModeOn === true } }
+        : {};
     return {
       roomCode: party.roomCode,
       adminUserId: party.adminUserId,
@@ -1017,6 +1069,7 @@ export const gameEngine = {
       hostLeft: party.hostLeft,
       serverNow: Date.now(),
       yourLayout: you ? you.layout : emptyLayout(),
+      ...godMode,
     };
   },
 

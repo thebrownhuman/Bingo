@@ -1,0 +1,449 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+/** Who holds the swap power in this test: the mock store answers from here, read fresh on every event. */
+const powers = vi.hoisted(() => new Set<string>());
+const recordGame = vi.hoisted(() => vi.fn());
+
+vi.mock('../db/userStore', () => ({
+  userStore: {
+    recordGame,
+    flush: async () => undefined,
+    hasGodMode: (id: string) => powers.has(id),
+    byUsername: (username: string) => ({
+      id: username,
+      username,
+      passwordHash: 'unused',
+      displayName: username.toUpperCase(),
+      role: 'player',
+      tokenVersion: 0,
+      mustChangePassword: false,
+      games: [],
+    }),
+  },
+}));
+
+import jwt from 'jsonwebtoken';
+import { io as connectClient, Socket as ClientSocket } from 'socket.io-client';
+import { BingoServer, SOCKET_IO_PATH, startServer } from '../app';
+import { resolveJwtSecret } from '../auth/auth.service';
+import { countCompletedLines } from '../game/board.util';
+import { DEFAULT_TIMING, configureTiming, gameEngine } from '../game/game.engine';
+import { partyStore } from '../party/party.store';
+import { snapshotBody } from '../party/room.snapshot';
+import { newGuestId } from '../guest/guest.identity';
+import { guestTokens } from '../guest/guest.token';
+import { DEFAULT_RATE_LIMITS, configureRateLimits, resetJoinBuckets } from '../socket/rateLimiter';
+import {
+  GOD_MODE_BAD_TOGGLE_ERROR,
+  GOD_MODE_DENIED_ERROR,
+  GOD_MODE_NO_GAME_ERROR,
+  GOD_MODE_OFF_ERROR,
+  SWAP_BURST,
+  SWAP_CELLS_ERROR,
+  SWAP_RATE_ERROR,
+  SwapLimiter,
+  swapLimiter,
+} from './godMode';
+
+const TEST_TIMING = { disconnectGraceMs: 300, heartbeatTimeoutMs: 2_000, turnTimeoutMs: 60_000, awayTurnDelayMs: 50, abandonedGameMs: 60_000 };
+const TEST_RATE_LIMITS = { eventBurst: 10_000, eventsPerSec: 10_000, joinBurst: 10_000, joinsPerMin: 10_000 };
+const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
+
+/**
+ * A mid-game position set straight on the server. On the identity board
+ * these calls make rows 1-3 and column 4 (four lines); cell 21 holds 22
+ * (called) and cell 24 holds 25 (not called), so swapping cells 21 and 24
+ * completes column 5 and the main diagonal: a win. Cells 0 and 1 hold 1 and
+ * 2, both called, so swapping them changes nothing visible.
+ */
+const CALLED = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 22, 24];
+const WIN_SWAP = { a: 21, b: 24 };
+/** A board with the uncalled numbers on both diagonals: no line at all with CALLED. */
+const NO_LINES = (() => {
+  const uncalled = IDENTITY.filter((n) => !CALLED.includes(n));
+  const cells = [0, 6, 12, 18, 24, 4];
+  const layout: number[] = Array(25).fill(0);
+  cells.forEach((cell, i) => (layout[cell] = uncalled[i]));
+  const rest = [...CALLED];
+  for (let i = 0; i < 25; i++) if (!cells.includes(i)) layout[i] = rest.shift()!;
+  return layout;
+})();
+
+type Ack = { ok: boolean; error?: string; roomCode?: string; on?: boolean; won?: boolean };
+type State = Record<string, any> & {
+  status: string;
+  players: { userId: string; quit: boolean; linesCompleted: number }[];
+  yourLayout: (number | null)[];
+  winnerUserIds: string[];
+  yourGodMode?: { on: boolean };
+};
+
+interface TestClient {
+  userId: string;
+  socket: ClientSocket;
+  states: State[];
+  /** Every event this socket received, in order, `state` included. */
+  heard: { event: string; payload: unknown }[];
+  latest(): State | undefined;
+  emit(event: string, payload?: unknown): Promise<Ack>;
+  close(): void;
+}
+
+const secret = resolveJwtSecret(process.env);
+const clients: TestClient[] = [];
+let server: BingoServer & { port: number };
+let url: string;
+let seq = 0;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitUntil(check: () => boolean, label: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for: ${label}`);
+    await sleep(10);
+  }
+}
+
+async function connectWith(userId: string, token: string): Promise<TestClient> {
+  const socket = connectClient(url, { path: SOCKET_IO_PATH, auth: { token, deviceId: `device-${userId}` }, transports: ['websocket'], forceNew: true, reconnection: false });
+  let ready = false;
+  const client: TestClient = {
+    userId,
+    socket,
+    states: [],
+    heard: [],
+    latest: () => client.states[client.states.length - 1],
+    emit: (event, payload = {}) => new Promise((resolve) => socket.emit(event, payload, (ack: Ack) => resolve(ack))),
+    close: () => socket.disconnect(),
+  };
+  socket.on('session:ready', () => (ready = true));
+  socket.on('state', (state: State) => client.states.push(state));
+  socket.onAny((event: string, payload: unknown) => client.heard.push({ event, payload }));
+  clients.push(client);
+  await waitUntil(() => ready, `${userId} connected`);
+  return client;
+}
+
+function connect(name: string): Promise<TestClient> {
+  seq += 1;
+  const userId = `${name}_${seq}`;
+  return connectWith(userId, jwt.sign({ userId, username: userId, displayName: userId.toUpperCase(), role: 'player' }, secret));
+}
+
+function connectGuest(roomCode: string, name = 'Visitor'): Promise<TestClient> {
+  const party = partyStore.get(roomCode)!;
+  const guestId = newGuestId();
+  const { token } = guestTokens.issue({ guestId, displayName: name, roomCode: party.roomCode, roomCreatedAt: party.createdAt });
+  return connectWith(guestId, token);
+}
+
+async function partyOf(host: TestClient, ...others: TestClient[]): Promise<string> {
+  const created = await host.emit('party:create', {});
+  expect(created.ok).toBe(true);
+  const roomCode = created.roomCode!;
+  for (const other of others) expect((await other.emit('party:join', { roomCode })).ok).toBe(true);
+  const everyone = [host, ...others];
+  await waitUntil(() => everyone.every((c) => c.latest()?.players.length === everyone.length), 'everyone seated');
+  return roomCode;
+}
+
+async function startGame(roomCode: string, host: TestClient, players: TestClient[], layouts: Map<TestClient, number[]> = new Map()): Promise<void> {
+  for (const p of players) {
+    expect((await p.emit('board:set', { roomCode, layout: layouts.get(p) ?? IDENTITY })).ok).toBe(true);
+    expect((await p.emit('board:ready', { roomCode })).ok).toBe(true);
+  }
+  expect((await host.emit('game:start', { roomCode })).ok).toBe(true);
+  await waitUntil(() => players.every((c) => c.latest()?.status === 'in_progress'), 'game started');
+}
+
+/** Puts the game at the CALLED position, as if those numbers had been called, and tells everyone. */
+async function seedCalls(roomCode: string, players: TestClient[]): Promise<void> {
+  const party = partyStore.get(roomCode)!;
+  party.calledNumbers = [...CALLED];
+  party.calls = CALLED.map((number, i) => ({ number, byUserId: party.turnOrder[i % party.turnOrder.length], auto: false, at: 1_000 + i }));
+  for (const p of party.players.values()) p.linesCompleted = countCompletedLines(p.layout, party.calledNumbers);
+  const counts = players.map((c) => c.states.length);
+  gameEngine.publishStateChange(party);
+  await waitUntil(() => players.every((c, i) => c.states.length > counts[i]), 'everyone saw the calls');
+}
+
+/** A state with the per-send clock taken out, so two sends of the same room compare equal. */
+function stable(state: State | undefined): unknown {
+  if (!state) return state;
+  const { serverNow: _serverNow, ...rest } = state;
+  return JSON.parse(JSON.stringify(rest));
+}
+
+beforeAll(async () => {
+  configureTiming(TEST_TIMING);
+  configureRateLimits(TEST_RATE_LIMITS);
+  server = await startServer(0, { presenceWatchdogIntervalMs: 25 });
+  url = `http://127.0.0.1:${server.port}`;
+});
+
+afterEach(async () => {
+  for (const client of clients.splice(0)) client.close();
+  for (const party of partyStore.all()) gameEngine.closeParty(party);
+  powers.clear();
+  recordGame.mockClear();
+  swapLimiter.clear();
+  resetJoinBuckets();
+  await sleep(20);
+});
+
+afterAll(async () => {
+  await server.close();
+  configureTiming(DEFAULT_TIMING);
+  configureRateLimits(DEFAULT_RATE_LIMITS);
+});
+
+describe('SwapLimiter', () => {
+  it('allows a burst of 4, then 4 a second, per account', () => {
+    let now = 0;
+    const limiter = new SwapLimiter(() => now);
+    expect(Array.from({ length: SWAP_BURST + 1 }, () => limiter.tryTake('a'))).toEqual([true, true, true, true, false]);
+    expect(limiter.tryTake('b')).toBe(true);
+    now += 249;
+    expect(limiter.tryTake('a')).toBe(false);
+    now += 1;
+    expect(limiter.tryTake('a')).toBe(true);
+    expect(limiter.tryTake('a')).toBe(false);
+    now += 10_000;
+    expect(Array.from({ length: SWAP_BURST + 1 }, () => limiter.tryTake('a'))).toEqual([true, true, true, true, false]);
+  });
+});
+
+describe('swap power: who and when', () => {
+  it('lets a holder switch it on and swap two of their own numbers; the swap stays and marks follow the numbers', async () => {
+    const host = await connect('host');
+    const p2 = await connect('p');
+    powers.add(p2.userId);
+    const roomCode = await partyOf(host, p2);
+    await startGame(roomCode, host, [host, p2]);
+    await seedCalls(roomCode, [host, p2]);
+
+    expect(p2.latest()!.yourGodMode).toEqual({ on: false });
+    expect(await p2.emit('party:godMode', { roomCode, on: true })).toEqual({ ok: true, on: true });
+    await waitUntil(() => p2.latest()!.yourGodMode?.on === true, 'holder sees it on');
+
+    const lines = p2.latest()!.players.find((p) => p.userId === p2.userId)!.linesCompleted;
+    expect(lines).toBe(4);
+    expect(await p2.emit('party:swap', { roomCode, a: 0, b: 15 })).toEqual({ ok: true, won: false });
+    await waitUntil(() => p2.latest()!.yourLayout[0] === 16, 'holder sees the swap');
+    expect(p2.latest()!.yourLayout[15]).toBe(1);
+    expect(partyStore.get(roomCode)!.players.get(p2.userId)!.layout.slice(0, 2)).toEqual([16, 2]);
+    // 16 isn't called, so row 1 loses its line: the holder's own count follows at once.
+    expect(p2.latest()!.players.find((p) => p.userId === p2.userId)!.linesCompleted).toBe(3);
+  });
+
+  it('refuses a player without the power, with nothing that names it', async () => {
+    const host = await connect('host');
+    const p2 = await connect('p');
+    const roomCode = await partyOf(host, p2);
+    await startGame(roomCode, host, [host, p2]);
+
+    expect(await p2.emit('party:godMode', { roomCode, on: true })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+    expect(await p2.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+    expect(p2.states.every((s) => !('yourGodMode' in s))).toBe(true);
+    expect(partyStore.get(roomCode)!.players.get(p2.userId)!.layout).toEqual(IDENTITY);
+  });
+
+  it('refuses a guest even if its id were granted', async () => {
+    const host = await connect('host');
+    const roomCode = await partyOf(host);
+    const guest = await connectGuest(roomCode);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    powers.add(guest.userId);
+    await waitUntil(() => host.latest()?.players.length === 2, 'guest seated');
+    await startGame(roomCode, host, [host, guest]);
+
+    expect(guest.latest()!.yourGodMode).toBeUndefined();
+    expect(await guest.emit('party:godMode', { roomCode, on: true })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+    expect(await guest.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+  });
+
+  it('stops working the moment it is revoked, mid-game', async () => {
+    const host = await connect('host');
+    const p2 = await connect('p');
+    powers.add(p2.userId);
+    const roomCode = await partyOf(host, p2);
+    await startGame(roomCode, host, [host, p2]);
+    expect((await p2.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    expect((await p2.emit('party:swap', { roomCode, a: 0, b: 1 })).ok).toBe(true);
+
+    powers.delete(p2.userId);
+    expect(await p2.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+    expect(partyStore.get(roomCode)!.players.get(p2.userId)!.layout.slice(0, 2)).toEqual([2, 1]);
+    // The next state it gets no longer carries the field.
+    gameEngine.publishStateChange(partyStore.get(roomCode)!);
+    await waitUntil(() => !('yourGodMode' in p2.latest()!), 'field gone');
+  });
+
+  it('needs it switched on for this game, and it starts off in every game', async () => {
+    const host = await connect('host');
+    powers.add(host.userId);
+    const p2 = await connect('p');
+    const roomCode = await partyOf(host, p2);
+    await startGame(roomCode, host, [host, p2]);
+
+    expect(await host.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_OFF_ERROR });
+    expect(await host.emit('party:godMode', { roomCode, on: 'yes' })).toEqual({ ok: false, error: GOD_MODE_BAD_TOGGLE_ERROR });
+    expect((await host.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    expect((await host.emit('party:swap', { roomCode, a: 0, b: 1 })).ok).toBe(true);
+    expect(await host.emit('party:godMode', { roomCode, on: false })).toEqual({ ok: true, on: false });
+    expect(await host.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_OFF_ERROR });
+
+    // On again, then the host ends the game and starts a new one: off again.
+    expect((await host.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    expect((await host.emit('game:end', { roomCode })).ok).toBe(true);
+    await waitUntil(() => host.latest()?.status === 'setup', 'back in setup');
+    await startGame(roomCode, host, [host, p2]);
+    expect(host.latest()!.yourGodMode).toEqual({ on: false });
+    expect(await host.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_OFF_ERROR });
+  });
+
+  it('refuses outside a game in progress: setup, and after quitting', async () => {
+    const host = await connect('host');
+    const p2 = await connect('p');
+    const p3 = await connect('p');
+    powers.add(p2.userId);
+    const roomCode = await partyOf(host, p2, p3);
+
+    expect(await p2.emit('party:godMode', { roomCode, on: true })).toEqual({ ok: false, error: GOD_MODE_NO_GAME_ERROR });
+    expect(await p2.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_NO_GAME_ERROR });
+    expect(p2.states.every((s) => !('yourGodMode' in s))).toBe(true);
+
+    await startGame(roomCode, host, [host, p2, p3]);
+    expect((await p2.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    expect((await p2.emit('game:quit', { roomCode })).ok).toBe(true);
+    await waitUntil(() => p2.latest()!.players.find((p) => p.userId === p2.userId)!.quit, 'quit seen');
+    expect(await p2.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_NO_GAME_ERROR });
+    expect('yourGodMode' in p2.latest()!).toBe(false);
+    // A room the holder isn't seated in reads like no power at all.
+    expect(await p2.emit('party:swap', { roomCode: 'ZZZZ', a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+  });
+
+  it('refuses bad cell indices', async () => {
+    const host = await connect('host');
+    powers.add(host.userId);
+    const p2 = await connect('p');
+    const roomCode = await partyOf(host, p2);
+    await startGame(roomCode, host, [host, p2]);
+    expect((await host.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+
+    for (const [a, b] of [[3, 3], [-1, 0], [0, 25], [0.5, 1], ['0', 1], [null, 1], [undefined, 2], [0, {}]] as unknown[][]) {
+      expect(await host.emit('party:swap', { roomCode, a, b })).toEqual({ ok: false, error: SWAP_CELLS_ERROR });
+    }
+    expect(partyStore.get(roomCode)!.players.get(host.userId)!.layout).toEqual(IDENTITY);
+  });
+
+  it('rate-limits swaps to about 4 a second', async () => {
+    const host = await connect('host');
+    powers.add(host.userId);
+    const p2 = await connect('p');
+    const roomCode = await partyOf(host, p2);
+    await startGame(roomCode, host, [host, p2]);
+    expect((await host.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+
+    const acks = await Promise.all(Array.from({ length: SWAP_BURST + 1 }, () => host.emit('party:swap', { roomCode, a: 0, b: 1 })));
+    expect(acks.filter((a) => a.ok)).toHaveLength(SWAP_BURST);
+    expect(acks.filter((a) => !a.ok)).toEqual([{ ok: false, error: SWAP_RATE_ERROR }]);
+    await sleep(300);
+    expect((await host.emit('party:swap', { roomCode, a: 0, b: 1 })).ok).toBe(true);
+  });
+});
+
+describe('swap power: secret', () => {
+  it('sends the other players nothing at all, and their next state is exactly what it was', async () => {
+    const host = await connect('host');
+    const holder = await connect('p');
+    const p3 = await connect('p');
+    powers.add(holder.userId);
+    const roomCode = await partyOf(host, holder, p3);
+    const guest = await connectGuest(roomCode);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    const others = [host, p3, guest];
+    await waitUntil(() => others.every((c) => c.latest()?.players.length === 4), 'everyone seated');
+    await startGame(roomCode, host, [host, holder, p3, guest], new Map([[host, NO_LINES], [p3, NO_LINES], [guest, NO_LINES]]));
+    await seedCalls(roomCode, [host, holder, p3, guest]);
+
+    const before = others.map((c) => stable(c.latest()));
+    const heardBefore = others.map((c) => c.heard.length);
+    const holderBefore = holder.latest()!;
+
+    expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    // Swap two called numbers (no line changes), then two more and back.
+    expect(await holder.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: true, won: false });
+    expect((await holder.emit('party:swap', { roomCode, a: 5, b: 6 })).ok).toBe(true);
+    expect((await holder.emit('party:swap', { roomCode, a: 5, b: 6 })).ok).toBe(true);
+    await waitUntil(() => holder.latest()!.yourLayout[0] === 2, 'holder sees it');
+    await sleep(100);
+
+    // Not one event, of any kind, reached anyone else.
+    others.forEach((c, i) => expect(c.heard.slice(heardBefore[i])).toEqual([]));
+
+    // The next ordinary broadcast: identical for everyone else, and only yourLayout (and the field) differs for the holder.
+    const counts = [...others, holder].map((c) => c.states.length);
+    gameEngine.publishStateChange(partyStore.get(roomCode)!);
+    await waitUntil(() => [...others, holder].every((c, i) => c.states.length > counts[i]), 'broadcast seen');
+    others.forEach((c, i) => expect(stable(c.latest())).toEqual(before[i]));
+    const { yourLayout: layoutAfter, yourGodMode: godAfter, ...holderRest } = stable(holder.latest()) as State;
+    const { yourLayout: layoutBefore, yourGodMode: godBefore, ...holderRestBefore } = stable(holderBefore) as State;
+    expect(holderRest).toEqual(holderRestBefore);
+    expect(layoutBefore.slice(0, 2)).toEqual([1, 2]);
+    expect(layoutAfter.slice(0, 2)).toEqual([2, 1]);
+    expect([godBefore, godAfter]).toEqual([{ on: false }, { on: true }]);
+
+    // Nobody else ever saw the field, and the room snapshot carries only the swapped layout.
+    for (const c of others) expect(c.states.every((s) => !('yourGodMode' in s) && !/"\w*god\w*":/i.test(JSON.stringify(s)))).toBe(true);
+    const snapshot = JSON.stringify(snapshotBody(partyStore.get(roomCode)!));
+    expect(snapshot).not.toMatch(/"\w*god\w*":/i);
+    expect(snapshotBody(partyStore.get(roomCode)!).players.find((p) => p.userId === holder.userId)!.layout.slice(0, 2)).toEqual([2, 1]);
+  });
+
+  it('keeps the public line count unchanged until the next call', async () => {
+    const host = await connect('host');
+    const holder = await connect('p');
+    powers.add(holder.userId);
+    const roomCode = await partyOf(host, holder);
+    await startGame(roomCode, host, [host, holder], new Map([[host, NO_LINES]]));
+    await seedCalls(roomCode, [host, holder]);
+    expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    // Moves the uncalled 16 into row 1: the holder drops from 4 lines to 3, privately.
+    expect((await holder.emit('party:swap', { roomCode, a: 0, b: 15 })).ok).toBe(true);
+    await waitUntil(() => holder.latest()!.yourLayout[0] === 16, 'swap seen');
+
+    const seenBy = (c: TestClient) => c.latest()!.players.find((p) => p.userId === holder.userId)!.linesCompleted;
+    expect(seenBy(holder)).toBe(3);
+    gameEngine.publishStateChange(partyStore.get(roomCode)!);
+    await sleep(50);
+    expect(seenBy(host)).toBe(4);
+  });
+});
+
+describe('swap power: winning', () => {
+  it('a swap that completes the win ends the game normally, for everyone, with stats recorded', async () => {
+    const host = await connect('host');
+    const holder = await connect('p');
+    powers.add(holder.userId);
+    const roomCode = await partyOf(host, holder);
+    await startGame(roomCode, host, [host, holder], new Map([[host, NO_LINES]]));
+    await seedCalls(roomCode, [host, holder]);
+    expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+
+    const hostHeard = host.heard.length;
+    expect(await holder.emit('party:swap', { roomCode, ...WIN_SWAP })).toEqual({ ok: true, won: true });
+    await waitUntil(() => [host, holder].every((c) => c.latest()?.status === 'finished'), 'everyone sees the end');
+    for (const c of [host, holder]) expect(c.latest()!.winnerUserIds).toEqual([holder.userId]);
+    expect(host.latest()!.players.find((p) => p.userId === holder.userId)!.linesCompleted).toBe(6);
+    expect('yourGodMode' in holder.latest()!).toBe(false);
+    // The room hears the finished state, as after any winning call, and nothing else.
+    expect(host.heard.slice(hostHeard).map((h) => h.event)).toEqual(['state']);
+
+    expect(recordGame).toHaveBeenCalledTimes(2);
+    expect(recordGame).toHaveBeenCalledWith(holder.userId, expect.objectContaining({ roomCode, won: true }));
+    expect(recordGame).toHaveBeenCalledWith(host.userId, expect.objectContaining({ roomCode, won: false }));
+    expect(await holder.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_NO_GAME_ERROR });
+  });
+});
