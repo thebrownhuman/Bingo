@@ -123,7 +123,17 @@ function andList(items: string[]): string {
        largest square that fits what is left (container units on .game__play). */
     @media (max-height:700px){.topbar--game{height:calc(52px + env(safe-area-inset-top))}}
     @media (max-height:600px){.topbar--game{height:calc(48px + env(safe-area-inset-top))}}
-    @container app (max-width:359px){.topbar--game .room-id .eyebrow{display:none}}
+    /* The narrowest phones: back, code, seats, invite, reactions and the menu share 320 px, so "Room" goes and the rest tightens a little (room bars only: these styles stay loaded after leaving). */
+    @container app (max-width:359px){
+      .topbar--room .room-id .eyebrow{display:none}
+      .topbar--room{gap:4px;padding-right:8px}
+      .topbar--room .spacer{display:none}
+      .topbar--room .room-id{flex:1 1 auto}
+      .topbar--room .icon-btn{width:40px;height:40px}
+      .topbar--room .pill{height:40px;padding:0 10px;gap:4px}
+      .topbar--room.topbar--back .icon-btn--plain{width:36px}
+      .topbar--room .room-id b{font-size:20px;letter-spacing:.02em}
+    }
     .main.game{gap:8px;padding-top:4px;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
     .game__side{display:contents}
     .game__rules,.game__host,.game__quit-more,.board-head__t{display:none}
@@ -172,7 +182,7 @@ function andList(items: string[]): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (state(); as s) {
-      <header class="topbar" [class.topbar--back]="s.status === 'setup' && !isGuest()" [class.topbar--game]="s.status === 'in_progress'">
+      <header class="topbar topbar--room" [class.topbar--back]="s.status === 'setup' && !isGuest()" [class.topbar--game]="s.status === 'in_progress'">
         @if (s.status === 'setup' && !isGuest()) {
           <button type="button" class="icon-btn icon-btn--plain" aria-label="Back to lobby, you stay in the room" (click)="backToLobby()">
             <svg icon="back" />
@@ -413,7 +423,7 @@ function andList(items: string[]): string {
         }
       }
     } @else {
-      <header class="topbar">
+      <header class="topbar topbar--room">
         <div class="room-id"><span class="eyebrow">Room</span><b>{{ roomCode }}</b></div>
       </header>
       <app-connection-banner />

@@ -126,6 +126,36 @@ async function expectFits(page: Page, who: string, plays: boolean, testInfo: Tes
   }
 }
 
+/**
+ * The setup screen's top bar on the narrowest phone: back, room code, seat
+ * count, invite, reactions and the menu all fit side by side, nothing cut off.
+ */
+async function expectSetupTopbarFits(page: Page, who: string, testInfo: TestInfo): Promise<void> {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const at = `${who} setup at 320x568`;
+  await expect(page.getByRole('button', { name: 'Send a reaction' }), `${at}: reactions button`).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath(`fit-setup-${who}-320x568.png`) });
+  const bar = await page.evaluate(() => {
+    const header = document.querySelector('header.topbar')!;
+    // Each part of the bar; reactions and the menu are components, so take their buttons.
+    const parts = Array.from(header.children)
+      .flatMap((el) => (el.tagName.startsWith('APP-') ? Array.from(el.querySelectorAll(':scope > button')) : [el]))
+      .filter((el) => !el.classList.contains('spacer') && el.getBoundingClientRect().width > 0)
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { name: el.className || el.tagName, left: r.left, right: r.right };
+      });
+    const code = header.querySelector<HTMLElement>('.room-id b')!;
+    return { innerW: window.innerWidth, docW: document.scrollingElement!.scrollWidth, parts, codeClipped: code.scrollWidth > code.clientWidth || code.getBoundingClientRect().right > code.parentElement!.getBoundingClientRect().right + 0.5 };
+  });
+  expect(bar.docW, `${at}: page scrolls sideways`).toBeLessThanOrEqual(bar.innerW);
+  expect(bar.codeClipped, `${at}: room code cut off`).toBe(false);
+  for (const [i, part] of bar.parts.entries()) {
+    expect(part.left >= 0 && part.right <= bar.innerW + 0.5, `${at}: ${part.name} on screen`).toBe(true);
+    if (i > 0) expect(part.left, `${at}: ${part.name} overlaps ${bar.parts[i - 1].name}`).toBeGreaterThanOrEqual(bar.parts[i - 1].right - 0.5);
+  }
+}
+
 /** Calls `count` numbers: whoever holds the turn calls the first open number on their board. */
 async function fillHistory(everyone: Player[], count: number): Promise<void> {
   for (let i = 0; i < count; i++) {
@@ -188,6 +218,8 @@ test('the play screen fits every window without scrolling, for every role', asyn
 
   // A full room: eight players, all ready with their dealt boards.
   await gatherParty(ava, everyone.slice(1), 8);
+  await expectSetupTopbarFits(ben.page, 'player', testInfo);
+  await expectSetupTopbarFits(ava.page, 'host', testInfo);
   for (const p of everyone) await markReady(p.page);
   await startGame(ava, everyone);
 
