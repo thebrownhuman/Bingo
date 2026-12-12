@@ -42,7 +42,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
         }
         @if (phase() === 'setup') {
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="invite.emit()">
-            <svg icon="qr"></svg>Show invite code
+            <svg icon="qr"></svg>Show QR code
           </button>
         }
         <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="!sound.muted()"

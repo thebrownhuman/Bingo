@@ -14,6 +14,15 @@ import { ToastService } from '../../ui/toast.service';
 import { DialogRef } from '@angular/cdk/dialog';
 import { of } from 'rxjs';
 import { BotLevelDialogComponent } from '../../components/bot-level/bot-level-dialog.component';
+import { QrScannerDialogComponent } from '../../components/qr-scanner/qr-scanner-dialog.component';
+
+async function until(check: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('Timed out waiting');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
 
 class FakeSocket {
   readonly state = signal<PublicPartyState | null>(null);
@@ -190,6 +199,22 @@ describe('LobbyComponent', () => {
   it('shows a carried-over error from the room screen', async () => {
     await setup('player', PROFILE, 'That room is full.');
     expect(text('.lobby__join .field__error')).toBe('That room is full.');
+  });
+
+  it('Scan to join opens the scanner dialog; "type instead" focuses the code box', async () => {
+    await setup();
+    dialogs.open.and.returnValue({ closed: of('type') } as unknown as DialogRef<unknown, unknown>);
+    btn('.js-scan').click();
+    await until(() => dialogs.open.calls.count() > 0 && document.activeElement === el.querySelector('.lobby__join input'));
+    expect(dialogs.open.calls.mostRecent().args[0]).toBe(QrScannerDialogComponent);
+    expect(document.activeElement).toBe(el.querySelector('.lobby__join input'));
+  });
+
+  it('disables Scan to join while in a party', async () => {
+    await setup();
+    socket.liveRoomCode.set('7K4P');
+    await settle();
+    expect(btn('.js-scan').disabled).toBeTrue();
   });
 
   it('offers a way back into a live game and blocks hosting another', async () => {

@@ -55,7 +55,8 @@
             ],
             "scripts": [],
             "allowedCommonJsDependencies": [
-              "qrcode-generator"
+              "qrcode-generator",
+              "jsqr"
             ]
           },
           "configurations": {

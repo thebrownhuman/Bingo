@@ -63,7 +63,7 @@ describe('RoomMenuComponent', () => {
 
   it('offers the invite and Leave party during setup', () => {
     const items = open('setup');
-    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Leave party']);
+    expect(labels(items)).toEqual(['How to play', 'Show QR code', 'Sounds', 'Dark mode', 'Leave party']);
     items[1].click();
     fixture.detectChanges();
     pick('Leave party');
@@ -85,7 +85,7 @@ describe('RoomMenuComponent', () => {
   it('gives the host Remove a player during setup, without End game', () => {
     const items = open('setup', true);
     expect(labels(items)).toEqual([
-      'How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Remove a player…', 'Make someone else host…', 'Close party', 'Leave party',
+      'How to play', 'Show QR code', 'Sounds', 'Dark mode', 'Remove a player…', 'Make someone else host…', 'Close party', 'Leave party',
     ]);
     items[4].click();
     fixture.detectChanges();
@@ -95,7 +95,7 @@ describe('RoomMenuComponent', () => {
   it('gives the host Add a bot when a seat is free in setup', () => {
     const items = open('setup', true, false, true);
     expect(labels(items)).toEqual([
-      'How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Add a bot…', 'Remove a player…', 'Make someone else host…', 'Close party', 'Leave party',
+      'How to play', 'Show QR code', 'Sounds', 'Dark mode', 'Add a bot…', 'Remove a player…', 'Make someone else host…', 'Close party', 'Leave party',
     ]);
     items[4].click();
     fixture.detectChanges();
@@ -161,7 +161,7 @@ describe('RoomMenuComponent', () => {
   it('adds Vibration next to Sounds where the phone can vibrate, on by default', () => {
     browser = fakeWindow({ vibrate: () => true });
     const items = open('setup');
-    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Vibration', 'Dark mode', 'Leave party']);
+    expect(labels(items)).toEqual(['How to play', 'Show QR code', 'Sounds', 'Vibration', 'Dark mode', 'Leave party']);
     expect(items[3].getAttribute('role')).toBe('menuitemcheckbox');
     expect(items[3].getAttribute('aria-checked')).toBe('true');
   });
@@ -190,7 +190,7 @@ describe('RoomMenuComponent', () => {
   it('adds Voice after Sounds where the browser can speak, off by default', () => {
     browser = fakeWindow({ speech: {}, vibrate: () => true });
     const items = open('setup');
-    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Voice', 'Vibration', 'Dark mode', 'Leave party']);
+    expect(labels(items)).toEqual(['How to play', 'Show QR code', 'Sounds', 'Voice', 'Vibration', 'Dark mode', 'Leave party']);
     expect(items[3].getAttribute('role')).toBe('menuitemcheckbox');
     expect(items[3].getAttribute('aria-checked')).toBe('false');
   });

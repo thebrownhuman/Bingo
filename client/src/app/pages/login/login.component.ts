@@ -7,6 +7,7 @@ import { FlashService } from '../../core/flash.service';
 import { safeRedirect } from '../../core/invite';
 import { ThemeService } from '../../core/theme.service';
 import { openHowToPlay } from '../../components/how-to-play/how-to-play.component';
+import { openQrScanner } from '../../components/qr-scanner/open-qr-scanner';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { ButtonComponent } from '../../ui/button.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
@@ -63,6 +64,7 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
                    autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" />
           </app-field>
           <button type="submit" class="btn btn--primary btn--block js-code-next">Next</button>
+          <button type="button" class="btn btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
           <button type="button" class="btn btn--ghost btn--block js-code-back" (click)="closeGuest()">Back to sign in</button>
         </form>
       } @else {
@@ -90,6 +92,7 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
           <p class="auth__foot">No account? Your host adds players.</p>
           <p class="guest-or" aria-hidden="true">or</p>
           <button #guestButton type="button" class="btn btn--block js-play-guest" (click)="openGuest()">Play as guest</button>
+          <button type="button" class="btn btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
           <p class="auth__foot">Have a room code from a friend? Guests play in that room only; nothing is saved.</p>
         </form>
       }
@@ -139,6 +142,15 @@ export class LoginComponent {
   closeGuest(): void {
     this.guestStep.set(false);
     this.focusAfterRender(() => this.guestButton());
+  }
+
+  /**
+   * "Scan to join" for signed-out visitors: a good scan goes to the invite
+   * link's screen (name, or sign in). "Type instead" opens the room-code step.
+   */
+  async scanToJoin(): Promise<void> {
+    const outcome = await openQrScanner(this.dialogs);
+    if (outcome === 'type' || outcome === 'unavailable') this.openGuest();
   }
 
   /** Typed or pasted: tidy it in place (a pasted invite link becomes its code) and flag bad characters at once. */
