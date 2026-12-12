@@ -18,6 +18,8 @@ import { startPresenceWatchdog } from './presenceWatchdog';
 import { registerReactionHandlers } from './reactions';
 import { refreshGodModeGrant, registerGodModeHandlers } from '../godmode/godMode';
 import { onGodModeGranted } from '../godmode/godModeGrants';
+import { pushStore } from '../push/push.store';
+import { INVITE_RATE_ERROR, INVITE_TTL_MS, InviteLimiter, InviteReceivedEvent, inviteAlert, inviteBlock, pickInviteRecipients } from '../invite/invite.online';
 
 /** How often to scan every party for players whose heartbeat has gone stale. Kept well under the heartbeat timeout so "away" shows up within about a second of actually going stale. */
 const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
@@ -27,6 +29,10 @@ export interface SocketOptions {
   presenceWatchdogIntervalMs?: number;
   /** Where push alerts go; defaults to pushService (a no-op while push is off). Tests pass a spy. */
   pushSend?: (userId: string, alert: PushAlert) => void;
+  /** Whether the account has a device to push to; defaults to the push store (false while push is off). Tests pass a stub. */
+  pushHasDevice?: (userId: string) => boolean;
+  /** Rate limits for "Invite everyone online"; tests pass one with short windows. */
+  inviteLimiter?: InviteLimiter;
 }
 
 interface AuthedSocket extends Socket {
@@ -181,11 +187,18 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       }
     },
     isLooking: (userId) => {
-      const socketId = sessionRegistry.activeSocketId(userId);
-      const socket = socketId ? (io.sockets.sockets.get(socketId) as AuthedSocket | undefined) : undefined;
-      return !!socket && socket.connected && !socket.pageHidden;
+      const socket = activeSocketOf(userId);
+      return !!socket && !socket.pageHidden;
     },
   });
+  const pushHasDevice = options.pushHasDevice ?? ((userId: string) => pushService.enabled && pushStore.list(userId).length > 0);
+  const inviteLimiter = options.inviteLimiter ?? new InviteLimiter();
+  /** The account's active socket, if it is still connected. */
+  const activeSocketOf = (userId: string): AuthedSocket | undefined => {
+    const socketId = sessionRegistry.activeSocketId(userId);
+    const socket = socketId ? (io.sockets.sockets.get(socketId) as AuthedSocket | undefined) : undefined;
+    return socket && socket.connected && !socket.revoked ? socket : undefined;
+  };
   const stopPushAlerts = gameEngine.subscribe({
     stateChange: (party) => pushAlerts.onStateChange(party),
     partyClosed: (roomCode) => pushAlerts.forget(roomCode),
@@ -499,6 +512,54 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         reattach();
         ack({ ok: false, error: errorMessage(err) });
       }
+    });
+
+    /**
+     * Invite everyone online (host only, in setup, not practice, a seat
+     * free). Every other signed-in account with an active socket that isn't
+     * seated here or playing a game elsewhere hears `invite:received`; one
+     * whose page is hidden also gets a push alert, if it has a device. The
+     * host learns only how many were asked. Rate limited per room and per
+     * host; a refusal carries `retryAfterMs`. An invite that reached nobody
+     * doesn't count against the limits.
+     *   emit `party:inviteOnline` `{ roomCode }`  ack `{ ok: true, invited }` | `{ ok: false, error, retryAfterMs? }`
+     */
+    onActiveSession('party:inviteOnline', (payload: { roomCode?: unknown }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
+      const party = partyStore.get(payload.roomCode);
+      if (!party) {
+        ack({ ok: false, error: missingRoomError(payload.roomCode) });
+        return;
+      }
+      const blocked = inviteBlock(party, user.userId);
+      if (blocked) {
+        ack({ ok: false, error: blocked });
+        return;
+      }
+      const roomKey = `${party.roomCode}:${party.createdAt}`;
+      const retryAfterMs = inviteLimiter.retryAfterMs(roomKey, user.userId);
+      if (retryAfterMs > 0) {
+        ack({ ok: false, error: INVITE_RATE_ERROR, retryAfterMs });
+        return;
+      }
+      const fromName = party.players.get(user.userId)?.displayName ?? user.displayName;
+      const event: InviteReceivedEvent = { roomCode: party.roomCode, fromName, expiresAt: Date.now() + INVITE_TTL_MS };
+      let invited = 0;
+      for (const userId of pickInviteRecipients(sessionRegistry.activeUserIds(), party, user.userId, partyStore.all())) {
+        const target = activeSocketOf(userId);
+        if (!target || target.guestPass) continue;
+        target.emit('invite:received', event);
+        invited += 1;
+        if (target.pageHidden && pushHasDevice(userId)) {
+          try {
+            pushSend(userId, inviteAlert(fromName, party.roomCode));
+          } catch (err) {
+            console.error('[push] invite alert failed:', err);
+          }
+        }
+      }
+      if (invited > 0) inviteLimiter.record(roomKey, user.userId);
+      ack({ ok: true, invited });
     });
 
     onActiveSession('party:join', (payload: { roomCode?: unknown }, ack) => {

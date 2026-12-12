@@ -12,6 +12,10 @@ export const sessionRegistry = {
   claim(userId: string, socketId: string): void {
     activeSocketByUser.set(userId, socketId);
   },
+  /** Every account (and guest pass) with an active socket right now. */
+  activeUserIds(): string[] {
+    return [...activeSocketByUser.keys()];
+  },
   releaseIfCurrent(userId: string, socketId: string): void {
     if (activeSocketByUser.get(userId) === socketId) {
       activeSocketByUser.delete(userId);
