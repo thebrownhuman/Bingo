@@ -161,9 +161,10 @@ async function startGame(roomCode: string, host: TestClient, players: TestClient
   await waitUntil(() => players.every((c) => c.latest()?.status === 'in_progress'), 'game started');
 }
 
-/** Puts the game at the CALLED position, as if those numbers had been called, and tells everyone. */
-async function seedCalls(roomCode: string, players: TestClient[]): Promise<void> {
+/** Puts the game at the CALLED position, as if those numbers had been called, and tells everyone; `turnOf` then holds the turn. */
+async function seedCalls(roomCode: string, players: TestClient[], turnOf?: TestClient): Promise<void> {
   const party = partyStore.get(roomCode)!;
+  if (turnOf) party.currentTurnIndex = party.turnOrder.indexOf(turnOf.userId);
   party.calledNumbers = [...CALLED];
   party.calls = CALLED.map((number, i) => ({ number, byUserId: party.turnOrder[i % party.turnOrder.length], auto: false, at: 1_000 + i }));
   for (const p of party.players.values()) p.linesCompleted = countCompletedLines(p.layout, party.calledNumbers);
@@ -503,9 +504,10 @@ describe('swap power: winning', () => {
 });
 
 describe('suggestions', () => {
-  /** What the server would suggest to `userId` right now, worked out straight from the room. */
+  /** What the server would suggest to `userId` right now, worked out straight from the room (nothing off their turn). */
   function expected(roomCode: string, userId: string) {
     const party = partyStore.get(roomCode)!;
+    if (party.turnOrder[party.currentTurnIndex] !== userId) return { best: null, avoid: [] };
     const seats = party.turnOrder
       .map((id) => party.players.get(id)!)
       .filter((p) => !p.quit)
@@ -520,7 +522,7 @@ describe('suggestions', () => {
     powers.add(holder.userId);
     const roomCode = await partyOf(host, holder, p3);
     await startGame(roomCode, host, [host, holder, p3], new Map([[host, NO_LINES], [p3, NO_LINES]]));
-    await seedCalls(roomCode, [host, holder, p3]);
+    await seedCalls(roomCode, [host, holder, p3], holder);
     const others = [host, p3];
 
     // Off at the start of the game.
@@ -556,20 +558,37 @@ describe('suggestions', () => {
     await waitUntil(() => holder.latest()!.yourSuggestion !== undefined, 'suggestion');
     expect(holder.latest()!.yourSuggestion).toEqual(expected(roomCode, holder.userId));
 
-    // A few calls, whoever's turn it is: each push to the holder carries a fresh suggestion.
+    // A few calls, whoever's turn it is: each push to the holder carries a fresh
+    // suggestion on their turn, and an empty one (the switch still on) off it.
+    const turns = new Set<boolean>();
     for (let i = 0; i < 4; i++) {
       const party = partyStore.get(roomCode)!;
-      const turn = party.turnOrder[party.currentTurnIndex];
-      const caller = turn === host.userId ? host : holder;
-      const number = holder.latest()!.yourSuggestion!.best!;
+      const holderTurn = party.turnOrder[party.currentTurnIndex] === holder.userId;
+      turns.add(holderTurn);
+      const caller = holderTurn ? holder : host;
+      const suggestion = holder.latest()!.yourSuggestion!;
+      if (holderTurn) expect(suggestion.best).not.toBeNull();
+      else expect(suggestion).toEqual({ best: null, avoid: [] });
+      const number = suggestion.best ?? Array.from({ length: 25 }, (_, k) => k + 1).find((n) => !party.calledNumbers.includes(n))!;
       const count = holder.states.length;
       expect((await caller.emit('game:call', { roomCode, number })).ok).toBe(true);
       await waitUntil(() => holder.states.length > count && holder.latest()!.calledNumbers.length === i + 1, 'call seen');
       expect(holder.latest()!.yourSuggestion).toEqual(expected(roomCode, holder.userId));
       expect(holder.latest()!.calledNumbers).not.toContain(holder.latest()!.yourSuggestion!.best);
     }
+    expect([...turns].sort()).toEqual([false, true]);
 
-    // A swap changes the holder's board: the suggestion follows it.
+    // A swap changes the holder's board: the suggestion follows it (on their turn).
+    {
+      const party = partyStore.get(roomCode)!;
+      if (party.turnOrder[party.currentTurnIndex] !== holder.userId) {
+        const count = holder.states.length;
+        const number = Array.from({ length: 25 }, (_, k) => k + 1).find((n) => !party.calledNumbers.includes(n))!;
+        expect((await host.emit('game:call', { roomCode, number })).ok).toBe(true);
+        await waitUntil(() => holder.states.length > count, 'turn passed');
+      }
+    }
+    expect(holder.latest()!.yourSuggestion!.best).not.toBeNull();
     expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
     const uncalled = partyStore.get(roomCode)!.players.get(holder.userId)!.layout.findIndex((n) => !partyStore.get(roomCode)!.calledNumbers.includes(n!));
     const count = holder.states.length;
@@ -664,7 +683,7 @@ describe('suggestions', () => {
     powers.add(holder.userId);
     const roomCode = await partyOf(host, holder);
     await startGame(roomCode, host, [host, holder], new Map([[host, NO_LINES]]));
-    await seedCalls(roomCode, [host, holder]);
+    await seedCalls(roomCode, [host, holder], holder);
     expect((await holder.emit('party:godSuggest', { roomCode, on: true })).ok).toBe(true);
     await waitUntil(() => holder.latest()!.yourSuggestion?.best === 25, 'suggests the win');
     const party = partyStore.get(roomCode)!;

@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { seededRng, shuffleWith } from '../bot/bot.strategy';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { chooseCall, seededRng, shuffleWith } from '../bot/bot.strategy';
 import { countCompletedLines } from '../game/board.util';
 import type { BotLevel, PartyState, PlayerState } from '../types';
 import { AVOID_CAP, SuggestSeat, computeSuggestion, suggestionFor } from './godSuggest';
+
+// The real bot strategy, watched: the time-budget test counts modelled bot calls.
+vi.mock('../bot/bot.strategy', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../bot/bot.strategy')>();
+  return { ...actual, chooseCall: vi.fn(actual.chooseCall) };
+});
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
 /**
@@ -126,6 +132,43 @@ describe('computeSuggestion', () => {
     }
   });
 
+  it('checks the time budget before every modelled call, even inside one round', () => {
+    const rng = seededRng(7);
+    const ids = Array.from({ length: 8 }, (_, i) => (i === 0 ? 'h' : `bot-${i}`));
+    const seats = ids.map((id, i) => seat(id, shuffleWith(IDENTITY, rng), i === 0 ? null : 'hard'));
+    const called = shuffleWith(IDENTITY, rng).slice(0, 6);
+    const input = { holderId: 'h', seats, calls: calls(called, ids) };
+    const full = computeSuggestion(input, () => 0);
+    expect(full.best).not.toBeNull();
+
+    // A clock that passes the budget right after the first bot's call: the
+    // round stops there, the position reached is scored, and nothing more runs.
+    vi.mocked(chooseCall).mockClear();
+    let reads = 0;
+    const s = computeSuggestion(input, () => (reads++ < 2 ? 0 : 1_000));
+    expect(vi.mocked(chooseCall)).toHaveBeenCalledTimes(1);
+    expect(s.best).not.toBeNull();
+    expect(called).not.toContain(s.best);
+    expect(s.avoid).not.toContain(s.best);
+  });
+
+  it('models any bot level other than easy and normal as hard', () => {
+    const rng = seededRng(11);
+    for (let trial = 0; trial < 20; trial++) {
+      const layouts = [0, 1, 2].map(() => shuffleWith(IDENTITY, rng));
+      const called = shuffleWith(IDENTITY, rng).slice(0, 5 + trial);
+      const withLevel = (level: BotLevel) => ({
+        holderId: 'h',
+        seats: [seat('h', layouts[0]), seat('b1', layouts[1], level), seat('b2', layouts[2], level)],
+        calls: calls(called, ['h', 'b1', 'b2']),
+      });
+      vi.mocked(chooseCall).mockClear();
+      const slower = computeSuggestion(withLevel('lethal' as BotLevel), () => 0);
+      for (const call of vi.mocked(chooseCall).mock.calls) expect(call[2]).toBe('hard');
+      expect(slower).toEqual(computeSuggestion(withLevel('hard'), () => 0));
+    }
+  });
+
   it('stays well under 20 ms for a full room of hard bots', () => {
     const rng = seededRng(42);
     const ids = Array.from({ length: 8 }, (_, i) => (i === 0 ? 'h' : `bot-${i}`));
@@ -192,6 +235,43 @@ describe('suggestionFor (per-room cache)', () => {
     opponent.quit = true;
     room.turnOrder = ['h'];
     expect(suggestionFor(room, 'h').avoid).toEqual([]);
+  });
+
+  it('a new game in the same room never reuses the last game\'s suggestion', () => {
+    const holder = player('h', [...IDENTITY]);
+    const opponent = player('o', [...NO_LINES]);
+    const room = party([holder, opponent], [...CALLED]);
+    expect(suggestionFor(room, 'h').best).toBe(25);
+
+    // Reset and play again with the same boards, the same seats and turn, and as
+    // many calls as before, but other numbers: the suggestion is worked out afresh.
+    const again = IDENTITY.filter((n) => n !== 25 && n !== 17 && n !== 21 && n !== 23 && n !== 16 && n !== 18).reverse();
+    expect(again).toHaveLength(CALLED.length);
+    expect(again).not.toEqual(CALLED);
+    room.calls = again.map((number, i) => ({ number, byUserId: i % 2 ? 'o' : 'h', auto: false, at: i }));
+    room.calledNumbers = [...again];
+    const fresh = computeSuggestion({
+      holderId: 'h',
+      seats: [seat('h', IDENTITY), seat('o', NO_LINES)],
+      calls: room.calls,
+    });
+    expect(suggestionFor(room, 'h')).toEqual(fresh);
+
+    // A different set of the same size: game 1's tip (25) is not what game 2 gets.
+    const other = IDENTITY.slice(0, CALLED.length);
+    room.calls = other.map((number, i) => ({ number, byUserId: i % 2 ? 'o' : 'h', auto: false, at: i }));
+    room.calledNumbers = [...other];
+    const expectedOther = computeSuggestion({ holderId: 'h', seats: [seat('h', IDENTITY), seat('o', NO_LINES)], calls: room.calls });
+    expect(expectedOther.best).not.toBe(25);
+    expect(suggestionFor(room, 'h')).toEqual(expectedOther);
+  });
+
+  it('is empty off the holder\'s turn, and back on their turn', () => {
+    const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...CALLED]);
+    room.currentTurnIndex = 1;
+    expect(suggestionFor(room, 'h')).toEqual({ best: null, avoid: [] });
+    room.currentTurnIndex = 0;
+    expect(suggestionFor(room, 'h').best).toBe(25);
   });
 
   it('a quit player is never modelled, and their board never counts', () => {

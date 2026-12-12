@@ -28,8 +28,12 @@
  * never in `avoid`, even when every number left is bad.
  *
  * Cost: the lookahead stops after LOOKAHEAD_CANDIDATES numbers or
- * TIME_BUDGET_MS, whichever comes first; results are cached per room, so a
- * push that changes nothing (same calls, turn, boards) costs one key build.
+ * TIME_BUDGET_MS, whichever comes first, and the budget is checked before
+ * every modelled call inside a round too. Any bot level other than easy and
+ * normal is modelled as hard, so a slower level never slows suggestions.
+ * Off the holder's turn nothing is computed (`suggestionFor` returns an empty
+ * suggestion); results are cached per room, so a push that changes nothing
+ * (same calls, turn, boards) costs one key build.
  */
 import { LINES_TO_WIN, NUMBERS_MAX, NUMBERS_MIN } from '../game/board.util';
 import { BotView, CallEntry, LINES, Level, chooseCall, seededRng } from '../bot/bot.strategy';
@@ -214,6 +218,8 @@ function pop(sim: Sim): void {
 /** What `board`'s player calls next in the simulation. */
 function modelCall(sim: Sim, board: Board, uncalled: readonly number[]): number {
   if (board.bot === null) return greedyCall(board, uncalled);
+  // Any slower level a bot may have is modelled as hard: suggestions stay fast.
+  const level: Level = board.bot === 'easy' || board.bot === 'normal' ? board.bot : 'hard';
   const view: BotView = {
     yourLayout: board.layout,
     calledNumbers: sim.called,
@@ -221,7 +227,7 @@ function modelCall(sim: Sim, board: Board, uncalled: readonly number[]): number 
     players: sim.boards.map((b) => ({ userId: b.userId, linesCompleted: b.done, quit: false })),
   };
   try {
-    return chooseCall(view, board.userId, board.bot as Level, seededRng(sim.rngSeed + sim.called.length));
+    return chooseCall(view, board.userId, level, seededRng(sim.rngSeed + sim.called.length));
   } catch {
     return greedyCall(board, uncalled);
   }
@@ -235,11 +241,26 @@ function outcome(sim: Sim): 'solo' | 'co' | 'loss' | null {
   return otherWon ? 'loss' : null;
 }
 
-/** The holder calls `n` (already pushed); everyone else calls once in turn order; score the result. */
-function lookahead(sim: Sim, order: readonly Board[]): number {
+interface Lookahead {
+  value: number;
+  /** False when the time budget ran out before everyone had called. */
+  complete: boolean;
+}
+
+/**
+ * The holder calls `n` (already pushed); everyone else calls once in turn
+ * order; score the result. When `outOfTime` says so before a call, the round
+ * stops there and the position reached is scored.
+ */
+function lookahead(sim: Sim, order: readonly Board[], outOfTime: () => boolean): Lookahead {
   let pushed = 0;
   let value: number | null = null;
+  let complete = true;
   for (const board of order) {
+    if (outOfTime()) {
+      complete = false;
+      break;
+    }
     const uncalled = uncalledOf(sim);
     if (uncalled.length === 0) break;
     push(sim, modelCall(sim, board, uncalled), board.userId);
@@ -262,7 +283,7 @@ function lookahead(sim: Sim, order: readonly Board[]): number {
     value += waiting;
   }
   for (let i = 0; i < pushed; i++) pop(sim);
-  return value;
+  return { value, complete };
 }
 
 /** The suggestion for a position. Pure; `now` is injectable for the time budget. */
@@ -323,11 +344,14 @@ export function computeSuggestion(input: SuggestInput, now: () => number = () =>
     } else {
       best = open[0].n;
       let bestValue = -Infinity;
+      const outOfTime = () => now() - startedAt > TIME_BUDGET_MS;
       for (let i = 0; i < Math.min(open.length, LOOKAHEAD_CANDIDATES); i++) {
-        if (i > 0 && now() - startedAt > TIME_BUDGET_MS) break;
+        if (i > 0 && outOfTime()) break;
         push(sim, open[i].n, holder.userId);
-        const value = lookahead(sim, order);
+        const { value, complete } = lookahead(sim, order, outOfTime);
         pop(sim);
+        // A round cut short is not comparable with full ones: keep what was found.
+        if (!complete && i > 0) break;
         if (value > bestValue) {
           bestValue = value;
           best = open[i].n;
@@ -367,15 +391,24 @@ function seatsOf(party: PartyState): SuggestSeat[] {
   return seats;
 }
 
-/** Everything the suggestion depends on: the calls, the turn, and every board still in play. */
+/**
+ * Everything the suggestion depends on: the called numbers (not just how many:
+ * the party object lives on into the next game), the turn, and every board
+ * still in play.
+ */
 function keyOf(party: PartyState, holderId: string, seats: readonly SuggestSeat[]): string {
-  let key = `${holderId}|${party.calls.length}|${party.currentTurnIndex}`;
+  let key = `${holderId}|${party.calls.map((c) => c.number).join(',')}|${party.currentTurnIndex}`;
   for (const s of seats) key += `|${s.userId}:${s.layout.join(',')}`;
   return key;
 }
 
-/** The holder's suggestion for this game, from the cache when nothing changed. */
+/**
+ * The holder's suggestion for this game, from the cache when nothing changed.
+ * Off the holder's turn it is empty and nothing is computed: the switch still
+ * reads as on, and the work waits for the turn that can use it.
+ */
 export function suggestionFor(party: PartyState, holderId: string): Suggestion {
+  if (party.turnOrder[party.currentTurnIndex] !== holderId) return { best: null, avoid: [] };
   const seats = seatsOf(party);
   const key = keyOf(party, holderId, seats);
   let perRoom = cache.get(party);
