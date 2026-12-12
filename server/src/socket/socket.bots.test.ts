@@ -219,7 +219,7 @@ describe('practice bots over sockets', () => {
     expect((await other.emit('party:join', { roomCode })).ok).toBe(true);
 
     expect(await other.emit('party:addBot', { roomCode, level: 'easy' })).toEqual({ ok: false, error: 'Only the host can add bots.' });
-    expect(await host.emit('party:addBot', { roomCode, level: 'impossible' })).toEqual({ ok: false, error: 'Pick a bot level: easy, normal or hard.' });
+    expect(await host.emit('party:addBot', { roomCode, level: 'impossible' })).toEqual({ ok: false, error: 'Pick a bot level: easy, normal, hard or lethal.' });
     const added = await host.emit('party:addBot', { roomCode, level: 'hard' });
     expect(added.ok).toBe(true);
     await waitUntil(() => other.latest()?.players.some((p) => p.userId === added.botUserId && p.bot?.level === 'hard') ?? false, 'everyone sees the bot');

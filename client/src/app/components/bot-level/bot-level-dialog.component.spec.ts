@@ -19,13 +19,14 @@ describe('BotLevelDialogComponent', () => {
     return { fixture, el: fixture.nativeElement as HTMLElement };
   }
 
-  it('offers the three levels with honest descriptions, Easy picked first', () => {
+  it('offers the four levels with honest descriptions, Easy picked first', () => {
     const { el } = render();
     const labels = Array.from(el.querySelectorAll('.level')).map((l) => `${l.querySelector('b')!.textContent}: ${l.querySelector('small')!.textContent}`);
     expect(labels).toEqual([
       'Easy: Calls numbers at random. Relaxed, good for learning.',
       'Normal: Calls the numbers that help its own board most.',
       'Hard: Normal, plus an edge against predictable boards.',
+      'Lethal: The strongest bot. No peeking, just very hard to beat.',
     ]);
     expect(el.querySelector<HTMLInputElement>('input[value="easy"]')!.checked).toBeTrue();
     expect(el.querySelector('.dialog__title')!.textContent).toBe('Practice vs bot');
@@ -41,5 +42,14 @@ describe('BotLevelDialogComponent', () => {
     expect(ref.close).toHaveBeenCalledWith('hard');
     el.querySelector<HTMLButtonElement>('.js-cancel')!.click();
     expect(ref.close).toHaveBeenCalledWith();
+  });
+
+  it('can pick Lethal', () => {
+    const { fixture, el } = render();
+    el.querySelector<HTMLInputElement>('input[value="lethal"]')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('.level.is-on')!.textContent).toContain('Lethal');
+    el.querySelector<HTMLButtonElement>('.js-confirm')!.click();
+    expect(ref.close).toHaveBeenCalledWith('lethal');
   });
 });

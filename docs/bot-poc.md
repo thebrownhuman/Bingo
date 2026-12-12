@@ -8,7 +8,9 @@ Code: `server/src/bot/` (+ `server/scripts/bot/`).
 
 | file | what |
 |---|---|
-| `bot.strategy.ts` | pure brain: `chooseLayout`, `chooseCall(publicView, selfId, level, rng)`, opponent model, seeded RNG |
+| `bot.strategy.ts` | pure brain: `chooseLayout`, `chooseCall(publicView, selfId, level, rng)`, opponent model |
+| `bot.lethal.ts` | the `lethal` level's caller (see [Lethal](#lethal)) |
+| `bot.rng.ts` | seeded RNG and shuffle |
 | `bot.sim.ts`, `bot.bench.ts` | pure game simulation and benchmark tables (no engine, no timers) |
 | `bot.adapter.ts` | `BotSeat` interface: what a bot sees and does in one seat |
 | `bot.inprocess.ts` | `InProcessHub` + in-process `BotSeat` driving `gameEngine` directly |
@@ -21,10 +23,10 @@ Code: `server/src/bot/` (+ `server/scripts/bot/`).
 Commands (from `server/`):
 
 ```
-npm run bot:bench            # 4000 games per mixed table + 20000 per all-hard table, ~90 s
+npm run bot:bench            # 4000 games per mixed table (20000 for lethal vs hard) + 20000 per all-hard table, ~17 min (lethal tables are most of it)
 npm run bot:bench -- 500     # quicker
 npm run bot:demo             # ~9 s
-npx vitest run src/bot       # 28 tests
+npx vitest run src/bot       # 61 tests
 ```
 
 ## 1. Strategy
@@ -59,6 +61,8 @@ board 63% at 4 players, 100% vs 26% at 8.
   lines through it (a line reaching k marks is worth 3^(k-1), so nearest-
   complete lines first) > cell flexibility (on more lines) > seeded random tie-break.
 - `hard`: `normal` minus a danger score from opponent modelling (below).
+- `lethal`: plays to finish first rather than to complete lines now (see
+  [Lethal](#lethal)).
 
 `chooseCall` only reads the public view (see "Information boundary" below),
 never returns a called number, and throws only when nothing is left to call.
@@ -136,110 +140,187 @@ millisecond per decision. The constructed test: an opponent has called
 
 `npm run bot:bench`, 4000 games per table, fixed seeds. Seat kinds:
 
-- `easy` / `normal` / `hard`: the bot (tuned layout unless `rndLayout`);
+- `easy` / `normal` / `hard` / `lethal`: the bot (tuned layout unless `rndLayout`;
+  `lethal` plays the `edge` layout when another seat is a bot);
 - `random`: random board, random calls;
 - `lowFirst`: random board, always calls the lowest number left;
-- `lazy`: patterned board (1..25 by rows/columns/snake/reversed), calls like `normal`.
+- `lazy`: patterned board (1..25 by rows/columns/snake/reversed), calls like `normal`;
+- `biased`: random board; each call is greedy like `normal` half the time, else
+  a low number (the k-th lowest left with weight e^(-k/1.5)).
 
 Win share = average share of wins per seat of that kind (co-wins split);
 fair share is 1/N. CI is 95% (normal approximation).
 
-Games per table: 4000. Share = average win share per seat of that kind (co-wins split). x fair = share / (1/N).
+Games per table: 4000 unless the games column says more. Share = average win share per seat of that kind (co-wins split). x fair = share / (1/N). "*" = 95% CI excludes the fair share.
 
-| N | table | seat | win share % | 95% CI ± | fair % | x fair |
-|---|---|---|---:|---:|---:|---:|
-| 2 | easy vs 1 random | easy | 49.1 | 1.3 | 50.0 | 0.98 |
-| 2 | easy vs 1 random | random | 50.9 | 1.3 | 50.0 | 1.02 |
-| 2 | easy vs 1 lowFirst | easy | 79.0 | 1.1 | 50.0 | 1.58 |
-| 2 | easy vs 1 lowFirst | lowFirst | 21.0 | 1.1 | 50.0 | 0.42 |
-| 2 | easy vs 1 lazy | easy | 3.2 | 0.4 | 50.0 | 0.06 |
-| 2 | easy vs 1 lazy | lazy | 96.8 | 0.4 | 50.0 | 1.94 |
-| 2 | normal vs 1 random | normal | 97.5 | 0.4 | 50.0 | 1.95 |
-| 2 | normal vs 1 random | random | 2.5 | 0.4 | 50.0 | 0.05 |
-| 2 | normal vs 1 lowFirst | normal | 100.0 | 0.0 | 50.0 | 2.00 |
-| 2 | normal vs 1 lowFirst | lowFirst | 0.0 | 0.0 | 50.0 | 0.00 |
-| 2 | normal vs 1 lazy | normal | 54.2 | 1.4 | 50.0 | 1.08 |
-| 2 | normal vs 1 lazy | lazy | 45.8 | 1.4 | 50.0 | 0.92 |
-| 2 | hard vs 1 random | hard | 97.2 | 0.4 | 50.0 | 1.94 |
-| 2 | hard vs 1 random | random | 2.8 | 0.4 | 50.0 | 0.06 |
-| 2 | hard vs 1 lowFirst | hard | 100.0 | 0.0 | 50.0 | 2.00 |
-| 2 | hard vs 1 lowFirst | lowFirst | 0.0 | 0.0 | 50.0 | 0.00 |
-| 2 | hard vs 1 lazy | hard | 63.7 | 1.4 | 50.0 | 1.27 |
-| 2 | hard vs 1 lazy | lazy | 36.3 | 1.4 | 50.0 | 0.73 |
-| 2 | normal(rndLayout) vs 1 lowFirst | normal(rndLayout) | 97.2 | 0.4 | 50.0 | 1.94 |
-| 2 | normal(rndLayout) vs 1 lowFirst | lowFirst | 2.8 | 0.4 | 50.0 | 0.06 |
-| 2 | hard vs normal | hard | 50.0 | 1.0 | 50.0 | 1.00 |
-| 2 | hard vs normal | normal | 50.0 | 1.0 | 50.0 | 1.00 |
-| 2 | normal vs easy | normal | 94.2 | 0.6 | 50.0 | 1.88 |
-| 2 | normal vs easy | easy | 5.8 | 0.6 | 50.0 | 0.12 |
-| 2 | hard vs easy | hard | 94.8 | 0.5 | 50.0 | 1.90 |
-| 2 | hard vs easy | easy | 5.2 | 0.5 | 50.0 | 0.10 |
-| 4 | easy vs 3 random | easy | 24.4 | 1.1 | 25.0 | 0.98 |
-| 4 | easy vs 3 random | random | 25.2 | 0.4 | 25.0 | 1.01 |
-| 4 | easy vs 3 lowFirst | easy | 94.9 | 0.6 | 25.0 | 3.80 |
-| 4 | easy vs 3 lowFirst | lowFirst | 1.7 | 0.2 | 25.0 | 0.07 |
-| 4 | easy vs 1 lazy + 2 random | easy | 12.8 | 0.8 | 25.0 | 0.51 |
-| 4 | easy vs 1 lazy + 2 random | lazy | 61.8 | 1.3 | 25.0 | 2.47 |
-| 4 | easy vs 1 lazy + 2 random | random | 12.7 | 0.6 | 25.0 | 0.51 |
-| 4 | normal vs 3 random | normal | 63.6 | 1.3 | 25.0 | 2.55 |
-| 4 | normal vs 3 random | random | 12.1 | 0.4 | 25.0 | 0.48 |
-| 4 | normal vs 3 lowFirst | normal | 100.0 | 0.0 | 25.0 | 4.00 |
-| 4 | normal vs 3 lowFirst | lowFirst | 0.0 | 0.0 | 25.0 | 0.00 |
-| 4 | normal vs 1 lazy + 2 random | normal | 44.0 | 1.3 | 25.0 | 1.76 |
-| 4 | normal vs 1 lazy + 2 random | lazy | 41.6 | 1.3 | 25.0 | 1.66 |
-| 4 | normal vs 1 lazy + 2 random | random | 7.2 | 0.4 | 25.0 | 0.29 |
-| 4 | hard vs 3 random | hard | 60.8 | 1.3 | 25.0 | 2.43 |
-| 4 | hard vs 3 random | random | 13.1 | 0.4 | 25.0 | 0.52 |
-| 4 | hard vs 3 lowFirst | hard | 99.9 | 0.1 | 25.0 | 4.00 |
-| 4 | hard vs 3 lowFirst | lowFirst | 0.0 | 0.0 | 25.0 | 0.00 |
-| 4 | hard vs 1 lazy + 2 random | hard | 48.5 | 1.3 | 25.0 | 1.94 |
-| 4 | hard vs 1 lazy + 2 random | lazy | 33.5 | 1.2 | 25.0 | 1.34 |
-| 4 | hard vs 1 lazy + 2 random | random | 9.0 | 0.5 | 25.0 | 0.36 |
-| 4 | normal(rndLayout) vs 3 lowFirst | normal(rndLayout) | 62.9 | 1.3 | 25.0 | 2.52 |
-| 4 | normal(rndLayout) vs 3 lowFirst | lowFirst | 12.4 | 0.4 | 25.0 | 0.49 |
-| 4 | hard, normal, easy, random | hard | 40.9 | 1.2 | 25.0 | 1.64 |
-| 4 | hard, normal, easy, random | normal | 42.1 | 1.2 | 25.0 | 1.68 |
-| 4 | hard, normal, easy, random | easy | 11.0 | 0.7 | 25.0 | 0.44 |
-| 4 | hard, normal, easy, random | random | 6.0 | 0.6 | 25.0 | 0.24 |
-| 4 | hard, normal, lazy, random | hard | 39.0 | 1.2 | 25.0 | 1.56 |
-| 4 | hard, normal, lazy, random | normal | 37.9 | 1.2 | 25.0 | 1.51 |
-| 4 | hard, normal, lazy, random | lazy | 19.4 | 1.0 | 25.0 | 0.78 |
-| 4 | hard, normal, lazy, random | random | 3.7 | 0.5 | 25.0 | 0.15 |
-| 8 | easy vs 7 random | easy | 12.6 | 0.8 | 12.5 | 1.01 |
-| 8 | easy vs 7 random | random | 12.5 | 0.1 | 12.5 | 1.00 |
-| 8 | easy vs 7 lowFirst | easy | 99.5 | 0.2 | 12.5 | 7.96 |
-| 8 | easy vs 7 lowFirst | lowFirst | 0.1 | 0.0 | 12.5 | 0.01 |
-| 8 | easy vs 1 lazy + 6 random | easy | 10.8 | 0.8 | 12.5 | 0.86 |
-| 8 | easy vs 1 lazy + 6 random | lazy | 27.5 | 1.1 | 12.5 | 2.20 |
-| 8 | easy vs 1 lazy + 6 random | random | 10.3 | 0.2 | 12.5 | 0.82 |
-| 8 | normal vs 7 random | normal | 25.7 | 1.1 | 12.5 | 2.06 |
-| 8 | normal vs 7 random | random | 10.6 | 0.2 | 12.5 | 0.85 |
-| 8 | normal vs 7 lowFirst | normal | 100.0 | 0.0 | 12.5 | 8.00 |
-| 8 | normal vs 7 lowFirst | lowFirst | 0.0 | 0.0 | 12.5 | 0.00 |
-| 8 | normal vs 1 lazy + 6 random | normal | 24.3 | 1.1 | 12.5 | 1.95 |
-| 8 | normal vs 1 lazy + 6 random | lazy | 24.3 | 1.1 | 12.5 | 1.94 |
-| 8 | normal vs 1 lazy + 6 random | random | 8.6 | 0.2 | 12.5 | 0.69 |
-| 8 | hard vs 7 random | hard | 25.5 | 1.1 | 12.5 | 2.04 |
-| 8 | hard vs 7 random | random | 10.6 | 0.2 | 12.5 | 0.85 |
-| 8 | hard vs 7 lowFirst | hard | 100.0 | 0.0 | 12.5 | 8.00 |
-| 8 | hard vs 7 lowFirst | lowFirst | 0.0 | 0.0 | 12.5 | 0.00 |
-| 8 | hard vs 1 lazy + 6 random | hard | 25.0 | 1.1 | 12.5 | 2.00 |
-| 8 | hard vs 1 lazy + 6 random | lazy | 19.7 | 1.0 | 12.5 | 1.58 |
-| 8 | hard vs 1 lazy + 6 random | random | 9.2 | 0.2 | 12.5 | 0.74 |
-| 8 | normal(rndLayout) vs 7 lowFirst | normal(rndLayout) | 25.8 | 1.1 | 12.5 | 2.06 |
-| 8 | normal(rndLayout) vs 7 lowFirst | lowFirst | 10.6 | 0.2 | 12.5 | 0.85 |
-| 8 | 2 hard, 2 normal, 2 easy, random, lazy | hard | 18.2 | 0.6 | 12.5 | 1.45 |
-| 8 | 2 hard, 2 normal, 2 easy, random, lazy | normal | 17.0 | 0.6 | 12.5 | 1.36 |
-| 8 | 2 hard, 2 normal, 2 easy, random, lazy | easy | 8.8 | 0.4 | 12.5 | 0.70 |
-| 8 | 2 hard, 2 normal, 2 easy, random, lazy | random | 4.1 | 0.5 | 12.5 | 0.33 |
-| 8 | 2 hard, 2 normal, 2 easy, random, lazy | lazy | 8.1 | 0.7 | 12.5 | 0.65 |
-| 8 | hard, normal, lazy, 5 random | hard | 22.2 | 1.0 | 12.5 | 1.77 |
-| 8 | hard, normal, lazy, 5 random | normal | 23.8 | 1.1 | 12.5 | 1.90 |
-| 8 | hard, normal, lazy, 5 random | lazy | 16.3 | 0.9 | 12.5 | 1.30 |
-| 8 | hard, normal, lazy, 5 random | random | 7.6 | 0.2 | 12.5 | 0.61 |
+| N | table | games | seat | win share % | 95% CI ± | fair % | x fair |
+|---|---|---:|---|---:|---:|---:|---:|
+| 2 | easy vs 1 random | 4000 | easy | 49.1 | 1.3 | 50.0 | 0.98 |
+| 2 | easy vs 1 random | 4000 | random | 50.9 | 1.3 | 50.0 | 1.02 |
+| 2 | easy vs 1 lowFirst | 4000 | easy | 79.0 * | 1.1 | 50.0 | 1.58 |
+| 2 | easy vs 1 lowFirst | 4000 | lowFirst | 21.0 * | 1.1 | 50.0 | 0.42 |
+| 2 | easy vs 1 lazy | 4000 | easy | 3.2 * | 0.4 | 50.0 | 0.06 |
+| 2 | easy vs 1 lazy | 4000 | lazy | 96.8 * | 0.4 | 50.0 | 1.94 |
+| 2 | easy vs 1 biased | 4000 | easy | 27.4 * | 1.2 | 50.0 | 0.55 |
+| 2 | easy vs 1 biased | 4000 | biased | 72.6 * | 1.2 | 50.0 | 1.45 |
+| 2 | normal vs 1 random | 4000 | normal | 97.2 * | 0.4 | 50.0 | 1.94 |
+| 2 | normal vs 1 random | 4000 | random | 2.8 * | 0.4 | 50.0 | 0.06 |
+| 2 | normal vs 1 lowFirst | 4000 | normal | 100.0 * | 0.0 | 50.0 | 2.00 |
+| 2 | normal vs 1 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 50.0 | 0.00 |
+| 2 | normal vs 1 lazy | 4000 | normal | 56.1 * | 1.4 | 50.0 | 1.12 |
+| 2 | normal vs 1 lazy | 4000 | lazy | 43.9 * | 1.4 | 50.0 | 0.88 |
+| 2 | normal vs 1 biased | 4000 | normal | 89.5 * | 0.8 | 50.0 | 1.79 |
+| 2 | normal vs 1 biased | 4000 | biased | 10.5 * | 0.8 | 50.0 | 0.21 |
+| 2 | hard vs 1 random | 4000 | hard | 97.4 * | 0.4 | 50.0 | 1.95 |
+| 2 | hard vs 1 random | 4000 | random | 2.6 * | 0.4 | 50.0 | 0.05 |
+| 2 | hard vs 1 lowFirst | 4000 | hard | 100.0 * | 0.0 | 50.0 | 2.00 |
+| 2 | hard vs 1 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 50.0 | 0.00 |
+| 2 | hard vs 1 lazy | 4000 | hard | 64.2 * | 1.3 | 50.0 | 1.28 |
+| 2 | hard vs 1 lazy | 4000 | lazy | 35.8 * | 1.3 | 50.0 | 0.72 |
+| 2 | hard vs 1 biased | 4000 | hard | 89.8 * | 0.8 | 50.0 | 1.80 |
+| 2 | hard vs 1 biased | 4000 | biased | 10.2 * | 0.8 | 50.0 | 0.20 |
+| 2 | lethal vs 1 random | 4000 | lethal | 97.8 * | 0.4 | 50.0 | 1.96 |
+| 2 | lethal vs 1 random | 4000 | random | 2.2 * | 0.4 | 50.0 | 0.04 |
+| 2 | lethal vs 1 lowFirst | 4000 | lethal | 100.0 * | 0.0 | 50.0 | 2.00 |
+| 2 | lethal vs 1 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 50.0 | 0.00 |
+| 2 | lethal vs 1 lazy | 4000 | lethal | 66.6 * | 1.2 | 50.0 | 1.33 |
+| 2 | lethal vs 1 lazy | 4000 | lazy | 33.4 * | 1.2 | 50.0 | 0.67 |
+| 2 | lethal vs 1 biased | 4000 | lethal | 92.4 * | 0.7 | 50.0 | 1.85 |
+| 2 | lethal vs 1 biased | 4000 | biased | 7.6 * | 0.7 | 50.0 | 0.15 |
+| 2 | normal(rndLayout) vs 1 lowFirst | 4000 | normal(rndLayout) | 97.3 * | 0.4 | 50.0 | 1.95 |
+| 2 | normal(rndLayout) vs 1 lowFirst | 4000 | lowFirst | 2.7 * | 0.4 | 50.0 | 0.05 |
+| 2 | lethal vs hard | 20000 | lethal | 57.5 * | 0.6 | 50.0 | 1.15 |
+| 2 | lethal vs hard | 20000 | hard | 42.5 * | 0.6 | 50.0 | 0.85 |
+| 2 | lethal vs normal | 4000 | lethal | 56.5 * | 1.3 | 50.0 | 1.13 |
+| 2 | lethal vs normal | 4000 | normal | 43.5 * | 1.3 | 50.0 | 0.87 |
+| 2 | hard vs normal | 4000 | hard | 49.6 | 1.0 | 50.0 | 0.99 |
+| 2 | hard vs normal | 4000 | normal | 50.4 | 1.0 | 50.0 | 1.01 |
+| 2 | normal vs easy | 4000 | normal | 94.5 * | 0.5 | 50.0 | 1.89 |
+| 2 | normal vs easy | 4000 | easy | 5.5 * | 0.5 | 50.0 | 0.11 |
+| 2 | hard vs easy | 4000 | hard | 94.8 * | 0.5 | 50.0 | 1.90 |
+| 2 | hard vs easy | 4000 | easy | 5.2 * | 0.5 | 50.0 | 0.10 |
+| 3 | lethal vs 2 hard | 4000 | lethal | 31.4 * | 0.7 | 33.3 | 0.94 |
+| 3 | lethal vs 2 hard | 4000 | hard | 34.3 * | 0.4 | 33.3 | 1.03 |
+| 3 | lethal, hard, biased | 4000 | lethal | 48.4 * | 1.3 | 33.3 | 1.45 |
+| 3 | lethal, hard, biased | 4000 | hard | 43.3 * | 1.2 | 33.3 | 1.30 |
+| 3 | lethal, hard, biased | 4000 | biased | 8.3 * | 0.7 | 33.3 | 0.25 |
+| 3 | lethal, hard, lazy | 4000 | lethal | 44.4 * | 1.3 | 33.3 | 1.33 |
+| 3 | lethal, hard, lazy | 4000 | hard | 41.6 * | 1.3 | 33.3 | 1.25 |
+| 3 | lethal, hard, lazy | 4000 | lazy | 14.0 * | 0.8 | 33.3 | 0.42 |
+| 4 | easy vs 3 random | 4000 | easy | 26.0 | 1.1 | 25.0 | 1.04 |
+| 4 | easy vs 3 random | 4000 | random | 24.7 | 0.4 | 25.0 | 0.99 |
+| 4 | easy vs 3 lowFirst | 4000 | easy | 95.0 * | 0.6 | 25.0 | 3.80 |
+| 4 | easy vs 3 lowFirst | 4000 | lowFirst | 1.7 * | 0.2 | 25.0 | 0.07 |
+| 4 | easy vs 1 lazy + 2 random | 4000 | easy | 13.3 * | 0.9 | 25.0 | 0.53 |
+| 4 | easy vs 1 lazy + 2 random | 4000 | lazy | 62.6 * | 1.3 | 25.0 | 2.50 |
+| 4 | easy vs 1 lazy + 2 random | 4000 | random | 12.0 * | 0.5 | 25.0 | 0.48 |
+| 4 | easy vs 3 biased | 4000 | easy | 26.2 * | 1.2 | 25.0 | 1.05 |
+| 4 | easy vs 3 biased | 4000 | biased | 24.6 * | 0.4 | 25.0 | 0.98 |
+| 4 | normal vs 3 random | 4000 | normal | 62.8 * | 1.3 | 25.0 | 2.51 |
+| 4 | normal vs 3 random | 4000 | random | 12.4 * | 0.4 | 25.0 | 0.50 |
+| 4 | normal vs 3 lowFirst | 4000 | normal | 100.0 * | 0.0 | 25.0 | 4.00 |
+| 4 | normal vs 3 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 25.0 | 0.00 |
+| 4 | normal vs 1 lazy + 2 random | 4000 | normal | 44.9 * | 1.3 | 25.0 | 1.79 |
+| 4 | normal vs 1 lazy + 2 random | 4000 | lazy | 41.7 * | 1.3 | 25.0 | 1.67 |
+| 4 | normal vs 1 lazy + 2 random | 4000 | random | 6.7 * | 0.4 | 25.0 | 0.27 |
+| 4 | normal vs 3 biased | 4000 | normal | 63.4 * | 1.3 | 25.0 | 2.54 |
+| 4 | normal vs 3 biased | 4000 | biased | 12.2 * | 0.4 | 25.0 | 0.49 |
+| 4 | hard vs 3 random | 4000 | hard | 61.4 * | 1.3 | 25.0 | 2.46 |
+| 4 | hard vs 3 random | 4000 | random | 12.9 * | 0.4 | 25.0 | 0.51 |
+| 4 | hard vs 3 lowFirst | 4000 | hard | 100.0 * | 0.0 | 25.0 | 4.00 |
+| 4 | hard vs 3 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 25.0 | 0.00 |
+| 4 | hard vs 1 lazy + 2 random | 4000 | hard | 48.9 * | 1.3 | 25.0 | 1.96 |
+| 4 | hard vs 1 lazy + 2 random | 4000 | lazy | 34.6 * | 1.2 | 25.0 | 1.39 |
+| 4 | hard vs 1 lazy + 2 random | 4000 | random | 8.2 * | 0.5 | 25.0 | 0.33 |
+| 4 | hard vs 3 biased | 4000 | hard | 63.6 * | 1.3 | 25.0 | 2.54 |
+| 4 | hard vs 3 biased | 4000 | biased | 12.1 * | 0.4 | 25.0 | 0.49 |
+| 4 | lethal vs 3 random | 4000 | lethal | 63.8 * | 1.2 | 25.0 | 2.55 |
+| 4 | lethal vs 3 random | 4000 | random | 12.1 * | 0.4 | 25.0 | 0.48 |
+| 4 | lethal vs 3 lowFirst | 4000 | lethal | 100.0 * | 0.0 | 25.0 | 4.00 |
+| 4 | lethal vs 3 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 25.0 | 0.00 |
+| 4 | lethal vs 1 lazy + 2 random | 4000 | lethal | 50.4 * | 1.3 | 25.0 | 2.02 |
+| 4 | lethal vs 1 lazy + 2 random | 4000 | lazy | 34.4 * | 1.2 | 25.0 | 1.38 |
+| 4 | lethal vs 1 lazy + 2 random | 4000 | random | 7.6 * | 0.4 | 25.0 | 0.30 |
+| 4 | lethal vs 3 biased | 4000 | lethal | 67.9 * | 1.2 | 25.0 | 2.72 |
+| 4 | lethal vs 3 biased | 4000 | biased | 10.7 * | 0.4 | 25.0 | 0.43 |
+| 4 | normal(rndLayout) vs 3 lowFirst | 4000 | normal(rndLayout) | 63.4 * | 1.2 | 25.0 | 2.54 |
+| 4 | normal(rndLayout) vs 3 lowFirst | 4000 | lowFirst | 12.2 * | 0.4 | 25.0 | 0.49 |
+| 4 | lethal vs 3 hard | 8000 | lethal | 23.2 * | 0.4 | 25.0 | 0.93 |
+| 4 | lethal vs 3 hard | 8000 | hard | 25.6 * | 0.1 | 25.0 | 1.02 |
+| 4 | lethal, hard, biased, random | 4000 | lethal | 43.5 * | 1.3 | 25.0 | 1.74 |
+| 4 | lethal, hard, biased, random | 4000 | hard | 39.3 * | 1.2 | 25.0 | 1.57 |
+| 4 | lethal, hard, biased, random | 4000 | biased | 12.9 * | 0.9 | 25.0 | 0.52 |
+| 4 | lethal, hard, biased, random | 4000 | random | 4.4 * | 0.5 | 25.0 | 0.17 |
+| 4 | lethal, hard, normal, lazy | 4000 | lethal | 29.5 * | 0.9 | 25.0 | 1.18 |
+| 4 | lethal, hard, normal, lazy | 4000 | hard | 34.9 * | 1.0 | 25.0 | 1.40 |
+| 4 | lethal, hard, normal, lazy | 4000 | normal | 30.2 * | 0.9 | 25.0 | 1.21 |
+| 4 | lethal, hard, normal, lazy | 4000 | lazy | 5.3 * | 0.5 | 25.0 | 0.21 |
+| 4 | hard, normal, easy, random | 4000 | hard | 41.6 * | 1.2 | 25.0 | 1.66 |
+| 4 | hard, normal, easy, random | 4000 | normal | 41.0 * | 1.2 | 25.0 | 1.64 |
+| 4 | hard, normal, easy, random | 4000 | easy | 11.7 * | 0.8 | 25.0 | 0.47 |
+| 4 | hard, normal, easy, random | 4000 | random | 5.8 * | 0.6 | 25.0 | 0.23 |
+| 4 | hard, normal, lazy, random | 4000 | hard | 39.7 * | 1.2 | 25.0 | 1.59 |
+| 4 | hard, normal, lazy, random | 4000 | normal | 37.4 * | 1.2 | 25.0 | 1.50 |
+| 4 | hard, normal, lazy, random | 4000 | lazy | 19.0 * | 1.0 | 25.0 | 0.76 |
+| 4 | hard, normal, lazy, random | 4000 | random | 3.9 * | 0.5 | 25.0 | 0.16 |
+| 8 | easy vs 7 random | 4000 | easy | 12.2 | 0.8 | 12.5 | 0.98 |
+| 8 | easy vs 7 random | 4000 | random | 12.5 | 0.1 | 12.5 | 1.00 |
+| 8 | easy vs 7 lowFirst | 4000 | easy | 99.3 * | 0.2 | 12.5 | 7.94 |
+| 8 | easy vs 7 lowFirst | 4000 | lowFirst | 0.1 * | 0.0 | 12.5 | 0.01 |
+| 8 | easy vs 1 lazy + 6 random | 4000 | easy | 10.3 * | 0.8 | 12.5 | 0.82 |
+| 8 | easy vs 1 lazy + 6 random | 4000 | lazy | 27.0 * | 1.1 | 12.5 | 2.16 |
+| 8 | easy vs 1 lazy + 6 random | 4000 | random | 10.5 * | 0.2 | 12.5 | 0.84 |
+| 8 | easy vs 7 biased | 4000 | easy | 24.0 * | 1.1 | 12.5 | 1.92 |
+| 8 | easy vs 7 biased | 4000 | biased | 10.9 * | 0.2 | 12.5 | 0.87 |
+| 8 | normal vs 7 random | 4000 | normal | 28.1 * | 1.2 | 12.5 | 2.25 |
+| 8 | normal vs 7 random | 4000 | random | 10.3 * | 0.2 | 12.5 | 0.82 |
+| 8 | normal vs 7 lowFirst | 4000 | normal | 100.0 * | 0.0 | 12.5 | 8.00 |
+| 8 | normal vs 7 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 12.5 | 0.00 |
+| 8 | normal vs 1 lazy + 6 random | 4000 | normal | 24.0 * | 1.1 | 12.5 | 1.92 |
+| 8 | normal vs 1 lazy + 6 random | 4000 | lazy | 23.9 * | 1.1 | 12.5 | 1.91 |
+| 8 | normal vs 1 lazy + 6 random | 4000 | random | 8.7 * | 0.2 | 12.5 | 0.69 |
+| 8 | normal vs 7 biased | 4000 | normal | 41.7 * | 1.3 | 12.5 | 3.34 |
+| 8 | normal vs 7 biased | 4000 | biased | 8.3 * | 0.2 | 12.5 | 0.67 |
+| 8 | hard vs 7 random | 4000 | hard | 26.6 * | 1.1 | 12.5 | 2.13 |
+| 8 | hard vs 7 random | 4000 | random | 10.5 * | 0.2 | 12.5 | 0.84 |
+| 8 | hard vs 7 lowFirst | 4000 | hard | 100.0 * | 0.0 | 12.5 | 8.00 |
+| 8 | hard vs 7 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 12.5 | 0.00 |
+| 8 | hard vs 1 lazy + 6 random | 4000 | hard | 24.9 * | 1.1 | 12.5 | 2.00 |
+| 8 | hard vs 1 lazy + 6 random | 4000 | lazy | 19.4 * | 1.0 | 12.5 | 1.55 |
+| 8 | hard vs 1 lazy + 6 random | 4000 | random | 9.3 * | 0.2 | 12.5 | 0.74 |
+| 8 | hard vs 7 biased | 4000 | hard | 41.8 * | 1.3 | 12.5 | 3.34 |
+| 8 | hard vs 7 biased | 4000 | biased | 8.3 * | 0.2 | 12.5 | 0.67 |
+| 8 | lethal vs 7 random | 4000 | lethal | 28.0 * | 1.2 | 12.5 | 2.24 |
+| 8 | lethal vs 7 random | 4000 | random | 10.3 * | 0.2 | 12.5 | 0.82 |
+| 8 | lethal vs 7 lowFirst | 4000 | lethal | 100.0 * | 0.0 | 12.5 | 8.00 |
+| 8 | lethal vs 7 lowFirst | 4000 | lowFirst | 0.0 * | 0.0 | 12.5 | 0.00 |
+| 8 | lethal vs 1 lazy + 6 random | 4000 | lethal | 25.0 * | 1.1 | 12.5 | 2.00 |
+| 8 | lethal vs 1 lazy + 6 random | 4000 | lazy | 19.9 * | 1.0 | 12.5 | 1.59 |
+| 8 | lethal vs 1 lazy + 6 random | 4000 | random | 9.2 * | 0.2 | 12.5 | 0.74 |
+| 8 | lethal vs 7 biased | 4000 | lethal | 45.6 * | 1.3 | 12.5 | 3.65 |
+| 8 | lethal vs 7 biased | 4000 | biased | 7.8 * | 0.2 | 12.5 | 0.62 |
+| 8 | normal(rndLayout) vs 7 lowFirst | 4000 | normal(rndLayout) | 27.0 * | 1.1 | 12.5 | 2.16 |
+| 8 | normal(rndLayout) vs 7 lowFirst | 4000 | lowFirst | 10.4 * | 0.2 | 12.5 | 0.83 |
+| 8 | 2 hard, 2 normal, 2 easy, random, lazy | 4000 | hard | 17.4 * | 0.6 | 12.5 | 1.39 |
+| 8 | 2 hard, 2 normal, 2 easy, random, lazy | 4000 | normal | 17.5 * | 0.6 | 12.5 | 1.40 |
+| 8 | 2 hard, 2 normal, 2 easy, random, lazy | 4000 | easy | 9.0 * | 0.5 | 12.5 | 0.72 |
+| 8 | 2 hard, 2 normal, 2 easy, random, lazy | 4000 | random | 4.4 * | 0.5 | 12.5 | 0.35 |
+| 8 | 2 hard, 2 normal, 2 easy, random, lazy | 4000 | lazy | 7.8 * | 0.7 | 12.5 | 0.63 |
+| 8 | lethal, hard, normal, lazy, 4 random | 4000 | lethal | 21.8 * | 1.0 | 12.5 | 1.74 |
+| 8 | lethal, hard, normal, lazy, 4 random | 4000 | hard | 22.3 * | 1.0 | 12.5 | 1.79 |
+| 8 | lethal, hard, normal, lazy, 4 random | 4000 | normal | 21.1 * | 1.0 | 12.5 | 1.69 |
+| 8 | lethal, hard, normal, lazy, 4 random | 4000 | lazy | 11.4 * | 0.8 | 12.5 | 0.91 |
+| 8 | lethal, hard, normal, lazy, 4 random | 4000 | random | 5.8 * | 0.3 | 12.5 | 0.47 |
+| 8 | hard, normal, lazy, 5 random | 4000 | hard | 22.8 * | 1.0 | 12.5 | 1.82 |
+| 8 | hard, normal, lazy, 5 random | 4000 | normal | 23.4 * | 1.1 | 12.5 | 1.87 |
+| 8 | hard, normal, lazy, 5 random | 4000 | lazy | 17.0 * | 1.0 | 12.5 | 1.36 |
+| 8 | hard, normal, lazy, 5 random | 4000 | random | 7.4 * | 0.2 | 12.5 | 0.59 |
 
 
 ### What it says
+
+(Bullets below are from the phase 1 run; the current table above differs
+only within noise for those rows. `lethal` is covered in [Lethal](#lethal).)
 
 - **`normal` and `hard` crush casual callers**: about 1.95x fair share
   heads-up, 2.5x at 4 players, 2.1x at 8 vs random callers, and 100% vs
@@ -351,6 +432,84 @@ What this means for the rules (product decision, not changed here):
   bot games samey: bots co-win most games. That is fine against humans,
   who are the real audience. If bot-only tables ever appear (spectator demos),
   give bots random boards.
+
+## Lethal
+
+`lethal` (`bot.lethal.ts`) is the strongest fair caller we could build. It
+reads exactly the `BotView` the other levels get. The header comment in the
+file explains each part; in short:
+
+- **The race splits in two.** Opponent boards are random arrangements as far
+  as anyone can tell, so their finish time does not depend on which number we
+  call, while ours does. Lethal estimates when each opponent will finish and
+  plays its own board to maximise P(finish first), a co-win counting half.
+  `hard` maximises lines right now, which is not the same thing.
+- **Endgame, exact.** With 15 or fewer numbers left, a dynamic programme over
+  every subset of its unmarked cells (2^15 states) gives the optimal call.
+- **Opening, soft-min over the 792 five-line combinations**: each cell scores
+  the sum of w^(cells still missing) over the combinations through it
+  (w = 0.1).
+- **Opponent finish times** come from boards sampled to fit their calls and
+  public line counts, then played forward.
+- **Label bias**: a per-opponent mixture "low numbers first with weight
+  e^(-lambda k)" vs "unbiased", fitted from this game's call log. Lethal leaves
+  numbers to opponents who are about to call them anyway.
+- **`hard`'s patterned-board danger model** is kept.
+- **Board**: `exploit`, except against exactly one other bot, where it plays
+  `edge` (`exploit` with two early numbers traded for late ones). See
+  `layoutStyleFor`.
+
+Decision time, measured over 150 games per size against `hard` callers:
+median 0.3-1.7 ms, p99 under 5 ms, max 11.6 ms (budget 20 ms, plus a sample
+cap).
+
+### How strong, and where the ceiling is
+
+An offline oracle (the same dynamic programme over all 2^25 boards, with the
+true finish-time curve) wins **54.6% ± 0.6** against `hard` heads-up on random
+boards. Fair own-board play cannot do much better: the game is mostly luck.
+Lethal reaches about 54% on random boards; with product boards it gets
+**57.5% ± 0.6 vs `hard`** (20000 games), the extra coming from the `edge`
+board.
+
+| table (from the bench above) | lethal | hard |
+|---|---:|---:|
+| 2p vs the other (20000 games) | **57.5 ± 0.6** | 42.5 |
+| 2p vs 1 biased | 92.4 | 89.8 |
+| 2p vs 1 lazy | 66.6 | 64.2 |
+| 2p vs 1 random | 97.8 | 97.4 |
+| 4p vs 3 biased | 67.9 | 63.6 |
+| 8p vs 7 biased | 45.6 | 41.8 |
+| 3p lethal, hard, biased | **48.4** | 43.3 |
+| 3p lethal, hard, lazy | 44.4 | 41.6 |
+| 4p lethal, hard, biased, random | **43.5** | 39.3 |
+| 3p lethal vs 2 hard | 31.4 | 34.3 |
+| 4p lethal vs 3 hard (8000 games) | 23.2 | 25.6 |
+| 4p lethal, hard, normal, lazy | 29.5 | 34.9 (normal 30.2) |
+| 8p lethal, hard, normal, lazy, 4 random | 21.8 | 22.3 |
+
+Lethal beats `hard` wherever people sit at the table. **With two or more other
+bots it does not**: their `exploit` boards all put 1-16 on their five lines,
+so they need the same 16 numbers and co-win together on about call 16. There
+is no outcome left for planning to change: a board that shares their numbers
+can at best join the co-win, and a board that differs (`edge`, random) needs
+calls lethal does not get in time. A test that let lethal sample their boards
+from the true layout distribution changed nothing (30.7% vs 31.4% at 3p).
+That is a bot-only scenario; in the product a person is always seated.
+
+### What did not help
+
+- Full Monte Carlo rollouts per candidate with win/lose outcomes: 44-45% vs
+  `hard`. Taking the max of 25 noisy estimates picks noise. Common random
+  numbers (swapping labels, since opponents are exchangeable over uncalled
+  numbers) helped a little. Decoupled rollouts got 49%, and pruning to the top
+  soft-min candidates about 53%, at many times the cost.
+- Greedy openings plus the exact endgame: about 3 points worse than soft-min
+  openings.
+- Soft-min weight w = 0.25-0.4: about 1 point worse than 0.08-0.15.
+- `edge` against two or more bots: 19.8% vs 23.2% at 4p. Hence "exactly one".
+- A random board for lethal: as good as `edge` against `hard` (58.8%), but
+  about 3 points worse against people.
 
 ## 3. Elastic pool: one brain, many games
 

@@ -64,8 +64,8 @@ export type RecentResult = [at: number, won: 0 | 1];
 export type PartyStatus = 'setup' | 'in_progress' | 'finished';
 
 /** Practice bot strength (see server/src/bot and docs/bot-poc.md). */
-export type BotLevel = 'easy' | 'normal' | 'hard';
-export const BOT_LEVELS: readonly BotLevel[] = ['easy', 'normal', 'hard'];
+export type BotLevel = 'easy' | 'normal' | 'hard' | 'lethal';
+export const BOT_LEVELS: readonly BotLevel[] = ['easy', 'normal', 'hard', 'lethal'];
 
 /** Seconds a present player gets to call before the server calls for them (see room.settings.ts). */
 export type TurnSeconds = 15 | 30 | 60 | 90;

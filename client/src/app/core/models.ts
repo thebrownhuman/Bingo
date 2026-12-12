@@ -11,7 +11,7 @@ export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 
 /** Practice bot strength. */
-export type BotLevel = 'easy' | 'normal' | 'hard';
+export type BotLevel = 'easy' | 'normal' | 'hard' | 'lethal';
 
 /** Seconds a present player has to call before the server calls for them. */
 export type TurnSeconds = 15 | 30 | 60 | 90;

@@ -20,7 +20,7 @@ export function isBotLevel(value: unknown): value is BotLevel {
   return typeof value === 'string' && (BOT_LEVELS as readonly string[]).includes(value);
 }
 
-export const BOT_LEVEL_ERROR = 'Pick a bot level: easy, normal or hard.';
+export const BOT_LEVEL_ERROR = 'Pick a bot level: easy, normal, hard or lethal.';
 export const BOT_HOST_ONLY_ERROR = 'Only the host can add bots.';
 export const BOT_SETUP_ONLY_ERROR = 'Bots can only be added before the game starts.';
 export const BOT_ROOM_FULL_ERROR = 'The room is full.';

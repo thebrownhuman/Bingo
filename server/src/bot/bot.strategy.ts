@@ -18,33 +18,14 @@
  */
 import { LINES_TO_WIN, NUMBERS_MAX, NUMBERS_MIN } from '../game/board.util';
 import type { CallRecord, PublicPlayer } from '../types';
+import { LethalOptions, chooseLethalCall } from './bot.lethal';
+import { Rng, shuffleWith } from './bot.rng';
 
-export type Level = 'easy' | 'normal' | 'hard';
-export const LEVELS: readonly Level[] = ['easy', 'normal', 'hard'];
+export type Level = 'easy' | 'normal' | 'hard' | 'lethal';
+export const LEVELS: readonly Level[] = ['easy', 'normal', 'hard', 'lethal'];
 
-/** A function returning a float in [0, 1), like Math.random. */
-export type Rng = () => number;
-
-/** Small, fast, seedable PRNG (mulberry32). Good enough for games and Monte Carlo; not for anything secret. */
-export function seededRng(seed: number): Rng {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export function shuffleWith<T>(items: readonly T[], rng: Rng): T[] {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
+export type { Rng } from './bot.rng';
+export { seededRng, shuffleWith } from './bot.rng';
 
 // ---------------------------------------------------------------------------
 // Board geometry
@@ -159,7 +140,31 @@ function shapeOf(pos: Int8Array, marks: Int8Array, n: number): number {
  */
 export const HUMAN_EARLY_NUMBERS: readonly number[] = Array.from({ length: 16 }, (_, i) => i + 1);
 
-export type LayoutStyle = 'exploit' | 'random';
+export type LayoutStyle = 'exploit' | 'random' | 'edge';
+
+/** How many of the early numbers the 'edge' layout trades for late ones (2 measured best of 0, 1, 2, 4). */
+export const EDGE_SWAPS = 2;
+
+/**
+ * The board style a bot picks in setup, from what is on screen: which other
+ * seats are bots. Every level plays 'exploit' except `lethal` facing
+ * exactly one other bot, which plays 'edge'.
+ *
+ * Why: the other bots' 'exploit' boards all put 1-16 on their five lines,
+ * so two of them need exactly the same 16 numbers and most of their games
+ * end in a co-win on call 16, whatever either one calls. 'Edge' is
+ * 'exploit' with two of those early numbers swapped for late ones: lethal
+ * then needs two numbers the other bot does not, calls them itself, and
+ * finishes alone more often (lethal vs hard: 51% with 'exploit', 57% with
+ * 'edge'). With two or more other bots it backfires: they call 1-16
+ * between them faster than lethal gets turns for its two late numbers
+ * (lethal vs 3 hard: 24% with 'exploit', 20% with 'edge'). Against people
+ * only, 'exploit' stays, since its low-number edge is worth 1-2 points
+ * more there than 'edge' (see docs/bot-poc.md).
+ */
+export function layoutStyleFor(level: Level, opponentIsBot: readonly boolean[]): LayoutStyle {
+  return level === 'lethal' && opponentIsBot.filter(Boolean).length === 1 ? 'edge' : 'exploit';
+}
 
 /**
  * Picks the bot's board.
@@ -181,6 +186,9 @@ export type LayoutStyle = 'exploit' | 'random';
  * symmetry argument), so the edge is free. It loses only against callers
  * biased the other way (high numbers first), which we have no reason to
  * expect. The benchmark measures both styles.
+ *
+ * 'edge' is 'exploit' with EDGE_SWAPS of the early numbers traded for
+ * late ones; `lethal` plays it against exactly one other bot (see layoutStyleFor).
  */
 export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit'): number[] {
   if (style === 'random') return shuffleWith(ALL_NUMBERS, rng);
@@ -190,6 +198,9 @@ export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit'): number[]
   const early = shuffleWith(HUMAN_EARLY_NUMBERS, rng);
   const earlySet = new Set(HUMAN_EARLY_NUMBERS);
   const late = shuffleWith(ALL_NUMBERS.filter((n) => !earlySet.has(n)), rng);
+  if (style === 'edge') {
+    for (let i = 0; i < EDGE_SWAPS; i++) [early[i], late[i]] = [late[i], early[i]];
+  }
   const layout = new Array<number>(CELLS);
   shuffleWith(union, rng).forEach((cell, i) => (layout[cell] = early[i]));
   others.forEach((cell, i) => (layout[cell] = late[i]));
@@ -448,13 +459,17 @@ export function dangerScores(publicView: BotView, selfId: string, candidates: re
 
 /**
  * The number the bot calls on its turn. Always a legal (uncalled, 1-25)
- * number while any is left; throws only when none is.
+ * number while any is left; throws only when none is. `lethal` lives in
+ * bot.lethal.ts; it gets `hard`'s patterned-board beliefs from here.
  */
-export function chooseCall(publicView: BotView, selfId: string, level: Level, rng: Rng = Math.random): number {
+export function chooseCall(publicView: BotView, selfId: string, level: Level, rng: Rng = Math.random, lethal?: LethalOptions): number {
   const view = toCtx(publicView, selfId);
   const candidates = uncalledNumbers(view.called);
   if (candidates.length === 0) throw new Error('No numbers left to call.');
   if (level === 'easy') return candidates[Math.floor(rng() * candidates.length)];
+  if (level === 'lethal') {
+    return chooseLethalCall(publicView, selfId, rng, lethal, { boards: PATTERNED_LAYOUTS, beliefs: opponentBeliefs(publicView, selfId) });
+  }
   const scores = normalScores(view, candidates);
   if (level === 'hard') {
     const danger = dangerScores(publicView, selfId, candidates);

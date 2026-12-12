@@ -13,9 +13,11 @@ export interface BenchRow {
   share: number;
   ci95: number;
   fair: number;
+  games: number;
 }
 
-const bot = (level: Level, layout: 'exploit' | 'random' = 'exploit'): SeatKind => ({ kind: 'bot', level, layout });
+/** A bot seat; with no layout it picks its board like the live bot (see layoutStyleFor). */
+const bot = (level: Level, layout?: 'exploit' | 'random'): SeatKind => ({ kind: 'bot', level, layout });
 const many = (seat: SeatKind, n: number): SeatKind[] => Array.from({ length: n }, () => seat);
 
 /**
@@ -24,23 +26,44 @@ const many = (seat: SeatKind, n: number): SeatKind[] => Array.from({ length: n }
  * of lazy humans co-wins together almost every game, which says nothing
  * about the bot. One lazy human among random callers is the realistic mix.
  */
-export function benchTables(n: number): { name: string; seats: SeatKind[] }[] {
+export interface BenchTable {
+  name: string;
+  seats: SeatKind[];
+  /** Games multiplier for tables that need a tighter CI (default 1). */
+  scale?: number;
+}
+
+export function benchTables(n: number): BenchTable[] {
   const others = n - 1;
+  if (n === 3) {
+    // Only mixed tables at 3: lethal against hard, with and without a person.
+    return [
+      { name: 'lethal vs 2 hard', seats: [bot('lethal'), bot('hard'), bot('hard')] },
+      { name: 'lethal, hard, biased', seats: [bot('lethal'), bot('hard'), { kind: 'biased' }] },
+      { name: 'lethal, hard, lazy', seats: [bot('lethal'), bot('hard'), { kind: 'lazy' }] },
+    ];
+  }
   const lazyMix = (): SeatKind[] => [{ kind: 'lazy' }, ...many({ kind: 'random' }, n - 2)];
   const lazyName = n === 2 ? '1 lazy' : `1 lazy + ${n - 2} random`;
-  const tables: { name: string; seats: SeatKind[] }[] = [];
+  const tables: BenchTable[] = [];
   for (const level of LEVELS) {
     tables.push({ name: `${level} vs ${others} random`, seats: [bot(level), ...many({ kind: 'random' }, others)] });
     tables.push({ name: `${level} vs ${others} lowFirst`, seats: [bot(level), ...many({ kind: 'lowFirst' }, others)] });
     tables.push({ name: `${level} vs ${lazyName}`, seats: [bot(level), ...lazyMix()] });
+    tables.push({ name: `${level} vs ${others} biased`, seats: [bot(level), ...many({ kind: 'biased' }, others)] });
   }
   // Layout ablation: same caller, random board, against low-first humans.
   tables.push({ name: `normal(rndLayout) vs ${others} lowFirst`, seats: [bot('normal', 'random'), ...many({ kind: 'lowFirst' }, others)] });
   if (n === 2) {
+    tables.push({ name: 'lethal vs hard', seats: [bot('lethal'), bot('hard')], scale: 5 });
+    tables.push({ name: 'lethal vs normal', seats: [bot('lethal'), bot('normal')] });
     tables.push({ name: 'hard vs normal', seats: [bot('hard'), bot('normal')] });
     tables.push({ name: 'normal vs easy', seats: [bot('normal'), bot('easy')] });
     tables.push({ name: 'hard vs easy', seats: [bot('hard'), bot('easy')] });
   } else if (n === 4) {
+    tables.push({ name: 'lethal vs 3 hard', seats: [bot('lethal'), ...many(bot('hard'), 3)], scale: 2 });
+    tables.push({ name: 'lethal, hard, biased, random', seats: [bot('lethal'), bot('hard'), { kind: 'biased' }, { kind: 'random' }] });
+    tables.push({ name: 'lethal, hard, normal, lazy', seats: [bot('lethal'), bot('hard'), bot('normal'), { kind: 'lazy' }] });
     tables.push({ name: 'hard, normal, easy, random', seats: [bot('hard'), bot('normal'), bot('easy'), { kind: 'random' }] });
     tables.push({ name: 'hard, normal, lazy, random', seats: [bot('hard'), bot('normal'), { kind: 'lazy' }, { kind: 'random' }] });
   } else {
@@ -48,18 +71,19 @@ export function benchTables(n: number): { name: string; seats: SeatKind[] }[] {
       name: '2 hard, 2 normal, 2 easy, random, lazy',
       seats: [bot('hard'), bot('hard'), bot('normal'), bot('normal'), bot('easy'), bot('easy'), { kind: 'random' }, { kind: 'lazy' }],
     });
+    tables.push({ name: 'lethal, hard, normal, lazy, 4 random', seats: [bot('lethal'), bot('hard'), bot('normal'), { kind: 'lazy' }, ...many({ kind: 'random' }, 4)] });
     tables.push({ name: 'hard, normal, lazy, 5 random', seats: [bot('hard'), bot('normal'), { kind: 'lazy' }, ...many({ kind: 'random' }, 5)] });
   }
   return tables;
 }
 
-export function runBench(games: number, seed = 2026, sizes: number[] = [2, 4, 8]): BenchRow[] {
+export function runBench(games: number, seed = 2026, sizes: number[] = [2, 3, 4, 8]): BenchRow[] {
   const rows: BenchRow[] = [];
   for (const n of sizes) {
-    for (const { name, seats } of benchTables(n)) {
+    for (const { name, seats, scale = 1 } of benchTables(n)) {
       const rng = seededRng(seed + n * 1000 + rows.length);
-      for (const s of runTable(seats, games, rng)) {
-        rows.push({ players: n, table: name, seat: s.label, share: s.mean, ci95: s.ci95, fair: s.fair });
+      for (const s of runTable(seats, games * scale, rng)) {
+        rows.push({ players: n, table: name, seat: s.label, share: s.mean, ci95: s.ci95, fair: s.fair, games: games * scale });
       }
     }
   }
@@ -69,13 +93,14 @@ export function runBench(games: number, seed = 2026, sizes: number[] = [2, 4, 8]
 export function formatBench(rows: BenchRow[], games: number): string {
   const pct = (x: number) => (100 * x).toFixed(1);
   const lines = [
-    `Games per table: ${games}. Share = average win share per seat of that kind (co-wins split). x fair = share / (1/N).`,
+    `Games per table: ${games} unless the games column says more. Share = average win share per seat of that kind (co-wins split). x fair = share / (1/N). "*" = 95% CI excludes the fair share.`,
     '',
-    '| N | table | seat | win share % | 95% CI ± | fair % | x fair |',
-    '|---|---|---|---:|---:|---:|---:|',
+    '| N | table | games | seat | win share % | 95% CI ± | fair % | x fair |',
+    '|---|---|---:|---|---:|---:|---:|---:|',
   ];
   for (const r of rows) {
-    lines.push(`| ${r.players} | ${r.table} | ${r.seat} | ${pct(r.share)} | ${pct(r.ci95)} | ${pct(r.fair)} | ${(r.share / r.fair).toFixed(2)} |`);
+    const off = Math.abs(r.share - r.fair) > r.ci95 ? ' *' : '';
+    lines.push(`| ${r.players} | ${r.table} | ${r.games} | ${r.seat} | ${pct(r.share)}${off} | ${pct(r.ci95)} | ${pct(r.fair)} | ${(r.share / r.fair).toFixed(2)} |`);
   }
   return lines.join('\n');
 }
