@@ -1,6 +1,6 @@
 import { WritableSignal, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { InstallPromptService } from '../../core/install-prompt.service';
+import { InstallPromptService, IosBrowser } from '../../core/install-prompt.service';
 import { InstallAppComponent } from './install-app.component';
 
 describe('InstallAppComponent', () => {
@@ -9,15 +9,17 @@ describe('InstallAppComponent', () => {
   let install: jasmine.Spy;
   let dismissIosHint: jasmine.Spy;
   let fixture: ComponentFixture<InstallAppComponent>;
+  let service: { iosBrowser: IosBrowser };
 
   beforeEach(() => {
     canInstall = signal(false);
     showIosHint = signal(false);
     install = jasmine.createSpy('install').and.resolveTo(true);
     dismissIosHint = jasmine.createSpy('dismissIosHint').and.callFake(() => showIosHint.set(false));
+    service = { canInstall, showIosHint, install, dismissIosHint, iosBrowser: 'safari' } as { iosBrowser: IosBrowser };
     TestBed.configureTestingModule({
       imports: [InstallAppComponent],
-      providers: [{ provide: InstallPromptService, useValue: { canInstall, showIosHint, install, dismissIosHint } }],
+      providers: [{ provide: InstallPromptService, useFactory: () => service }],
     });
     fixture = TestBed.createComponent(InstallAppComponent);
   });
@@ -47,5 +49,38 @@ describe('InstallAppComponent', () => {
     (hint!.querySelector('.js-dismiss') as HTMLButtonElement).click();
     expect(dismissIosHint).toHaveBeenCalled();
     expect(render().querySelector('.js-ios-hint')).toBeNull();
+  });
+
+  const steps = (browser: IosBrowser) => {
+    service.iosBrowser = browser;
+    showIosHint.set(true);
+    return (render().querySelector('.js-ios-steps')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  };
+
+  it('words the Safari steps for both the iOS 26 ••• menu and the older toolbar', () => {
+    const text = steps('safari');
+    expect(text).toContain('Tap Share');
+    expect(text).toContain('under the ••• button');
+    expect(text).toContain('Add to Home Screen');
+  });
+
+  it('points Chrome on iPhone at the share icon in its address bar, not Safari', () => {
+    const text = steps('chrome');
+    expect(text).toContain('Tap Share in the address bar, then Add to Home Screen');
+    expect(text).not.toContain('•••');
+    expect(text).not.toContain('Safari');
+  });
+
+  it('gives Firefox and Edge their own steps', () => {
+    expect(steps('firefox')).toContain('Share in the address bar (or the menu, then Share)');
+    fixture.destroy();
+    fixture = TestBed.createComponent(InstallAppComponent);
+    expect(steps('edge')).toContain('Tap the menu (•••) at the bottom, then Share');
+  });
+
+  it('sends unknown in-app browsers to Safari with one short line', () => {
+    const text = steps('other');
+    expect(text).toContain('open this page in Safari');
+    expect(text).not.toContain('full screen');
   });
 });

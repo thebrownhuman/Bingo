@@ -36,9 +36,10 @@ design export the visual language was pulled from.
   to someone still connected. Only quitting or being kicked can leave one player to win
   by default. If nobody is connected for 5 minutes the game is closed with no history.
 - **Accounts** are created by an admin in the admin panel (there is no public sign-up).
-- **Guests** can play without an account, but only through a room's invite link or QR
-  (see [Guest join](#guest-join)). They can't host or create rooms, and nothing they
-  play is saved.
+- **Guests** can play without an account, in one room whose code they have: through
+  its invite link or QR, or **Play as guest** on the login page (see
+  [Guest join](#guest-join)). They can't host or create rooms, and nothing they play is
+  saved.
 - **Remember me** on the login page asks the server for a **30-day session token**
   instead of the default 12-hour one. No password is ever stored on the device; older
   builds that saved the password in `localStorage` have it wiped on startup.
@@ -47,8 +48,16 @@ design export the visual language was pulled from.
 
 Someone without an account opens the invite link (`/bingo/join/<CODE>`) or scans its QR.
 Signed out, that page offers **Sign in with an account** or **Join as a guest** with just a
-display name. The plain login page has no guest option, so the invite link is the only
-way in. Guest names follow the account display-name rules (2–20 characters: letters,
+display name.
+
+A stranger who only has the room code (a friend read it out) can also start from the
+login page: **Play as guest**, under the sign-in form, opens a small room-code step.
+It takes the 4 characters in the room-code alphabet (no O, 0, I or 1), upper-cases them
+as typed, turns a pasted invite link into its code and flags bad characters at once,
+then hands over to the same `/join/<CODE>` screen for the name. The code is checked by
+the server only there, with the name, so a wrong code shows "Room not found or not
+joinable." on that screen, with **Use a different room code** to go back to the code
+step. Guest names follow the account display-name rules (2–20 characters: letters,
 numbers, spaces, `_ - . '`), and can't repeat a name already in the room (any case) or
 look like a bot's ("Bot 3"). An account that joins under a seated guest's name keeps it:
 the guest shows as "Name (guest)" from then on and gets a note saying why. A second
@@ -87,11 +96,17 @@ playing. A host who is away mid-game while only guests are connected keeps the h
   refused. A pass whose room is gone is refused at connect (code `guest_pass_ended`).
 - Works with [live rooms across restarts](#5-live-rooms-across-restarts): snapshots keep
   guest seats, and a guest page reconnects after a restart while its pass is valid.
-- **Rate limit:** 20 mint attempts per IP per 15 minutes in the server (every attempt
-  counts, good or bad), keyed by the real client IP as described in
-  [Behind Cloudflare](#6-behind-cloudflare). nginx adds 10/minute per IP (burst 10) on
-  `/bingo/api/guest/join` in front of that. LAN players behind one NAT address share
-  the bucket, which is plenty for a room of 8.
+- **Room-code guess limit:** codes are short (32^4), so the server counts **failed**
+  codes (unknown, closed, started, full or malformed: all the same 404) per client IP
+  and, separately, per device id. 10 failures on either inside 15 minutes and every try
+  from it gets **429 "Too many tries. Wait a few minutes."** (with `Retry-After`) until
+  that window runs out. Successful joins never count and never clear the count, so a
+  whole party behind one home Wi-Fi gets in while a guesser behind it stays stopped.
+  Name problems on a good code (taken, bot-style or badly formed names) don't count.
+  The IP is the real client IP as described in [Behind Cloudflare](#6-behind-cloudflare);
+  the device id is the client's own, so the IP key is the real guard. In memory, so a
+  restart forgets the counts. nginx adds 10/minute per IP (burst 10) on
+  `/bingo/api/guest/join` in front of that.
 - **Kicked guests stay out of that room** for as long as it lives. The room remembers
   the guest's id and a hash of the browser's device id (a random id the app keeps in
   localStorage, also sent on the socket handshake). Both a new pass (403) and a
