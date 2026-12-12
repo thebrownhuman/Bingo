@@ -325,8 +325,9 @@ button{cursor:pointer}
 .code--lg span{width:60px;height:72px;font-size:40px;border-radius:16px;box-shadow:var(--lift-3)}
 .qr{display:grid;place-items:center;padding:12px;background:#FFFFFF;border:var(--bw-edge) solid var(--edge);border-radius:18px;box-shadow:var(--lift-3);width:max-content}
 .qr svg{display:block;width:156px;height:156px}
-.qr--lg svg{width:208px;height:208px}
+.qr--lg svg{width:min(256px,64vw);height:min(256px,64vw)}
 .invite-acts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.invite-acts__wide{grid-column:1/-1}
 
 /* ---------- game over ---------- */
 /* Win confetti: the canvas burst (ConfettiService) normally; still paper pieces under reduced motion. */

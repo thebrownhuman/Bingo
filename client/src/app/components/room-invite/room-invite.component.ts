@@ -6,8 +6,8 @@ import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
 import { AppDialog } from '../../ui/app-dialog.service';
 
-/** Quiet-zone modules around the QR code (the white card adds padding too). */
-const QR_MARGIN = 2;
+/** Quiet-zone modules around the QR code: the 4 the QR spec asks for, all white (the card adds padding too). */
+const QR_MARGIN = 4;
 
 export interface QrSvg {
   /** viewBox for the `<svg>`. */
@@ -75,7 +75,7 @@ export class InviteActions {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (qr(); as q) {
-      <div class="qr" [class.qr--lg]="large()">
+      <div class="qr js-qr" [class.qr--lg]="large()" [attr.data-qr-text]="link()">
         <svg [attr.viewBox]="q.viewBox" role="img" [attr.aria-label]="'QR code for the invite link to room ' + code()"
              shape-rendering="crispEdges"><path [attr.d]="q.path" /></svg>
       </div>
@@ -89,13 +89,16 @@ export class InviteQrComponent {
   readonly code = input.required<string>();
   readonly large = input(false, { transform: booleanAttribute });
   private readonly invite = inject(InviteActions);
+  /** The exact text encoded, also on `data-qr-text` so tests can check it without decoding. */
+  protected readonly link = computed(() => this.invite.link(this.code()));
   protected readonly qr = signal<QrSvg | null>(null);
   protected readonly failed = signal(false);
 
   constructor() {
     effect(() => {
-      const link = this.invite.link(this.code());
+      const link = this.link();
       void this.invite.qr(link).then((qr) => {
+        if (link !== this.link()) return;
         this.qr.set(qr);
         this.failed.set(!qr);
       });
@@ -138,6 +141,7 @@ export class RoomCodeComponent {
       <div class="invite-acts">
         <button type="button" class="btn btn--sm" (click)="invite.copyLink(code())"><svg icon="copy"></svg>Copy link</button>
         <button type="button" class="btn btn--sm" (click)="invite.share(code())"><svg icon="share"></svg>Share</button>
+        <button type="button" class="btn btn--sm invite-acts__wide js-show-qr" (click)="invite.openDialog(dialogs, code())"><svg icon="qr"></svg>Show QR</button>
       </div>
       <app-invite-qr [code]="code()" />
     </section>
@@ -148,6 +152,7 @@ export class RoomInviteComponent {
   /** The 4-character room code. */
   readonly code = input.required<string>();
   protected readonly invite = inject(InviteActions);
+  protected readonly dialogs = inject(AppDialog);
   protected readonly link = computed(() => this.invite.link(this.code()));
 
   protected select(event: FocusEvent): void {
@@ -155,15 +160,19 @@ export class RoomInviteComponent {
   }
 }
 
-/** "Invite to 7K4P": the big QR plus copy/share, from the mobile invite row, open seats and the room menu. */
+/**
+ * "Invite to 7K4P": the big QR (scan with "Scan to join" or any phone camera)
+ * with the code in big type under it, plus copy/share. From the invite card,
+ * the mobile invite row, open seats, the header and the room menu.
+ */
 @Component({
   selector: 'app-invite-dialog',
-  imports: [DialogShellComponent, IconComponent, InviteQrComponent],
+  imports: [DialogShellComponent, IconComponent, InviteQrComponent, RoomCodeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-dialog-shell center closable [heading]="'Invite to ' + code">
       Share the code or link, or let friends scan the QR.
-      <div dialogExtra class="invite-dialog__qr"><app-invite-qr [code]="code" large /></div>
+      <div dialogExtra class="invite-dialog__qr js-invite-dialog"><app-invite-qr [code]="code" large /><app-room-code [code]="code" large /></div>
       <button dialogAction type="button" class="btn" (click)="invite.copyLink(code)"><svg icon="copy"></svg>Copy link</button>
       <button dialogAction type="button" class="btn btn--primary" (click)="invite.share(code)"><svg icon="share"></svg>Share</button>
     </app-dialog-shell>

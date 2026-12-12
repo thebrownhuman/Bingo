@@ -1,7 +1,18 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
+import { of } from 'rxjs';
+import { QrScannerDialogComponent } from '../../components/qr-scanner/qr-scanner-dialog.component';
+import { AppDialog } from '../../ui/app-dialog.service';
 import { LoginComponent } from './login.component';
+
+async function until(check: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('Timed out waiting');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
 
 describe('LoginComponent: Play as guest', () => {
   let router: Router;
@@ -131,5 +142,20 @@ describe('LoginComponent: Play as guest', () => {
     await setup({ guest: '1', code: 'zz9q' });
     expect(text('#guest-code-h')).toBe('Play as guest');
     expect(codeInput()!.value).toBe('ZZ9Q');
+  });
+
+  it('Scan to join opens the scanner; "type instead" opens the room-code step', async () => {
+    const open = jasmine.createSpy('open').and.returnValue({ closed: of('type') });
+    TestBed.overrideProvider(AppDialog, { useValue: { open } });
+    await setup();
+    el.querySelector<HTMLButtonElement>('.js-scan')!.click();
+    await until(() => {
+      fixture.detectChanges();
+      return !!codeInput();
+    });
+    expect(open.calls.mostRecent().args[0]).toBe(QrScannerDialogComponent);
+    expect(text('#guest-code-h')).toBe('Play as guest');
+    // The code step offers scanning too.
+    expect(el.querySelector('.js-guest-step .js-scan')).not.toBeNull();
   });
 });

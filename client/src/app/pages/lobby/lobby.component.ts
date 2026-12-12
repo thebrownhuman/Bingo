@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
@@ -10,6 +10,7 @@ import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.s
 import { MAX_PLAYERS, MIN_PLAYERS } from '../../core/models';
 import { newPasswordError, passwordBytes, PASSWORD_MAX_BYTES } from '../../core/password-rules';
 import { openHowToPlay } from '../../components/how-to-play/how-to-play.component';
+import { openQrScanner } from '../../components/qr-scanner/open-qr-scanner';
 import { InstallAppComponent } from '../../components/install-app/install-app.component';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { PasswordRulesComponent } from '../../components/shared/password-rules.component';
@@ -122,11 +123,12 @@ export const DEFAULT_SEATS = 6;
         <h2 class="card__title" id="jh">Join a party</h2>
         <p class="card__sub">Type the 4-character code from the host's screen.</p>
         <app-field label="Room code" [error]="joinError()">
-          <input fieldInput class="field__input--code" name="code" maxlength="4" autocapitalize="characters" autocomplete="off"
+          <input #joinCode fieldInput class="field__input--code" name="code" maxlength="4" autocapitalize="characters" autocomplete="off"
                  autocorrect="off" spellcheck="false" enterkeyhint="go" [disabled]="inParty()"
                  [ngModel]="roomCodeInput()" (ngModelChange)="roomCodeInput.set($event.toUpperCase())" />
         </app-field>
         <button type="submit" class="btn btn--block js-join" [busy]="busy() === 'join'" [disabled]="inParty()"><svg icon="arrow" />Join</button>
+        <button type="button" class="btn btn--ghost btn--block js-scan" [disabled]="inParty()" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
       </form>
 
       <app-install-app />
@@ -257,6 +259,7 @@ export class LobbyComponent implements OnInit {
 
   readonly seats = signal(DEFAULT_SEATS);
   readonly roomCodeInput = signal('');
+  private readonly joinCodeInput = viewChild<ElementRef<HTMLInputElement>>('joinCode');
   /** Which lobby action is in flight, if any (one at a time). */
   readonly busy = signal<'create' | 'join' | 'practice' | null>(null);
   readonly createError = signal<string | null>(null);
@@ -417,6 +420,13 @@ export class LobbyComponent implements OnInit {
       return;
     }
     this.router.navigate(['/room', code]);
+  }
+
+  /** "Scan to join": the scanner navigates on a good scan; "type instead" comes back to the code box. */
+  async scanToJoin(): Promise<void> {
+    const outcome = await openQrScanner(this.dialogs);
+    if (outcome === 'type') this.joinCodeInput()?.nativeElement.focus();
+    else if (outcome === 'unavailable') this.toasts.warn("Couldn't open the scanner", { detail: 'Type the room code instead.' });
   }
 
   /** Jumps back into the party this account is in, without re-entering a room code. */
