@@ -4,7 +4,7 @@ vi.mock('../db/userStore', () => ({
   userStore: { recordGame: vi.fn() },
 }));
 
-import { AWAY_TURN_DELAY_MS, DEFAULT_TIMING, TURN_TIMEOUT_MS, configureTiming, gameEngine } from './game.engine';
+import { AWAY_TURN_DELAY_MS, DEFAULT_TIMING, TURN_GRACE_MS, TURN_TIMEOUT_MS, configureTiming, gameEngine } from './game.engine';
 import { newGuestId } from '../guest/guest.identity';
 import { partyStore } from '../party/party.store';
 import {
@@ -200,7 +200,7 @@ describe('room settings: the turn timer', () => {
     start(party);
     const turn = currentTurn(party);
     expect(gameEngine.toPublicState(party, 'ann').turnEndsAt).toBe(Date.now() + 30_000);
-    vi.advanceTimersByTime(29_999);
+    vi.advanceTimersByTime(30_000 + TURN_GRACE_MS - 1);
     expect(party.calls).toHaveLength(0);
     vi.advanceTimersByTime(1);
     expect(party.calls).toEqual([expect.objectContaining({ byUserId: turn, auto: true })]);
@@ -212,12 +212,13 @@ describe('room settings: the turn timer', () => {
       gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: seconds });
       start(party);
       expect(gameEngine.toPublicState(party, 'ann').turnEndsAt).toBe(Date.now() + seconds * 1000);
-      vi.advanceTimersByTime(seconds * 1000 - 1);
+      // Auto-called once the shown limit and the grace for an in-flight tap are both over.
+      vi.advanceTimersByTime(seconds * 1000 + TURN_GRACE_MS - 1);
       expect(party.calls).toHaveLength(0);
       vi.advanceTimersByTime(1);
       expect(party.calls).toHaveLength(1);
       // The next turn gets the same window.
-      vi.advanceTimersByTime(seconds * 1000 - 1);
+      vi.advanceTimersByTime(seconds * 1000 + TURN_GRACE_MS - 1);
       expect(party.calls).toHaveLength(1);
       vi.advanceTimersByTime(1);
       expect(party.calls).toHaveLength(2);
@@ -239,7 +240,7 @@ describe('room settings: the turn timer', () => {
   });
 
   it('a shortened base timeout (tests) is scaled too', () => {
-    configureTiming({ turnTimeoutMs: 600 });
+    configureTiming({ turnTimeoutMs: 600, turnGraceMs: 0 });
     const party = room();
     gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: 15 });
     start(party);

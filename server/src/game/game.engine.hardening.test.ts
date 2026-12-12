@@ -12,6 +12,7 @@ import {
   FINISHED_PARTY_TTL_MS,
   HEARTBEAT_TIMEOUT_MS,
   JOIN_ERROR,
+  TURN_GRACE_MS,
   TURN_TIMEOUT_MS,
   configureTiming,
   gameEngine,
@@ -167,7 +168,7 @@ describe('P0 #4: game history write failures never escape', () => {
     const party = startedParty(['a', 'b']);
     // Everything but 21 and 25: either remaining number completes a 5th line for IDENTITY.
     party.calledNumbers = Array.from({ length: 24 }, (_, i) => i + 1).filter((n) => n !== 21);
-    expect(() => vi.advanceTimersByTime(TURN_TIMEOUT_MS)).not.toThrow();
+    expect(() => vi.advanceTimersByTime(TURN_TIMEOUT_MS + TURN_GRACE_MS)).not.toThrow();
     expect(party.status).toBe('finished');
   });
 });
@@ -269,7 +270,7 @@ describe('#10: quits only reset the turn timer when the turn changes', () => {
     vi.advanceTimersByTime(TURN_TIMEOUT_MS - 1_000);
     gameEngine.quitGame(party.roomCode, notUp);
     expect(gameEngine.toPublicState(party, 'a').turnEndsAt).toBe(deadline);
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(1_000 + TURN_GRACE_MS);
     expect(party.calledNumbers).toHaveLength(1);
   });
 
@@ -277,7 +278,7 @@ describe('#10: quits only reset the turn timer when the turn changes', () => {
     const party = startedParty(['a', 'b', 'c']);
     vi.advanceTimersByTime(TURN_TIMEOUT_MS - 1_000);
     gameEngine.quitGame(party.roomCode, currentTurn(party));
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(1_000 + TURN_GRACE_MS);
     expect(party.calledNumbers).toHaveLength(0);
     vi.advanceTimersByTime(TURN_TIMEOUT_MS - 1_000);
     expect(party.calledNumbers).toHaveLength(1);

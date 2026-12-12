@@ -46,6 +46,17 @@ export const HEARTBEAT_TIMEOUT_MS = 6_000;
 export const TURN_TIMEOUT_MS = 30_000;
 /** How long the server waits before auto-calling on an away player's turn (their disconnect grace already ran out). */
 export const AWAY_TURN_DELAY_MS = 1_500;
+/**
+ * How long past the deadline players see the server still takes a present
+ * player's own tap before auto-calling for them. A tap made as the ring hits
+ * zero needs a moment to reach the server; without this the server picked a
+ * random number for that player at the same instant, which could finish
+ * someone else's board while the tapped (winning) number was turned away.
+ * The deadline in `turnEndsAt` stays the real turn limit; this is never shown.
+ */
+export const TURN_GRACE_MS = 1_500;
+/** What a call that reaches the server after the game ended is told. */
+export const GAME_ALREADY_OVER_ERROR = 'Too late: the game is already over.';
 /** A game in progress with no (non-quit) player connected for this long is closed without recording history. */
 export const ABANDONED_GAME_MS = 5 * 60_000;
 export const MIN_PLAYERS = 2;
@@ -96,6 +107,7 @@ export interface Timing {
   heartbeatTimeoutMs: number;
   turnTimeoutMs: number;
   awayTurnDelayMs: number;
+  turnGraceMs: number;
   abandonedGameMs: number;
   finishedPartyTtlMs: number;
   restoreGraceMs: number;
@@ -108,6 +120,7 @@ export const DEFAULT_TIMING: Readonly<Timing> = {
   heartbeatTimeoutMs: HEARTBEAT_TIMEOUT_MS,
   turnTimeoutMs: TURN_TIMEOUT_MS,
   awayTurnDelayMs: AWAY_TURN_DELAY_MS,
+  turnGraceMs: TURN_GRACE_MS,
   abandonedGameMs: ABANDONED_GAME_MS,
   finishedPartyTtlMs: FINISHED_PARTY_TTL_MS,
   restoreGraceMs: RESTORE_GRACE_MS,
@@ -233,6 +246,17 @@ function emptyLayout(): (number | null)[] {
  * down with it. Guests and bots have no account, so nothing is ever written
  * for them, and a practice game (any bot seated) is written for nobody.
  */
+/**
+ * Why a call from someone whose turn it isn't was too late, when it was: the
+ * turn they tapped in was already auto-called for them (the client only
+ * offers taps on your own turn, so a tap that lands off-turn raced that).
+ */
+function lateCallError(party: PartyState, userId: string): string | null {
+  const recent = party.calls.slice(-party.turnOrder.length);
+  const mine = [...recent].reverse().find((c) => c.byUserId === userId);
+  return mine?.auto ? `Too late: your time ran out and ${mine.number} was called for you.` : null;
+}
+
 function safeRecordGame(party: PartyState, player: PlayerState, record: Parameters<typeof userStore.recordGame>[1]): void {
   if (isGuestSeat(player) || isBotSeat(player) || isPracticeGame(party)) return;
   const userId = player.userId;
@@ -843,11 +867,12 @@ export const gameEngine = {
   /** Resolves a called number: marks it, recomputes lines, checks for a winner, advances turn. */
   callNumber(roomCode: string, callerUserId: string, number: number): PartyState {
     const party = this.requireParty(roomCode);
+    const caller = party.players.get(callerUserId);
+    if (party.status === 'finished' && caller) throw new GameError(GAME_ALREADY_OVER_ERROR);
     if (party.status !== 'in_progress') throw new GameError('Game is not in progress.');
     const currentTurnUserId = party.turnOrder[party.currentTurnIndex];
-    const caller = party.players.get(callerUserId);
     if (!caller || caller.quit) throw new GameError('You are not in this game.');
-    if (currentTurnUserId !== callerUserId) throw new GameError('Not your turn.');
+    if (currentTurnUserId !== callerUserId) throw new GameError(lateCallError(party, callerUserId) ?? 'Not your turn.');
     if (!isBoardNumber(number)) throw new GameError('Number out of range.');
     if (party.calledNumbers.includes(number)) throw new GameError('That number was already called.');
 
@@ -1555,7 +1580,10 @@ export const gameEngine = {
    * Starts (or restarts) the window for whoever is currently up to take
    * their turn: the room's turn limit normally (`timing.turnTimeoutMs` at
    * the default 30 s, scaled for other limits), `timing.awayTurnDelayMs`
-   * when that player is away, whatever the limit. If it fires and it's still that same player's
+   * when that player is away, whatever the limit. That is the deadline
+   * players see (`turnEndsAt`); for a present player the timer itself runs
+   * `timing.turnGraceMs` longer, so a tap made as the ring hits zero still
+   * lands. If it fires and it's still that same player's
    * turn, a random remaining number is auto-called on their behalf
    * (`auto: true` in the call log) and the game keeps moving; nobody is
    * kicked for it. While no player is connected the game is paused and no
@@ -1567,9 +1595,10 @@ export const gameEngine = {
     if (!anyLivePlayerConnected(party)) return; // paused
     const roomCode = party.roomCode;
     const expectedUserId = party.turnOrder[party.currentTurnIndex];
-    const delayMs = party.players.get(expectedUserId)?.away
-      ? timing.awayTurnDelayMs
-      : turnTimeoutFor(party.settings, timing.turnTimeoutMs);
+    const away = party.players.get(expectedUserId)?.away === true;
+    const delayMs = away ? timing.awayTurnDelayMs : turnTimeoutFor(party.settings, timing.turnTimeoutMs);
+    // A present player's last-moment tap is still in flight at the deadline (see TURN_GRACE_MS).
+    const fireAfterMs = away ? delayMs : delayMs + timing.turnGraceMs;
     const timer = setTimeout(guardTimer('turn', () => {
       turnTimers.delete(roomCode);
       turnDeadlines.delete(roomCode);
@@ -1583,7 +1612,7 @@ export const gameEngine = {
         this.resolveCall(currentParty, autoNumber, expectedUserId, true); // reschedules the next turn's timer itself
       }
       emitStateChange(currentParty);
-    }), delayMs);
+    }), fireAfterMs);
     turnTimers.set(roomCode, timer);
     turnDeadlines.set(roomCode, Date.now() + delayMs);
   },
