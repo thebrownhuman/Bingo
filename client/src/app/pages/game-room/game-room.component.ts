@@ -303,6 +303,12 @@ function andList(items: string[]): string {
           } @else {
             <main class="main setup">
               <app-board-setup [initialLayout]="s.yourLayout" [busy]="busy()" (ready)="submitReady($event)" />
+              @if (canInviteOnline()) {
+                <!-- Phones: the side column is hidden while arranging, so the host can call people in from here. -->
+                <section class="card card--flat card--tight setup__invite-m" aria-label="Invite players">
+                  <app-invite-online [roomCode]="s.roomCode" />
+                </section>
+              }
               <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">

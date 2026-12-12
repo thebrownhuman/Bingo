@@ -421,7 +421,7 @@ button{cursor:pointer}
   .room__side,.setup__side{display:flex;flex-direction:column;gap:20px;grid-column:2;grid-row:2 / span 4}
   .room__acts{flex-direction:row;margin-top:0}
   .room__acts .btn--primary{flex:1}
-  .room__invite-m{display:none}
+  .room__invite-m,.setup__invite-m{display:none}
   .setup .board-wrap{max-width:520px}
   .setup__acts{flex-direction:row;align-items:center;margin-top:0;max-width:520px}
   .setup__acts .btn--primary{flex:none;width:auto;padding:0 40px}

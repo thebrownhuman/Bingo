@@ -277,11 +277,16 @@ test('the setup screen fits phones for a host with free seats, Invite everyone o
   const [ava, ben] = await players(2);
   await gatherParty(ava, [ben]);
   const inviteOnline = ava.page.getByRole('button', { name: 'Invite everyone online' });
-  // Arranging the board, then ready: the setup screen swaps layouts. Phones
-  // show the players card, and with it Invite everyone online, once ready.
+  // Arranging the board, then ready: the setup screen swaps layouts. Either
+  // way the host can invite everyone online without leaving the screen.
   for (const size of [[320, 568], [390, 664]] as const) {
     await expectSetupFits(ava.page, 'host-open', testInfo, [...size]);
+    await inviteOnline.scrollIntoViewIfNeeded();
+    await expect(inviteOnline, `host arranging at ${size.join('x')}: invite online`).toBeInViewport({ ratio: 1 });
+    await ava.page.screenshot({ path: testInfo.outputPath(`fit-setup-invite-${size.join('x')}.png`) });
   }
+  // Not pressed here: it would invite whoever other tests have signed in (invite-online.spec covers pressing it).
+  await expect(inviteOnline).toBeEnabled();
   await markReady(ava.page);
   for (const size of [[320, 568], [390, 664]] as const) {
     await expectSetupFits(ava.page, 'host-open-ready', testInfo, [...size]);
