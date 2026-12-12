@@ -841,6 +841,72 @@ describe('GameRoomComponent', () => {
       expect(socket.live!.emit).not.toHaveBeenCalled();
     });
 
+    describe('suggestions', () => {
+      const suggesting = (over: Partial<PublicPartyState> = {}) => holder(false, { yourSuggestion: { best: 14, avoid: [3, 9] }, ...over });
+      const openMenu = () => {
+        el.querySelector<HTMLButtonElement>('.js-game-options')!.click();
+        fixture.detectChanges();
+        return document.querySelector<HTMLButtonElement>('.js-god-suggest')!;
+      };
+
+      it('are off at first: a switch in the menu, nothing on the board', () => {
+        render(holder(false));
+        expect(el.querySelector('.cell.is-tip, .cell.is-avoid')).toBeNull();
+        const item = openMenu();
+        expect(item.getAttribute('role')).toBe('menuitemcheckbox');
+        expect(item.getAttribute('aria-checked')).toBe('false');
+        expect(item.textContent).toContain('Suggestions');
+        expect(document.querySelector('.gm-tip')).toBeNull();
+      });
+
+      it('switch on from the menu', async () => {
+        render(holder(false));
+        openMenu().click();
+        expect(socket.live!.emit).toHaveBeenCalledOnceWith('party:godSuggest', { roomCode: '7K4P', on: true }, jasmine.any(Function));
+        socket.live!.acks[0](null, { ok: true, on: true });
+        await settle();
+        expect(toasts.error).not.toHaveBeenCalled();
+      });
+
+      it('switch off again, and say why when the server refuses', async () => {
+        render(suggesting());
+        const item = openMenu();
+        expect(item.getAttribute('aria-checked')).toBe('true');
+        item.click();
+        expect(socket.live!.emit).toHaveBeenCalledOnceWith('party:godSuggest', { roomCode: '7K4P', on: false }, jasmine.any(Function));
+        socket.live!.acks[0](null, { ok: false, error: 'Not allowed.' });
+        await settle();
+        expect(toasts.error).toHaveBeenCalledWith('Not allowed.');
+      });
+
+      it('mark the suggested number softly and the ones to avoid quietly, and name it in the menu', () => {
+        render(suggesting());
+        expect(cells().filter((c) => c.classList.contains('is-tip')).map((c) => c.textContent!.trim())).toEqual(['14']);
+        expect(cells().filter((c) => c.classList.contains('is-avoid')).map((c) => c.textContent!.trim())).toEqual(['3', '9']);
+        // Taps still call, the suggested number included.
+        cells()[13].click();
+        expect(socket.callNumber).toHaveBeenCalledWith('7K4P', 14);
+        expect(openMenu().querySelector('.gm-tip')?.textContent?.trim()).toBe('Try 14');
+      });
+
+      it('show on the board only on my turn, never on a called number, and go when switched off', () => {
+        render(suggesting({ currentTurnUserId: 'maya' }));
+        expect(el.querySelector('.cell.is-tip, .cell.is-avoid')).toBeNull();
+        update(suggesting({ calledNumbers: [3], calls: calls([3], 'maya') }));
+        expect(el.querySelectorAll('.cell.is-tip').length).toBe(1);
+        expect(cells()[2].classList).not.toContain('is-avoid');
+        expect(cells()[8].classList).toContain('is-avoid');
+        update(holder(false));
+        expect(el.querySelector('.cell.is-tip, .cell.is-avoid')).toBeNull();
+      });
+
+      it('leave no trace for a player without God mode, even if a state carried one', () => {
+        render(playing({ yourSuggestion: { best: 14, avoid: [3] } }));
+        expect(el.querySelector('app-god-mode')).toBeNull();
+        expect(el.querySelector('.cell.is-tip, .cell.is-avoid, .gm-tip')).toBeNull();
+      });
+    });
+
     it('is gone once I quit', () => {
       render(holder(true, { players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
       expect(el.querySelector('.gm-hint')).toBeNull();

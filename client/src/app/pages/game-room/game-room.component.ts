@@ -74,6 +74,10 @@ export interface GameCell {
   label: string;
   /** Picked as the first cell of a God mode swap. */
   picked: boolean;
+  /** God mode suggestions: the number to call. */
+  tip: boolean;
+  /** God mode suggestions: a number not to call. */
+  avoid: boolean;
 }
 
 const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c));
@@ -278,7 +282,7 @@ function andList(items: string[]): string {
             </div>
             <section class="board-wrap" [class.is-frozen]="frozen()" aria-label="Your board">
               <div class="board-head"><span>Your board</span><span><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
-                @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" />}
+                @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="s.yourSuggestion?.best ?? null" />}
               </div>
               @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
               <div class="letters" role="img" [attr.aria-label]="lettersLabel()">
@@ -299,6 +303,8 @@ function andList(items: string[]): string {
                           [style.--r]="c.rotate"
                           [class.is-swap]="godOn()"
                           [class.is-swap-pick]="c.picked"
+                          [class.is-tip]="c.tip"
+                          [class.is-avoid]="c.avoid"
                           [attr.aria-label]="c.label"
                           [attr.aria-disabled]="c.kind === 'open' || godOn() ? null : 'true'"
                           [attr.aria-pressed]="godOn() ? c.picked : null"
@@ -418,6 +424,11 @@ export class GameRoomComponent implements OnInit {
   protected readonly godBridge = inject(GodModeBridge);
   /** God mode is on for me in this game: board taps swap numbers instead of calling. */
   readonly godOn = computed(() => this.state()?.yourGodMode?.on === true && !this.hasQuit());
+  /** Suggestions (God mode): marked on my board only on my turn, when they can be used. */
+  readonly suggestion = computed(() => {
+    const s = this.state();
+    return s?.yourGodMode && s.yourSuggestion && this.isMyTurn() && !this.hasQuit() ? s.yourSuggestion : null;
+  });
 
   readonly readyCount = computed(() => this.state()?.players.filter((p) => p.ready).length ?? 0);
   readonly allReady = computed(() => {
@@ -460,6 +471,8 @@ export class GameRoomComponent implements OnInit {
     const canCall = this.isMyTurn() && !this.hasQuit() && !this.frozen() && pending === null && !this.busy();
     const swapping = this.godOn();
     const pickedIndex = swapping ? this.godBridge.picked() : null;
+    const suggestion = this.suggestion();
+    const avoid = new Set(suggestion?.avoid ?? []);
     return s.yourLayout.map((n, index) => {
       const number = n ?? 0;
       let kind: GameCell['kind'];
@@ -481,7 +494,10 @@ export class GameRoomComponent implements OnInit {
       if (swapping) {
         label = picked ? `${number}, picked to swap` : pickedIndex === null ? `Pick ${number} to swap` : `Swap with ${number}`;
       }
-      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked };
+      const uncalled = kind !== 'hit';
+      const tip = uncalled && suggestion?.best === number;
+      const shun = uncalled && !tip && avoid.has(number);
+      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun };
     });
   });
   readonly gameRows = computed(() => {

@@ -20,7 +20,9 @@ interface Ack {
  * The in-game options menu ("⋯" by your board). The room renders it only for
  * a player the server says holds God mode (`yourGodMode`, sent to them alone).
  * It switches the power on or off for this game; while on, two taps on your
- * own board swap those two numbers. It lives in the lazy game-room chunk and
+ * own board swap those two numbers. A second switch, Suggestions, has the
+ * server tell this player what to call (`yourSuggestion`); the room marks it
+ * on the board and the menu names it ("Try 14"). It lives in the lazy game-room chunk and
  * its events go out through `SocketService.raw()`, so it adds nothing to the
  * initial bundle.
  */
@@ -43,6 +45,12 @@ interface Ack {
           <span class="switch"><span>God mode</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="on()" /></span>
         </button>
+        <button type="button" class="menu__item js-god-suggest" cdkMenuItemCheckbox [cdkMenuItemChecked]="suggest()"
+                [cdkMenuItemDisabled]="busy()" (cdkMenuItemTriggered)="toggleSuggest()">
+          <svg icon="eye"></svg>
+          <span class="switch"><span>Suggestions@if (suggest() && tip() !== null) {<small class="gm-tip">Try {{ tip() }}</small>}</span>
+            <input type="checkbox" role="presentation" tabindex="-1" aria-hidden="true" [checked]="suggest()" /></span>
+        </button>
       </div>
     </ng-template>
   `,
@@ -55,12 +63,19 @@ interface Ack {
     .board .cell.is-swap{cursor:pointer}
     .board .cell.is-swap-pick{z-index:1;transform:translateY(-3px);box-shadow:0 0 0 4px var(--mus),var(--lift-2)}
     @media (prefers-reduced-motion:reduce){.board .cell.is-swap-pick{transform:none}}
+    .gm-tip{display:block;font-size:var(--fs-xs);font-weight:500;color:var(--ink-2)}
+    .board .cell.is-tip{background:color-mix(in srgb,var(--mus) 16%,var(--paper))}
+    .board .cell.is-avoid::before{content:"";position:absolute;top:9%;right:9%;width:5px;height:5px;border-radius:50%;background:var(--ink-2);opacity:.4}
   `,
 })
 export class GodModeComponent {
   readonly roomCode = input.required<string>();
   /** Switched on for this game, as the server last said. */
   readonly on = input.required<boolean>();
+  /** Suggestions switched on for this game, as the server last said. */
+  readonly suggest = input(false);
+  /** The number the server suggests calling, while suggestions are on. */
+  readonly tip = input<number | null>(null);
 
   private readonly socket = inject(SocketService);
   private readonly bridge = inject(GodModeBridge);
@@ -91,6 +106,14 @@ export class GodModeComponent {
     if (this.busy()) return;
     this.busy.set(true);
     const ack = await this.send('party:godMode', { roomCode: this.roomCode(), on: !this.on() });
+    this.busy.set(false);
+    if (!ack.ok) this.toasts.error(ack.error ?? FAILED);
+  }
+
+  async toggleSuggest(): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    const ack = await this.send('party:godSuggest', { roomCode: this.roomCode(), on: !this.suggest() });
     this.busy.set(false);
     if (!ack.ok) this.toasts.error(ack.error ?? FAILED);
   }
