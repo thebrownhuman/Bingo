@@ -53,6 +53,7 @@ export interface FloatingReaction {
         <div class="menu rx-tray" cdkMenu aria-label="Send a reaction">
           @for (r of reactions; track r.id) {
             <button type="button" class="rx-btn" cdkMenuItem [attr.data-reaction]="r.id" [attr.aria-label]="'React with ' + r.label"
+                    [disabled]="!socket.connected()" [cdkMenuItemDisabled]="!socket.connected()"
                     (cdkMenuItemTriggered)="send(r.id)">{{ r.glyph }}</button>
           }
         </div>
@@ -70,8 +71,9 @@ export interface FloatingReaction {
     .rx-open:disabled{opacity:.45;cursor:default}
     .rx-tray{width:auto;display:grid;grid-template-columns:repeat(3,52px);gap:4px}
     .rx-btn{width:52px;height:52px;display:grid;place-items:center;padding:0;border:0;border-radius:var(--r-md);background:transparent;font-size:28px;line-height:1;transition:transform var(--dur-1) var(--ease-out),background var(--dur-1)}
-    .rx-btn:hover{background:var(--inset)}
-    .rx-btn:active{transform:scale(.88)}
+    .rx-btn:hover:not(:disabled){background:var(--inset)}
+    .rx-btn:disabled{opacity:.45;cursor:default}
+    .rx-btn:active:not(:disabled){transform:scale(.88)}
     .rx-btn:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
     @keyframes rx-up{0%{opacity:0;transform:translateY(12px) scale(.7)}12%{opacity:1;transform:translateY(0) scale(1)}70%{opacity:1}100%{opacity:0;transform:translateY(-240px)}}
     @keyframes rx-fade{0%,100%{opacity:0}15%,70%{opacity:1}}

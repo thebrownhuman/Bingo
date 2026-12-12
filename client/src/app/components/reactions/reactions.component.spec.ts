@@ -248,6 +248,18 @@ describe('ReactionsComponent', () => {
     expect(trigger()!.disabled).toBeTrue();
   });
 
+  it('disables the emoji in an open tray when the connection drops, and enables them again after', () => {
+    openTray();
+    expect(buttons().some((b) => b.disabled)).toBeFalse();
+    socket.connected.set(false);
+    fixture.detectChanges();
+    expect(buttons().length).toBe(6);
+    expect(buttons().every((b) => b.disabled && b.getAttribute('aria-disabled') === 'true')).toBeTrue();
+    socket.connected.set(true);
+    fixture.detectChanges();
+    expect(buttons().every((b) => !b.disabled)).toBeTrue();
+  });
+
   it('has no button for someone who quit, was kicked, or is not seated; incoming ones still show', fakeAsync(() => {
     socket.state.set(room([seat({ userId: 'maya' }), seat({ userId: 'me', quit: true })]));
     fixture.detectChanges();
