@@ -282,7 +282,7 @@ function andList(items: string[]): string {
             </div>
             <section class="board-wrap" [class.is-frozen]="frozen()" aria-label="Your board">
               <div class="board-head"><span>Your board</span><span><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
-                @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="s.yourSuggestion?.best ?? null" />}
+                @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null" />}
               </div>
               @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
               <div class="letters" role="img" [attr.aria-label]="lettersLabel()">

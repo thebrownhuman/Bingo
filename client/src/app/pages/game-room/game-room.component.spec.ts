@@ -900,6 +900,21 @@ describe('GameRoomComponent', () => {
         expect(el.querySelector('.cell.is-tip, .cell.is-avoid')).toBeNull();
       });
 
+      it('off my turn: the switch stays on, with no tip in the menu and nothing on the board', () => {
+        // The server sends an empty suggestion off the holder's turn.
+        render(suggesting({ currentTurnUserId: 'maya', yourSuggestion: { best: null, avoid: [] } }));
+        expect(el.querySelector('.cell.is-tip, .cell.is-avoid')).toBeNull();
+        const item = openMenu();
+        expect(item.getAttribute('aria-checked')).toBe('true');
+        expect(item.querySelector('.gm-tip')).toBeNull();
+        // Even a full one would stay hidden until my turn.
+        update(suggesting({ currentTurnUserId: 'maya' }));
+        expect(el.querySelector('.cell.is-tip, .cell.is-avoid')).toBeNull();
+        expect(document.querySelector('.js-god-suggest .gm-tip')).toBeNull();
+        update(suggesting());
+        expect(document.querySelector('.js-god-suggest .gm-tip')?.textContent?.trim()).toBe('Try 14');
+      });
+
       it('leave no trace for a player without God mode, even if a state carried one', () => {
         render(playing({ yourSuggestion: { best: 14, avoid: [3] } }));
         expect(el.querySelector('app-god-mode')).toBeNull();
