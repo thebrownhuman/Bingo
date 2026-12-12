@@ -76,9 +76,8 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
 @Component({
   selector: 'app-player-list',
   imports: [AvatarComponent, IconComponent],
-  host: { style: 'display:contents' },
   template: `
-    <ul class="plist">
+    <ul class="plist" [class.plist--setup]="inSetup()">
       @for (r of rows(); track r.player.userId) {
         <li class="prow">
           <app-avatar [name]="r.player.displayName" [seat]="r.seat" [turn]="r.isTurn" [away]="r.presence === 'away' || r.quit" [badges]="badges(r)" />
@@ -90,7 +89,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
               @if (r.isGuest) {<span class="chip chip--guest">Guest</span>}
               @if (r.bot) {<span class="chip chip--bot">{{ r.bot }}</span>}
             </span>
-            <span class="prow__s">
+            <span class="prow__s" [class.prow__s--ready]="inSetup() && !(r.presence === 'dropped' && !r.quit)">
               @if (r.presence === 'dropped' && !r.quit) {
                 <span class="spin" aria-hidden="true"></span>Reconnecting…
               } @else if (inSetup()) {
@@ -106,9 +105,9 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
           </div>
           @if (inSetup()) {
             @if (r.player.ready) {
-              <span class="chip chip--ready"><svg icon="check" />Ready</span>
+              <span class="chip chip--ready prow__state"><svg icon="check" />Ready</span>
             } @else {
-              <span class="chip">Arranging</span>
+              <span class="chip prow__state">Arranging</span>
             }
           } @else {
             <span class="row pips-wrap" [attr.aria-label]="r.lines + ' of 5 lines'">
@@ -128,7 +127,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
           @if (showKick() && !r.isMe && !r.quit) {
             <button
               type="button"
-              class="icon-btn icon-btn--plain icon-btn--danger"
+              class="icon-btn icon-btn--plain icon-btn--danger js-kick"
               [attr.aria-label]="'Remove ' + r.player.displayName + (inSetup() ? ' from the party' : ' from this game')"
               (click)="kick.emit(r.player.userId)"
             >
@@ -147,6 +146,29 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
         </li>
       }
     </ul>
+  `,
+  styles: `
+    :host{display:block;width:100%;container:plist / inline-size}
+    /* Long names (up to 40 characters, maybe with no space) wrap inside the row. */
+    .prow__n{flex-wrap:wrap;row-gap:2px;overflow-wrap:anywhere}
+    /*
+     * Setup in a narrow list (phones, the desktop side column): the name and its
+     * chips get the whole first line, and the Ready / Arranging chip goes under
+     * it, beside the host's buttons. The chip says what the status line would,
+     * so that line only shows when someone is reconnecting.
+     */
+    @container plist (max-width:399px){
+      .plist--setup .prow:not(.prow--open){display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;
+        grid-template-areas:'av name name name name' 'av state . host kick' 'av status status status status';gap:6px 8px;align-items:center}
+      .plist--setup .prow:not(.prow--open) > app-avatar{grid-area:av;align-self:start}
+      .plist--setup .prow__t{display:contents}
+      .plist--setup .prow__n{grid-area:name}
+      .plist--setup .prow__s{grid-area:status}
+      .plist--setup .prow__s--ready{display:none}
+      .plist--setup .prow__state{grid-area:state;justify-self:start}
+      .plist--setup .js-make-host{grid-area:host}
+      .plist--setup .js-kick{grid-area:kick}
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

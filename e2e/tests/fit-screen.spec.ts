@@ -289,3 +289,77 @@ test('the setup screen fits phones for a host with free seats, Invite everyone o
     await expect(inviteOnline, `host ready at ${size.join('x')}: invite online`).toBeInViewport({ ratio: 1 });
   }
 });
+
+/**
+ * Every row of every players list on screen (the room's card, the side
+ * column, the players dialog): nothing in a row lies over anything else
+ * (avatar, name, chips, status line, buttons) and nothing leaves the row.
+ */
+async function expectRowsClear(page: Page, at: string): Promise<void> {
+  const rows = await page.evaluate(() => {
+    const box = (r: DOMRect) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    return Array.from(document.querySelectorAll<HTMLElement>('.plist > li.prow'))
+      .filter((li) => li.getBoundingClientRect().width > 0)
+      .map((li) => {
+        const parts: Array<{ name: string; left: number; right: number; top: number; bottom: number }> = [];
+        for (const el of li.querySelectorAll<HTMLElement>('app-avatar, .seat, .chip, button')) {
+          const r = el.getBoundingClientRect();
+          if (r.width && getComputedStyle(el).visibility !== 'hidden') parts.push({ name: el.textContent!.trim() || el.className, ...box(r) });
+        }
+        // Text outside the chips, one box per line it takes.
+        for (const holder of li.querySelectorAll('.prow__n, .prow__s, .prow__s span:not(.chip)')) {
+          for (const node of Array.from(holder.childNodes)) {
+            if (node.nodeType !== Node.TEXT_NODE || !node.textContent!.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const r of Array.from(range.getClientRects())) if (r.width) parts.push({ name: `"${node.textContent!.trim()}"`, ...box(r) });
+          }
+        }
+        return { row: li.textContent!.replace(/\s+/g, ' ').trim().slice(0, 40), ...box(li.getBoundingClientRect()), parts };
+      });
+  });
+  expect(rows.length, `${at}: players rows`).toBeGreaterThan(0);
+  const problems: string[] = [];
+  for (const row of rows) {
+    for (const [i, a] of row.parts.entries()) {
+      if (a.left < row.left - 0.5 || a.right > row.right + 0.5) problems.push(`${row.row}: ${a.name} leaves the row`);
+      for (const b of row.parts.slice(i + 1)) {
+        const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (x > 0.5 && y > 0.5) problems.push(`${row.row}: ${a.name} over ${b.name}`);
+      }
+    }
+  }
+  if (problems.length) await page.locator(".plist:visible").first().screenshot({ path: test.info().outputPath(`rows-${at.replace(/\W+/g, "-")}.png`) });
+  expect(problems, `${at}: players rows`).toEqual([]);
+}
+
+/** Display names run to 40 characters; one with no space to break at is the worst case. */
+const LONG_NAMES = ['Bartholomew Featherstonehaugh-Wolfington', 'W'.repeat(40), 'Maximiliana Wolfeschlegelsteinhausenberg'];
+
+test('setup players rows never overlap, with the longest names, as host and player', async ({ players }, testInfo) => {
+  test.setTimeout(120_000);
+  // Host and one player ready, one still arranging, three seats open.
+  const [host, arranging, ready] = await players(3, LONG_NAMES);
+  await gatherParty(host, [arranging, ready]);
+  await markReady(ready.page);
+  await markReady(host.page);
+  const phones = [[320, 568], [375, 667], [390, 664]] as const;
+  for (const [width, height] of [...phones, [1280, 800]] as const) {
+    for (const [who, p] of [['host', host], ['player', ready], ['arranging', arranging]] as const) {
+      await p.page.setViewportSize({ width, height });
+      const at = `${who} at ${width}x${height}`;
+      // Phones hide the list while arranging: the seats pill opens it.
+      if (who !== 'arranging' || width >= 880) await expectRowsClear(p.page, at);
+    }
+    await host.page.screenshot({ path: testInfo.outputPath(`rows-host-${width}x${height}.png`), fullPage: true });
+  }
+  // The players dialog from the seats pill, on the narrowest phone.
+  for (const [who, p] of [['host', host], ['arranging', arranging]] as const) {
+    await p.page.setViewportSize({ width: 320, height: 568 });
+    await p.page.getByRole('button', { name: /^Players:/ }).click();
+    await expectRowsClear(p.page, `${who} players dialog at 320x568`);
+    await p.page.screenshot({ path: testInfo.outputPath(`rows-dialog-${who}-320x568.png`) });
+    await p.page.getByRole('button', { name: 'Done' }).click();
+  }
+});
