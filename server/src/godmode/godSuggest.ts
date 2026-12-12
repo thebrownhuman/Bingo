@@ -1,0 +1,391 @@
+/**
+ * All-seeing call suggestions for a God mode holder (see godMode.ts).
+ *
+ * Unlike the bots, this reads every player's board: it is the prank's other
+ * half. The result that leaves the server is only two things, the number to
+ * call (`best`) and numbers not to call (`avoid`), never any other player's
+ * layout or per-player detail.
+ *
+ * How a suggestion is picked, for each uncalled number `n`:
+ *  1. Immediate result with every board known. A number that wins for the
+ *     holder alone beats everything; one that wins for the holder and someone
+ *     else (a co-win, which still counts as a win) comes next; one that hands
+ *     another player the win without the holder is the worst possible call.
+ *  2. A static score: the holder's board potential after `n` (lines done,
+ *     then progress on unfinished lines, near-complete ones weighted most)
+ *     minus the strongest opponent's potential (and a little of the rest).
+ *  3. A one-round lookahead for the best few by static score: the holder
+ *     calls `n`, then every other player still in the game calls once in turn
+ *     order. Bots are modelled with their own level's `chooseCall` on their
+ *     public view, exactly what their seat would see; humans with a greedy
+ *     pick on their own board. A win inside the round decides the value;
+ *     otherwise the position at the holder's next turn is scored, with a big
+ *     bonus when the holder will have a winning call waiting.
+ *
+ * `avoid` lists, most harmful first: every number that would hand another
+ * player the win (all of them), then numbers that complete a line for
+ * someone else and none for the holder, up to AVOID_CAP in total. `best` is
+ * never in `avoid`, even when every number left is bad.
+ *
+ * Cost: the lookahead stops after LOOKAHEAD_CANDIDATES numbers or
+ * TIME_BUDGET_MS, whichever comes first; results are cached per room, so a
+ * push that changes nothing (same calls, turn, boards) costs one key build.
+ */
+import { LINES_TO_WIN, NUMBERS_MAX, NUMBERS_MIN } from '../game/board.util';
+import { BotView, CallEntry, LINES, Level, chooseCall, seededRng } from '../bot/bot.strategy';
+import type { BotLevel, PartyState } from '../types';
+
+export interface Suggestion {
+  /** The number to call next, or null when none is left. */
+  best: number | null;
+  /** Numbers not to call, most harmful first. Never contains `best`. */
+  avoid: number[];
+}
+
+/** One player still in the game, as the suggester sees them: board and all. */
+export interface SuggestSeat {
+  userId: string;
+  layout: readonly (number | null)[];
+  /** Bot level for a bot seat, null for a person. */
+  bot: BotLevel | null;
+}
+
+export interface SuggestInput {
+  holderId: string;
+  /** Players still in the game, in turn order (the holder among them). */
+  seats: readonly SuggestSeat[];
+  /** The call log so far, in order (its numbers are the called numbers). */
+  calls: readonly CallEntry[];
+}
+
+export const LOOKAHEAD_CANDIDATES = 8;
+export const TIME_BUDGET_MS = 15;
+export const AVOID_CAP = 6;
+
+const SIZE = 5;
+const CELLS = SIZE * SIZE;
+const LINE_COUNT = LINES.length;
+
+const CELL_LINES: readonly (readonly number[])[] = Array.from({ length: CELLS }, (_, cell) =>
+  LINES.map((line, i) => (line.includes(cell) ? i : -1)).filter((i) => i >= 0)
+);
+
+const SOLO_WIN = 1e12;
+const CO_WIN = 1e11;
+const HANDS_WIN = -1e12;
+const ROUND_SOLO_WIN = 1e10;
+const ROUND_CO_WIN = 5e9;
+const ROUND_LOSS = -1e10;
+const WIN_WAITING = 1e9;
+const CO_WIN_WAITING = 5e8;
+
+const LINE_POTENTIAL = 1_000;
+/** A line reaching k marks is worth PROGRESS[k]: near-complete lines dominate. */
+const PROGRESS = [0, 1, 3, 9, 27, 0];
+/** Four lines done and a fifth one call away. */
+const ONE_CALL_FROM_WIN = 5_000;
+const STRONGEST_OPPONENT_WEIGHT = 0.8;
+const OTHER_OPPONENTS_WEIGHT = 0.2;
+
+interface Board {
+  userId: string;
+  bot: BotLevel | null;
+  layout: readonly (number | null)[];
+  /** number -> cell, -1 when absent. */
+  pos: Int8Array;
+  marks: Int8Array;
+  done: number;
+}
+
+function makeBoard(seat: SuggestSeat, called: readonly number[]): Board {
+  const pos = new Int8Array(NUMBERS_MAX + 1).fill(-1);
+  seat.layout.forEach((n, cell) => {
+    if (n !== null && n >= NUMBERS_MIN && n <= NUMBERS_MAX) pos[n] = cell;
+  });
+  const marks = new Int8Array(LINE_COUNT);
+  for (const n of called) {
+    const cell = pos[n];
+    if (cell >= 0) for (const l of CELL_LINES[cell]) marks[l]++;
+  }
+  let done = 0;
+  for (let l = 0; l < LINE_COUNT; l++) if (marks[l] === SIZE) done++;
+  return { userId: seat.userId, bot: seat.bot, layout: seat.layout, pos, marks, done };
+}
+
+/** Lines `n` would complete on this board. */
+function gainOf(board: Board, n: number): number {
+  const cell = board.pos[n];
+  if (cell < 0) return 0;
+  let gain = 0;
+  for (const l of CELL_LINES[cell]) if (board.marks[l] === SIZE - 1) gain++;
+  return gain;
+}
+
+function wins(board: Board, n: number): boolean {
+  return board.done + gainOf(board, n) >= LINES_TO_WIN;
+}
+
+/** Marks `n` on the board in place; `unmark` undoes it. */
+function mark(board: Board, n: number): void {
+  const cell = board.pos[n];
+  if (cell < 0) return;
+  for (const l of CELL_LINES[cell]) if (++board.marks[l] === SIZE) board.done++;
+}
+
+function unmark(board: Board, n: number): void {
+  const cell = board.pos[n];
+  if (cell < 0) return;
+  for (const l of CELL_LINES[cell]) if (board.marks[l]-- === SIZE) board.done--;
+}
+
+/** How close a board is to winning, as one number. */
+function potential(board: Board): number {
+  let value = board.done * LINE_POTENTIAL;
+  let fourMarkLine = false;
+  for (let l = 0; l < LINE_COUNT; l++) {
+    const m = board.marks[l];
+    if (m < SIZE) value += PROGRESS[m];
+    if (m === SIZE - 1) fourMarkLine = true;
+  }
+  if (board.done === LINES_TO_WIN - 1 && fourMarkLine) value += ONE_CALL_FROM_WIN;
+  return value;
+}
+
+/** The holder's potential against the field's: the strongest opponent counts most. */
+function positionValue(holder: Board, opponents: readonly Board[]): number {
+  let strongest = 0;
+  let total = 0;
+  for (const o of opponents) {
+    const p = potential(o);
+    total += p;
+    if (p > strongest) strongest = p;
+  }
+  const others = opponents.length > 1 ? (total - strongest) / (opponents.length - 1) : 0;
+  return potential(holder) - STRONGEST_OPPONENT_WEIGHT * strongest - OTHER_OPPONENTS_WEIGHT * others;
+}
+
+/** A person's likely call: the best number for their own board (a win, then lines, then progress), lowest on ties. */
+function greedyCall(board: Board, uncalled: readonly number[]): number {
+  let best = uncalled[0];
+  let bestScore = -Infinity;
+  for (const n of uncalled) {
+    const gain = gainOf(board, n);
+    let score = (board.done + gain >= LINES_TO_WIN ? 1e6 : 0) + gain * 1_000;
+    const cell = board.pos[n];
+    if (cell >= 0) for (const l of CELL_LINES[cell]) if (board.marks[l] < SIZE - 1) score += PROGRESS[board.marks[l] + 1];
+    if (score > bestScore) {
+      bestScore = score;
+      best = n;
+    }
+  }
+  return best;
+}
+
+interface Sim {
+  boards: Board[];
+  holder: Board;
+  opponents: Board[];
+  called: number[];
+  calledSet: Uint8Array;
+  calls: CallEntry[];
+  rngSeed: number;
+}
+
+function uncalledOf(sim: Sim): number[] {
+  const out: number[] = [];
+  for (let n = NUMBERS_MIN; n <= NUMBERS_MAX; n++) if (!sim.calledSet[n]) out.push(n);
+  return out;
+}
+
+function push(sim: Sim, n: number, byUserId: string): void {
+  for (const b of sim.boards) mark(b, n);
+  sim.called.push(n);
+  sim.calledSet[n] = 1;
+  sim.calls.push({ number: n, byUserId, auto: false });
+}
+
+function pop(sim: Sim): void {
+  const n = sim.called.pop()!;
+  sim.calls.pop();
+  sim.calledSet[n] = 0;
+  for (const b of sim.boards) unmark(b, n);
+}
+
+/** What `board`'s player calls next in the simulation. */
+function modelCall(sim: Sim, board: Board, uncalled: readonly number[]): number {
+  if (board.bot === null) return greedyCall(board, uncalled);
+  const view: BotView = {
+    yourLayout: board.layout,
+    calledNumbers: sim.called,
+    calls: sim.calls,
+    players: sim.boards.map((b) => ({ userId: b.userId, linesCompleted: b.done, quit: false })),
+  };
+  try {
+    return chooseCall(view, board.userId, board.bot as Level, seededRng(sim.rngSeed + sim.called.length));
+  } catch {
+    return greedyCall(board, uncalled);
+  }
+}
+
+/** Winners among all boards right now: 'solo' (the holder alone), 'co', 'loss' (others only) or null. */
+function outcome(sim: Sim): 'solo' | 'co' | 'loss' | null {
+  const holderWon = sim.holder.done >= LINES_TO_WIN;
+  const otherWon = sim.opponents.some((o) => o.done >= LINES_TO_WIN);
+  if (holderWon) return otherWon ? 'co' : 'solo';
+  return otherWon ? 'loss' : null;
+}
+
+/** The holder calls `n` (already pushed); everyone else calls once in turn order; score the result. */
+function lookahead(sim: Sim, order: readonly Board[]): number {
+  let pushed = 0;
+  let value: number | null = null;
+  for (const board of order) {
+    const uncalled = uncalledOf(sim);
+    if (uncalled.length === 0) break;
+    push(sim, modelCall(sim, board, uncalled), board.userId);
+    pushed++;
+    const result = outcome(sim);
+    if (result === 'solo') value = ROUND_SOLO_WIN;
+    else if (result === 'co') value = ROUND_CO_WIN;
+    else if (result === 'loss') value = ROUND_LOSS;
+    if (value !== null) break;
+  }
+  if (value === null) {
+    value = positionValue(sim.holder, sim.opponents);
+    let waiting = 0;
+    for (const m of uncalledOf(sim)) {
+      if (!wins(sim.holder, m)) continue;
+      const shared = sim.opponents.some((o) => wins(o, m));
+      waiting = Math.max(waiting, shared ? CO_WIN_WAITING : WIN_WAITING);
+      if (waiting === WIN_WAITING) break;
+    }
+    value += waiting;
+  }
+  for (let i = 0; i < pushed; i++) pop(sim);
+  return value;
+}
+
+/** The suggestion for a position. Pure; `now` is injectable for the time budget. */
+export function computeSuggestion(input: SuggestInput, now: () => number = () => performance.now()): Suggestion {
+  const startedAt = now();
+  const called = input.calls.map((c) => c.number);
+  const holderIndex = input.seats.findIndex((s) => s.userId === input.holderId);
+  if (holderIndex < 0) return { best: null, avoid: [] };
+  const boards = input.seats.map((s) => makeBoard(s, called));
+  const holder = boards[holderIndex];
+  const opponents = boards.filter((b) => b !== holder);
+  // The players after the holder, in the order they call.
+  const order = [...boards.slice(holderIndex + 1), ...boards.slice(0, holderIndex)];
+  const calledSet = new Uint8Array(NUMBERS_MAX + 1);
+  for (const n of called) calledSet[n] = 1;
+  const sim: Sim = { boards, holder, opponents, called: [...called], calledSet, calls: input.calls.map((c) => ({ ...c })), rngSeed: called.length * 7919 + 1 };
+
+  const candidates = uncalledOf(sim);
+  if (candidates.length === 0) return { best: null, avoid: [] };
+
+  interface Scored {
+    n: number;
+    score: number;
+    handsWin: boolean;
+    linesGiven: number;
+    holderGain: number;
+  }
+  const scored: Scored[] = candidates.map((n) => {
+    const holderGain = gainOf(holder, n);
+    const holderWins = wins(holder, n);
+    let linesGiven = 0;
+    let otherWins = false;
+    for (const o of opponents) {
+      linesGiven += gainOf(o, n);
+      if (wins(o, n)) otherWins = true;
+    }
+    let score: number;
+    if (holderWins) score = otherWins ? CO_WIN : SOLO_WIN;
+    else if (otherWins) score = HANDS_WIN;
+    else {
+      push(sim, n, holder.userId);
+      score = positionValue(holder, opponents);
+      pop(sim);
+    }
+    return { n, score, handsWin: otherWins && !holderWins, linesGiven, holderGain };
+  });
+
+  const decisive = scored.filter((s) => s.score >= CO_WIN);
+  let best: number;
+  if (decisive.length > 0) {
+    // A solo win over a co-win; between equal wins, the one completing more lines.
+    best = decisive.reduce((a, b) => (b.score > a.score || (b.score === a.score && b.holderGain > a.holderGain) ? b : a)).n;
+  } else {
+    const open = scored.filter((s) => !s.handsWin).sort((a, b) => b.score - a.score || a.n - b.n);
+    if (open.length === 0) {
+      // Every number left hands someone the win: pick the one that helps others least.
+      best = [...scored].sort((a, b) => a.linesGiven - b.linesGiven || b.holderGain - a.holderGain || a.n - b.n)[0].n;
+    } else {
+      best = open[0].n;
+      let bestValue = -Infinity;
+      for (let i = 0; i < Math.min(open.length, LOOKAHEAD_CANDIDATES); i++) {
+        if (i > 0 && now() - startedAt > TIME_BUDGET_MS) break;
+        push(sim, open[i].n, holder.userId);
+        const value = lookahead(sim, order);
+        pop(sim);
+        if (value > bestValue) {
+          bestValue = value;
+          best = open[i].n;
+        }
+      }
+    }
+  }
+
+  const handing = scored.filter((s) => s.handsWin && s.n !== best).sort((a, b) => b.linesGiven - a.linesGiven || a.n - b.n);
+  const feeding = scored
+    .filter((s) => !s.handsWin && s.n !== best && s.linesGiven > 0 && s.holderGain === 0)
+    .sort((a, b) => b.linesGiven - a.linesGiven || a.n - b.n);
+  const avoid = [...handing.map((s) => s.n), ...feeding.slice(0, Math.max(0, AVOID_CAP - handing.length)).map((s) => s.n)];
+  return { best, avoid };
+}
+
+// ---------------------------------------------------------------------------
+// Per-room cache
+// ---------------------------------------------------------------------------
+
+interface CacheEntry {
+  key: string;
+  value: Suggestion;
+}
+
+/** Per room, per holder. Keyed on the party object, so a closed room's entries go with it. */
+const cache = new WeakMap<PartyState, Map<string, CacheEntry>>();
+
+/** Players still in the game, in turn order. */
+function seatsOf(party: PartyState): SuggestSeat[] {
+  const seats: SuggestSeat[] = [];
+  for (const id of party.turnOrder) {
+    const p = party.players.get(id);
+    if (!p || p.quit) continue;
+    seats.push({ userId: p.userId, layout: p.layout, bot: p.bot ? p.bot.level : null });
+  }
+  return seats;
+}
+
+/** Everything the suggestion depends on: the calls, the turn, and every board still in play. */
+function keyOf(party: PartyState, holderId: string, seats: readonly SuggestSeat[]): string {
+  let key = `${holderId}|${party.calls.length}|${party.currentTurnIndex}`;
+  for (const s of seats) key += `|${s.userId}:${s.layout.join(',')}`;
+  return key;
+}
+
+/** The holder's suggestion for this game, from the cache when nothing changed. */
+export function suggestionFor(party: PartyState, holderId: string): Suggestion {
+  const seats = seatsOf(party);
+  const key = keyOf(party, holderId, seats);
+  let perRoom = cache.get(party);
+  if (!perRoom) {
+    perRoom = new Map();
+    cache.set(party, perRoom);
+  }
+  const hit = perRoom.get(holderId);
+  if (hit && hit.key === key) return { best: hit.value.best, avoid: [...hit.value.avoid] };
+  const value = computeSuggestion({ holderId, seats, calls: party.calls });
+  perRoom.set(holderId, { key, value });
+  return { best: value.best, avoid: [...value.avoid] };
+}

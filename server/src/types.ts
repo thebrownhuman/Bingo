@@ -138,6 +138,11 @@ export interface PlayerState {
    * cleared whenever a game starts or the room goes back to setup.
    */
   godModeOn?: boolean;
+  /**
+   * The holder switched God mode suggestions on for this game (see
+   * godmode/godSuggest.ts). Server-only and cleared like `godModeOn`.
+   */
+  godSuggestOn?: boolean;
 }
 
 /** One entry per number called, in call order. */

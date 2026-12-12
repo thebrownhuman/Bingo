@@ -187,6 +187,17 @@ export interface YourGodMode {
   on: boolean;
 }
 
+/**
+ * Per-recipient only, never shared: a God mode holder who switched
+ * suggestions on gets the number to call and the numbers not to, computed
+ * with every board known (see godmode/godSuggest.ts). Only numbers, never
+ * anyone else's board.
+ */
+export interface YourSuggestion {
+  best: number | null;
+  avoid: number[];
+}
+
 function timerKey(roomCode: string, userId: string) {
   return `${roomCode}:${userId}`;
 }
@@ -377,6 +388,17 @@ let holdsGodMode: (userId: string) => boolean = () => false;
 
 export function setGodModeCheck(check: (userId: string) => boolean): void {
   holdsGodMode = check;
+}
+
+/**
+ * Computes a holder's suggestion. Installed by the god-mode module at load,
+ * like `setGodModeCheck`, so the engine needs nothing from that feature; until
+ * then nobody gets one.
+ */
+let suggestFor: ((party: PartyState, userId: string) => YourSuggestion) | null = null;
+
+export function setGodSuggestProvider(provider: ((party: PartyState, userId: string) => YourSuggestion) | null): void {
+  suggestFor = provider;
 }
 
 export const gameEngine = {
@@ -613,8 +635,11 @@ export const gameEngine = {
     party.turnOrder = shuffle([...party.players.keys()]);
     party.currentTurnIndex = 0;
     party.status = 'in_progress';
-    // The swap power starts off in every game (see godmode/godMode.ts).
-    for (const player of party.players.values()) delete player.godModeOn;
+    // The swap power and suggestions start off in every game (see godmode/godMode.ts).
+    for (const player of party.players.values()) {
+      delete player.godModeOn;
+      delete player.godSuggestOn;
+    }
     this.scheduleTurnTimer(party);
     return party;
   },
@@ -681,6 +706,7 @@ export const gameEngine = {
       player.quit = false;
       player.away = false;
       delete player.godModeOn;
+      delete player.godSuggestOn;
     }
     this.rejoinBots(party, reason);
   },
@@ -1098,7 +1124,10 @@ export const gameEngine = {
     return player;
   },
 
-  toPublicState(party: PartyState, forUserId: string): PublicPartyState & { yourLayout: (number | null)[]; yourGodMode?: YourGodMode } {
+  toPublicState(
+    party: PartyState,
+    forUserId: string
+  ): PublicPartyState & { yourLayout: (number | null)[]; yourGodMode?: YourGodMode; yourSuggestion?: YourSuggestion } {
     const inGame = party.status === 'in_progress';
     const players: PublicPlayer[] = [...party.players.values()].map((p) => ({
       userId: p.userId,
@@ -1116,10 +1145,10 @@ export const gameEngine = {
     }));
     const you = party.players.get(forUserId);
     // Only a holder seated in a game in progress ever gets this field.
-    const godMode =
-      inGame && !!you && !you.quit && !isBotSeat(you) && !isGuestSeat(you) && holdsGodMode(forUserId)
-        ? { yourGodMode: { on: you.godModeOn === true } }
-        : {};
+    const holder = inGame && !!you && !you.quit && !isBotSeat(you) && !isGuestSeat(you) && holdsGodMode(forUserId);
+    const godMode = holder ? { yourGodMode: { on: you!.godModeOn === true } } : {};
+    // ...and suggestions only when that holder switched them on.
+    const suggestion = holder && you!.godSuggestOn === true && suggestFor ? { yourSuggestion: suggestFor(party, forUserId) } : {};
     return {
       roomCode: party.roomCode,
       adminUserId: party.adminUserId,
@@ -1137,6 +1166,7 @@ export const gameEngine = {
       serverNow: Date.now(),
       yourLayout: you ? you.layout : emptyLayout(),
       ...godMode,
+      ...suggestion,
     };
   },
 
