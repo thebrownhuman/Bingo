@@ -48,7 +48,7 @@ describe('LobbyComponent', () => {
 
   async function setup(role: Role = 'player', profile: PlayerProfile = PROFILE, flash?: string): Promise<void> {
     socket = new FakeSocket();
-    admin = jasmine.createSpyObj<AdminService>('AdminService', ['listUsers', 'createPlayer', 'deletePlayer', 'changePlayerPassword']);
+    admin = jasmine.createSpyObj<AdminService>('AdminService', ['listUsers', 'createPlayer', 'deletePlayer', 'changePlayerPassword', 'setGodMode']);
     admin.listUsers.and.resolveTo([
       { id: 'u1', username: 'maya', displayName: 'Maya', role: 'player' },
       { id: 'u0', username: 'root', displayName: 'Root', role: 'super_admin' },
@@ -241,6 +241,46 @@ describe('LobbyComponent', () => {
       expect(rows[0].textContent).toContain('Reset password');
       expect(rows[1].textContent).toContain('Super admin');
       expect(rows[1].querySelector('button')).toBeNull();
+    });
+
+    it('has a God mode toggle on player rows only', async () => {
+      await setup('admin');
+      const rows = el.querySelectorAll('.prow');
+      const toggle = rows[0].querySelector<HTMLInputElement>('.js-god-mode-toggle')!;
+      expect(toggle.getAttribute('aria-label')).toBe('God mode for Maya');
+      expect(toggle.getAttribute('role')).toBe('switch');
+      expect(toggle.checked).toBeFalse();
+      expect(rows[1].querySelector('.js-god-mode-toggle')).toBeNull();
+    });
+
+    it('grants and revokes God mode', async () => {
+      await setup('admin');
+      admin.setGodMode.and.resolveTo();
+      const toggle = el.querySelector<HTMLInputElement>('.js-god-mode-toggle')!;
+      toggle.click();
+      await settle();
+      expect(admin.setGodMode).toHaveBeenCalledWith('u1', true);
+      expect(el.querySelector<HTMLInputElement>('.js-god-mode-toggle')!.checked).toBeTrue();
+
+      el.querySelector<HTMLInputElement>('.js-god-mode-toggle')!.click();
+      await settle();
+      expect(admin.setGodMode).toHaveBeenCalledWith('u1', false);
+      expect(el.querySelector<HTMLInputElement>('.js-god-mode-toggle')!.checked).toBeFalse();
+    });
+
+    it('shows a granted player as on, and puts the switch back when the change fails', async () => {
+      await setup('admin');
+      admin.listUsers.and.resolveTo([{ id: 'u1', username: 'maya', displayName: 'Maya', role: 'player', godMode: true }]);
+      admin.setGodMode.and.rejectWith(new Error('offline'));
+      fixture.componentInstance['refreshUsers']();
+      await settle();
+      const toggle = el.querySelector<HTMLInputElement>('.js-god-mode-toggle')!;
+      expect(toggle.checked).toBeTrue();
+      toggle.click();
+      await settle();
+      expect(admin.setGodMode).toHaveBeenCalledWith('u1', false);
+      expect(el.querySelector<HTMLInputElement>('.js-god-mode-toggle')!.checked).toBeTrue();
+      expect(text('.notice--error')).toContain('Could not change God mode.');
     });
 
     it('confirms before deleting an account', async () => {

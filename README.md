@@ -140,6 +140,17 @@ or start practice games. The server
 runs at most 50 bots at once and says so when they're all busy. Details:
 [docs/bot-poc.md](docs/bot-poc.md).
 
+## Admin
+
+**God mode** is a hidden power: admin and super-admin accounts always have it, and an
+admin can grant or revoke it for any player account with the **God mode** switch on that
+player's row in the lobby's **Manage players** card. In a running game a holder gets a
+game-options (⋯) menu where they can switch God mode on for that game; it starts off in
+every game. While it is on, tapping two numbers on their own board swaps them for the
+rest of the game, and a swap that completes the winning lines is a normal win that counts
+in stats and on the leaderboard. Nobody else is told: other players' screens, events and
+the game's results and history stay exactly as they would without it.
+
 ## On a phone
 
 Bingo Party installs to a phone's home screen and opens full screen like an app, with no

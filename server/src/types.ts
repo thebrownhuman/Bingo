@@ -5,6 +5,11 @@
  */
 export type Role = 'super_admin' | 'admin' | 'player';
 
+/** The admin tier: 'admin' and 'super_admin'. */
+export function isAdminTier(role: Role | undefined): boolean {
+  return role === 'admin' || role === 'super_admin';
+}
+
 export interface GameRecord {
   roomCode: string;
   playedAt: string;
@@ -45,6 +50,12 @@ export interface User {
    * before it existed load with it seeded from `games`.
    */
   recent?: RecentResult[];
+  /**
+   * An admin granted this player account the in-game swap power (see
+   * godmode/godMode.ts). Admin-tier accounts always have it. Missing means
+   * false; only an explicit true is kept on save.
+   */
+  godMode?: boolean;
 }
 
 /** One recent game: when it ended (epoch ms) and 1 if this player won it, else 0. A pair keeps the file small. */
@@ -121,6 +132,12 @@ export interface PlayerState {
    * `connected === false`.
    */
   away: boolean;
+  /**
+   * The seat's holder switched the swap power on for this game (see
+   * godmode/godMode.ts). Server-only: never in public state or snapshots,
+   * cleared whenever a game starts or the room goes back to setup.
+   */
+  godModeOn?: boolean;
 }
 
 /** One entry per number called, in call order. */

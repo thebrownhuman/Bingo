@@ -57,7 +57,27 @@ function playing(over: Partial<PublicPartyState> = {}): PublicPartyState {
   return state({ status: 'in_progress', currentTurnUserId: 'me', turnEndsAt: Date.now() + 20_000, ...over });
 }
 
+/** Stands in for the socket.io connection `SocketService.raw()` hands out. */
+class FakeLive {
+  connected = true;
+  readonly acks: ((err: unknown, ack?: unknown) => void)[] = [];
+  readonly emit = jasmine.createSpy('emit').and.callFake((_event: string, _payload: unknown, ack: (err: unknown, res?: unknown) => void) => {
+    this.acks.push(ack);
+    return this;
+  });
+  timeout(): this {
+    return this;
+  }
+  on(): this {
+    return this;
+  }
+  off(): this {
+    return this;
+  }
+}
+
 class FakeSocket {
+  live: FakeLive | null = null;
   readonly state = signal<PublicPartyState | null>(null);
   readonly connected = signal(true);
   readonly reconnecting = signal(false);
@@ -82,8 +102,8 @@ class FakeSocket {
   readonly leaveParty = jasmine.createSpy('leaveParty').and.resolveTo({ ok: true });
   readonly emitWithAck = jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true });
   readonly leaveRoomLocally = jasmine.createSpy('leaveRoomLocally');
-  raw(): null {
-    return null;
+  raw(): FakeLive | null {
+    return this.live;
   }
 }
 
@@ -723,6 +743,108 @@ describe('GameRoomComponent', () => {
       expect(toasts.warn).toHaveBeenCalledOnceWith('Auto-called 16 for Maya', { icon: 'bolt', detail: "Maya's 15 seconds ran out." });
       update(playing({ currentTurnUserId: 'maya', settings: fast, calledNumbers: [16, 3], calls: [...calls([16], 'maya', true), ...calls([3], 'me', true)] }));
       expect(toasts.warn).toHaveBeenCalledWith('We called 3 for you', { icon: 'bolt', detail: 'Your 15 seconds ran out.' });
+    });
+  });
+  describe('God mode', () => {
+    const cells = () => Array.from(el.querySelectorAll<HTMLButtonElement>('.board .cell'));
+    const holder = (on: boolean, over: Partial<PublicPartyState> = {}) => playing({ yourGodMode: { on }, ...over });
+
+    beforeEach(() => {
+      socket.live = new FakeLive();
+    });
+
+    it('leaves no trace for a player without it', () => {
+      render(playing());
+      expect(el.querySelector('app-god-mode')).toBeNull();
+      expect(el.querySelector('.js-game-options')).toBeNull();
+      expect(el.querySelector('.gm-hint')).toBeNull();
+      expect(el.querySelector('.cell.is-swap')).toBeNull();
+      expect(el.textContent).not.toMatch(/god|swap/i);
+    });
+
+    it('gives a holder the options menu, off at first, with taps still calling', () => {
+      render(holder(false));
+      expect(el.querySelector('.board-head .js-game-options')?.getAttribute('aria-label')).toBe('Game options');
+      expect(el.querySelector('.gm-hint')).toBeNull();
+      cells()[4].click();
+      expect(socket.callNumber).toHaveBeenCalledWith('7K4P', 5);
+      expect(socket.live!.emit).not.toHaveBeenCalled();
+    });
+
+    it('switches it on from the menu', async () => {
+      render(holder(false));
+      el.querySelector<HTMLButtonElement>('.js-game-options')!.click();
+      fixture.detectChanges();
+      const item = document.querySelector<HTMLButtonElement>('.js-god-mode')!;
+      expect(item.getAttribute('role')).toBe('menuitemcheckbox');
+      expect(item.getAttribute('aria-checked')).toBe('false');
+      expect(item.textContent).toContain('God mode');
+      item.click();
+      expect(socket.live!.emit).toHaveBeenCalledOnceWith('party:godMode', { roomCode: '7K4P', on: true }, jasmine.any(Function));
+      socket.live!.acks[0](null, { ok: true, on: true });
+      await settle();
+      expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    it('while on, two taps swap those numbers instead of calling', () => {
+      render(holder(true));
+      expect(text('.gm-hint')).toBe('Tap two numbers to swap');
+      expect(cells()[0].getAttribute('aria-label')).toBe('Pick 1 to swap');
+      expect(cells()[0].getAttribute('aria-pressed')).toBe('false');
+
+      cells()[0].click();
+      fixture.detectChanges();
+      expect(cells()[0].classList).toContain('is-swap-pick');
+      expect(cells()[0].getAttribute('aria-pressed')).toBe('true');
+      expect(cells()[0].getAttribute('aria-label')).toBe('1, picked to swap');
+      expect(cells()[7].getAttribute('aria-label')).toBe('Swap with 8');
+
+      cells()[7].click();
+      fixture.detectChanges();
+      expect(socket.live!.emit).toHaveBeenCalledOnceWith('party:swap', { roomCode: '7K4P', a: 0, b: 7 }, jasmine.any(Function));
+      expect(socket.callNumber).not.toHaveBeenCalled();
+      expect(el.querySelector('.cell.is-swap-pick')).toBeNull();
+    });
+
+    it('a second tap on the picked cell just drops the pick', () => {
+      render(holder(true));
+      cells()[3].click();
+      fixture.detectChanges();
+      cells()[3].click();
+      fixture.detectChanges();
+      expect(el.querySelector('.cell.is-swap-pick')).toBeNull();
+      expect(socket.live!.emit).not.toHaveBeenCalled();
+    });
+
+    it('says why when the server refuses a swap', async () => {
+      render(holder(true));
+      cells()[0].click();
+      cells()[1].click();
+      socket.live!.acks[0](null, { ok: false, error: 'Too fast. Wait a moment.' });
+      await settle();
+      expect(toasts.error).toHaveBeenCalledWith('Too fast. Wait a moment.');
+    });
+
+    it('drops a pick when it is switched off, and ignores taps while offline', () => {
+      render(holder(true));
+      cells()[2].click();
+      fixture.detectChanges();
+      update(holder(false));
+      expect(el.querySelector('.cell.is-swap-pick')).toBeNull();
+      expect(el.querySelector('.gm-hint')).toBeNull();
+
+      update(holder(true));
+      socket.connected.set(false);
+      fixture.detectChanges();
+      cells()[0].click();
+      cells()[1].click();
+      expect(socket.live!.emit).not.toHaveBeenCalled();
+    });
+
+    it('is gone once I quit', () => {
+      render(holder(true, { players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
+      expect(el.querySelector('.gm-hint')).toBeNull();
+      expect(el.querySelector('.cell.is-swap')).toBeNull();
     });
   });
 });
