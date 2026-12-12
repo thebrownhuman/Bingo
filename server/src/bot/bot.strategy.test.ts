@@ -8,6 +8,7 @@ import {
   chooseCall,
   chooseLayout,
   dangerScores,
+  layoutStyleFor,
   opponentBeliefs,
   seededRng,
   shuffleWith,
@@ -34,10 +35,10 @@ function pv(
 }
 
 describe('chooseLayout', () => {
-  it('returns each of 1-25 exactly once, for both styles', () => {
+  it('returns each of 1-25 exactly once, for every style', () => {
     const rng = seededRng(1);
     for (let i = 0; i < 200; i++) {
-      for (const style of ['exploit', 'random'] as const) {
+      for (const style of ['exploit', 'random', 'edge'] as const) {
         const layout = chooseLayout(rng, style);
         expect(layout).toHaveLength(25);
         expect([...layout].sort((a, b) => a - b)).toEqual(IDENTITY);
@@ -52,6 +53,25 @@ describe('chooseLayout', () => {
       const layout = chooseLayout(rng, 'exploit');
       expect(countCompletedLines(layout, IDENTITY.slice(0, 16))).toBeGreaterThanOrEqual(5);
     }
+  });
+
+  it('edge layout is exploit with two early numbers traded for late ones', () => {
+    const rng = seededRng(6);
+    for (let i = 0; i < 50; i++) {
+      const layout = chooseLayout(rng, 'edge');
+      const lines = (called: number[]) => countCompletedLines(layout, called);
+      expect(lines(IDENTITY.slice(0, 16))).toBeLessThan(5);
+      // Its five lines sit on 14 of 1-16 plus two of 17-25.
+      const best = Math.max(...IDENTITY.slice(16).flatMap((a) => IDENTITY.slice(16).filter((b) => b > a).map((b) => lines([...IDENTITY.slice(0, 16), a, b]))));
+      expect(best).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it('only lethal facing exactly one other bot plays the edge layout', () => {
+    expect(layoutStyleFor('lethal', [false])).toBe('exploit');
+    expect(layoutStyleFor('lethal', [false, true])).toBe('edge');
+    expect(layoutStyleFor('lethal', [true, true])).toBe('exploit');
+    for (const level of ['easy', 'normal', 'hard'] as const) expect(layoutStyleFor(level, [true, true])).toBe('exploit');
   });
 });
 

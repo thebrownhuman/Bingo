@@ -12,7 +12,7 @@
  * or subscription behind.
  */
 import { BotPublicState, BotSeat } from './bot.adapter';
-import { BotView, Level, LayoutStyle, Rng, chooseCall, chooseLayout } from './bot.strategy';
+import { BotView, Level, LayoutStyle, Rng, chooseCall, chooseLayout, layoutStyleFor } from './bot.strategy';
 import { BOT_SPEED_FACTOR } from '../party/room.settings';
 
 /** Picks a number from the same public view the strategy gets. */
@@ -25,6 +25,7 @@ export interface BotAgentOptions {
   displayName: string;
   /** Think delay range in ms; product ~[800, 2500], tests [0, 0]. The room's bot speed scales it. */
   thinkMs?: readonly [number, number];
+  /** Board style; by default from the level and who else is seated (see layoutStyleFor). */
   layoutStyle?: LayoutStyle;
   /** Overrides the strategy (the demo's scripted "humans" use this). */
   chooser?: Chooser;
@@ -116,7 +117,9 @@ export class BotAgent {
     this.busy = true;
     try {
       if (!this.me(s)?.ready) {
-        await seat.setLayout(chooseLayout(this.options.rng, this.options.layoutStyle ?? 'exploit'));
+        const opponentIsBot = s.players.filter((p) => p.userId !== this.userId).map((p) => p.bot !== null);
+        const style = this.options.layoutStyle ?? layoutStyleFor(this.options.level, opponentIsBot);
+        await seat.setLayout(chooseLayout(this.options.rng, style));
         await seat.ready();
       }
       const now = seat.snapshot();

@@ -4,7 +4,7 @@
  * board, 5 lines wins, simultaneous winners are co-winners.
  */
 import { LINES_TO_WIN } from '../game/board.util';
-import { BotView, CallEntry, Level, LayoutStyle, PATTERNED_LAYOUTS, Rng, chooseCall, chooseLayout, linesOn, shuffleWith, uncalledNumbers } from './bot.strategy';
+import { BotView, CallEntry, Level, LayoutStyle, PATTERNED_LAYOUTS, Rng, chooseCall, chooseLayout, layoutStyleFor, linesOn, shuffleWith, uncalledNumbers } from './bot.strategy';
 
 /** Who sits in a seat: a bot level, or a scripted human-like caller. */
 export type SeatKind =
@@ -14,10 +14,17 @@ export type SeatKind =
   /** Random board, calls a random number. */
   | { kind: 'random' }
   /** Lazy human: types a patterned board (1..25 by rows, columns, snaking, reversed) and calls greedily like `normal`. */
-  | { kind: 'lazy' };
+  | { kind: 'lazy' }
+  /**
+   * Label-biased human: arranges a random board, then on each turn either
+   * calls greedily on it like `normal` (half the time) or reaches for a low
+   * number: the k-th lowest uncalled number with probability falling off
+   * like e^(-k/1.5), so mostly the lowest or the next one or two.
+   */
+  | { kind: 'biased' };
 
 export function seatLabel(seat: SeatKind): string {
-  if (seat.kind === 'bot') return seat.level + (seat.layout === 'random' ? '(rndLayout)' : '');
+  if (seat.kind === 'bot') return seat.level + (seat.layout === 'random' ? '(rndLayout)' : seat.layout ? `(${seat.layout})` : '');
   return seat.kind;
 }
 
@@ -33,8 +40,16 @@ export interface SimResult {
   calls: number;
 }
 
-function layoutFor(seat: SeatKind, rng: Rng): number[] {
-  if (seat.kind === 'bot') return chooseLayout(rng, seat.layout ?? 'exploit');
+const BIASED_GREEDY_SHARE = 0.5;
+const BIASED_SPREAD = 1.5;
+
+function layoutFor(seats: readonly SeatKind[], i: number, rng: Rng): number[] {
+  const seat = seats[i];
+  if (seat.kind === 'bot') {
+    // Like the live bot: the default style depends only on which other seats are bots.
+    const opponentIsBot = seats.filter((_, j) => j !== i).map((s) => s.kind === 'bot');
+    return chooseLayout(rng, seat.layout ?? layoutStyleFor(seat.level, opponentIsBot));
+  }
   if (seat.kind === 'lazy') return [...PATTERNED_LAYOUTS[Math.floor(rng() * PATTERNED_LAYOUTS.length)]];
   return chooseLayout(rng, 'random');
 }
@@ -46,7 +61,7 @@ function layoutFor(seat: SeatKind, rng: Rng): number[] {
  */
 export function simulateGame(seats: readonly SeatKind[], rng: Rng): SimResult {
   const ids = seats.map((_, i) => `p${i}`);
-  const layouts = seats.map((s) => layoutFor(s, rng));
+  const layouts = seats.map((_, i) => layoutFor(seats, i, rng));
   const order = shuffleWith(seats.map((_, i) => i), rng);
   const called: number[] = [];
   const calls: CallEntry[] = [];
@@ -55,7 +70,8 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng): SimResult {
     const seatIndex = order[turn % order.length];
     const seat = seats[seatIndex];
     let n: number;
-    if (seat.kind === 'bot' || seat.kind === 'lazy') {
+    const greedyHuman = seat.kind === 'biased' && rng() < BIASED_GREEDY_SHARE;
+    if (seat.kind === 'bot' || seat.kind === 'lazy' || greedyHuman) {
       const level: Level = seat.kind === 'bot' ? seat.level : 'normal';
       const view: BotView = {
         yourLayout: layouts[seatIndex],
@@ -66,6 +82,9 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng): SimResult {
       n = chooseCall(view, ids[seatIndex], level, rng);
     } else if (seat.kind === 'lowFirst') {
       n = uncalledNumbers(called)[0];
+    } else if (seat.kind === 'biased') {
+      const left = uncalledNumbers(called);
+      n = left[Math.min(left.length - 1, Math.floor(-BIASED_SPREAD * Math.log(1 - rng())))];
     } else {
       const left = uncalledNumbers(called);
       n = left[Math.floor(rng() * left.length)];
