@@ -17,7 +17,18 @@ design export the visual language was pulled from.
   completes 5 lines for several players they all win together.
 - **Host controls:** the host can kick a player (mid-game that counts as the player
   quitting) and can **End game** at any time: everyone goes back to setup with no winner
-  and nothing written to anyone's game history.
+  and nothing written to anyone's game history, and the room stays open.
+  - **Make host** hands the host role to another account player who is still in the
+    game and connected (never a guest, a bot, someone who quit or was kicked, or an away
+    player). It works in setup, mid-game and on the results screen; the new host gets
+    every host power at once, the old host stays as a player, and the room is told
+    ("Ben made Maya the host.").
+  - **Close party** ends any game in progress with no winner (nothing saved to stats,
+    history or the leaderboard) and removes the room for everyone: account players land
+    in the lobby told who closed it, guests see a closed screen and their passes end, and
+    the code answers "This party was closed." for two hours (it is not reused meanwhile).
+  - Both live in the room menu's Host section (Make host is also a crown button on each
+    eligible player in the players list). Host actions share a per-account rate limit.
 - **Dropped connections:** a player who loses connection has a 30 s grace to come back.
   In setup a lapsed grace removes them from the room. Mid-game they're marked **away**
   instead: they keep their board and their turn, their turns are auto-called after about
@@ -170,7 +181,7 @@ Lighthouse workflow (below) guards phone speed and accessibility on the same sta
 `e2e/` holds a Playwright suite that plays real games in the browser, one
 browser context per player: tap-to-swap and ready, a win (played under the production
 CSP, failing on any violation), co-winners on the same
-call, the 8-seat cap, kicks, "End game", a dropped player going away and being
+call, the 8-seat cap, kicks, "End game", "Make host" and "Close party", a dropped player going away and being
 auto-called (and still winning on return), host hand-over, the pause with
 nobody online, invite links, reload, leaving, the admin panel, the forced
 password change after an admin reset, the dark theme, the app manifest, and the
