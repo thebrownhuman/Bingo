@@ -7,7 +7,9 @@
  * every room change is a chance to act. On its turn it waits a human-like
  * think delay, re-reads the room (anything may have changed meanwhile), and
  * calls. If the room goes back to setup ("play again") it re-arranges and
- * readies again. When the game finishes or the room closes it stops itself
+ * readies again. While in setup, if a bot joins or leaves and the board
+ * style for this level changes with it (see layoutStyleFor), it un-readies,
+ * re-arranges and readies again. When the game finishes or the room closes it stops itself
  * and reports through `onFinished`. stop() is idempotent and leaves no timer
  * or subscription behind.
  */
@@ -48,6 +50,8 @@ export class BotAgent {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribe: (() => void) | null = null;
   private busy = false;
+  /** Style of the board this agent last arranged; null until it arranges one. */
+  private arrangedStyle: LayoutStyle | null = null;
 
   constructor(readonly options: BotAgentOptions) {}
 
@@ -115,11 +119,16 @@ export class BotAgent {
   private async prepare(s: BotPublicState): Promise<void> {
     const { seat } = this.options;
     this.busy = true;
+    let failed = false;
     try {
-      if (!this.me(s)?.ready) {
-        const opponentIsBot = s.players.filter((p) => p.userId !== this.userId).map((p) => p.bot !== null);
-        const style = this.options.layoutStyle ?? layoutStyleFor(this.options.level, opponentIsBot);
+      const style = this.styleFor(s);
+      const ready = this.me(s)?.ready ?? false;
+      // Re-arrange a board we arranged in a style that no longer fits who is seated.
+      const stale = ready && this.arrangedStyle !== null && this.arrangedStyle !== style;
+      if (!ready || stale) {
+        if (stale) await seat.unready();
         await seat.setLayout(chooseLayout(this.options.rng, style));
+        this.arrangedStyle = style;
         await seat.ready();
       }
       const now = seat.snapshot();
@@ -135,14 +144,24 @@ export class BotAgent {
         await seat.start();
       }
     } catch (err) {
+      failed = true;
       this.options.log?.(`[bot ${this.userId}] setup step failed: ${(err as Error).message}`);
     } finally {
       this.busy = false;
     }
     if (this.state === 'running') {
       const after = seat.snapshot();
-      if (after === null || after.status !== 'setup') this.react(after); // the game may have started while we were busy
+      // The game may have started, or a bot joined or left, while we were busy
+      // (after a failed step, wait for the next room change rather than retry at once).
+      const restyle = !failed && after !== null && after.status === 'setup' && this.arrangedStyle !== null && this.styleFor(after) !== this.arrangedStyle;
+      if (after === null || after.status !== 'setup' || restyle) this.react(after);
     }
+  }
+
+  /** The board style to play from who is seated now. */
+  private styleFor(s: BotPublicState): LayoutStyle {
+    const opponentIsBot = s.players.filter((p) => p.userId !== this.userId).map((p) => p.bot !== null);
+    return this.options.layoutStyle ?? layoutStyleFor(this.options.level, opponentIsBot);
   }
 
   private async takeTurn(): Promise<void> {

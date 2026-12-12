@@ -117,6 +117,10 @@ class InProcessSeat implements BotSeat {
     return this.act(() => gameEngine.setReady(this.roomCode, this.userId));
   }
 
+  unready(): Promise<void> {
+    return this.act(() => gameEngine.unsetReady(this.roomCode, this.userId));
+  }
+
   start(): Promise<void> {
     return this.act(() => gameEngine.startGame(this.roomCode, this.userId));
   }

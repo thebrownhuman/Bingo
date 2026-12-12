@@ -13,6 +13,7 @@ class FakeSeat implements BotSeat {
   async join() {}
   async setLayout() {}
   async ready() {}
+  async unready() {}
   async start() {}
   async call(n: number) {
     this.calledNumbers.push(n);

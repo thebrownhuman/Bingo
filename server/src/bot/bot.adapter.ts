@@ -3,7 +3,7 @@
  * room, seen and driven only through what a real client could see and do.
  * The in-process implementation (bot.inprocess.ts) calls `gameEngine`
  * directly; a socket.io implementation could map the same methods onto
- * `party:join`, `board:set`, `player:ready`, `number:call` and the
+ * `party:join`, `board:set`, `player:ready`, `board:unready`, `number:call` and the
  * `party:state` broadcast, with no change to the agent. Every action returns
  * a Promise for that reason, even though the in-process one is synchronous.
  */
@@ -24,6 +24,8 @@ export interface BotSeat {
   join(displayName: string): Promise<void>;
   setLayout(layout: number[]): Promise<void>;
   ready(): Promise<void>;
+  /** Back out of ready, to change the board before the game starts. */
+  unready(): Promise<void>;
   /** Host only: start the game. Bots never host; scripted demo humans do. */
   start(): Promise<void>;
   call(n: number): Promise<void>;

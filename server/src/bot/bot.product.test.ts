@@ -20,6 +20,7 @@ import {
 } from './bot.identity';
 import { BotService } from './bot.service';
 import { uncalledNumbers } from './bot.strategy';
+import { countCompletedLines } from '../game/board.util';
 
 /**
  * Practice bots wired into the product: bot seats added through the engine,
@@ -272,6 +273,55 @@ describe('a practice game', () => {
     expect(userStore.recordGame).not.toHaveBeenCalled();
     await tick();
     expect(service.metrics()).toMatchObject({ active: 0, games: 0 });
+  });
+
+  it("re-arranges a lethal bot's board when bots join or leave during setup", async () => {
+    startBots();
+    const party = hostParty();
+    const { botUserId } = gameEngine.addBot(party.roomCode, 'host', 'lethal');
+    const lethal = party.players.get(botUserId)!;
+    const EARLY = Array.from({ length: 16 }, (_, i) => i + 1);
+    // 'exploit' finishes on 1-16 alone; 'edge' also needs two later numbers.
+    const style = () => (countCompletedLines(lethal.layout, EARLY) >= 5 ? 'exploit' : 'edge');
+    const change = async (fn: () => void) => {
+      fn();
+      gameEngine.publishStateChange(party);
+      await tick();
+    };
+
+    await tick();
+    expect(lethal.ready).toBe(true);
+    expect(style()).toBe('exploit');
+
+    // Nothing about the bots changed: the board stays as it is.
+    const before = [...lethal.layout];
+    await change(() => gameEngine.setLayout(party.roomCode, 'host', IDENTITY));
+    expect(lethal.layout).toEqual(before);
+
+    const hard1 = gameEngine.addBot(party.roomCode, 'host', 'hard').botUserId;
+    await tick();
+    expect(style()).toBe('edge');
+    expect(lethal.ready).toBe(true);
+
+    const hard2 = gameEngine.addBot(party.roomCode, 'host', 'hard').botUserId;
+    await tick();
+    expect(style()).toBe('exploit');
+    expect(lethal.ready).toBe(true);
+
+    await change(() => gameEngine.kickPlayer(party.roomCode, 'host', hard2));
+    expect(style()).toBe('edge');
+    expect(lethal.ready).toBe(true);
+
+    await change(() => gameEngine.kickPlayer(party.roomCode, 'host', hard1));
+    expect(style()).toBe('exploit');
+    expect(lethal.ready).toBe(true);
+
+    // And it still plays the game on that board.
+    const final = [...lethal.layout];
+    await readyHumanAndStart(party);
+    await playOut(party);
+    expect(party.status).toBe('finished');
+    expect(lethal.layout).toEqual(final);
   });
 
   it('a person quitting a practice game gets no loss recorded', async () => {

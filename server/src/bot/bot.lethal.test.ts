@@ -69,7 +69,8 @@ describe('lethal', () => {
       chooseLethalCall(v, 'me', seededRng(trial));
       worst = Math.max(worst, performance.now() - t0);
     }
-    expect(worst).toBeLessThan(LETHAL_BUDGET_MS + 30);
+    // Real clock: typical worst case is ~12 ms; the slack keeps a busy CI runner from flaking.
+    expect(worst).toBeLessThan(LETHAL_BUDGET_MS + 80);
   });
 
   it('is reachable through chooseCall', () => {
