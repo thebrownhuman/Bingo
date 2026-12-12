@@ -149,6 +149,62 @@ describe('InvitePopupService', () => {
     expect(popup()).toBeNull();
   });
 
+  it('closes an invite on screen once it stops making sense', async () => {
+    const shown = async (code = 'AB12') => {
+      service.present(invite(code));
+      await settle();
+      expect(popup()).withContext('invite shown').not.toBeNull();
+    };
+
+    // My own game starts.
+    await shown();
+    socket.state.set(roomState('ZZ99', 'in_progress', [player('host'), player('me')]));
+    await settle();
+    expect(popup()).withContext('game in progress').toBeNull();
+    socket.state.set(null);
+
+    // I get into that room some other way.
+    await shown();
+    socket.liveRoomCode.set('AB12');
+    await settle();
+    expect(popup()).withContext('live in that room').toBeNull();
+    socket.liveRoomCode.set(null);
+
+    await shown();
+    await router.navigateByUrl('/room/AB12');
+    await settle();
+    expect(popup()).withContext('on that room page').toBeNull();
+    await router.navigateByUrl('/lobby');
+
+    // Signed in elsewhere, or signed out.
+    await shown();
+    socket.sessionConflict.set(true);
+    await settle();
+    expect(popup()).withContext('session conflict').toBeNull();
+    socket.sessionConflict.set(false);
+
+    await shown();
+    socket.sessionKicked.set(true);
+    await settle();
+    expect(popup()).withContext('signed out').toBeNull();
+    socket.sessionKicked.set(false);
+
+    // Once closed, it stays closed and the next invite still shows.
+    await shown('CD34');
+    expect(popupText()).toContain('room CD34');
+  });
+
+  it('closes the invite on screen when a later one arrives that would not be shown', async () => {
+    service.present(invite('AB12', 'Maya'));
+    await settle();
+    expect(popup()).not.toBeNull();
+    // Now waiting in CD34's setup: an invite to CD34 is pointless, and so is any other.
+    socket.state.set(roomState('CD34', 'setup', [player('host'), player('me')]));
+    service.present(invite('CD34', 'Lena'));
+    await settle();
+    expect(popup()).toBeNull();
+  });
+
   it('opens the join link on Join, and stays put on Not now', async () => {
     service.present(invite('AB12'));
     button('.js-cancel')!.click();
