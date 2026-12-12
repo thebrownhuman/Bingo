@@ -152,6 +152,8 @@ export class RoomMenuComponent implements OnInit {
 
   readonly phase = input.required<PartyStatus>();
   readonly isHost = input(false);
+  /** This room's rules in one line, shown at the top of How to play. */
+  readonly rules = input<string | null>(null);
   /** Quit players are watching: no Quit item. */
   readonly hasQuit = input(false);
   /** Host in setup with a free seat: "Add a bot…" (the setup cards' Add bot is off screen while a phone arranges). */
@@ -200,6 +202,6 @@ export class RoomMenuComponent implements OnInit {
   }
 
   protected howTo(): void {
-    openHowToPlay(this.dialogs);
+    openHowToPlay(this.dialogs, this.rules());
   }
 }

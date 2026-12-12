@@ -10,6 +10,7 @@ import { VoiceService } from '../../core/voice.service';
 import { ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
+import { HowToPlayComponent } from '../../components/how-to-play/how-to-play.component';
 import { GHOST_CLICK_MS, OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { ToastService } from '../../ui/toast.service';
 import { DialogRef } from '@angular/cdk/dialog';
@@ -742,6 +743,15 @@ describe('GameRoomComponent', () => {
         }),
       );
       expect(text('.js-settings-summary')).toBe('15 s turns · Fast bots');
+    });
+
+    it('shows them at the top of How to play from the room menu (phones hide the line in the game)', () => {
+      render(playing({ settings: { turnSeconds: 15, botSpeed: 'fast' } }));
+      el.querySelector<HTMLButtonElement>('[aria-label="Room menu"]')!.click();
+      fixture.detectChanges();
+      const howTo = Array.from(document.querySelectorAll<HTMLButtonElement>('.menu__item')).find((b) => b.textContent!.includes('How to play'))!;
+      howTo.click();
+      expect(dialogs.open).toHaveBeenCalledWith(HowToPlayComponent, { data: { rules: '15 s turns' } });
     });
 
     it('counts down from the room turn limit', () => {

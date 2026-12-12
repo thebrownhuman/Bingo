@@ -204,6 +204,7 @@ function andList(items: string[]): string {
         <app-room-menu
           [phase]="s.status"
           [isHost]="isHost()"
+          [rules]="settingsSummary()"
           [hasQuit]="hasQuit()"
           [canAddBot]="canAddBot()"
           (invite)="openInvite()"
