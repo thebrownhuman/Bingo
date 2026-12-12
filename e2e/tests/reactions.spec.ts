@@ -8,8 +8,11 @@ import { callNumber, gatherParty, markReady, setupBoard, startGame, turnHolder }
  * the room with the sender's name for about 2 s. No text, nothing stored.
  */
 
-function react(page: Page, label: string) {
-  return page.getByRole('button', { name: `React with ${label}` }).click();
+/** One button in the top bar opens the tray; picking an emoji sends it and closes the tray. */
+async function react(page: Page, label: string) {
+  await page.getByRole('button', { name: 'Send a reaction' }).click();
+  await page.getByRole('menuitem', { name: `React with ${label}` }).click();
+  await expect(page.getByRole('menu', { name: 'Send a reaction' })).toHaveCount(0);
 }
 
 function floats(page: Page) {
@@ -27,7 +30,12 @@ test('one player reacts and the other sees it, in setup and in game, without blo
   await gatherParty(ava, [ben]);
 
   // Setup: Ben reacts; he sees his own at once, Ava sees it with his name.
-  await expect(ben.page.getByRole('group', { name: 'Send a reaction' }).getByRole('button')).toHaveCount(6);
+  await ben.page.getByRole('button', { name: 'Send a reaction' }).click();
+  await expect(ben.page.getByRole('menu', { name: 'Send a reaction' }).getByRole('menuitem')).toHaveCount(6);
+  // Escape closes the tray and hands focus back to the button.
+  await ben.page.keyboard.press('Escape');
+  await expect(ben.page.getByRole('menu', { name: 'Send a reaction' })).toHaveCount(0);
+  await expect(ben.page.getByRole('button', { name: 'Send a reaction' })).toBeFocused();
   await react(ben.page, 'Fire');
   await expect(floats(ben.page).filter({ hasText: '🔥' }).filter({ hasText: 'You' })).toBeVisible();
   const seen = floats(ava.page).filter({ hasText: '🔥' });
@@ -42,7 +50,15 @@ test('one player reacts and the other sees it, in setup and in game, without blo
   await startGame(ava, [ava, ben]);
 
   // In game: Ava taps one emoji five times in a row; the limit lets three through.
-  for (let i = 0; i < 5; i++) await react(ava.page, 'Party');
+  // Each pick reopens the tray; doing all five in one go keeps them inside
+  // one burst, faster than the bucket refills (one a second).
+  await ava.page.evaluate(() => {
+    for (let i = 0; i < 5; i++) {
+      document.querySelector<HTMLButtonElement>('.rx-open')!.click();
+      document.querySelector<HTMLButtonElement>('.rx-tray [data-reaction="party"]')!.click();
+    }
+  });
+  await expect(ava.page.getByRole('menu', { name: 'Send a reaction' })).toHaveCount(0);
   await expect(floats(ben.page).filter({ hasText: ava.user.displayName })).toHaveCount(3);
   await expect(floats(ava.page)).toHaveCount(3);
 
