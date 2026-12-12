@@ -124,6 +124,9 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
     ? new RoomPersistence({ dir: options.roomsDir, rooms: () => partyStore.all(), flushIntervalMs: options.roomFlushIntervalMs })
     : null;
   let closing: Promise<void> | null = null;
+  // A closed room's snapshot goes at once rather than on the next tick, so a
+  // restart right after Close party can't bring the room back.
+  let stopFlushOnClose: (() => void) | null = null;
   return {
     httpServer,
     io,
@@ -132,6 +135,7 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
       (closing ??= (async () => {
         stopSocketHandlers();
         stopPushRevocations();
+        stopFlushOnClose?.();
         // Bots stop first: their seats stay in the rooms (and the snapshots).
         bots.shutdown();
         // io.close also closes the attached HTTP server. It drops every socket
@@ -158,6 +162,7 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
       if (!persistence) return 0;
       const restored = await restoreRooms(persistence);
       persistence.start();
+      stopFlushOnClose ??= gameEngine.subscribe({ partyClosed: () => void persistence.flush() });
       return restored;
     },
   };

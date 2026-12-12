@@ -8,7 +8,6 @@ import {
   getOrCreateDeviceId,
   isAuthConnectError,
   isPasswordChangeConnectError,
-  removalMessage,
   toRemovalReason,
   shouldAcceptState,
   turnRemainingMs,
@@ -141,16 +140,6 @@ describe('socket-utils', () => {
       expect(getOrCreateDeviceId(broken).length).toBe(36);
       expect(getOrCreateDeviceId(null).length).toBe(36);
     });
-  });
-
-  it('removalMessage names each reason', () => {
-    expect(removalMessage('restart')).toContain('restarted');
-    expect(removalMessage('timeout')).toContain('timed out');
-    expect(removalMessage('kicked')).toContain('removed you');
-    expect(removalMessage('closed')).toContain('closed');
-    expect(removalMessage('ended')).toContain('ended the game');
-    expect(removalMessage('gone')).toBe('You are no longer in that room.');
-    expect(removalMessage(undefined)).toBeTruthy();
   });
 
   it('toRemovalReason keeps known reasons and drops anything else', () => {

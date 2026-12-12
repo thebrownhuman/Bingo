@@ -15,6 +15,7 @@ import { ToastService } from '../../ui/toast.service';
 import { DialogRef } from '@angular/cdk/dialog';
 import { of } from 'rxjs';
 import { BotLevelDialogComponent } from '../../components/bot-level/bot-level-dialog.component';
+import { HostPickerDialogComponent, HostPickerData } from '../../components/player-list/player-list.component';
 
 const p = (over: Partial<PublicPlayer>): PublicPlayer => ({
   userId: 'x',
@@ -80,6 +81,7 @@ class FakeSocket {
   readonly quitGame = jasmine.createSpy('quitGame').and.resolveTo({ ok: true });
   readonly leaveParty = jasmine.createSpy('leaveParty').and.resolveTo({ ok: true });
   readonly emitWithAck = jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true });
+  readonly leaveRoomLocally = jasmine.createSpy('leaveRoomLocally');
   raw(): null {
     return null;
   }
@@ -209,6 +211,136 @@ describe('GameRoomComponent', () => {
       expect(opts.title).toBe('Remove Lena?');
       expect(opts.body).toBe('Lena goes back to the lobby and leaves this party.');
       expect(socket.kickPlayer).toHaveBeenCalledWith('7K4P', 'l');
+    });
+  });
+
+  describe('host controls', () => {
+    const lena = p({ userId: 'l', displayName: 'Lena' });
+    const room = (over: Partial<PublicPartyState> = {}) =>
+      state({ adminUserId: 'me', players: [p({ userId: 'me', displayName: 'Ben' }), lena], ...over });
+
+    it('makes another player host after a confirm that says I stay', async () => {
+      render(room());
+      await fixture.componentInstance.confirmMakeHost('l');
+      const opts = dialogs.confirm.calls.mostRecent().args[0];
+      expect(opts.title).toBe('Make Lena the host?');
+      expect(opts.body).toBe("You'll stay in the room as a player.");
+      expect(opts.destructive).toBeFalsy();
+      expect(socket.emitWithAck).toHaveBeenCalledWith('party:transferHost', { roomCode: '7K4P', userId: 'l' });
+    });
+
+    it('works mid-game and on the results screen too', async () => {
+      render(room({ status: 'in_progress', currentTurnUserId: 'l', turnEndsAt: Date.now() + 20_000 }));
+      await fixture.componentInstance.confirmMakeHost('l');
+      update(room({ status: 'finished', winnerUserIds: ['l'] }));
+      await fixture.componentInstance.confirmMakeHost('l');
+      expect(socket.emitWithAck).toHaveBeenCalledTimes(2);
+    });
+
+    it('does nothing when the host thinks again', async () => {
+      dialogs.confirm.and.resolveTo(false);
+      render(room());
+      await fixture.componentInstance.confirmMakeHost('l');
+      expect(socket.emitWithAck).not.toHaveBeenCalled();
+    });
+
+    it('shows a refused hand-over as an error', async () => {
+      socket.emitWithAck.and.resolveTo({ ok: false, error: 'That player is away right now.' });
+      render(room());
+      await fixture.componentInstance.confirmMakeHost('l');
+      expect(toasts.error).toHaveBeenCalledWith('That player is away right now.');
+    });
+
+    it('refuses guests, bots, players who quit and away players without asking', async () => {
+      render(
+        room({
+          players: [
+            p({ userId: 'me', displayName: 'Ben' }),
+            p({ userId: 'g', displayName: 'Sam', guest: true }),
+            p({ userId: 'bot-1', displayName: 'Robo', bot: { level: 'easy' } }),
+            p({ userId: 'q', displayName: 'Quinn', quit: true }),
+            p({ userId: 'a', displayName: 'Ana', connected: false, away: true }),
+          ],
+        }),
+      );
+      for (const id of ['g', 'bot-1', 'q', 'a']) await fixture.componentInstance.confirmMakeHost(id);
+      expect(dialogs.confirm).not.toHaveBeenCalled();
+      expect(socket.emitWithAck).not.toHaveBeenCalled();
+      expect(toasts.error.calls.allArgs().map((a) => a[0])).toEqual([
+        "Sam can't be the host: guests can't host.",
+        "Robo can't be the host: bots can't host.",
+        "Quinn can't be the host: left the game.",
+        "Ana can't be the host: away right now.",
+      ]);
+    });
+
+    it('is host-only', async () => {
+      render(state());
+      await fixture.componentInstance.confirmMakeHost('maya');
+      expect(dialogs.confirm).not.toHaveBeenCalled();
+    });
+
+    it('puts a Make host button on players who can take over, in the setup list', () => {
+      render(room({ players: [p({ userId: 'me', displayName: 'Ben' }), lena, p({ userId: 'g', displayName: 'Sam', guest: true })] }));
+      const buttons = Array.from(el.querySelectorAll<HTMLButtonElement>('.js-make-host'));
+      expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Make Lena the host']);
+    });
+
+    it('opens the host picker from the room menu', () => {
+      render(room());
+      fixture.componentInstance.openHostPicker();
+      expect(dialogs.open).toHaveBeenCalledWith(HostPickerDialogComponent, jasmine.anything());
+      const data = dialogs.open.calls.mostRecent().args[1]!.data as HostPickerData;
+      expect(data.meId).toBe('me');
+      dialogs.confirm.and.resolveTo(false);
+      data.pick('l');
+      expect(dialogs.closeAll).toHaveBeenCalled();
+    });
+
+    it('closes the party after a destructive confirm, then goes to the lobby', async () => {
+      render(room({ status: 'in_progress', currentTurnUserId: 'l', turnEndsAt: Date.now() + 20_000 }));
+      const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+      await fixture.componentInstance.confirmCloseParty();
+      const opts = dialogs.confirm.calls.mostRecent().args[0];
+      expect(opts.title).toBe('Close the party for everyone?');
+      expect(opts.body).toBe('This ends the game and the room.');
+      expect(opts.destructive).toBeTrue();
+      expect(socket.emitWithAck).toHaveBeenCalledWith('party:close', { roomCode: '7K4P' });
+      expect(socket.leaveRoomLocally).toHaveBeenCalledWith('7K4P');
+      expect(toasts.info).toHaveBeenCalledWith('You closed the party', jasmine.objectContaining({ detail: 'Room 7K4P is gone for everyone.' }));
+      expect(navigate).toHaveBeenCalledWith(['/lobby']);
+    });
+
+    it('keeps the room when the close is refused or cancelled', async () => {
+      render(room());
+      const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+      socket.emitWithAck.and.resolveTo({ ok: false, error: 'Only the host can close the party.' });
+      await fixture.componentInstance.confirmCloseParty();
+      expect(toasts.error).toHaveBeenCalledWith('Only the host can close the party.');
+      dialogs.confirm.and.resolveTo(false);
+      await fixture.componentInstance.confirmCloseParty();
+      expect(socket.emitWithAck).toHaveBeenCalledTimes(1);
+      expect(socket.leaveRoomLocally).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('tells the new host what they can do, in place of the room notice', () => {
+      toasts.info.and.returnValue(7);
+      render(state());
+      socket.notice.set({ roomCode: '7K4P', message: 'Maya made Ben the host.' });
+      fixture.detectChanges();
+      update(state({ adminUserId: 'me' }));
+      expect(toasts.dismiss).toHaveBeenCalledWith(7);
+      expect(toasts.info).toHaveBeenCalledWith("You're the host now", {
+        icon: 'crown',
+        detail: 'Maya made you the host. You start the game when everyone is ready.',
+      });
+    });
+
+    it('leaves a hand-over between others to the room notice', () => {
+      render(state({ players: [...state().players, lena] }));
+      update(state({ adminUserId: 'l', players: [...state().players, lena] }));
+      expect(toasts.info).not.toHaveBeenCalled();
     });
   });
 

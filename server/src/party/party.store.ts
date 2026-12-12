@@ -4,6 +4,34 @@ import { defaultRoomSettings } from './room.settings';
 
 const parties = new Map<string, PartyState>();
 
+/**
+ * How long a room a host closed is remembered: its old invite link and any
+ * client still holding the code hear "This party was closed.", and the code
+ * isn't handed to a new room in that time. Kept in memory only.
+ */
+export const CLOSED_ROOM_MEMORY_MS = 2 * 60 * 60_000;
+/** At most this many closed rooms are remembered; the oldest is forgotten first. */
+export const MAX_CLOSED_ROOMS = 1_000;
+
+/** Who closed a room, and when. */
+export interface ClosedRoom {
+  byUserId: string;
+  byName: string;
+  at: number;
+}
+
+/** key: room code. Insertion order is closing order, oldest first. */
+const closedRooms = new Map<string, ClosedRoom>();
+
+function closedRoom(code: string, now: number): ClosedRoom | undefined {
+  const closed = closedRooms.get(code);
+  if (closed && now - closed.at > CLOSED_ROOM_MEMORY_MS) {
+    closedRooms.delete(code);
+    return undefined;
+  }
+  return closed;
+}
+
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no O/0/I/1, avoids visual confusion
 const ROOM_CODE_PATTERN = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/;
 
@@ -16,7 +44,7 @@ function generateRoomCode(): string {
   let code: string;
   do {
     code = Array.from({ length: 4 }, () => ROOM_CODE_CHARS[randomInt(ROOM_CODE_CHARS.length)]).join('');
-  } while (parties.has(code));
+  } while (parties.has(code) || closedRoom(code, Date.now()));
   return code;
 }
 
@@ -60,8 +88,33 @@ export const partyStore = {
     if (parties.has(party.roomCode)) throw new Error(`Room ${party.roomCode} already exists.`);
     parties.set(party.roomCode, party);
   },
-  /** Forgets every party (server shutdown, after the final snapshot; tests). */
+  /**
+   * Remembers that the host closed this room (see CLOSED_ROOM_MEMORY_MS).
+   * Call before the room is removed.
+   */
+  markClosed(roomCode: string, byUserId: string, byName: string, now: number = Date.now()): void {
+    const code = roomCode.toUpperCase();
+    closedRooms.delete(code);
+    closedRooms.set(code, { byUserId, byName, at: now });
+    while (closedRooms.size > MAX_CLOSED_ROOMS) {
+      const oldest = closedRooms.keys().next().value as string;
+      closedRooms.delete(oldest);
+    }
+  },
+  /**
+   * The record of a host closing this code, if that is why no room has it.
+   * Undefined while a room holds the code, for a code nobody closed, and
+   * once the memory has expired.
+   */
+  closedInfo(roomCode: unknown, now: number = Date.now()): ClosedRoom | undefined {
+    if (typeof roomCode !== 'string') return undefined;
+    const code = roomCode.toUpperCase();
+    if (parties.has(code)) return undefined;
+    return closedRoom(code, now);
+  },
+  /** Forgets every party (server shutdown, after the final snapshot; tests), and every closed-room record. */
   clear(): void {
     parties.clear();
+    closedRooms.clear();
   },
 };

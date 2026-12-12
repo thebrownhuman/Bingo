@@ -122,7 +122,7 @@ describe('the host is always an account', () => {
     addGuest(party, 'Guest Two');
     gameEngine.leaveParty(party.roomCode, 'host');
     expect(partyStore.get(party.roomCode)).toBeUndefined();
-    expect(closed).toHaveBeenCalledWith(party.roomCode);
+    expect(closed).toHaveBeenCalledWith(party.roomCode, null);
   });
 
   it('when the host quits mid-game and only guests are left, the game plays on host-less', () => {

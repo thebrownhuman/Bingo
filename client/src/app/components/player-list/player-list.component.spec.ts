@@ -7,6 +7,9 @@ import {
   PlayersDialogComponent,
   PlayersDialogData,
   PlayersStripComponent,
+  HostPickerDialogComponent,
+  HostPickerData,
+  hostBlock,
   gameStatus,
   playerRows,
   stripLabel,
@@ -231,6 +234,7 @@ describe('PlayersDialogComponent', () => {
       meId,
       isHost: signal(meId === 'host'),
       kick: (userId) => kicked.push(userId),
+      makeHost: (userId) => kicked.push(`host:${userId}`),
     };
     TestBed.configureTestingModule({
       imports: [PlayersDialogComponent],
@@ -258,9 +262,92 @@ describe('PlayersDialogComponent', () => {
     expect(removeLabels(open('in_progress', 'host').el)).toEqual(['Remove Maya from this game', 'Remove Sam from this game']);
   });
 
+  it('lets the host make a player who is here the host, in any phase', () => {
+    const makeHostLabels = (el: HTMLElement) => Array.from(el.querySelectorAll('.js-make-host')).map((b) => b.getAttribute('aria-label'));
+    const { el, kicked } = open('setup', 'host');
+    // Sam is reconnecting, so only Maya can take over.
+    expect(makeHostLabels(el)).toEqual(['Make Maya the host']);
+    el.querySelector<HTMLButtonElement>('.js-make-host')!.click();
+    expect(kicked).toEqual(['host:me']);
+    TestBed.resetTestingModule();
+    expect(makeHostLabels(open('finished', 'host').el)).toEqual(['Make Maya the host']);
+    TestBed.resetTestingModule();
+    expect(makeHostLabels(open('in_progress', 'me').el)).toEqual([]);
+  });
+
   it('offers no removal to other players or once the game is over', () => {
     expect(removeLabels(open('setup', 'me').el)).toEqual([]);
     TestBed.resetTestingModule();
     expect(removeLabels(open('finished', 'host').el)).toEqual([]);
+  });
+});
+
+describe('hostBlock', () => {
+  it('lets an account player who is here take over, and says why anyone else cannot', () => {
+    expect(hostBlock(p({}))).toBeNull();
+    expect(hostBlock(p({ guest: true }))).toBe("Guests can't host");
+    expect(hostBlock(p({ bot: { level: 'easy' } }))).toBe("Bots can't host");
+    expect(hostBlock(p({ quit: true }))).toBe('Left the game');
+    expect(hostBlock(p({ connected: false }))).toBe('Away right now');
+    expect(hostBlock(p({ connected: false, away: true }))).toBe('Away right now');
+  });
+});
+
+describe('HostPickerDialogComponent', () => {
+  function open(list: PublicPlayer[]): { el: HTMLElement; picked: string[] } {
+    const picked: string[] = [];
+    const data: HostPickerData = {
+      state: signal({
+        roomCode: 'ABCD',
+        adminUserId: 'me',
+        status: 'in_progress',
+        maxPlayers: 6,
+        players: list,
+        currentTurnUserId: null,
+        calledNumbers: [],
+        calls: [],
+        winnerUserIds: [],
+        turnEndsAt: null,
+        yourLayout: [],
+      }),
+      meId: 'me',
+      pick: (userId) => picked.push(userId),
+    };
+    TestBed.configureTestingModule({
+      imports: [HostPickerDialogComponent],
+      providers: [
+        { provide: DIALOG_DATA, useValue: data },
+        { provide: DialogRef, useValue: { config: {}, close: () => undefined } },
+      ],
+    });
+    const fixture = TestBed.createComponent(HostPickerDialogComponent);
+    fixture.detectChanges();
+    return { el: fixture.nativeElement, picked };
+  }
+
+  it('lists everyone else: Make host for those who can, the reason for the rest', () => {
+    const { el, picked } = open([
+      p({ userId: 'me', displayName: 'Ben' }),
+      p({ userId: 'maya', displayName: 'Maya' }),
+      p({ userId: 'g', displayName: 'Sam', guest: true }),
+      p({ userId: 'a', displayName: 'Ana', connected: false, away: true }),
+    ]);
+    const rows = Array.from(el.querySelectorAll('.prow')).map((r) => [
+      r.querySelector('.prow__n')?.textContent?.trim(),
+      (r.querySelector('.js-host-block') ?? r.querySelector('.js-pick-host'))?.textContent?.trim(),
+    ]);
+    expect(rows).toEqual([
+      ['Maya', 'Make host'],
+      ['Sam', "Guests can't host"],
+      ['Ana', 'Away right now'],
+    ]);
+    el.querySelector<HTMLButtonElement>('.js-pick-host')!.click();
+    expect(picked).toEqual(['maya']);
+  });
+
+  it('says so when nobody else is in the room', () => {
+    const { el } = open([p({ userId: 'me', displayName: 'Ben' })]);
+    expect(el.textContent).toContain('Nobody else is in the room yet.');
+    expect(el.querySelector('.js-pick-host')).toBeNull();
   });
 });

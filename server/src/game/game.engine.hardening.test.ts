@@ -314,7 +314,7 @@ describe('#13: finished-party TTL sweep', () => {
     expect(gameEngine.sweepFinishedParties()).toBe(1);
     expect(partyStore.get(party.roomCode)).toBeUndefined();
     expect(partyStore.get(live.roomCode)).toBe(live);
-    expect(closed).toHaveBeenCalledWith(party.roomCode);
+    expect(closed).toHaveBeenCalledWith(party.roomCode, null);
   });
 
   it('defaults to 10 minutes and a restart clears the clock', () => {
