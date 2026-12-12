@@ -42,8 +42,10 @@ import {
   SWAP_CELLS_ERROR,
   SWAP_RATE_ERROR,
   SwapLimiter,
+  suggestToggleLimiter,
   swapLimiter,
 } from './godMode';
+import { computeSuggestion } from './godSuggest';
 import { notifyGodModeGranted } from './godModeGrants';
 
 const TEST_TIMING = { disconnectGraceMs: 300, heartbeatTimeoutMs: 2_000, turnTimeoutMs: 60_000, awayTurnDelayMs: 50, abandonedGameMs: 60_000 };
@@ -77,6 +79,7 @@ type State = Record<string, any> & {
   yourLayout: (number | null)[];
   winnerUserIds: string[];
   yourGodMode?: { on: boolean };
+  yourSuggestion?: { best: number | null; avoid: number[] };
 };
 
 interface TestClient {
@@ -158,9 +161,10 @@ async function startGame(roomCode: string, host: TestClient, players: TestClient
   await waitUntil(() => players.every((c) => c.latest()?.status === 'in_progress'), 'game started');
 }
 
-/** Puts the game at the CALLED position, as if those numbers had been called, and tells everyone. */
-async function seedCalls(roomCode: string, players: TestClient[]): Promise<void> {
+/** Puts the game at the CALLED position, as if those numbers had been called, and tells everyone; `turnOf` then holds the turn. */
+async function seedCalls(roomCode: string, players: TestClient[], turnOf?: TestClient): Promise<void> {
   const party = partyStore.get(roomCode)!;
+  if (turnOf) party.currentTurnIndex = party.turnOrder.indexOf(turnOf.userId);
   party.calledNumbers = [...CALLED];
   party.calls = CALLED.map((number, i) => ({ number, byUserId: party.turnOrder[i % party.turnOrder.length], auto: false, at: 1_000 + i }));
   for (const p of party.players.values()) p.linesCompleted = countCompletedLines(p.layout, party.calledNumbers);
@@ -189,6 +193,7 @@ afterEach(async () => {
   powers.clear();
   recordGame.mockClear();
   swapLimiter.clear();
+  suggestToggleLimiter.clear();
   resetJoinBuckets();
   await sleep(20);
 });
@@ -495,5 +500,197 @@ describe('swap power: winning', () => {
     expect(recordGame).toHaveBeenCalledWith(holder.userId, expect.objectContaining({ roomCode, won: true }));
     expect(recordGame).toHaveBeenCalledWith(host.userId, expect.objectContaining({ roomCode, won: false }));
     expect(await holder.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: false, error: GOD_MODE_NO_GAME_ERROR });
+  });
+});
+
+describe('suggestions', () => {
+  /** What the server would suggest to `userId` right now, worked out straight from the room (nothing off their turn). */
+  function expected(roomCode: string, userId: string) {
+    const party = partyStore.get(roomCode)!;
+    if (party.turnOrder[party.currentTurnIndex] !== userId) return { best: null, avoid: [] };
+    const seats = party.turnOrder
+      .map((id) => party.players.get(id)!)
+      .filter((p) => !p.quit)
+      .map((p) => ({ userId: p.userId, layout: p.layout, bot: p.bot ? p.bot.level : null }));
+    return computeSuggestion({ holderId: userId, seats, calls: party.calls });
+  }
+
+  it('starts off; switched on, only the holder gets the suggestion, and nobody else hears a thing', async () => {
+    const host = await connect('host');
+    const holder = await connect('p');
+    const p3 = await connect('p');
+    powers.add(holder.userId);
+    const roomCode = await partyOf(host, holder, p3);
+    await startGame(roomCode, host, [host, holder, p3], new Map([[host, NO_LINES], [p3, NO_LINES]]));
+    await seedCalls(roomCode, [host, holder, p3], holder);
+    const others = [host, p3];
+
+    // Off at the start of the game.
+    expect(holder.states.every((s) => !('yourSuggestion' in s))).toBe(true);
+    const heardBefore = others.map((c) => c.heard.length);
+
+    expect(await holder.emit('party:godSuggest', { roomCode, on: true })).toEqual({ ok: true, on: true });
+    await waitUntil(() => holder.latest()!.yourSuggestion !== undefined, 'holder gets a suggestion');
+    // The identity board wins with 25 (two lines) or 17 (one): the bigger win.
+    // The others' boards each finish a row with 16, 18, 21 or 23: those are to avoid.
+    const suggestion = holder.latest()!.yourSuggestion!;
+    expect(suggestion.best).toBe(25);
+    expect([...suggestion.avoid].sort((a, b) => a - b)).toEqual([16, 18, 21, 23]);
+    // Independent of the swap switch.
+    expect(holder.latest()!.yourGodMode).toEqual({ on: false });
+    await sleep(100);
+    others.forEach((c, i) => expect(c.heard.slice(heardBefore[i])).toEqual([]));
+
+    // Off again: the field goes.
+    expect(await holder.emit('party:godSuggest', { roomCode, on: false })).toEqual({ ok: true, on: false });
+    await waitUntil(() => !('yourSuggestion' in holder.latest()!), 'field gone');
+    await sleep(50);
+    others.forEach((c, i) => expect(c.heard.slice(heardBefore[i])).toEqual([]));
+  });
+
+  it('recomputes after every call and every swap, and other players never see a trace of it', async () => {
+    const host = await connect('host');
+    const holder = await connect('p');
+    powers.add(holder.userId);
+    const roomCode = await partyOf(host, holder);
+    await startGame(roomCode, host, [host, holder]);
+    expect((await holder.emit('party:godSuggest', { roomCode, on: true })).ok).toBe(true);
+    await waitUntil(() => holder.latest()!.yourSuggestion !== undefined, 'suggestion');
+    expect(holder.latest()!.yourSuggestion).toEqual(expected(roomCode, holder.userId));
+
+    // A few calls, whoever's turn it is: each push to the holder carries a fresh
+    // suggestion on their turn, and an empty one (the switch still on) off it.
+    const turns = new Set<boolean>();
+    for (let i = 0; i < 4; i++) {
+      const party = partyStore.get(roomCode)!;
+      const holderTurn = party.turnOrder[party.currentTurnIndex] === holder.userId;
+      turns.add(holderTurn);
+      const caller = holderTurn ? holder : host;
+      const suggestion = holder.latest()!.yourSuggestion!;
+      if (holderTurn) expect(suggestion.best).not.toBeNull();
+      else expect(suggestion).toEqual({ best: null, avoid: [] });
+      const number = suggestion.best ?? Array.from({ length: 25 }, (_, k) => k + 1).find((n) => !party.calledNumbers.includes(n))!;
+      const count = holder.states.length;
+      expect((await caller.emit('game:call', { roomCode, number })).ok).toBe(true);
+      await waitUntil(() => holder.states.length > count && holder.latest()!.calledNumbers.length === i + 1, 'call seen');
+      expect(holder.latest()!.yourSuggestion).toEqual(expected(roomCode, holder.userId));
+      expect(holder.latest()!.calledNumbers).not.toContain(holder.latest()!.yourSuggestion!.best);
+    }
+    expect([...turns].sort()).toEqual([false, true]);
+
+    // A swap changes the holder's board: the suggestion follows it (on their turn).
+    {
+      const party = partyStore.get(roomCode)!;
+      if (party.turnOrder[party.currentTurnIndex] !== holder.userId) {
+        const count = holder.states.length;
+        const number = Array.from({ length: 25 }, (_, k) => k + 1).find((n) => !party.calledNumbers.includes(n))!;
+        expect((await host.emit('game:call', { roomCode, number })).ok).toBe(true);
+        await waitUntil(() => holder.states.length > count, 'turn passed');
+      }
+    }
+    expect(holder.latest()!.yourSuggestion!.best).not.toBeNull();
+    expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    const uncalled = partyStore.get(roomCode)!.players.get(holder.userId)!.layout.findIndex((n) => !partyStore.get(roomCode)!.calledNumbers.includes(n!));
+    const count = holder.states.length;
+    expect((await holder.emit('party:swap', { roomCode, a: uncalled, b: (uncalled + 7) % 25 })).ok).toBe(true);
+    await waitUntil(() => holder.states.length > count, 'swap seen');
+    expect(holder.latest()!.yourSuggestion).toEqual(expected(roomCode, holder.userId));
+
+    // The other player: never the field, never anything named like it.
+    for (const s of host.states) {
+      expect('yourSuggestion' in s).toBe(false);
+      expect(JSON.stringify(s)).not.toMatch(/suggest|"avoid"|"best"/i);
+    }
+    expect(host.heard.every((h) => !/suggest|god/i.test(h.event))).toBe(true);
+    // Nor the room snapshot.
+    expect(JSON.stringify(snapshotBody(partyStore.get(roomCode)!))).not.toMatch(/suggest|"avoid"|"best"|"\w*god\w*":/i);
+  });
+
+  it('refuses a player without the power with "Not allowed.", and a guest too', async () => {
+    const host = await connect('host');
+    const p2 = await connect('p');
+    const roomCode = await partyOf(host, p2);
+    const guest = await connectGuest(roomCode);
+    expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
+    powers.add(guest.userId);
+    await waitUntil(() => host.latest()?.players.length === 3, 'guest seated');
+    await startGame(roomCode, host, [host, p2, guest]);
+
+    expect(await p2.emit('party:godSuggest', { roomCode, on: true })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+    expect(await guest.emit('party:godSuggest', { roomCode, on: true })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+    expect(partyStore.get(roomCode)!.players.get(p2.userId)!.godSuggestOn).toBeUndefined();
+    await sleep(50);
+    for (const c of [host, p2, guest]) expect(c.states.every((s) => !('yourSuggestion' in s))).toBe(true);
+  });
+
+  it('refuses outside a game in progress, a bad toggle, and toggling too fast', async () => {
+    const host = await connect('host');
+    powers.add(host.userId);
+    const p2 = await connect('p');
+    const roomCode = await partyOf(host, p2);
+    expect(await host.emit('party:godSuggest', { roomCode, on: true })).toEqual({ ok: false, error: GOD_MODE_NO_GAME_ERROR });
+    await startGame(roomCode, host, [host, p2]);
+    expect(await host.emit('party:godSuggest', { roomCode, on: 1 })).toEqual({ ok: false, error: GOD_MODE_BAD_TOGGLE_ERROR });
+
+    const acks = await Promise.all(Array.from({ length: SWAP_BURST + 1 }, (_, i) => host.emit('party:godSuggest', { roomCode, on: i % 2 === 0 })));
+    expect(acks.filter((a) => a.ok)).toHaveLength(SWAP_BURST);
+    expect(acks.filter((a) => !a.ok)).toEqual([{ ok: false, error: SWAP_RATE_ERROR }]);
+  });
+
+  it('is off in every new game', async () => {
+    const host = await connect('host');
+    powers.add(host.userId);
+    const p2 = await connect('p');
+    const roomCode = await partyOf(host, p2);
+    await startGame(roomCode, host, [host, p2]);
+    expect((await host.emit('party:godSuggest', { roomCode, on: true })).ok).toBe(true);
+    await waitUntil(() => host.latest()!.yourSuggestion !== undefined, 'on');
+    expect((await host.emit('game:end', { roomCode })).ok).toBe(true);
+    await waitUntil(() => host.latest()?.status === 'setup', 'back in setup');
+    expect(partyStore.get(roomCode)!.players.get(host.userId)!.godSuggestOn).toBeUndefined();
+    await startGame(roomCode, host, [host, p2]);
+    expect('yourSuggestion' in host.latest()!).toBe(false);
+    expect(host.latest()!.yourGodMode).toEqual({ on: false });
+  });
+
+  it('a revoke switches it off, and a re-grant mid-game starts off', async () => {
+    const host = await connect('host');
+    const p2 = await connect('p');
+    powers.add(p2.userId);
+    const roomCode = await partyOf(host, p2);
+    await startGame(roomCode, host, [host, p2]);
+    expect((await p2.emit('party:godSuggest', { roomCode, on: true })).ok).toBe(true);
+    await waitUntil(() => p2.latest()!.yourSuggestion !== undefined, 'on');
+    const hostHeard = host.heard.length;
+
+    powers.delete(p2.userId);
+    notifyGodModeGranted(p2.userId, false);
+    await waitUntil(() => !('yourSuggestion' in p2.latest()!), 'revoked');
+    expect(partyStore.get(roomCode)!.players.get(p2.userId)!.godSuggestOn).toBeUndefined();
+    expect(await p2.emit('party:godSuggest', { roomCode, on: true })).toEqual({ ok: false, error: GOD_MODE_DENIED_ERROR });
+
+    powers.add(p2.userId);
+    notifyGodModeGranted(p2.userId, true);
+    await waitUntil(() => p2.latest()?.yourGodMode !== undefined, 're-granted');
+    expect('yourSuggestion' in p2.latest()!).toBe(false);
+    await sleep(50);
+    expect(host.heard.slice(hostHeard)).toEqual([]);
+  });
+
+  it('goes with the game when it ends: the finished state carries no suggestion', async () => {
+    const host = await connect('host');
+    const holder = await connect('p');
+    powers.add(holder.userId);
+    const roomCode = await partyOf(host, holder);
+    await startGame(roomCode, host, [host, holder], new Map([[host, NO_LINES]]));
+    await seedCalls(roomCode, [host, holder], holder);
+    expect((await holder.emit('party:godSuggest', { roomCode, on: true })).ok).toBe(true);
+    await waitUntil(() => holder.latest()!.yourSuggestion?.best === 25, 'suggests the win');
+    const party = partyStore.get(roomCode)!;
+    const caller = party.turnOrder[party.currentTurnIndex] === host.userId ? host : holder;
+    expect((await caller.emit('game:call', { roomCode, number: 25 })).ok).toBe(true);
+    await waitUntil(() => holder.latest()!.status === 'finished', 'finished');
+    expect(holder.latest()!.winnerUserIds).toEqual([holder.userId]);
+    expect('yourSuggestion' in holder.latest()!).toBe(false);
   });
 });

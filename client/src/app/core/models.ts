@@ -84,6 +84,8 @@ export interface PublicPartyState {
   yourLayout: (number | null)[];
   /** Sent to you alone, and only while you can use it in this game. */
   yourGodMode?: { on: boolean };
+  /** Sent to you alone, while you hold God mode and switched suggestions on: what to call, and what not to. */
+  yourSuggestion?: { best: number | null; avoid: number[] };
   /** A bot is (or was) in this game: practice, so nothing is recorded. Missing from older servers. */
   practice?: boolean;
   /**

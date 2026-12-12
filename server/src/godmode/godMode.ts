@@ -1,10 +1,11 @@
-import { gameEngine, isBotSeat, isGuestSeat, setGodModeCheck } from '../game/game.engine';
+import { gameEngine, isBotSeat, isGuestSeat, setGodModeCheck, setGodSuggestProvider } from '../game/game.engine';
 import { isGuestId } from '../guest/guest.identity';
 import { userStore } from '../db/userStore';
 import { partyStore } from '../party/party.store';
 import { AckFn } from '../session/session.guard';
 import { PartyState, PlayerState } from '../types';
 import { TokenBucket } from '../socket/rateLimiter';
+import { suggestionFor } from './godSuggest';
 
 /**
  * The swap power ("God mode"): its holder may swap two numbers on their own
@@ -22,6 +23,13 @@ import { TokenBucket } from '../socket/rateLimiter';
  *
  *   emit `party:godMode` `{ roomCode, on }`  ack `{ ok: true, on }` | `{ ok: false, error }`
  *   emit `party:swap` `{ roomCode, a, b }`   ack `{ ok: true, won }` | `{ ok: false, error }`
+ *   emit `party:godSuggest` `{ roomCode, on }` ack `{ ok: true, on }` | `{ ok: false, error }`
+ *
+ * Suggestions (`party:godSuggest`) are a second switch, independent of the
+ * swap one: while on, the holder's own state carries `yourSuggestion`, the
+ * number to call and the numbers not to, worked out with every board known
+ * (see godSuggest.ts). Same checks and secrecy as the swap; off in every new
+ * game and after a revoke; toggles share the SWAP_BURST / SWAP_PER_SEC rate.
  *
  * Both need a game in progress with the caller seated and not quit; a swap
  * also needs it switched on for this game (it starts off in every game),
@@ -32,6 +40,7 @@ import { TokenBucket } from '../socket/rateLimiter';
 // Who holds the power is read fresh from the store each time, so a revoke
 // takes effect mid-game.
 setGodModeCheck((userId) => userStore.hasGodMode(userId));
+setGodSuggestProvider(suggestionFor);
 
 export const SWAP_BURST = 4;
 export const SWAP_PER_SEC = 4;
@@ -85,6 +94,8 @@ export class SwapLimiter {
 }
 
 export const swapLimiter = new SwapLimiter();
+/** Suggestion toggles get their own buckets, at the swap rate: each one recomputes. */
+export const suggestToggleLimiter = new SwapLimiter();
 
 type Seated = { ok: true; party: PartyState; seat: PlayerState } | { ok: false; error: string };
 
@@ -102,8 +113,8 @@ export function holderSeat(userId: string, isGuestSocket: boolean, roomCode: unk
 }
 
 /**
- * After an admin grants or revokes the power: a revoke switches it off in
- * every room the player sits in (so a re-grant mid-game starts off, like every
+ * After an admin grants or revokes the power: a revoke switches it (and
+ * suggestions) off in every room the player sits in (so a re-grant mid-game starts off, like every
  * game does), and each game in progress they are still playing gets a fresh
  * state sent to them alone through `sendOwnState`. Nobody else hears anything.
  */
@@ -112,7 +123,10 @@ export function refreshGodModeGrant(userId: string, on: boolean, sendOwnState: (
   for (const party of partyStore.all()) {
     const seat = party.players.get(userId);
     if (!seat || isGuestSeat(seat) || isBotSeat(seat)) continue;
-    if (!on) delete seat.godModeOn;
+    if (!on) {
+      delete seat.godModeOn;
+      delete seat.godSuggestOn;
+    }
     if (party.status === 'in_progress' && !seat.quit) sendOwnState(party);
   }
 }
@@ -127,7 +141,7 @@ export interface GodModeContext {
   sendOwnState: (party: PartyState) => void;
 }
 
-/** Wires `party:godMode` and `party:swap` for one connection. */
+/** Wires `party:godMode`, `party:swap` and `party:godSuggest` for one connection. */
 export function registerGodModeHandlers({ onActiveSession, userId, isGuest, sendOwnState }: GodModeContext): void {
   onActiveSession('party:godMode', (payload: { roomCode?: unknown; on?: unknown }, ack) => {
     const seated = holderSeat(userId, isGuest, payload.roomCode);
@@ -168,5 +182,25 @@ export function registerGodModeHandlers({ onActiveSession, userId, isGuest, send
     // A win is public like any winning call; anything else is the holder's alone.
     if (won) gameEngine.publishStateChange(seated.party);
     else sendOwnState(seated.party);
+  });
+
+  onActiveSession('party:godSuggest', (payload: { roomCode?: unknown; on?: unknown }, ack) => {
+    const seated = holderSeat(userId, isGuest, payload.roomCode);
+    if (!seated.ok) {
+      ack({ ok: false, error: seated.error });
+      return;
+    }
+    if (typeof payload.on !== 'boolean') {
+      ack({ ok: false, error: GOD_MODE_BAD_TOGGLE_ERROR });
+      return;
+    }
+    if (!suggestToggleLimiter.tryTake(userId)) {
+      ack({ ok: false, error: SWAP_RATE_ERROR });
+      return;
+    }
+    if (payload.on) seated.seat.godSuggestOn = true;
+    else delete seated.seat.godSuggestOn;
+    ack({ ok: true, on: payload.on });
+    sendOwnState(seated.party);
   });
 }

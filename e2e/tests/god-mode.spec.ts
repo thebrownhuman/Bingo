@@ -8,11 +8,13 @@ import {
   gatherParty,
   linesCount,
   markReady,
+  callNumber,
   overHeading,
   playCalls,
   rigFrom,
   setupBoard,
   startGame,
+  turnHolder,
 } from '../support/game';
 
 function gameOptions(page: Page): Locator {
@@ -135,4 +137,85 @@ test('God mode: granted by an admin, used only in a game, unseen by the others',
   // Nothing on the results screen, for either player.
   await expect(gameOptions(ava.page)).toHaveCount(0);
   await expect(ava.page.locator('main')).not.toContainText(/god mode|swap/i);
+});
+
+test('God mode suggestions: the holder sees what to call, the other player sees no trace', async ({ players, newGuest }, testInfo) => {
+  const [ava, ben] = await players(2);
+  const benHeard = eventsReceived(ben.page);
+  await ben.page.reload();
+  await expect(ben.page.getByRole('heading', { name: 'Ready for a game?' })).toBeVisible();
+
+  const admin = await newGuest();
+  await admin.page.goto('login');
+  await signIn(admin.page, adminState(ADMIN_FOR_PROJECT[testInfo.project.name]));
+  await expect(admin.page).toHaveURL(/\/lobby$/);
+  const avaSwitch = admin.page.locator('.lobby__admin li.prow').filter({ hasText: ava.user.username }).getByRole('switch', { name: 'God mode for Ava' });
+  await avaSwitch.click();
+  await expect(avaSwitch).toBeChecked();
+
+  // Ava's board wins on the last of the rigged calls; Ben's never gets near.
+  await gatherParty(ava, [ben]);
+  const rig = rigFrom(await setupBoard(ava.page));
+  await arrange(ava.page, rig.winner);
+  await markReady(ava.page);
+  await arrange(ben.page, rig.blocked);
+  await markReady(ben.page);
+  await startGame(ava, [ava, ben]);
+
+  // Play to the point where Ava is to call and one number is left to win:
+  // all but the last rigged call made, plus (if needed) Ben calling the spare
+  // that sits on cell 18 of Ava's board and cell 4 of his: it finishes no line on either.
+  await playCalls([ava, ben], rig.calls.slice(0, 17));
+  if ((await turnHolder([ava, ben])) === ben) {
+    await callNumber(ben, rig.calls[17], [ava, ben]);
+  } else {
+    await callNumber(ava, rig.calls[17], [ava, ben]);
+    await callNumber(ben, rig.spare[5], [ava, ben]);
+  }
+  expect(await turnHolder([ava, ben])).toBe(ava);
+  const winning = rig.calls[18];
+
+  // Off: nothing on the board.
+  const tips = (page: Page) => gameBoard(page).locator('.cell.is-tip, .cell.is-avoid');
+  await expect(tips(ava.page)).toHaveCount(0);
+
+  const heardBefore = benHeard.length;
+  const benBefore = await whatTheySee(ben.page);
+
+  await gameOptions(ava.page).click();
+  const suggest = ava.page.getByRole('menuitemcheckbox', { name: /Suggestions/ });
+  await expect(suggest).toHaveAttribute('aria-checked', 'false');
+  await suggest.click();
+
+  // The winning number is marked on Ava's board, softly, and it is the only tip.
+  const tipCell = gameBoard(ava.page).locator('.cell.is-tip');
+  await expect(tipCell).toHaveCount(1);
+  await expect(tipCell).toHaveText(String(winning));
+
+  // The menu shows the switch on and names the tip; the swap switch is still off.
+  await gameOptions(ava.page).click();
+  await expect(suggest).toHaveAttribute('aria-checked', 'true');
+  await expect(suggest.locator('.gm-tip')).toHaveText(`Try ${winning}`);
+  await expect(ava.page.getByRole('menuitemcheckbox', { name: 'God mode' })).toHaveAttribute('aria-checked', 'false');
+  await ava.page.keyboard.press('Escape');
+  await expect(suggest).toHaveCount(0);
+
+  expect(await whatTheySee(ben.page)).toBe(benBefore);
+  await expect(tips(ben.page)).toHaveCount(0);
+  // Taps still call: Ava takes the tip and wins.
+  await callNumber(ava, winning, [ava]);
+  await expect(overHeading(ava.page)).toHaveText('You win!');
+  await expect(overHeading(ben.page)).toHaveText('Ava wins');
+
+  // Ben heard only the result of Ava's call: the switch and the tip sent him nothing,
+  // his screen did not change, and no frame he ever got carries a suggestion.
+  const benHears = benHeard.slice(heardBefore);
+  expect(benHears.length).toBe(1);
+  expect(benHears[0]).toMatch(/^42\["state",/);
+  expect(benHears[0]).not.toMatch(/god/i);
+  for (const frame of benHeard) expect(frame).not.toMatch(/suggest|"avoid"|"best"/i);
+  expect(benBefore).not.toMatch(/suggest|try \d/i);
+  await expect(tips(ben.page)).toHaveCount(0);
+  await expect(gameOptions(ben.page)).toHaveCount(0);
+  await expect(tips(ava.page)).toHaveCount(0);
 });
