@@ -70,6 +70,15 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
       .game .pausebadge{width:56px;height:56px}
     }}
     @media (min-height:561px) and (max-height:800px){@container app (min-width:880px){.game .turn{padding:12px}}}
+    /* Wide but short windows: one row, like on phones, so the side column fits. */
+    @media (min-height:561px) and (max-height:650px){@container app (min-width:880px){
+      .game .turn{flex-direction:row;align-items:center;padding:10px 10px 10px 12px}
+      .game .turn .avatar{--size:32px}
+      .game .turn__h{font-size:22px}
+      .game .turn__s{font-size:var(--fs-xs)}
+      .game .timer,.game .pausebadge{width:52px;height:52px}
+      .game .timer span{font-size:20px}
+    }}
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

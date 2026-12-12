@@ -164,6 +164,10 @@ function andList(items: string[]): string {
       .game__host{flex-flow:row wrap}
       .game__host .btn{flex:1 1 auto;padding-inline:8px}
     }}
+    @media (min-height:561px) and (max-height:650px){@container app (min-width:880px){
+      .main.game{padding-top:12px;padding-bottom:12px}
+      .game__side{gap:10px}
+    }}
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `

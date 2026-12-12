@@ -245,6 +245,12 @@ export class PlayerListComponent {
       .game .players__title{display:block}
     }}
     @media (min-height:561px) and (max-height:800px){@container app (min-width:880px){.game .pl{padding:4px 8px}}}
+    /* Wide but short windows: smaller rows ("N of 5" is still in the text), so 8 players fit. */
+    @media (min-height:561px) and (max-height:650px){@container app (min-width:880px){
+      .game .pl{padding:3px 8px}
+      .game .pl .avatar{--size:32px}
+      .game .pips{display:none}
+    }}
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

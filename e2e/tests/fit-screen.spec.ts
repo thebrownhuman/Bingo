@@ -34,6 +34,9 @@ const VIEWPORTS = [
   [768, 1024],
   [1024, 768],
   [1280, 720],
+  // Wide but short desktop windows.
+  [1280, 600],
+  [900, 600],
   [1440, 900],
 ] as const;
 

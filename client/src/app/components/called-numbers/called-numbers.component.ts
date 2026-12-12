@@ -81,6 +81,11 @@ export function describeCall(call: CallRecord, players: readonly PublicPlayer[],
       .game .called__n{display:none}
       .game__calls-all{display:flex}
     }}
+    @media (min-height:561px) and (max-height:650px){@container app (min-width:880px){
+      .game .called{gap:8px;padding:12px}
+      .game .ball{width:44px;height:44px;font-size:18px}
+      .game .hist{max-height:28px}
+    }}
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
