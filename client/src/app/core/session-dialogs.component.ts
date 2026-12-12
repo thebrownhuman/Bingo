@@ -3,6 +3,8 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { DialogShellComponent } from '../ui/dialog-shell.component';
 import { ButtonComponent } from '../ui/button.component';
 import { PartyRemoval } from './socket.service';
+import { GUEST_HOST_CLOSED_MESSAGE } from './party-closed';
+import type { ToastService } from '../ui/toast.service';
 
 /**
  * Session-level dialogs (signed in elsewhere, signed out, removed from a
@@ -88,6 +90,12 @@ export function removalCopy(removal: PartyRemoval): RemovalCopy {
         body: removal.hostName ? `${removal.hostName} removed you from ${room}.` : `The host removed you from ${room}.`,
         canRejoin: false,
       };
+    case 'hostClosed':
+      return {
+        title: `${host} closed the party`,
+        body: `${Room} is closed. An unfinished game there counts as neither a win nor a loss.`,
+        canRejoin: false,
+      };
     case 'closed':
       return {
         title: `${Room} closed`,
@@ -101,7 +109,7 @@ export function removalCopy(removal: PartyRemoval): RemovalCopy {
         canRejoin: false,
       };
     default:
-      return { title: 'Removed from party', body: removal.message, canRejoin: false };
+      return { title: 'Removed from party', body: 'You are no longer in that party.', canRejoin: false };
   }
 }
 
@@ -110,9 +118,21 @@ export function removalCopy(removal: PartyRemoval): RemovalCopy {
  * this line goes on the room's join screen instead of a dialog.
  */
 export function guestRemovalMessage(removal: PartyRemoval): string {
+  if (removal.reason === 'hostClosed') return GUEST_HOST_CLOSED_MESSAGE;
   const copy = removalCopy(removal);
   if (removal.reason === 'kicked') return copy.body;
   return copy.canRejoin ? `${copy.title}. You can join again below.` : `${copy.title}.`;
+}
+
+/**
+ * An account player whose host closed the party lands in the lobby with a
+ * toast, not a dialog: there is no room to go back to. True when it showed one.
+ */
+export function toastRemoval(removal: PartyRemoval, toasts: ToastService): boolean {
+  if (removal.reason !== 'hostClosed') return false;
+  const copy = removalCopy(removal);
+  toasts.info(`${copy.title}.`, { icon: 'x', detail: copy.body, durationMs: 8_000 });
+  return true;
 }
 
 /** 'rejoin' sends the player back into the room; anything else just acknowledges. */

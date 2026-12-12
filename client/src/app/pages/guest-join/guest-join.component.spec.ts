@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { FlashService } from '../../core/flash.service';
+import { GUEST_HOST_CLOSED_MESSAGE } from '../../core/party-closed';
 import { GuestJoinComponent } from './guest-join.component';
 
 describe('GuestJoinComponent', () => {
@@ -95,5 +96,13 @@ describe('GuestJoinComponent', () => {
   it('shows a message carried over from the room, e.g. after a kick', async () => {
     await setup('The host removed you from room 7K4P.');
     expect(text('.js-notice')).toBe('The host removed you from room 7K4P.');
+  });
+
+  it('shows a simple closed screen, with no join form, when the host closed the party', async () => {
+    await setup(GUEST_HOST_CLOSED_MESSAGE);
+    expect(text('.js-closed h2')).toBe('The host closed the party.');
+    expect(text('.js-closed')).toContain('Room 7K4P is gone');
+    expect(el.querySelector('input[name="displayName"]')).toBeNull();
+    expect(el.querySelector('.js-signin')).not.toBeNull();
   });
 });
