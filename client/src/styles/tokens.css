@@ -1,6 +1,7 @@
 /* Tabletop design tokens (docs/design/DESIGN.md section 1). Light on :root, dark on
    :root[data-theme="dark"]; index.html sets data-theme before first paint. */
 :root{
+  color-scheme:light;--scroll-thumb:rgba(93,83,71,.45);scrollbar-color:var(--scroll-thumb) transparent;
   /* surface + ink */
   --bg:#EFE6D6;--paper:#FFFAF1;--inset:#F7EEDF;--ink:#27211A;--ink-2:#5D5347;--line:#D9CBB3;--edge:#27211A;
   /* brand + semantic */
@@ -30,6 +31,7 @@
   --ease-out:cubic-bezier(.2,.8,.2,1);--ease-in:cubic-bezier(.4,0,1,1);--ease-stamp:cubic-bezier(.3,1.6,.5,1);
 }
 :root[data-theme="dark"]{
+  color-scheme:dark;--scroll-thumb:rgba(189,175,155,.4);
   --bg:#1A1511;--paper:#29221C;--inset:#211B16;--ink:#F3E8D6;--ink-2:#BDAF9B;--line:#4A3E33;--edge:#0B0806;
   --red:#D1402A;--red-text:#F28B74;
   --mus:#E8B04A;--on-mus:#1A1511;

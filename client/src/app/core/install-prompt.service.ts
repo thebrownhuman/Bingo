@@ -14,8 +14,9 @@ const IOS_HINT_KEY = 'bingo-party-ios-install-hint';
  *
  * - Android / desktop Chrome fire `beforeinstallprompt` once the app is
  *   installable; it is kept, and `install()` shows the browser's own dialog.
- * - iPhone and iPad have no such event: `showIosHint` asks for
- *   Share → Add to Home Screen once, until dismissed.
+ * - iPhone and iPad have no such event in any browser: `showIosHint` shows
+ *   the Add to Home Screen steps for the browser in use (`iosBrowser`), once,
+ *   until dismissed.
  * - Both stay hidden when the app already runs from the home screen.
  *
  * Created at app start (see app.config) so the early install event is not missed.
@@ -25,6 +26,8 @@ export class InstallPromptService {
   private readonly browser = inject(BROWSER_WINDOW);
   private deferred: BeforeInstallPromptEvent | null = null;
   private readonly ios = isIos(this.browser.navigator);
+  /** Which iOS browser this is, for the hint's wording (meaningless off iOS). */
+  readonly iosBrowser: IosBrowser = iosBrowser(this.browser.navigator.userAgent ?? '');
 
   private readonly _standalone = signal(isStandalone(this.browser));
   private readonly offered = signal(false);
@@ -96,4 +99,22 @@ export function isIos(nav: Navigator): boolean {
   const ua = nav.userAgent ?? '';
   if (/iPhone|iPad|iPod/.test(ua)) return true;
   return /Macintosh/.test(ua) && (nav.maxTouchPoints ?? 0) > 1;
+}
+
+/** The iOS browsers whose Add to Home Screen steps the hint knows. `other` is an in-app browser or anything unknown. */
+export type IosBrowser = 'safari' | 'chrome' | 'firefox' | 'edge' | 'other';
+
+/**
+ * Tells iOS browsers apart by their user agent. Every iOS browser runs on WebKit and
+ * says "Safari", so the app's own token decides: CriOS (Chrome), FxiOS (Firefox),
+ * EdgiOS (Edge). Safari itself has "Version/… Safari/…"; in-app browsers (Facebook,
+ * Instagram, the Google app, …) leave one of those out or add their own token.
+ */
+export function iosBrowser(ua: string): IosBrowser {
+  if (/CriOS\//.test(ua)) return 'chrome';
+  if (/FxiOS\//.test(ua)) return 'firefox';
+  if (/EdgiOS\//.test(ua)) return 'edge';
+  const inApp = /FBAN|FBAV|FB_IAB|Instagram|GSA\/|Line\/|Twitter|Snapchat|LinkedInApp|MicroMessenger|OPiOS|YaBrowser|DuckDuckGo|Ddg\//.test(ua);
+  if (!inApp && /Version\/[\d.]+.*Safari\//.test(ua)) return 'safari';
+  return 'other';
 }
