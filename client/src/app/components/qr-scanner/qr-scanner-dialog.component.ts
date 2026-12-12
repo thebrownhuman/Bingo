@@ -19,6 +19,9 @@ export const SCAN_TYPE_INSTEAD = 'type';
 /** Gap between decode attempts: quick enough to feel instant, light on phone batteries. */
 export const SCAN_INTERVAL_MS = 150;
 
+/** The "not a Bingo room code" hint goes once no QR has been read for this long. */
+export const NOT_OURS_CLEAR_MS = 2000;
+
 export const SCAN_MESSAGES: Record<ScanState, string> = {
   starting: 'Starting the camera…',
   scanning: "Point your camera at the QR code on the host's screen.",
@@ -101,8 +104,9 @@ export class QrScannerDialogComponent implements OnDestroy {
   private readonly video = viewChild<ElementRef<HTMLVideoElement>>('video');
 
   readonly state = signal<ScanState>('starting');
-  /** Last decoded QR wasn't ours: say so, keep scanning. */
+  /** Last decoded QR wasn't ours: say so, keep scanning. Clears after {@link NOT_OURS_CLEAR_MS} with no QR in view. */
   readonly notOurs = signal(false);
+  private notOursSeenAt = 0;
 
   protected readonly live = computed(() => this.state() === 'starting' || this.state() === 'scanning');
   protected readonly isError = computed(() => !this.live() || this.notOurs());
@@ -206,7 +210,12 @@ export class QrScannerDialogComponent implements OnDestroy {
         return;
       }
     }
-    if (values.length) this.notOurs.set(true);
+    if (values.length) {
+      this.notOurs.set(true);
+      this.notOursSeenAt = Date.now();
+    } else if (this.notOurs() && Date.now() - this.notOursSeenAt >= NOT_OURS_CLEAR_MS) {
+      this.notOurs.set(false);
+    }
     this.scheduleScan(run, decode);
   }
 

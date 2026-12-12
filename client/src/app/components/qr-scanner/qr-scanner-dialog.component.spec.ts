@@ -2,8 +2,8 @@ import { DialogRef } from '@angular/cdk/dialog';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { BROWSER_WINDOW } from '../../core/browser-window';
-import { FRAME_DECODER_LOADER, FrameDecoder, loadFrameDecoder } from './qr-decoder';
-import { NOT_OURS_MESSAGE, QrScannerDialogComponent, SCAN_MESSAGES } from './qr-scanner-dialog.component';
+import { DETECTOR_FAILS_BEFORE_FALLBACK, FRAME_DECODER_LOADER, FrameDecoder, loadFrameDecoder } from './qr-decoder';
+import { NOT_OURS_CLEAR_MS, NOT_OURS_MESSAGE, QrScannerDialogComponent, SCAN_MESSAGES } from './qr-scanner-dialog.component';
 
 async function until(check: () => boolean, ms = 3000): Promise<void> {
   const end = Date.now() + ms;
@@ -125,6 +125,26 @@ describe('QrScannerDialogComponent', () => {
     expect(navigateByUrl).toHaveBeenCalledOnceWith('/join/WXYZ');
   });
 
+  it('drops the "not a Bingo room code" hint once no QR has been seen for a while', async () => {
+    await setup({ frames: [['https://evil.example/'], ['https://evil.example/'], []] });
+    await settle(() => status() === NOT_OURS_MESSAGE);
+    const shownAt = Date.now();
+    await settle(() => status() === SCAN_MESSAGES.scanning);
+    const after = Date.now() - shownAt;
+    expect(after).toBeGreaterThanOrEqual(NOT_OURS_CLEAR_MS - 400);
+    expect(after).toBeLessThan(NOT_OURS_CLEAR_MS + 1500);
+    expect(navigateByUrl).not.toHaveBeenCalled();
+    expect(allEnded()).toBeFalse();
+  });
+
+  it('keeps the hint while the foreign QR stays in view', async () => {
+    await setup({ frames: [['https://evil.example/']] });
+    await settle(() => status() === NOT_OURS_MESSAGE);
+    await new Promise((r) => setTimeout(r, NOT_OURS_CLEAR_MS + 300));
+    fixture.detectChanges();
+    expect(status()).toBe(NOT_OURS_MESSAGE);
+  });
+
   it('stops every track when the dialog is closed (destroyed)', async () => {
     await setup();
     await settle(() => fixture.componentInstance.state() === 'scanning');
@@ -229,5 +249,55 @@ describe('loadFrameDecoder', () => {
     const decode = await loadFrameDecoder(win);
     // An unready video (no frame yet) reads as "nothing found", not an error.
     expect(await decode(document.createElement('video'))).toEqual([]);
+  });
+});
+
+describe('loadFrameDecoder: a BarcodeDetector that keeps failing', () => {
+  /** A video element that reports the given readyState (no real frames: jsqr then reads nothing). */
+  function videoWithState(readyState: number): HTMLVideoElement {
+    const video = document.createElement('video');
+    Object.defineProperty(video, 'readyState', { get: () => readyState });
+    return video;
+  }
+
+  function brokenDetector(detect: jasmine.Spy) {
+    return class {
+      static getSupportedFormats = async () => ['qr_code'];
+      detect = detect;
+    };
+  }
+
+  it(`switches to the JS decoder after ${DETECTOR_FAILS_BEFORE_FALLBACK} failures in a row on frames with data`, async () => {
+    const detect = jasmine.createSpy('detect').and.rejectWith(new DOMException('broken', 'NotSupportedError'));
+    const decode = await loadFrameDecoder({ BarcodeDetector: brokenDetector(detect), document } as unknown as Window);
+    const video = videoWithState(4);
+    for (let i = 1; i < DETECTOR_FAILS_BEFORE_FALLBACK; i++) {
+      await expectAsync(decode(video)).withContext(`frame ${i}`).toBeRejected();
+    }
+    // The last failure is answered by jsqr instead, and jsqr keeps the job.
+    await expectAsync(decode(video)).toBeResolvedTo([]);
+    await expectAsync(decode(video)).toBeResolvedTo([]);
+    expect(detect).toHaveBeenCalledTimes(DETECTOR_FAILS_BEFORE_FALLBACK);
+  });
+
+  it('does not count failures before the video has data', async () => {
+    const detect = jasmine.createSpy('detect').and.rejectWith(new DOMException('not ready', 'InvalidStateError'));
+    const decode = await loadFrameDecoder({ BarcodeDetector: brokenDetector(detect), document } as unknown as Window);
+    const video = videoWithState(1);
+    for (let i = 0; i < DETECTOR_FAILS_BEFORE_FALLBACK + 5; i++) await expectAsync(decode(video)).toBeRejected();
+    expect(detect).toHaveBeenCalledTimes(DETECTOR_FAILS_BEFORE_FALLBACK + 5);
+  });
+
+  it('starts counting again after a frame the detector reads', async () => {
+    let calls = 0;
+    const detect = jasmine.createSpy('detect').and.callFake(async () => {
+      if (++calls === DETECTOR_FAILS_BEFORE_FALLBACK - 1) return [];
+      throw new DOMException('flaky', 'NotSupportedError');
+    });
+    const decode = await loadFrameDecoder({ BarcodeDetector: brokenDetector(detect), document } as unknown as Window);
+    const video = videoWithState(4);
+    for (let i = 0; i < 2 * DETECTOR_FAILS_BEFORE_FALLBACK - 2; i++) await decode(video).catch(() => undefined);
+    // 8 failures, 1 read, then 9 more failures: never 10 in a row, so the detector is still in use.
+    expect(detect).toHaveBeenCalledTimes(2 * DETECTOR_FAILS_BEFORE_FALLBACK - 2);
   });
 });

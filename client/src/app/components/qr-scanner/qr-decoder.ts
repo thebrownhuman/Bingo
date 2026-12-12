@@ -16,24 +16,60 @@ interface BarcodeDetectorCtor {
 const JS_FRAME_MAX = 640;
 
 /**
+ * Failed `BarcodeDetector.detect()` calls in a row, on frames that had data,
+ * before the platform detector is given up on for the JS decoder.
+ */
+export const DETECTOR_FAILS_BEFORE_FALLBACK = 10;
+
+/** `HTMLMediaElement.HAVE_CURRENT_DATA`: the frame has pixels to read. */
+const HAVE_CURRENT_DATA = 2;
+
+/**
  * Picks the decoder: the browser's own `BarcodeDetector` when it exists and
  * reads `qr_code`, else the pure-JS `jsqr`, imported only now so it stays out
  * of every bundle that doesn't scan. Rejects if neither can be set up.
+ *
+ * A platform detector that keeps throwing on frames with data (some builds
+ * list `qr_code` but can't read it) is swapped for `jsqr` for the rest of the
+ * session after {@link DETECTOR_FAILS_BEFORE_FALLBACK} failures in a row.
  */
 export async function loadFrameDecoder(win: Window): Promise<FrameDecoder> {
   const Detector = (win as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
   if (typeof Detector === 'function') {
     try {
       const formats = (await Detector.getSupportedFormats?.()) ?? ['qr_code'];
-      if (formats.includes('qr_code')) {
-        const detector = new Detector({ formats: ['qr_code'] });
-        return async (video) => (await detector.detect(video)).map((found) => found.rawValue);
-      }
+      if (formats.includes('qr_code')) return withFallback(new Detector({ formats: ['qr_code'] }), win);
     } catch {
       /* unsupported here after all: use the JS decoder */
     }
   }
+  return loadJsDecoder(win);
+}
 
+function withFallback(detector: BarcodeDetectorLike, win: Window): FrameDecoder {
+  let failures = 0;
+  let fallback: Promise<FrameDecoder> | null = null;
+  return async (video) => {
+    if (fallback) return (await fallback)(video);
+    try {
+      const found = await detector.detect(video);
+      failures = 0;
+      return found.map((code) => code.rawValue);
+    } catch (err) {
+      // Throwing before the first frame arrives is normal; only frames with data count.
+      if (video.readyState < HAVE_CURRENT_DATA || ++failures < DETECTOR_FAILS_BEFORE_FALLBACK) throw err;
+      const loading = (fallback = loadJsDecoder(win));
+      loading.catch(() => {
+        // jsqr didn't load: stay on the detector and count again before the next try.
+        fallback = null;
+        failures = 0;
+      });
+      return (await loading)(video);
+    }
+  };
+}
+
+async function loadJsDecoder(win: Window): Promise<FrameDecoder> {
   const { default: jsQR } = await import('jsqr');
   const canvas = win.document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
