@@ -179,9 +179,15 @@ async function watchAsQuitter(player: Player): Promise<Page> {
     let changed = false;
     const walk = (node: unknown): void => {
       if (!node || typeof node !== 'object') return;
-      const rec = node as { players?: Array<{ userId: string; quit?: boolean }> };
-      for (const p of Array.isArray(rec.players) ? rec.players : []) {
+      const rec = node as { players?: Array<{ userId: string; quit?: boolean }>; currentTurnUserId?: string | null };
+      const seats = Array.isArray(rec.players) ? rec.players : [];
+      for (const p of seats) {
         if (p.userId === player.user.id) [p.quit, changed] = [true, true];
+      }
+      // Someone who quit never holds the turn: the server skips them.
+      if (seats.length && rec.currentTurnUserId === player.user.id) {
+        rec.currentTurnUserId = seats.find((p) => p.userId !== player.user.id)?.userId ?? null;
+        changed = true;
       }
       Object.values(node).forEach(walk);
     };
@@ -195,6 +201,7 @@ async function watchAsQuitter(player: Player): Promise<Page> {
   });
   await page.reload();
   await expect(page.locator('.game__quit')).toContainText("You quit this game, so you're watching.");
+  await expect(turnBanner(page)).not.toContainText('Your turn');
   return page;
 }
 
