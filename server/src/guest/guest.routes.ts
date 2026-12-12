@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { LoginRateLimiter } from '../auth/loginRateLimiter';
-import { JOIN_ERROR } from '../game/game.engine';
+import { JOIN_ERROR, missingRoomError } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import {
   cleanGuestName,
@@ -55,7 +55,8 @@ guestRouter.post('/join', (req, res) => {
   const party = partyStore.get(roomCode);
   // One generic answer for a missing, started or full room, as on party:join.
   if (!party || party.status !== 'setup' || party.players.size >= party.maxPlayers) {
-    res.status(404).json({ error: { message: JOIN_ERROR } });
+    // A room its host closed says so; anything else gets the generic answer.
+    res.status(404).json({ error: { message: party ? JOIN_ERROR : missingRoomError(roomCode) } });
     return;
   }
   // Only a browser that was in this room can get this answer, so it gives nothing away.

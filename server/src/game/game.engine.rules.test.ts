@@ -457,7 +457,7 @@ describe('abandoned game', () => {
     vi.advanceTimersByTime(1);
     expect(partyStore.get(party.roomCode)).toBeUndefined();
     expect(closed).toHaveBeenCalledTimes(1);
-    expect(closed).toHaveBeenCalledWith(party.roomCode);
+    expect(closed).toHaveBeenCalledWith(party.roomCode, null);
     expect(vi.mocked(userStore.recordGame)).not.toHaveBeenCalled();
   });
 

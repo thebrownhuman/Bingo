@@ -36,6 +36,10 @@ export interface RateLimits {
   botBurst: number;
   /** ...refilled at this many per minute. Per account. */
   botsPerMin: number;
+  /** `party:transferHost` / `party:close` calls an account may make in a burst... */
+  hostBurst: number;
+  /** ...refilled at this many per minute. Per account, so two hosts can't bounce the role (and its notice) back and forth. */
+  hostActionsPerMin: number;
 }
 
 export const DEFAULT_RATE_LIMITS: Readonly<RateLimits> = {
@@ -45,6 +49,8 @@ export const DEFAULT_RATE_LIMITS: Readonly<RateLimits> = {
   joinsPerMin: 5,
   botBurst: 8,
   botsPerMin: 16,
+  hostBurst: 5,
+  hostActionsPerMin: 10,
 };
 
 export const RATE_LIMIT_ERROR = 'Too many requests. Slow down.';
@@ -84,8 +90,21 @@ export function tryTakeBotAction(userId: string): boolean {
   return bucket.tryTake();
 }
 
-/** Drops every per-account join and bot bucket (tests, and after the limits change). */
+const hostBuckets = new Map<string, TokenBucket>();
+
+/** Per-account limit on Make host and Close party. */
+export function tryTakeHostAction(userId: string): boolean {
+  let bucket = hostBuckets.get(userId);
+  if (!bucket) {
+    bucket = new TokenBucket(rateLimits.hostBurst, rateLimits.hostActionsPerMin / 60);
+    hostBuckets.set(userId, bucket);
+  }
+  return bucket.tryTake();
+}
+
+/** Drops every per-account join, bot and host-action bucket (tests, and after the limits change). */
 export function resetJoinBuckets(): void {
   joinBuckets.clear();
   botBuckets.clear();
+  hostBuckets.clear();
 }

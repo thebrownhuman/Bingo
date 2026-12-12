@@ -126,6 +126,20 @@ describe('POST /api/guest/join', () => {
     expect((await mint({ $ne: null }, 'Visitor')).status).toBe(404);
   });
 
+  it('refuses a room its host closed, saying so, and a pass minted before stops working', async () => {
+    const party = room();
+    const before = await mint(party.roomCode, 'Early');
+    expect(before.status).toBe(200);
+    engine.closeByHost(party.roomCode, party.adminUserId);
+    const reply = await mint(party.roomCode, 'Visitor');
+    expect(reply.status).toBe(404);
+    expect(reply.body.error.message).toBe('This party was closed.');
+    // The earlier pass names a room that no longer exists.
+    const { partyStore } = await import('../party/party.store');
+    const pass = guestTokens.verify(before.body.token)!;
+    expect(partyStore.get(pass.roomCode)).toBeUndefined();
+  });
+
   it('refuses a room whose game has started', async () => {
     const party = room();
     engine.joinParty(party.roomCode, 'bob-started', 'BOB', 'player');
