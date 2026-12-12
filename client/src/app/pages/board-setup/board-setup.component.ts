@@ -93,7 +93,7 @@ const ROWS: number[][] = Array.from({ length: BOARD_SIZE }, (_, r) =>
       <button type="button" class="btn btn--primary btn--block" [busy]="busy" (click)="confirmReady()">
         <svg icon="check" />I'm ready
       </button>
-      <p class="field__hint">You can rearrange until the host starts.</p>
+      <p class="field__hint">You can rearrange until the game starts.</p>
     </div>
   `,
 })

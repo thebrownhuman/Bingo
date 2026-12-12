@@ -444,6 +444,11 @@ export class SocketService {
     return this.emitWithAck('game:start', { roomCode });
   }
 
+  /** Host only: stop the auto-start countdown for this setup round. */
+  holdAutoStart(roomCode: string) {
+    return this.emitWithAck('game:holdAutoStart', { roomCode });
+  }
+
   callNumber(roomCode: string, number: number) {
     return this.emitWithAck('game:call', { roomCode, number });
   }

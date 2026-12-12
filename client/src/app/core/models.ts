@@ -79,6 +79,13 @@ export interface PublicPartyState {
    * because nobody (non-quit) is connected.
    */
   turnEndsAt: number | null;
+  /**
+   * Epoch ms (server clock) when the game starts by itself: set in setup while
+   * everyone is ready, null otherwise. Missing from older servers.
+   */
+  autoStartAt?: number | null;
+  /** The host pressed Wait: no auto-start this setup round, the host starts by hand. */
+  autoStartHeld?: boolean;
   /** Server `Date.now()` when this state was sent — lets the client correct for clock skew. Missing from older servers. */
   serverNow?: number;
   yourLayout: (number | null)[];
