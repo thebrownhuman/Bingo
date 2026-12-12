@@ -93,6 +93,36 @@ describe('InvitePopupService', () => {
     expect(popup()).toBeNull();
   });
 
+  it("counts the time left from the server's send time, whatever this device's clock says", async () => {
+    // A phone clock five minutes fast: by its own clock the invite expired long ago.
+    const serverNow = Date.now() - 5 * 60_000;
+    service.present({ roomCode: 'AB12', fromName: 'Maya', expiresAt: serverNow + 60_000, serverNow });
+    await settle();
+    expect(popup()).not.toBeNull();
+    service.dismiss();
+    await settle();
+
+    // ...and it still closes when its own time is up.
+    const slow = Date.now() + 5 * 60_000;
+    service.present({ roomCode: 'AB12', fromName: 'Maya', expiresAt: slow + 60, serverNow: slow });
+    await settle();
+    expect(popup()).not.toBeNull();
+    await sleep(150);
+    expect(popup()).toBeNull();
+  });
+
+  it('waits behind the signed-in-elsewhere and signed-out dialogs', async () => {
+    socket.sessionConflict.set(true);
+    service.present(invite());
+    await settle();
+    expect(popup()).toBeNull();
+    socket.sessionConflict.set(false);
+    socket.sessionKicked.set(true);
+    service.present(invite());
+    await settle();
+    expect(popup()).toBeNull();
+  });
+
   it('is not shown while I play a game in progress, or for the room I am already in', async () => {
     socket.state.set(roomState('ZZ99', 'in_progress', [player('host'), player('me')]));
     service.present(invite());
@@ -144,6 +174,8 @@ describe('InvitePopupService', () => {
 
   it('only accepts a well-formed invite', () => {
     expect(parseInvite({ roomCode: 'ab12', fromName: ' Maya ', expiresAt: 5 })).toEqual({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5 });
+    expect(parseInvite({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, serverNow: 2 })).toEqual({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, serverNow: 2 });
+    expect(parseInvite({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, serverNow: 'x' })).toEqual({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5 });
     expect(parseInvite(null)).toBeNull();
     expect(parseInvite({ roomCode: '../x', fromName: 'Maya', expiresAt: 5 })).toBeNull();
     expect(parseInvite({ roomCode: 'AB12', fromName: '  ', expiresAt: 5 })).toBeNull();

@@ -63,10 +63,16 @@ describe('pickInviteRecipients', () => {
   it('skips the sender, guests, bots, players seated here and players in a game in progress', () => {
     const here = party('AB12', 'host', [seat('host'), seat('seated')]);
     const playing = party('CD34', 'gamer', [seat('gamer'), seat('quitter', { quit: true })], { status: 'in_progress' });
-    const waiting = party('EF56', 'other', [seat('other')]);
     const done = party('GH78', 'winner', [seat('winner')], { status: 'finished' });
-    const online = ['host', 'seated', 'guest-1', 'bot-2', 'gamer', 'quitter', 'other', 'winner', 'idle'];
-    expect(pickInviteRecipients(online, here, 'host', [here, playing, waiting, done])).toEqual(['quitter', 'other', 'winner', 'idle']);
+    const online = ['host', 'seated', 'guest-1', 'bot-2', 'gamer', 'quitter', 'winner', 'idle'];
+    expect(pickInviteRecipients(online, here, 'host', [here, playing, done])).toEqual(['quitter', 'winner', 'idle']);
+  });
+
+  it('skips players seated in another room that is still in setup: they could not join', () => {
+    const here = party('AB12', 'host', [seat('host')]);
+    const waiting = party('EF56', 'other', [seat('other'), seat('waiter')]);
+    const online = ['host', 'other', 'waiter', 'idle'];
+    expect(pickInviteRecipients(online, here, 'host', [here, waiting])).toEqual(['idle']);
   });
 });
 

@@ -36,6 +36,8 @@ export interface InviteReceivedEvent {
   fromName: string;
   /** Server epoch ms after which the invite is no longer shown. */
   expiresAt: number;
+  /** Server epoch ms when sent: the client counts `expiresAt - serverNow` from arrival, whatever its own clock says. */
+  serverNow: number;
 }
 
 /** Why `userId` may not invite people into `party` right now, or null when they may. */
@@ -50,12 +52,13 @@ export function inviteBlock(party: PartyState, userId: string): string | null {
 /**
  * Who gets the invite, from every account with an active session: not the
  * sender, no guests or bots, nobody already seated in this room, and nobody
- * seated (not quit) in a game in progress anywhere.
+ * seated (not quit) in another room that is still in setup or in progress:
+ * they could not join without leaving that seat first.
  */
 export function pickInviteRecipients(onlineUserIds: Iterable<string>, party: PartyState, senderId: string, parties: Iterable<PartyState>): string[] {
   const busy = new Set<string>();
   for (const other of parties) {
-    if (other.status !== 'in_progress') continue;
+    if (other.status !== 'in_progress' && other.status !== 'setup') continue;
     for (const player of other.players.values()) if (!player.quit) busy.add(player.userId);
   }
   const picked: string[] = [];

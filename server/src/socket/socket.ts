@@ -517,7 +517,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     /**
      * Invite everyone online (host only, in setup, not practice, a seat
      * free). Every other signed-in account with an active socket that isn't
-     * seated here or playing a game elsewhere hears `invite:received`; one
+     * seated here or in another room's setup or game hears `invite:received`; one
      * whose page is hidden also gets a push alert, if it has a device. The
      * host learns only how many were asked. Rate limited per room and per
      * host; a refusal carries `retryAfterMs`. An invite that reached nobody
@@ -543,7 +543,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         return;
       }
       const fromName = party.players.get(user.userId)?.displayName ?? user.displayName;
-      const event: InviteReceivedEvent = { roomCode: party.roomCode, fromName, expiresAt: Date.now() + INVITE_TTL_MS };
+      const serverNow = Date.now();
+      const event: InviteReceivedEvent = { roomCode: party.roomCode, fromName, expiresAt: serverNow + INVITE_TTL_MS, serverNow };
       let invited = 0;
       for (const userId of pickInviteRecipients(sessionRegistry.activeUserIds(), party, user.userId, partyStore.all())) {
         const target = activeSocketOf(userId);

@@ -14,6 +14,8 @@ export interface OnlineInvite {
   fromName: string;
   /** Server epoch ms. */
   expiresAt: number;
+  /** Server epoch ms when sent, so the time left doesn't depend on this device's clock. */
+  serverNow?: number;
 }
 
 /** The longest an invite is shown, whatever the clocks say. */
@@ -23,11 +25,14 @@ const MAX_NAME_LENGTH = 40;
 /** The server's payload, checked; null when it isn't a usable invite. */
 export function parseInvite(raw: unknown): OnlineInvite | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { roomCode, fromName, expiresAt } = raw as Record<string, unknown>;
+  const { roomCode, fromName, expiresAt, serverNow } = raw as Record<string, unknown>;
   const code = parseJoinCode(typeof roomCode === 'string' ? roomCode : null);
   if (!code || typeof fromName !== 'string' || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null;
   const name = fromName.trim().slice(0, MAX_NAME_LENGTH);
-  return name ? { roomCode: code, fromName: name, expiresAt } : null;
+  if (!name) return null;
+  const invite: OnlineInvite = { roomCode: code, fromName: name, expiresAt };
+  if (typeof serverNow === 'number' && Number.isFinite(serverNow)) invite.serverNow = serverNow;
+  return invite;
 }
 
 /** The pop-up itself: "<name> invites you to join room AB12", Join or Not now (Esc). */
@@ -65,7 +70,7 @@ export class InvitePopupService {
   present(raw: unknown): void {
     const invite = parseInvite(raw);
     if (!invite || this.suppressed(invite)) return;
-    const shownFor = Math.min(MAX_INVITE_MS, invite.expiresAt - (this.socket.clockOffset() ?? 0) - Date.now());
+    const shownFor = Math.min(MAX_INVITE_MS, this.timeLeft(invite));
     if (shownFor <= 0) return;
 
     this.dismiss();
@@ -84,8 +89,20 @@ export class InvitePopupService {
     this.current?.ref.close();
   }
 
+  /**
+   * How long the invite has left, counted from now (its arrival). With the
+   * server's send time this ignores the device clock, which on a phone can be
+   * minutes off; otherwise it falls back to the measured clock offset.
+   */
+  private timeLeft(invite: OnlineInvite): number {
+    if (invite.serverNow !== undefined) return invite.expiresAt - invite.serverNow;
+    return invite.expiresAt - (this.socket.clockOffset() ?? 0) - Date.now();
+  }
+
   private suppressed(invite: OnlineInvite): boolean {
     if (this.auth.isGuest) return true;
+    // Never on top of "signed in elsewhere" or "signed out": those come first.
+    if (this.socket.sessionConflict() || this.socket.sessionKicked()) return true;
     const code = invite.roomCode;
     if (this.socket.liveRoomCode()?.toUpperCase() === code) return true;
     if (this.router.url.toUpperCase().startsWith(`/ROOM/${code}`)) return true;

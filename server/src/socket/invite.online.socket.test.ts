@@ -205,7 +205,7 @@ describe('party:inviteOnline: who may send it', () => {
 });
 
 describe('party:inviteOnline: who hears it', () => {
-  it('reaches idle players and players waiting in another room, never the sender, guests, players seated here or playing elsewhere', async () => {
+  it('reaches idle players, never the sender, guests, players seated here or seated in another room', async () => {
     const host = await connect('host');
     const seated = await connect('seated');
     const roomCode = await room(host, [seated]);
@@ -223,15 +223,18 @@ describe('party:inviteOnline: who hears it', () => {
 
     const ack = await invite(host, roomCode);
     // Only a count: no names, ids or anything else about who was asked.
-    expect(ack).toEqual({ ok: true, invited: 2 });
-    await waitUntil(() => idle.invites.length === 1 && waiter.invites.length === 1, 'invites delivered');
+    expect(ack).toEqual({ ok: true, invited: 1 });
+    await waitUntil(() => idle.invites.length === 1, 'invite delivered');
     await sleep(50);
-    for (const left of [host, seated, guest, gamer, rival]) expect(left.invites).toEqual([]);
+    // The waiter sits in another room's setup: Join would only say "already in a room".
+    for (const left of [host, seated, guest, gamer, rival, waiter]) expect(left.invites).toEqual([]);
 
     const event = idle.invites[0];
-    expect(event).toEqual({ roomCode, fromName: host.userId.toUpperCase(), expiresAt: expect.any(Number) });
-    expect(event.expiresAt).toBeGreaterThan(Date.now() + INVITE_TTL_MS - 5_000);
-    expect(event.expiresAt).toBeLessThanOrEqual(Date.now() + INVITE_TTL_MS);
+    expect(event).toEqual({ roomCode, fromName: host.userId.toUpperCase(), expiresAt: expect.any(Number), serverNow: expect.any(Number) });
+    // serverNow lets a client with a wrong clock still count down the right time.
+    expect(event.expiresAt - event.serverNow).toBe(INVITE_TTL_MS);
+    expect(event.serverNow).toBeGreaterThan(Date.now() - 5_000);
+    expect(event.serverNow).toBeLessThanOrEqual(Date.now());
     expect(sent).toEqual([]);
   });
 });
