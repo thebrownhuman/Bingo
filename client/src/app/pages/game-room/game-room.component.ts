@@ -1173,6 +1173,13 @@ export class GameRoomComponent implements OnInit {
 
   /** Un-readies this player so they can rearrange their board. */
   async confirmUnready(): Promise<void> {
+    // A running countdown stops first, as going back would: the game must not start under the sheet.
+    // "Stay ready" then readies again, which starts a fresh countdown.
+    const stoppedCountdown = !!this.state()?.autoStartAt;
+    if (stoppedCountdown) {
+      const ack = await this.socket.setNotReady(this.roomCode);
+      if (!ack.ok) return this.showError(ack.error ?? 'Could not go back to rearranging.');
+    }
     const ok = await this.dialogs.confirm({
       title: 'Go back and rearrange?',
       body: "You'll be marked not ready and can reshuffle your board.",
@@ -1180,7 +1187,14 @@ export class GameRoomComponent implements OnInit {
       cancelLabel: 'Stay ready',
       icon: 'shuffle',
     });
-    if (!ok) return;
+    if (!ok) {
+      if (stoppedCountdown && this.state()?.status === 'setup') {
+        const ack = await this.socket.setReady(this.roomCode);
+        if (!ack.ok) this.showError(ack.error ?? 'Could not mark ready.');
+      }
+      return;
+    }
+    if (stoppedCountdown) return;
     await this.withBusy(async () => {
       const ack = await this.socket.setNotReady(this.roomCode);
       if (!ack.ok) this.showError(ack.error ?? 'Could not go back to rearranging.');

@@ -253,6 +253,26 @@ describe('GameRoomComponent', () => {
       expect(socket.startGame).toHaveBeenCalledWith('7K4P');
     });
 
+    it('stops a running countdown before asking, so the game never starts under the sheet', async () => {
+      dialogs.confirm.and.resolveTo(false);
+      render(state({ autoStartAt: Date.now() + 5_000 }));
+      el.querySelector<HTMLButtonElement>('.js-rearrange')!.click();
+      await settle();
+      expect(socket.setNotReady).toHaveBeenCalledOnceWith('7K4P');
+      expect(socket.setNotReady).toHaveBeenCalledBefore(dialogs.confirm);
+      // "Stay ready": ready again, a fresh countdown.
+      expect(socket.setReady).toHaveBeenCalledOnceWith('7K4P');
+    });
+
+    it('going back after a stopped countdown does not un-ready twice', async () => {
+      dialogs.confirm.and.resolveTo(true);
+      render(state({ autoStartAt: Date.now() + 5_000 }));
+      el.querySelector<HTMLButtonElement>('.js-rearrange')!.click();
+      await settle();
+      expect(socket.setNotReady).toHaveBeenCalledTimes(1);
+      expect(socket.setReady).not.toHaveBeenCalled();
+    });
+
     it('confirms before going back to rearrange', async () => {
       render(state());
       el.querySelector<HTMLButtonElement>('.js-rearrange')!.click();
