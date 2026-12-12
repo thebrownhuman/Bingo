@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output, ViewEncapsulation } from '@angular/core';
 import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
 import { BOARD_SIZE } from '../../core/game-rules';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
@@ -62,6 +62,26 @@ export function describeCall(call: CallRecord, players: readonly PublicPlayer[],
     </section>
     <p class="vh" role="status" aria-live="polite">{{ announcement() }}</p>
   `,
+  // One compact row on phones; a card with the full recent history in the desktop side column.
+  encapsulation: ViewEncapsulation.None,
+  styles: `
+    .game .called{gap:10px}
+    .game .ball{width:44px;height:44px;font-size:18px}
+    .game .called__by{margin-bottom:3px;white-space:nowrap}
+    .game .called__by span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+    .game .hist li{width:26px;height:26px}
+    .game__calls-all{display:none}
+    @media (min-height:561px){@container app (min-width:880px){
+      .game .called{flex-direction:column;align-items:stretch;padding:16px;background:var(--paper);border:var(--bw-line) solid var(--line);border-radius:18px}
+      .game .ball{width:56px;height:56px;font-size:21px}
+      .game .called__by{white-space:normal}
+      /* Two rows of the newest calls at most, so the side column never scrolls; "All calls" has the rest. */
+      .game .hist{flex-wrap:wrap;-webkit-mask:none;mask:none;max-height:61px}
+      .game .hist li{width:28px;height:28px}
+      .game .called__n{display:none}
+      .game__calls-all{display:flex}
+    }}
+  `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CalledNumbersComponent {
@@ -95,6 +115,8 @@ export class CalledNumbersComponent {
 export interface CallsDialogData {
   state: Signal<PublicPartyState | null>;
   meId: string | null;
+  /** The room's rules in one line ("15 s turns · Fast bots"): phones show it here, not over the board. */
+  summary?: Signal<string>;
 }
 
 /** Full call history, oldest first, live while open. */
@@ -105,6 +127,7 @@ export interface CallsDialogData {
     <app-dialog-shell closable [heading]="count() + ' of ' + total + ' called'">
       In call order, oldest first.
       <div dialogExtra class="calls-dialog">
+        @if (data.summary?.(); as rules) {<p class="sm muted js-calls-rules">{{ rules }}</p>}
         @if (calls().length) {
           <ol class="calls">
             @for (c of calls(); track c.at; let i = $index) {

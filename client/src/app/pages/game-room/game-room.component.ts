@@ -8,6 +8,7 @@ import {
   inject,
   signal,
   untracked,
+  ViewEncapsulation,
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
@@ -115,10 +116,59 @@ function andList(items: string[]): string {
   ],
   host: { style: 'display:contents' },
   providers: [GodModeBridge],
+  // In-game layout. Lazy with this page, so it stays out of the initial bundle.
+  encapsulation: ViewEncapsulation.None,
+  styles: `
+    /* In a game nothing scrolls: the rows take what they need and the board is the
+       largest square that fits what is left (container units on .game__play). */
+    @media (max-height:700px){.topbar--game{height:calc(52px + env(safe-area-inset-top))}}
+    @media (max-height:600px){.topbar--game{height:calc(48px + env(safe-area-inset-top))}}
+    @container app (max-width:359px){.topbar--game .room-id .eyebrow{display:none}}
+    .main.game{gap:8px;padding-top:4px;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+    .game__side{display:contents}
+    .game__rules,.game__host,.game__quit-more,.board-head__t{display:none}
+    .game__quit{padding:8px 12px;font-size:var(--fs-xs);align-items:center}
+    .game__play{flex:1;min-height:0;container-type:size;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;--bs:min(100cqw,100cqh - 38px,560px)}
+    .game .board-head{flex:none;width:var(--bs);min-height:32px;align-items:center;gap:6px;padding:0 2px;--ls:clamp(22px,var(--bs) * .08,34px)}
+    @media (max-height:600px){.main.game{gap:6px}.game__play{gap:4px;--bs:min(100cqw,100cqh - 32px,560px)}.game .board-head{min-height:28px}}
+    .game .letters{padding:0;gap:3px;grid-template-columns:repeat(5,var(--ls))}
+    .game .letter{width:var(--ls);height:var(--ls);font-size:calc(var(--ls) * .5)}
+    .game .board-head__lines{margin-left:auto;white-space:nowrap}
+    .game .gm-hint{flex:1;min-width:0;margin:0;text-align:right;line-height:1.2;color:var(--ink)}
+    .game .board-wrap{flex:none;width:var(--bs)}
+    .game .cell{font-size:clamp(16px,7cqw,40px)}
+    /* Phones on their side: board on the left at full height, everything else beside it. */
+    @media (orientation:landscape) and (max-height:560px){
+      .topbar--game{height:calc(46px + env(safe-area-inset-top))}
+      .main.game{container-type:size;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:repeat(4,auto) 1fr;gap:6px 14px;align-content:start;padding-bottom:calc(6px + env(safe-area-inset-bottom))}
+      .game__play{display:contents}
+      .game .board-wrap{grid-column:1;grid-row:1 / -1;width:min(100cqh,56cqw)}
+      .game .board{--pad:8px;--gap:5px}
+      .game .board-head{width:auto;min-width:0;--ls:26px}
+      .game .turn,.game .called,.game__quit,.game .board-head{grid-column:2}
+      .game .players{grid-column:2;grid-row:-2;align-self:end}
+    }
+    @media (min-height:561px){@container app (min-width:880px){
+      .main.game{display:grid;grid-template-columns:clamp(232px,24cqw,300px) minmax(0,1fr) clamp(216px,20cqw,290px);grid-template-rows:minmax(0,1fr);gap:20px 32px;max-width:1220px;margin:0 auto;width:100%;padding-top:24px;padding-bottom:24px}
+      .game__side{display:flex;flex-direction:column;gap:20px;min-height:0;overflow-y:auto}
+      .game__rules{display:block}
+      .game__quit-more{display:inline}
+      .game__quit{font-size:var(--fs-sm)}
+      .game__host{display:flex;flex-direction:column;gap:8px;margin-top:auto}
+      .game__play{gap:8px;--bs:min(100cqw,100cqh - 40px,540px)}
+      .game .players{align-self:start;max-height:100%;overflow-y:auto}
+    }}
+    @media (min-height:561px) and (max-height:800px){@container app (min-width:880px){
+      .main.game{gap:16px 32px}
+      .game__side{gap:12px}
+      .game__host{flex-flow:row wrap}
+      .game__host .btn{flex:1 1 auto;padding-inline:8px}
+    }}
+  `,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (state(); as s) {
-      <header class="topbar" [class.topbar--back]="s.status === 'setup' && !isGuest()">
+      <header class="topbar" [class.topbar--back]="s.status === 'setup' && !isGuest()" [class.topbar--game]="s.status === 'in_progress'">
         @if (s.status === 'setup' && !isGuest()) {
           <button type="button" class="icon-btn icon-btn--plain" aria-label="Back to lobby, you stay in the room" (click)="backToLobby()">
             <svg icon="back" />
@@ -136,6 +186,7 @@ function andList(items: string[]): string {
             <svg icon="users" />{{ s.players.length }}
           </button>
         }
+        <app-reactions [roomCode]="s.roomCode" />
         <app-room-menu
           [phase]="s.status"
           [isHost]="isHost()"
@@ -271,11 +322,11 @@ function andList(items: string[]): string {
                 [pendingNumber]="pendingNumber()"
                 [offline]="!socket.connected()"
               />
-              <p class="sm muted js-settings-summary">{{ settingsSummary() }}</p>
+              <p class="sm muted game__rules js-settings-summary">{{ settingsSummary() }}</p>
               <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" (showAll)="openCalls()" />
               @if (hasQuit()) {
                 <p class="notice game__quit" role="status">
-                  <svg icon="eye" /><span>You quit this game, so you're watching. It ends with a winner{{ s.hostLeft ? '' : ' or when the host ends it' }}.</span>
+                  <svg icon="eye" /><span>You quit this game, so you're watching.<span class="game__quit-more"> It ends with a winner{{ s.hostLeft ? '' : ' or when the host ends it' }}.</span></span>
                 </p>
               } @else if (isHost()) {
                 <div class="game__host">
@@ -284,50 +335,54 @@ function andList(items: string[]): string {
                 </div>
               }
             </div>
-            <section class="board-wrap" [class.is-frozen]="frozen()" aria-label="Your board">
-              <div class="board-head"><span>Your board</span><span><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
+            <div class="game__play">
+              <div class="board-head" [class.is-frozen]="frozen()">
+                <span class="board-head__t">Your board</span>
+                <div class="letters" role="img" [attr.aria-label]="lettersLabel()">
+                  @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
+                </div>
+                <span class="board-head__lines" [class.vh]="godOn()"><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
+                @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
                 @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null" />}
               </div>
-              @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
-              <div class="letters" role="img" [attr.aria-label]="lettersLabel()">
-                @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
-              </div>
-              <div class="board" role="grid" [attr.aria-label]="boardLabel()">
-                @for (row of gameRows(); track $index) {
-                  <div role="row">
-                    @for (c of row; track c.index) {
-                      <span role="gridcell">
-                        <button
-                          type="button"
-                          class="cell"
-                          [class.is-open]="c.kind === 'open'"
-                          [class.is-pending]="c.kind === 'pending'"
-                          [class.is-hit]="c.kind === 'hit'"
-                          [class.is-latest]="c.latest"
-                          [style.--r]="c.rotate"
-                          [class.is-swap]="godOn()"
-                          [class.is-swap-pick]="c.picked"
-                          [class.is-tip]="c.tip"
-                          [class.is-avoid]="c.avoid"
-                          [attr.aria-label]="c.label"
-                          [attr.aria-disabled]="c.kind === 'open' || godOn() ? null : 'true'"
-                          [attr.aria-pressed]="godOn() ? c.picked : null"
-                          [attr.aria-busy]="c.kind === 'pending' ? 'true' : null"
-                          (click)="onCell(c, $event)"
-                        >
-                          <span>{{ c.number }}</span>
-                        </button>
-                      </span>
-                    }
-                  </div>
-                }
-                <svg class="strikes" viewBox="0 0 5 5" preserveAspectRatio="none" aria-hidden="true">
-                  @for (line of strikes(); track $index) {
-                    <svg:line [attr.x1]="line.from[0]" [attr.y1]="line.from[1]" [attr.x2]="line.to[0]" [attr.y2]="line.to[1]" pathLength="1" />
+              <section class="board-wrap" [class.is-frozen]="frozen()" aria-label="Your board">
+                <div class="board" role="grid" [attr.aria-label]="boardLabel()">
+                  @for (row of gameRows(); track $index) {
+                    <div role="row">
+                      @for (c of row; track c.index) {
+                        <span role="gridcell">
+                          <button
+                            type="button"
+                            class="cell"
+                            [class.is-open]="c.kind === 'open'"
+                            [class.is-pending]="c.kind === 'pending'"
+                            [class.is-hit]="c.kind === 'hit'"
+                            [class.is-latest]="c.latest"
+                            [style.--r]="c.rotate"
+                            [class.is-swap]="godOn()"
+                            [class.is-swap-pick]="c.picked"
+                            [class.is-tip]="c.tip"
+                            [class.is-avoid]="c.avoid"
+                            [attr.aria-label]="c.label"
+                            [attr.aria-disabled]="c.kind === 'open' || godOn() ? null : 'true'"
+                            [attr.aria-pressed]="godOn() ? c.picked : null"
+                            [attr.aria-busy]="c.kind === 'pending' ? 'true' : null"
+                            (click)="onCell(c, $event)"
+                          >
+                            <span>{{ c.number }}</span>
+                          </button>
+                        </span>
+                      }
+                    </div>
                   }
-                </svg>
-              </div>
-            </section>
+                  <svg class="strikes" viewBox="0 0 5 5" preserveAspectRatio="none" aria-hidden="true">
+                    @for (line of strikes(); track $index) {
+                      <svg:line [attr.x1]="line.from[0]" [attr.y1]="line.from[1]" [attr.x2]="line.to[0]" [attr.y2]="line.to[1]" pathLength="1" />
+                    }
+                  </svg>
+                </div>
+              </section>
+            </div>
             <app-players-strip
               [players]="s.players"
               [adminUserId]="s.adminUserId"
@@ -353,7 +408,6 @@ function andList(items: string[]): string {
           />
         }
       }
-      <app-reactions [roomCode]="s.roomCode" />
     } @else {
       <header class="topbar">
         <div class="room-id"><span class="eyebrow">Room</span><b>{{ roomCode }}</b></div>
@@ -884,7 +938,7 @@ export class GameRoomComponent implements OnInit {
   }
 
   openCalls(): void {
-    const data: CallsDialogData = { state: this.state, meId: this.meId() };
+    const data: CallsDialogData = { state: this.state, meId: this.meId(), summary: this.settingsSummary };
     this.dialogs.open(CallsDialogComponent, { data });
   }
 

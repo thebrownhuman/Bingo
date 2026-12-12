@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output, ViewEncapsulation } from '@angular/core';
 import { PartyStatus, PublicPartyState, PublicPlayer } from '../../core/models';
 import { LINES_TO_WIN, Presence, presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
@@ -221,6 +221,30 @@ export class PlayerListComponent {
         </li>
       }
     </ul>
+  `,
+  // One short strip on phones (sideways scroll for big rooms); a list in the desktop side column.
+  encapsulation: ViewEncapsulation.None,
+  styles: `
+    .game .players{padding:6px 4px 4px;border-radius:14px}
+    .game .pl{position:relative;gap:3px;padding:0}
+    .game .pl .avatar{--size:30px}
+    .game .pl__t{gap:3px}
+    .game .pips i{width:5px;height:5px}
+    .game .pl .chip{position:absolute;top:16px;left:50%;transform:translateX(-50%)}
+    @media (min-height:561px){@container app (min-width:880px){
+      .game .players{display:flex;flex-direction:column;gap:2px;padding:8px}
+      .game .pl{flex-direction:row;align-items:center;gap:12px;padding:8px;text-align:left}
+      .game .pl.is-turn{background:var(--warn-bg)}
+      .game .pl .avatar{--size:40px}
+      .game .pl__t{align-items:flex-start;flex:1}
+      .game .pl__n{font-size:var(--fs-md)}
+      .game .pl__s{display:block;font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
+      .game .pl.is-turn .pl__s{color:var(--warn-fg)}
+      .game .pips i{width:6px;height:6px}
+      .game .pl .chip{display:none}
+      .game .players__title{display:block}
+    }}
+    @media (min-height:561px) and (max-height:800px){@container app (min-width:880px){.game .pl{padding:4px 8px}}}
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
