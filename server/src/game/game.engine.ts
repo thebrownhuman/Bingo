@@ -67,6 +67,10 @@ export const RESTORE_GRACE_MS = 60_000;
  * friend, short enough that a forgotten tab frees its bots.
  */
 export const IDLE_SETUP_BOTS_MS = 20 * 60_000;
+/** How long the auto-start countdown runs once everyone in setup is ready. The one place to change it. */
+export const AUTO_START_MS = 5_000;
+export const AUTO_START_HOST_ONLY_ERROR = 'Only the host can hold the countdown.';
+export const AUTO_START_SETUP_ONLY_ERROR = 'The game has already started.';
 /** One generic message for every way a join can fail on the room itself, so room codes can't be probed. */
 export const JOIN_ERROR = 'Room not found or not joinable.';
 /** A player who quit or was removed from the game in progress tries to join it again. */
@@ -96,6 +100,7 @@ export interface Timing {
   finishedPartyTtlMs: number;
   restoreGraceMs: number;
   idleSetupBotsMs: number;
+  autoStartMs: number;
 }
 
 export const DEFAULT_TIMING: Readonly<Timing> = {
@@ -107,6 +112,7 @@ export const DEFAULT_TIMING: Readonly<Timing> = {
   finishedPartyTtlMs: FINISHED_PARTY_TTL_MS,
   restoreGraceMs: RESTORE_GRACE_MS,
   idleSetupBotsMs: IDLE_SETUP_BOTS_MS,
+  autoStartMs: AUTO_START_MS,
 };
 
 /** The timeouts actually in use. Defaults to the constants above; tests shorten them via `configureTiming`. */
@@ -122,6 +128,13 @@ const turnTimers = new Map<string, NodeJS.Timeout>(); // key: roomCode
 const turnDeadlines = new Map<string, number>();
 /** Running while a game in progress has nobody connected; closes the party when it fires. key: roomCode */
 const abandonTimers = new Map<string, NodeJS.Timeout>();
+/**
+ * The auto-start countdown of a room in setup where everyone is ready.
+ * `at` is when it fires (sent to clients as `autoStartAt`); `key` is the
+ * seats and settings it was started for: a change restarts it. Never
+ * saved: a restored room starts a fresh one. key: roomCode
+ */
+const autoStarts = new Map<string, { timer: NodeJS.Timeout; at: number; key: string }>();
 
 type StateChangeListener = (party: PartyState) => void;
 type PartyClosedListener = (roomCode: string, closedBy: ClosedBy | null) => void;
@@ -170,6 +183,9 @@ function callSafely(label: string, fn: () => void): void {
 }
 
 function emitStateChange(party: PartyState): void {
+  // Before anyone hears about the change, so the state they get already
+  // carries the countdown it started or stopped.
+  gameEngine.syncAutoStart(party);
   if (stateChangeListener) callSafely('stateChange', () => stateChangeListener!(party));
   for (const o of [...observers]) if (o.stateChange) callSafely('stateChange', () => o.stateChange!(party));
 }
@@ -289,6 +305,19 @@ function remember(list: Set<string>, value: string): void {
 /** Whether `userId` runs this room. Nobody does once the host left a room with only guests (see `handOffHost`). */
 function isHost(party: PartyState, userId: string): boolean {
   return !party.hostLeft && userId !== '' && party.adminUserId === userId;
+}
+
+/** Why the host's Start would be refused right now (apart from who asks), or null. Auto-start runs the same checks. */
+function startBlock(party: PartyState): string | null {
+  if (party.status !== 'setup') return 'The game has already started.';
+  if (party.players.size < MIN_PLAYERS) return `Need at least ${MIN_PLAYERS} players.`;
+  if ([...party.players.values()].some((p) => !p.ready)) return 'All players must be ready first.';
+  return null;
+}
+
+/** What an auto-start countdown was started for: the seats (in order) and the settings. */
+function autoStartKey(party: PartyState): string {
+  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed]);
 }
 
 /** A person (account or guest) still in the room, quit or not (quit players still watch the results). */
@@ -627,11 +656,10 @@ export const gameEngine = {
     const party = this.requireParty(roomCode);
     if (!isHost(party, requesterUserId)) throw new GameError('Only the admin can start the game.');
     touchActivity(party, requesterUserId);
-    if (party.status !== 'setup') throw new GameError('The game has already started.');
-    if (party.players.size < MIN_PLAYERS) throw new GameError(`Need at least ${MIN_PLAYERS} players.`);
-    const notReady = [...party.players.values()].filter((p) => !p.ready);
-    if (notReady.length > 0) throw new GameError('All players must be ready first.');
+    const blocked = startBlock(party);
+    if (blocked) throw new GameError(blocked);
 
+    this.clearAutoStart(party.roomCode);
     party.turnOrder = shuffle([...party.players.keys()]);
     party.currentTurnIndex = 0;
     party.status = 'in_progress';
@@ -642,6 +670,77 @@ export const gameEngine = {
     }
     this.scheduleTurnTimer(party);
     return party;
+  },
+
+  /**
+   * Wait: the host stops the auto-start countdown for this setup round and
+   * will press Start by hand. Play again and End game (`resetToSetup`)
+   * clear it, so the next round counts down again.
+   */
+  holdAutoStart(roomCode: string, requesterUserId: string): PartyState {
+    const party = this.requireParty(roomCode);
+    if (!isHost(party, requesterUserId)) throw new GameError(AUTO_START_HOST_ONLY_ERROR);
+    if (party.status !== 'setup') throw new GameError(AUTO_START_SETUP_ONLY_ERROR);
+    party.autoStartHeld = true;
+    touchActivity(party, requesterUserId);
+    this.clearAutoStart(party.roomCode);
+    return party;
+  },
+
+  /**
+   * Runs on every state change, before it is broadcast: starts the
+   * auto-start countdown when the room could start (the host's Start checks,
+   * see `startBlock`), the host didn't press Wait, and a person is connected
+   * to see it. Stops it the moment that no longer holds; a change of seats
+   * or settings starts it again from the full time. When it fires it starts
+   * the game exactly like the host's Start (`startGame` as the host, then a
+   * broadcast). A refused start does nothing and waits for the next change.
+   */
+  syncAutoStart(party: PartyState): void {
+    const roomCode = party.roomCode;
+    const eligible =
+      partyStore.get(roomCode) === party &&
+      !party.autoStartHeld &&
+      isHost(party, party.adminUserId) &&
+      startBlock(party) === null &&
+      anyLivePlayerConnected(party);
+    if (!eligible) {
+      this.clearAutoStart(roomCode);
+      return;
+    }
+    const key = autoStartKey(party);
+    if (autoStarts.get(roomCode)?.key === key) return;
+    this.clearAutoStart(roomCode);
+    const delayMs = timing.autoStartMs;
+    const timer = setTimeout(guardTimer('autoStart', () => {
+      if (autoStarts.get(roomCode)?.timer !== timer) return;
+      autoStarts.delete(roomCode);
+      if (partyStore.get(roomCode) !== party) return;
+      try {
+        this.startGame(roomCode, party.adminUserId);
+      } catch (err) {
+        // Something changed without a broadcast. Tell everyone the real
+        // state: that drops the countdown, or starts a fresh one if it holds.
+        console.warn(`[game] auto-start refused in ${roomCode}:`, (err as Error).message);
+        emitStateChange(party);
+        return;
+      }
+      emitStateChange(party);
+    }), delayMs);
+    autoStarts.set(roomCode, { timer, at: Date.now() + delayMs, key });
+  },
+
+  /** Stops a room's auto-start countdown, if one is running. */
+  clearAutoStart(roomCode: string): void {
+    const running = autoStarts.get(roomCode);
+    if (!running) return;
+    clearTimeout(running.timer);
+    autoStarts.delete(roomCode);
+  },
+
+  /** When the room's auto-start countdown fires (epoch ms), or null. */
+  autoStartAt(roomCode: string): number | null {
+    return autoStarts.get(roomCode)?.at ?? null;
   },
 
   /** Resets a finished game back to setup so the same party/room can play another round. */
@@ -675,6 +774,8 @@ export const gameEngine = {
     this.clearTurnTimer(party.roomCode);
     this.clearAbandonTimer(party.roomCode);
     party.status = 'setup';
+    // A new setup round: auto-start is back on even if the host held the last one.
+    delete party.autoStartHeld;
     party.turnOrder = [];
     party.currentTurnIndex = 0;
     party.calledNumbers = [];
@@ -967,6 +1068,7 @@ export const gameEngine = {
     if (partyStore.get(party.roomCode) !== party) return;
     this.clearTurnTimer(party.roomCode);
     this.clearAbandonTimer(party.roomCode);
+    this.clearAutoStart(party.roomCode);
     for (const userId of party.players.keys()) this.clearDisconnectTimer(party.roomCode, userId);
     partyStore.remove(party.roomCode);
     emitPartyClosed(party.roomCode, closedBy);
@@ -1163,6 +1265,8 @@ export const gameEngine = {
       turnEndsAt: party.status === 'in_progress' ? (turnDeadlines.get(party.roomCode) ?? null) : null,
       practice: isPracticeGame(party),
       hostLeft: party.hostLeft,
+      autoStartAt: party.status === 'setup' ? this.autoStartAt(party.roomCode) : null,
+      autoStartHeld: party.autoStartHeld === true,
       serverNow: Date.now(),
       yourLayout: you ? you.layout : emptyLayout(),
       ...godMode,
@@ -1262,6 +1366,8 @@ export const gameEngine = {
       if (!player.away && !player.quit) this.startDisconnectGrace(party.roomCode, player.userId, timing.restoreGraceMs, broadcast);
     }
     this.syncPresence(party);
+    // The countdown was never saved: a fresh one starts once someone is back to see it.
+    this.syncAutoStart(party);
     // A finished game's bots have nothing left to do (they leave on Play again).
     if (party.status === 'finished') return;
     for (const player of [...party.players.values()]) {
@@ -1283,6 +1389,8 @@ export const gameEngine = {
   /** Cancels every game timer in every party (server shutdown, before the final snapshot). Party state is left as is. */
   stopAllTimers(): void {
     for (const t of [...disconnectTimers.values(), ...turnTimers.values(), ...abandonTimers.values()]) clearTimeout(t);
+    for (const { timer } of autoStarts.values()) clearTimeout(timer);
+    autoStarts.clear();
     disconnectTimers.clear();
     turnTimers.clear();
     turnDeadlines.clear();

@@ -647,6 +647,23 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     });
 
     /**
+     * Wait (host only, in setup): stops the auto-start countdown for this
+     * setup round; the host then starts with Start (`game:start`), which is
+     * also what Start now sends. Play again and End game turn it back on.
+     *   emit `game:holdAutoStart` `{ roomCode }`  ack `{ ok: true }` | `{ ok: false, error }`
+     */
+    onActiveSession('game:holdAutoStart', (payload: { roomCode?: unknown }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
+      try {
+        const party = gameEngine.holdAutoStart(payload.roomCode as string, user.userId);
+        ack({ ok: true });
+        gameEngine.publishStateChange(party);
+      } catch (err) {
+        ack({ ok: false, error: errorMessage(err) });
+      }
+    });
+
+    /**
      * Sent every couple of seconds from any screen while logged in, so
      * presence belongs to the account, not the game-room page. Without a room
      * code it refreshes the user's live party. A socket that isn't in that
