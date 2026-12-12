@@ -124,15 +124,22 @@ function andList(items: string[]): string {
     @media (max-height:700px){.topbar--game{height:calc(52px + env(safe-area-inset-top))}}
     @media (max-height:600px){.topbar--game{height:calc(48px + env(safe-area-inset-top))}}
     /* The narrowest phones: back, code, seats, invite, reactions and the menu share 320 px, so "Room" goes and the rest tightens a little (room bars only: these styles stay loaded after leaving). */
+    /* Setup's bar has the most buttons (back, seats, invite, reactions, menu). On phones "Room" goes and the
+       code takes the space left, shrinking a little for the widest codes (WWWW). */
+    @container app (max-width:439px){
+      .topbar--setup .room-id .eyebrow,.topbar--setup .spacer{display:none}
+      .topbar--setup .room-id{flex:1 1 0;container-type:inline-size}
+      .topbar--setup .room-id b{font-size:min(24px,21cqi)}
+    }
+    /* The narrowest phones: every room bar tightens (room bars only: these styles stay loaded after leaving). */
     @container app (max-width:359px){
-      .topbar--room .room-id .eyebrow{display:none}
       .topbar--room{gap:4px;padding-right:8px}
-      .topbar--room .spacer{display:none}
-      .topbar--room .room-id{flex:1 1 auto}
+      .topbar--room .room-id .eyebrow,.topbar--room .spacer,.topbar--room .pill .ic{display:none}
+      .topbar--room .room-id{flex:1 1 0;container-type:inline-size}
+      .topbar--room .room-id b{font-size:min(20px,21cqi);letter-spacing:.02em}
       .topbar--room .icon-btn{width:40px;height:40px}
-      .topbar--room .pill{height:40px;padding:0 10px;gap:4px}
+      .topbar--room .pill{height:40px;padding:0 10px}
       .topbar--room.topbar--back .icon-btn--plain{width:36px}
-      .topbar--room .room-id b{font-size:20px;letter-spacing:.02em}
     }
     .main.game{gap:8px;padding-top:4px;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
     .game__side{display:contents}
@@ -182,7 +189,7 @@ function andList(items: string[]): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (state(); as s) {
-      <header class="topbar topbar--room" [class.topbar--back]="s.status === 'setup' && !isGuest()" [class.topbar--game]="s.status === 'in_progress'">
+      <header class="topbar topbar--room" [class.topbar--setup]="s.status === 'setup'" [class.topbar--back]="s.status === 'setup' && !isGuest()" [class.topbar--game]="s.status === 'in_progress'">
         @if (s.status === 'setup' && !isGuest()) {
           <button type="button" class="icon-btn icon-btn--plain" aria-label="Back to lobby, you stay in the room" (click)="backToLobby()">
             <svg icon="back" />

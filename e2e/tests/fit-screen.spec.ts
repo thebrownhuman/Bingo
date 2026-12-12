@@ -127,14 +127,15 @@ async function expectFits(page: Page, who: string, plays: boolean, testInfo: Tes
 }
 
 /**
- * The setup screen's top bar on the narrowest phone: back, room code, seat
- * count, invite, reactions and the menu all fit side by side, nothing cut off.
+ * The setup screen on a phone: back, room code, seat count, invite, reactions
+ * and the menu all fit side by side in the top bar, and nothing on the page
+ * sticks out sideways (the page itself may scroll down).
  */
-async function expectSetupTopbarFits(page: Page, who: string, testInfo: TestInfo): Promise<void> {
-  await page.setViewportSize({ width: 320, height: 568 });
-  const at = `${who} setup at 320x568`;
+async function expectSetupFits(page: Page, who: string, testInfo: TestInfo, [width, height] = [320, 568]): Promise<void> {
+  await page.setViewportSize({ width, height });
+  const at = `${who} setup at ${width}x${height}`;
   await expect(page.getByRole('button', { name: 'Send a reaction' }), `${at}: reactions button`).toBeInViewport({ ratio: 1 });
-  await page.screenshot({ path: testInfo.outputPath(`fit-setup-${who}-320x568.png`) });
+  await page.screenshot({ path: testInfo.outputPath(`fit-setup-${who}-${width}x${height}.png`) });
   const bar = await page.evaluate(() => {
     const header = document.querySelector('header.topbar')!;
     // Each part of the bar; reactions and the menu are components, so take their buttons.
@@ -145,11 +146,30 @@ async function expectSetupTopbarFits(page: Page, who: string, testInfo: TestInfo
         const r = el.getBoundingClientRect();
         return { name: el.className || el.tagName, left: r.left, right: r.right };
       });
+    // The room code fits whatever it is: this room's, and the widest ones the server can draw.
     const code = header.querySelector<HTMLElement>('.room-id b')!;
-    return { innerW: window.innerWidth, docW: document.scrollingElement!.scrollWidth, parts, codeClipped: code.scrollWidth > code.clientWidth || code.getBoundingClientRect().right > code.parentElement!.getBoundingClientRect().right + 0.5 };
+    const own = Array.from(code.childNodes);
+    const cut = () => code.scrollWidth > code.clientWidth || code.getBoundingClientRect().right > code.parentElement!.getBoundingClientRect().right + 0.5;
+    let codeClipped: string | false = false;
+    for (const text of [code.textContent!, 'WWWW', 'MMMM', 'WMWM']) {
+      code.replaceChildren(document.createTextNode(text));
+      if (!codeClipped && cut()) codeClipped = `${text} ${code.scrollWidth} in ${code.parentElement!.getBoundingClientRect().width}`;
+    }
+    code.replaceChildren(...own);
+    // Anything in the page wider than the window, or cut off inside its own box.
+    const wide = Array.from(document.querySelectorAll<HTMLElement>('main *'))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        if (!r.width || getComputedStyle(el).visibility === 'hidden') return false;
+        const clipsX = ['hidden', 'clip'].includes(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1;
+        return r.left < -0.5 || r.right > window.innerWidth + 0.5 || clipsX;
+      })
+      .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).trim().replace(/\s+/g, '.')}`);
+    return { innerW: window.innerWidth, docW: document.scrollingElement!.scrollWidth, parts, wide, codeClipped };
   });
   expect(bar.docW, `${at}: page scrolls sideways`).toBeLessThanOrEqual(bar.innerW);
-  expect(bar.codeClipped, `${at}: room code cut off`).toBe(false);
+  expect(bar.wide, `${at}: sticks out sideways`).toEqual([]);
+  expect(bar.codeClipped, `${at}: room code cut off (${bar.codeClipped})`).toBe(false);
   for (const [i, part] of bar.parts.entries()) {
     expect(part.left >= 0 && part.right <= bar.innerW + 0.5, `${at}: ${part.name} on screen`).toBe(true);
     if (i > 0) expect(part.left, `${at}: ${part.name} overlaps ${bar.parts[i - 1].name}`).toBeGreaterThanOrEqual(bar.parts[i - 1].right - 0.5);
@@ -225,8 +245,8 @@ test('the play screen fits every window without scrolling, for every role', asyn
 
   // A full room: eight players, all ready with their dealt boards.
   await gatherParty(ava, everyone.slice(1), 8);
-  await expectSetupTopbarFits(ben.page, 'player', testInfo);
-  await expectSetupTopbarFits(ava.page, 'host', testInfo);
+  await expectSetupFits(ben.page, 'player', testInfo);
+  await expectSetupFits(ava.page, 'host', testInfo);
   for (const p of everyone) await markReady(p.page);
   await startGame(ava, everyone);
 
@@ -251,4 +271,21 @@ test('the play screen fits every window without scrolling, for every role', asyn
   await expect(suggest).toHaveCount(0);
   await expect(ava.page.locator('.gm-hint')).toBeVisible();
   await expectFits(ava.page, 'god-mode', true, testInfo, true);
+});
+
+test('the setup screen fits phones for a host with free seats, Invite everyone online included', async ({ players }, testInfo) => {
+  const [ava, ben] = await players(2);
+  await gatherParty(ava, [ben]);
+  const inviteOnline = ava.page.getByRole('button', { name: 'Invite everyone online' });
+  // Arranging the board, then ready: the setup screen swaps layouts. Phones
+  // show the players card, and with it Invite everyone online, once ready.
+  for (const size of [[320, 568], [390, 664]] as const) {
+    await expectSetupFits(ava.page, 'host-open', testInfo, [...size]);
+  }
+  await markReady(ava.page);
+  for (const size of [[320, 568], [390, 664]] as const) {
+    await expectSetupFits(ava.page, 'host-open-ready', testInfo, [...size]);
+    await inviteOnline.scrollIntoViewIfNeeded();
+    await expect(inviteOnline, `host ready at ${size.join('x')}: invite online`).toBeInViewport({ ratio: 1 });
+  }
 });
