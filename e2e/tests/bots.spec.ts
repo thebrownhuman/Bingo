@@ -13,7 +13,7 @@ import { RawSocket } from '../support/raw-socket';
 const AUTH_KEY = 'bingo-party-auth';
 
 /** The bot level dialog: picks `level` and confirms with `confirmLabel`. */
-async function pickLevel(page: Page, level: 'Easy' | 'Normal' | 'Hard', confirmLabel: string): Promise<void> {
+async function pickLevel(page: Page, level: 'Easy' | 'Normal' | 'Hard' | 'Lethal', confirmLabel: string): Promise<void> {
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('radio', { name: new RegExp(`^${level}`) }).check();
   await dialog.getByRole('button', { name: confirmLabel, exact: true }).click();
@@ -78,12 +78,12 @@ test('the host adds a bot in setup and removes it again', async ({ players }) =>
   await ben.page.keyboard.press('Escape');
   await openAddBot(ava.page);
   await expect(ava.page.getByRole('heading', { name: 'Add a bot' })).toBeVisible();
-  await pickLevel(ava.page, 'Normal', 'Add bot');
+  await pickLevel(ava.page, 'Lethal', 'Add bot');
 
   await expect(seatsPill(ava.page)).toHaveAccessibleName('Players: 3 of 6 seats filled');
   await expect(seatsPill(ben.page)).toHaveAccessibleName('Players: 3 of 6 seats filled');
   await seatsPill(ben.page).click();
-  await expect(ben.page.getByRole('dialog').locator('.prow').filter({ hasText: 'Bot 1' }).locator('.chip--bot')).toHaveText('Normal bot');
+  await expect(ben.page.getByRole('dialog').locator('.prow').filter({ hasText: 'Bot 1' }).locator('.chip--bot')).toHaveText('Lethal bot');
   await ben.page.keyboard.press('Escape');
 
   // Removing a bot in setup needs no confirm.

@@ -257,6 +257,23 @@ describe('a practice game', () => {
     expect(service.metrics()).toMatchObject({ active: 0, games: 0 });
   });
 
+  it('plays to a finish against a lethal bot', async () => {
+    const service = startBots();
+    const party = hostParty();
+    gameEngine.addBot(party.roomCode, 'host', 'lethal');
+    expect(botsIn(party).map((b) => b.bot!.level)).toEqual(['lethal']);
+    await readyHumanAndStart(party);
+    await playOut(party);
+    expect(party.status).toBe('finished');
+    expect(party.winnerUserIds.length).toBeGreaterThan(0);
+    const botCalls = party.calls.filter((c) => isBotId(c.byUserId));
+    expect(botCalls.length).toBeGreaterThan(0);
+    expect(botCalls.every((c) => !c.auto)).toBe(true);
+    expect(userStore.recordGame).not.toHaveBeenCalled();
+    await tick();
+    expect(service.metrics()).toMatchObject({ active: 0, games: 0 });
+  });
+
   it('a person quitting a practice game gets no loss recorded', async () => {
     startBots();
     const party = hostParty();
