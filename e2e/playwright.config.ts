@@ -14,6 +14,7 @@ import {
 
 const CI = !!process.env.CI;
 const RESTART_SPEC = /restart\.spec\.ts$/;
+const INVITE_ONLINE_SPEC = /invite-online\.spec\.ts$/;
 
 /** The installed Google Chrome locally; on CI the Chromium from `npx playwright install chromium`. */
 const channel = CI ? undefined : (process.env.E2E_CHANNEL ?? 'chrome');
@@ -40,12 +41,12 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
-      testIgnore: RESTART_SPEC,
+      testIgnore: [RESTART_SPEC, INVITE_ONLINE_SPEC],
       use: { viewport: { width: 1280, height: 800 } },
     },
     {
       name: 'phone',
-      testIgnore: RESTART_SPEC,
+      testIgnore: [RESTART_SPEC, INVITE_ONLINE_SPEC],
       use: {
         viewport: { width: 390, height: 844 },
         deviceScaleFactor: 3,
@@ -56,10 +57,17 @@ export default defineConfig({
       },
     },
     {
+      // Invites every signed-in player online, so it runs on its own after the parallel tests.
+      name: 'invite-online',
+      testMatch: INVITE_ONLINE_SPEC,
+      dependencies: ['desktop', 'phone'],
+      use: { viewport: { width: 1280, height: 800 } },
+    },
+    {
       // Restarts the shared server, so it runs on its own once every other test is done.
       name: 'restart',
       testMatch: RESTART_SPEC,
-      dependencies: ['desktop', 'phone'],
+      dependencies: ['desktop', 'phone', 'invite-online'],
       use: { viewport: { width: 1280, height: 800 } },
     },
   ],
