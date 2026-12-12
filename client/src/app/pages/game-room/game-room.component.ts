@@ -40,6 +40,8 @@ import { InviteActions, RoomInviteComponent } from '../../components/room-invite
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
 import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
 import { ReactionsComponent } from '../../components/reactions/reactions.component';
+import { GodModeBridge } from '../../components/god-mode/god-mode.bridge';
+import { GodModeComponent } from '../../components/god-mode/god-mode.component';
 import { joinNames } from '../../components/shared/names';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -70,6 +72,8 @@ export interface GameCell {
   /** Stamp rotation, stable per number. */
   rotate: string;
   label: string;
+  /** Picked as the first cell of a God mode swap. */
+  picked: boolean;
 }
 
 const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c));
@@ -97,12 +101,14 @@ function andList(items: string[]): string {
     RoomInviteComponent,
     RoomMenuComponent,
     ReactionsComponent,
+    GodModeComponent,
     ConnectionBannerComponent,
     ButtonComponent,
     IconComponent,
     ProgressComponent,
   ],
   host: { style: 'display:contents' },
+  providers: [GodModeBridge],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (state(); as s) {
@@ -271,7 +277,10 @@ function andList(items: string[]): string {
               }
             </div>
             <section class="board-wrap" [class.is-frozen]="frozen()" aria-label="Your board">
-              <div class="board-head"><span>Your board</span><span><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span></div>
+              <div class="board-head"><span>Your board</span><span><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
+                @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" />}
+              </div>
+              @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
               <div class="letters" role="img" [attr.aria-label]="lettersLabel()">
                 @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
               </div>
@@ -288,8 +297,11 @@ function andList(items: string[]): string {
                           [class.is-hit]="c.kind === 'hit'"
                           [class.is-latest]="c.latest"
                           [style.--r]="c.rotate"
+                          [class.is-swap]="godOn()"
+                          [class.is-swap-pick]="c.picked"
                           [attr.aria-label]="c.label"
-                          [attr.aria-disabled]="c.kind === 'open' ? null : 'true'"
+                          [attr.aria-disabled]="c.kind === 'open' || godOn() ? null : 'true'"
+                          [attr.aria-pressed]="godOn() ? c.picked : null"
                           [attr.aria-busy]="c.kind === 'pending' ? 'true' : null"
                           (click)="onCell(c, $event)"
                         >
@@ -402,6 +414,10 @@ export class GameRoomComponent implements OnInit {
   });
   /** No input while we are offline (the server may have moved on) or while the game is paused. */
   readonly frozen = computed(() => !this.socket.connected() || this.paused());
+  /** Board picks for the holder's swaps; only a holder ever loads the part that fills it. */
+  protected readonly godBridge = inject(GodModeBridge);
+  /** God mode is on for me in this game: board taps swap numbers instead of calling. */
+  readonly godOn = computed(() => this.state()?.yourGodMode?.on === true && !this.hasQuit());
 
   readonly readyCount = computed(() => this.state()?.players.filter((p) => p.ready).length ?? 0);
   readonly allReady = computed(() => {
@@ -442,6 +458,8 @@ export class GameRoomComponent implements OnInit {
     const latest = s.calledNumbers.at(-1) ?? null;
     const pending = this.pendingNumber();
     const canCall = this.isMyTurn() && !this.hasQuit() && !this.frozen() && pending === null && !this.busy();
+    const swapping = this.godOn();
+    const pickedIndex = swapping ? this.godBridge.picked() : null;
     return s.yourLayout.map((n, index) => {
       const number = n ?? 0;
       let kind: GameCell['kind'];
@@ -459,7 +477,11 @@ export class GameRoomComponent implements OnInit {
         kind = 'plain';
         label = `${number}, not called`;
       }
-      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label };
+      const picked = pickedIndex === index;
+      if (swapping) {
+        label = picked ? `${number}, picked to swap` : pickedIndex === null ? `Pick ${number} to swap` : `Swap with ${number}`;
+      }
+      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked };
     });
   });
   readonly gameRows = computed(() => {
@@ -798,6 +820,11 @@ export class GameRoomComponent implements OnInit {
    * ghost click, so those are dropped.
    */
   onCell(cell: GameCell, event?: MouseEvent): void {
+    if (this.godOn()) {
+      if (this.frozen() || this.closeGuard.isGhostClick(event)) return;
+      this.godBridge.tap?.(cell.index);
+      return;
+    }
     if (cell.kind !== 'open') return;
     if (this.closeGuard.isGhostClick(event)) return;
     void this.callNumber(cell.number);

@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 vi.mock('../db/userStore', () => ({
   userStore: {
     recordGame: vi.fn(),
+    hasGodMode: () => false,
     flush: vi.fn(async () => undefined),
     byUsername: (username: string) => ({
       id: username,

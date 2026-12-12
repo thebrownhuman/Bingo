@@ -82,6 +82,8 @@ export interface PublicPartyState {
   /** Server `Date.now()` when this state was sent — lets the client correct for clock skew. Missing from older servers. */
   serverNow?: number;
   yourLayout: (number | null)[];
+  /** Sent to you alone, and only while you can use it in this game. */
+  yourGodMode?: { on: boolean };
   /** A bot is (or was) in this game: practice, so nothing is recorded. Missing from older servers. */
   practice?: boolean;
   /**

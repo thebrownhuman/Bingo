@@ -10,6 +10,8 @@ export interface ManagedUser {
   username: string;
   displayName: string;
   role: Role;
+  /** God mode granted (admin tiers always have it, so it is false for them). */
+  godMode?: boolean;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -41,6 +43,12 @@ export class AdminService {
   async deletePlayer(userId: string): Promise<void> {
     await firstValueFrom(
       this.http.post(`${serverUrl()}/api/admin/users/delete`, { userId }, { headers: this.authHeaders() })
+    );
+  }
+
+  async setGodMode(userId: string, on: boolean): Promise<void> {
+    await firstValueFrom(
+      this.http.post(`${serverUrl()}/api/admin/users/god-mode`, { userId, on }, { headers: this.authHeaders() })
     );
   }
 

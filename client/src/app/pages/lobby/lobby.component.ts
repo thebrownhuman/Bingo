@@ -44,6 +44,7 @@ export const DEFAULT_SEATS = 6;
   ],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `.prow__god{justify-content:flex-start;min-height:36px;font-size:var(--fs-sm);font-weight:600;color:var(--ink-2)}.prow__god input{transform:scale(.75);transform-origin:left center}`,
   template: `
     <header class="topbar">
       <div class="brand"><span class="brandmark" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span></span><span>Bingo Party</span></div>
@@ -178,6 +179,12 @@ export const DEFAULT_SEATS = 6;
                       @if (u.role !== 'player') {<app-chip>{{ u.role === 'super_admin' ? 'Super admin' : 'Admin' }}</app-chip>}
                     </span>
                     <span class="prow__s">{{ resetUserId() === u.id ? 'Resetting password' : u.username }}</span>
+                    @if (u.role === 'player' && resetUserId() !== u.id) {
+                      <label class="switch prow__god"><span>God mode</span>
+                        <input type="checkbox" role="switch" class="js-god-mode-toggle" [attr.aria-label]="'God mode for ' + u.displayName"
+                               [checked]="!!u.godMode" [disabled]="!!adminBusy()" (change)="setGodMode(u, $event)" />
+                      </label>
+                    }
                   </div>
                   @if (u.role === 'player' && resetUserId() !== u.id) {
                     <button type="button" class="btn btn--sm" [disabled]="!!adminBusy()" (click)="openReset(u.id)">Reset password</button>
@@ -258,7 +265,7 @@ export class LobbyComponent implements OnInit {
 
   readonly managedUsers = signal<ManagedUser[]>([]);
   readonly adminError = signal<string | null>(null);
-  readonly adminBusy = signal<'add' | 'reset' | 'delete' | null>(null);
+  readonly adminBusy = signal<'add' | 'reset' | 'delete' | 'god' | null>(null);
   readonly adding = signal(false);
   newDisplayName = '';
   newUsername = '';
@@ -468,6 +475,27 @@ export class LobbyComponent implements OnInit {
       await this.refreshUsers();
     } catch (err) {
       this.addError.set(apiErrorMessage(err, 'Could not create account.'));
+    } finally {
+      this.adminBusy.set(null);
+    }
+  }
+
+  /** Grants or revokes God mode for a player account (admin tiers only see this). */
+  async setGodMode(user: ManagedUser, event: Event): Promise<void> {
+    const box = event.target as HTMLInputElement;
+    const on = box.checked;
+    if (this.adminBusy()) {
+      box.checked = !on;
+      return;
+    }
+    this.adminBusy.set('god');
+    this.adminError.set(null);
+    try {
+      await this.admin.setGodMode(user.id, on);
+      this.managedUsers.update((list) => list.map((u) => (u.id === user.id ? { ...u, godMode: on } : u)));
+    } catch (err) {
+      box.checked = !on;
+      this.adminError.set(apiErrorMessage(err, 'Could not change God mode.'));
     } finally {
       this.adminBusy.set(null);
     }
