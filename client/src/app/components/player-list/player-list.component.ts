@@ -55,6 +55,17 @@ export function stripLabel(r: PlayerRow): string {
   return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
 }
 
+/**
+ * Why this player can't take over as host, or null when they can. Mirrors
+ * the server's rule: an account player who is still in the game and here.
+ */
+export function hostBlock(p: PublicPlayer): string | null {
+  if (p.guest) return "Guests can't host";
+  if (p.bot) return "Bots can't host";
+  if (p.quit) return 'Left the game';
+  return presenceOf(p) === 'connected' ? null : 'Away right now';
+}
+
 const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
 
 /**
@@ -104,6 +115,16 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
               <span class="pips" aria-hidden="true">@for (i of pips; track i) {<i [class.on]="i < r.lines"></i>}</span>
             </span>
           }
+          @if (showMakeHost() && !r.isMe && !hostBlock(r.player)) {
+            <button
+              type="button"
+              class="icon-btn icon-btn--plain js-make-host"
+              [attr.aria-label]="'Make ' + r.player.displayName + ' the host'"
+              (click)="makeHost.emit(r.player.userId)"
+            >
+              <svg icon="crown" />
+            </button>
+          }
           @if (showKick() && !r.isMe && !r.quit) {
             <button
               type="button"
@@ -140,8 +161,12 @@ export class PlayerListComponent {
   /** Show the host-only kick button. */
   readonly showKick = input(false);
   readonly kick = output<string>();
+  /** Show the host-only "Make host" button on players who can take over. */
+  readonly showMakeHost = input(false);
+  readonly makeHost = output<string>();
   readonly invite = output<void>();
   readonly pips = PIPS;
+  protected readonly hostBlock = hostBlock;
 
   readonly inSetup = computed(() => this.status() === 'setup');
   readonly openSeats = computed(() => Math.max(0, this.maxPlayers() - this.players().length));
@@ -232,6 +257,7 @@ export interface PlayersDialogData {
   meId: string | null;
   isHost: Signal<boolean>;
   kick: (userId: string) => void;
+  makeHost: (userId: string) => void;
 }
 
 /** "Players · N" dialog from the strip (and the host's "Remove a player…"). */
@@ -249,7 +275,9 @@ export interface PlayersDialogData {
             [status]="s.status"
             [currentTurnUserId]="s.currentTurnUserId"
             [showKick]="data.isHost() && s.status !== 'finished'"
+            [showMakeHost]="data.isHost()"
             (kick)="data.kick($event)"
+            (makeHost)="data.makeHost($event)"
           />
         }
         <p class="notice sm">
@@ -266,4 +294,53 @@ export class PlayersDialogComponent {
   protected readonly data = inject<PlayersDialogData>(DIALOG_DATA);
   protected readonly ref = inject(DialogRef);
   readonly state = this.data.state;
+}
+
+export interface HostPickerData {
+  state: Signal<PublicPartyState | null>;
+  meId: string | null;
+  pick: (userId: string) => void;
+}
+
+/**
+ * "Make someone else host" from the room menu: every other player, with a
+ * Make host button for those who can take over and the reason for the rest.
+ */
+@Component({
+  selector: 'app-host-picker-dialog',
+  imports: [DialogShellComponent, AvatarComponent, IconComponent],
+  template: `
+    <app-dialog-shell closable heading="Make someone else host">
+      <div dialogExtra class="players-dialog">
+        <p class="sm muted">The new host can start games, change settings, remove players, end the game and close the party. You stay in the room as a player.</p>
+        <ul class="plist">
+          @for (r of rows(); track r.player.userId) {
+            <li class="prow">
+              <app-avatar [name]="r.player.displayName" [seat]="r.seat" [away]="!!r.block" />
+              <div class="prow__t">
+                <span class="prow__n">{{ r.player.displayName }}</span>
+                @if (r.block) {<span class="prow__s js-host-block">{{ r.block }}</span>}
+              </div>
+              @if (!r.block) {
+                <button type="button" class="btn btn--sm js-pick-host" (click)="data.pick(r.player.userId)"><svg icon="crown" />Make host</button>
+              }
+            </li>
+          } @empty {
+            <li class="prow"><span class="prow__s">Nobody else is in the room yet.</span></li>
+          }
+        </ul>
+      </div>
+      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Cancel</button>
+    </app-dialog-shell>
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class HostPickerDialogComponent {
+  protected readonly data = inject<HostPickerData>(DIALOG_DATA);
+  protected readonly ref = inject(DialogRef);
+  protected readonly rows = computed(() =>
+    (this.data.state()?.players ?? [])
+      .map((player, seat) => ({ player, seat, block: hostBlock(player) }))
+      .filter((r) => r.player.userId !== this.data.meId),
+  );
 }

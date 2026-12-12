@@ -284,7 +284,7 @@ describe('the room plays on when its only account leaves', () => {
     expect(partyStore.get(party.roomCode)).toBe(party);
     gameEngine.leaveParty(party.roomCode, guests[1]);
     expect(partyStore.get(party.roomCode)).toBeUndefined();
-    expect(closed).toHaveBeenCalledWith(party.roomCode);
+    expect(closed).toHaveBeenCalledWith(party.roomCode, null);
   });
 
   it('auto-calls keep the host-less game moving with no one touching it', () => {
@@ -468,6 +468,6 @@ describe('idle setup bots give their slots back', () => {
     gameEngine.addBot(party.roomCode, 'host', 'normal');
     gameEngine.leaveParty(party.roomCode, 'host');
     expect(partyStore.get(party.roomCode)).toBeUndefined();
-    expect(closed).toHaveBeenCalledWith(party.roomCode);
+    expect(closed).toHaveBeenCalledWith(party.roomCode, null);
   });
 });

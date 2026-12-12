@@ -88,7 +88,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <span class="switch"><span>Dark mode</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="theme.mode() === 'dark'" /></span>
         </button>
-        @if (isHost() && phase() !== 'finished') {
+        @if (isHost()) {
           <div class="menu__sep" role="separator"></div>
           <p class="menu__label eyebrow" aria-hidden="true">Host</p>
           @if (canAddBot()) {
@@ -96,14 +96,22 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
               <svg icon="bolt"></svg>Add a bot…
             </button>
           }
-          <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="removePlayer.emit()">
-            <svg icon="user-x"></svg>Remove a player…
+          @if (phase() !== 'finished') {
+            <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="removePlayer.emit()">
+              <svg icon="user-x"></svg>Remove a player…
+            </button>
+          }
+          <button type="button" class="menu__item js-menu-make-host" cdkMenuItem (cdkMenuItemTriggered)="makeHost.emit()">
+            <svg icon="crown"></svg>Make someone else host…
           </button>
           @if (phase() === 'in_progress') {
             <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="endGame.emit()">
               <svg icon="stop"></svg>End game for everyone
             </button>
           }
+          <button type="button" class="menu__item menu__item--danger js-menu-close-party" cdkMenuItem (cdkMenuItemTriggered)="closeParty.emit()">
+            <svg icon="x"></svg>Close party
+          </button>
         }
         @if (phase() === 'in_progress' && !hasQuit()) {
           <div class="menu__sep" role="separator"></div>
@@ -153,6 +161,10 @@ export class RoomMenuComponent implements OnInit {
   readonly removePlayer = output<void>();
   readonly addBot = output<void>();
   readonly endGame = output<void>();
+  /** Host: hand the host role to another account player (they pick who in a dialog). */
+  readonly makeHost = output<void>();
+  /** Host: end any game and remove the room for everyone. */
+  readonly closeParty = output<void>();
   readonly quit = output<void>();
   readonly leave = output<void>();
 

@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, UrlTree } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { FlashService } from '../../core/flash.service';
+import { GUEST_HOST_CLOSED_MESSAGE } from '../../core/party-closed';
 import { GUEST_NAME_HINT, GUEST_NAME_MAX, guestNameError, tidyGuestName } from '../../core/guest-name';
 import { joinPath, parseJoinCode } from '../../core/invite';
 import { ThemeService } from '../../core/theme.service';
@@ -43,6 +44,14 @@ import { IconComponent } from '../../ui/icon.component';
         <h1 class="logo__word">Bingo Party</h1>
         <p class="logo__tag">You're invited to play. Five lines wins.</p>
       </section>
+      @if (closed) {
+        <section class="card auth__form js-closed" aria-labelledby="closed-h">
+          <p class="notice notice--ticket"><span class="k">Invite</span><span>Room <b class="js-code">{{ code }}</b></span></p>
+          <h2 class="card__title" id="closed-h">{{ notice() }}</h2>
+          <p>Room {{ code }} is gone, so there is nothing left to join. Thanks for playing!</p>
+          <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">Sign in with an account</a>
+        </section>
+      } @else {
       <form class="card auth__form" aria-labelledby="guest-h" (ngSubmit)="submit()" novalidate>
         @if (errorMessage(); as err) {
           <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
@@ -65,6 +74,7 @@ import { IconComponent } from '../../ui/icon.component';
         }
         <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">Sign in with an account</a>
       </form>
+      }
     </main>
   `,
 })
@@ -93,6 +103,8 @@ export class GuestJoinComponent {
   readonly errorMessage = signal<string | null>(null);
   /** Carried in from the room, e.g. "The host removed you from room 7K4P." */
   readonly notice = signal<string | null>(inject(FlashService).consume());
+  /** Sent here because the host closed the party: a short closed screen instead of the join form. */
+  readonly closed = this.notice() === GUEST_HOST_CLOSED_MESSAGE;
 
   /** In-app navigation for a plain click; modified clicks (new tab etc.) follow the href. */
   signIn(event: MouseEvent): void {

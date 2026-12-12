@@ -12,6 +12,7 @@ import { RoomMenuComponent } from './room-menu.component';
   imports: [RoomMenuComponent],
   template: `<app-room-menu [phase]="phase()" [isHost]="isHost()" [hasQuit]="hasQuit()" [canAddBot]="canAddBot()"
     (invite)="events.push('invite')" (addBot)="events.push('bot')" (removePlayer)="events.push('remove')" (endGame)="events.push('end')"
+    (makeHost)="events.push('makeHost')" (closeParty)="events.push('close')"
     (quit)="events.push('quit')" (leave)="events.push('leave')" />`,
 })
 class Host {
@@ -71,7 +72,9 @@ describe('RoomMenuComponent', () => {
 
   it('gives the host Remove a player and End game mid-game', () => {
     const items = open('in_progress', true);
-    expect(labels(items)).toEqual(['How to play', 'Sounds', 'Dark mode', 'Remove a player…', 'End game for everyone', 'Quit this game']);
+    expect(labels(items)).toEqual([
+      'How to play', 'Sounds', 'Dark mode', 'Remove a player…', 'Make someone else host…', 'End game for everyone', 'Close party', 'Quit this game',
+    ]);
     items[3].click();
     fixture.detectChanges();
     pick('End game');
@@ -81,7 +84,9 @@ describe('RoomMenuComponent', () => {
 
   it('gives the host Remove a player during setup, without End game', () => {
     const items = open('setup', true);
-    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Remove a player…', 'Leave party']);
+    expect(labels(items)).toEqual([
+      'How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Remove a player…', 'Make someone else host…', 'Close party', 'Leave party',
+    ]);
     items[4].click();
     fixture.detectChanges();
     expect(fixture.componentInstance.events).toEqual(['remove']);
@@ -89,7 +94,9 @@ describe('RoomMenuComponent', () => {
 
   it('gives the host Add a bot when a seat is free in setup', () => {
     const items = open('setup', true, false, true);
-    expect(labels(items)).toEqual(['How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Add a bot…', 'Remove a player…', 'Leave party']);
+    expect(labels(items)).toEqual([
+      'How to play', 'Show invite code', 'Sounds', 'Dark mode', 'Add a bot…', 'Remove a player…', 'Make someone else host…', 'Close party', 'Leave party',
+    ]);
     items[4].click();
     fixture.detectChanges();
     expect(fixture.componentInstance.events).toEqual(['bot']);
@@ -99,8 +106,17 @@ describe('RoomMenuComponent', () => {
     expect(labels(open('in_progress', false, true))).toEqual(['How to play', 'Sounds', 'Dark mode']);
   });
 
-  it('hides host tools once the game is over', () => {
-    expect(labels(open('finished', true))).toEqual(['How to play', 'Leaderboard', 'Sounds', 'Dark mode', 'Leave party']);
+  it('keeps only Make host and Close party for the host once the game is over', () => {
+    expect(labels(open('finished', true))).toEqual([
+      'How to play', 'Leaderboard', 'Sounds', 'Dark mode', 'Make someone else host…', 'Close party', 'Leave party',
+    ]);
+  });
+
+  it('emits Make host and Close party for the host', () => {
+    open('setup', true).find((b) => b.textContent?.includes('Make someone else host'))!.click();
+    fixture.detectChanges();
+    pick('Close party');
+    expect(fixture.componentInstance.events).toEqual(['makeHost', 'close']);
   });
 
   it('offers the leaderboard only once the game is over, and opens it', () => {
