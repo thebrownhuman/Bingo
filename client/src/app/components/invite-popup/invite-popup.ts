@@ -1,0 +1,98 @@
+import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { ChangeDetectionStrategy, Component, Injectable, inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { AuthService } from '../../core/auth.service';
+import { joinPath, parseJoinCode } from '../../core/invite';
+import { SocketService } from '../../core/socket.service';
+import { AppDialog } from '../../ui/app-dialog.service';
+import { DialogShellComponent } from '../../ui/dialog-shell.component';
+import { IconComponent } from '../../ui/icon.component';
+
+/** An `invite:received` from a host who pressed "Invite everyone online". */
+export interface OnlineInvite {
+  roomCode: string;
+  fromName: string;
+  /** Server epoch ms. */
+  expiresAt: number;
+}
+
+/** The longest an invite is shown, whatever the clocks say. */
+export const MAX_INVITE_MS = 60_000;
+const MAX_NAME_LENGTH = 40;
+
+/** The server's payload, checked; null when it isn't a usable invite. */
+export function parseInvite(raw: unknown): OnlineInvite | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { roomCode, fromName, expiresAt } = raw as Record<string, unknown>;
+  const code = parseJoinCode(typeof roomCode === 'string' ? roomCode : null);
+  if (!code || typeof fromName !== 'string' || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null;
+  const name = fromName.trim().slice(0, MAX_NAME_LENGTH);
+  return name ? { roomCode: code, fromName: name, expiresAt } : null;
+}
+
+/** The pop-up itself: "<name> invites you to join room AB12", Join or Not now (Esc). */
+@Component({
+  selector: 'app-invite-popup',
+  imports: [DialogShellComponent, IconComponent],
+  template: `
+    <app-dialog-shell center heading="Join a game?" icon="users">
+      {{ data.fromName }} invites you to join room {{ data.roomCode }}.
+      <button dialogAction type="button" class="btn js-cancel" (click)="ref.close(false)">Not now</button>
+      <button dialogAction type="button" class="btn btn--primary js-invite-join" (click)="ref.close(true)"><svg icon="arrow"></svg>Join</button>
+    </app-dialog-shell>`,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class InvitePopupComponent {
+  protected readonly data = inject<OnlineInvite>(DIALOG_DATA);
+  protected readonly ref = inject<DialogRef<boolean>>(DialogRef);
+}
+
+/**
+ * Shows invites one at a time: a newer one replaces the one on screen, and
+ * each closes by itself when it expires. Not shown while you play a game in
+ * progress or are already in that room. Join opens the room's join link, so
+ * the usual join flow (and its checks) does the rest.
+ */
+@Injectable({ providedIn: 'root' })
+export class InvitePopupService {
+  private readonly dialogs = inject(AppDialog);
+  private readonly router = inject(Router);
+  private readonly socket = inject(SocketService);
+  private readonly auth = inject(AuthService);
+
+  private current: { ref: DialogRef<boolean, InvitePopupComponent>; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  present(raw: unknown): void {
+    const invite = parseInvite(raw);
+    if (!invite || this.suppressed(invite)) return;
+    const shownFor = Math.min(MAX_INVITE_MS, invite.expiresAt - (this.socket.clockOffset() ?? 0) - Date.now());
+    if (shownFor <= 0) return;
+
+    this.dismiss();
+    const ref = this.dialogs.open<boolean, OnlineInvite, InvitePopupComponent>(InvitePopupComponent, { data: invite, destructive: true });
+    const timer = setTimeout(() => ref.close(), shownFor);
+    this.current = { ref, timer };
+    ref.closed.subscribe((join) => {
+      clearTimeout(timer);
+      if (this.current?.ref === ref) this.current = null;
+      if (join === true) void this.router.navigateByUrl(joinPath(invite.roomCode));
+    });
+  }
+
+  /** Closes the invite on screen, if any (as Not now). */
+  dismiss(): void {
+    this.current?.ref.close();
+  }
+
+  private suppressed(invite: OnlineInvite): boolean {
+    if (this.auth.isGuest) return true;
+    const code = invite.roomCode;
+    if (this.socket.liveRoomCode()?.toUpperCase() === code) return true;
+    if (this.router.url.toUpperCase().startsWith(`/ROOM/${code}`)) return true;
+    const state = this.socket.state();
+    if (!state) return false;
+    if (state.roomCode.toUpperCase() === code) return true;
+    const me = state.players.find((p) => p.userId === this.auth.user?.userId);
+    return state.status === 'in_progress' && !!me && !me.quit;
+  }
+}

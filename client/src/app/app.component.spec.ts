@@ -53,6 +53,19 @@ describe('AppComponent', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
+  it('shows an invite from a host who invited everyone online', async () => {
+    TestBed.inject(AuthService).current.set({ token: 't', user: { userId: 'me', username: 'ben', displayName: 'Ben', role: 'player' } });
+    const fixture = TestBed.createComponent(AppComponent);
+    await router.navigateByUrl('/lobby');
+    socket.invite.set({ roomCode: 'AB12', fromName: 'Maya', expiresAt: Date.now() + 60_000 });
+    fixture.detectChanges();
+    for (let i = 0; i < 100 && !overlayText(); i++) await new Promise((r) => setTimeout(r, 10));
+
+    expect(overlayText()).toContain('Maya invites you to join room AB12.');
+    expect(overlayButtons().map((b) => b.textContent?.trim())).toEqual(['Not now', 'Join']);
+    overlayButtons()[0].click();
+  });
+
   it('leaves the room and explains a removal after the host ended the game', async () => {
     const fixture = TestBed.createComponent(AppComponent);
     await router.navigateByUrl('/room/7K4P');

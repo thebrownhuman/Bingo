@@ -1,5 +1,5 @@
 import { DialogRef } from '@angular/cdk/dialog';
-import { Component, PendingTasks, effect, inject, untracked } from '@angular/core';
+import { Component, Injector, PendingTasks, effect, inject, untracked } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
@@ -24,6 +24,7 @@ export class AppComponent {
   private dialogs = inject(AppDialog);
   private pendingTasks = inject(PendingTasks);
   private toasts = inject(ToastService);
+  private injector = inject(Injector);
 
   private conflictRef: DialogRef<ConflictChoice> | null = null;
   private revokedRef: DialogRef<void> | null = null;
@@ -81,6 +82,17 @@ export class AppComponent {
             if (choice === 'rejoin' && removal.roomCode) this.router.navigate(['/room', removal.roomCode]);
           });
         });
+      });
+    });
+
+    // A host invited everyone online: the pop-up and its rules load on first use.
+    effect(() => {
+      const invite = this.socket.invite();
+      if (!invite) return;
+      untracked(() => {
+        import('./components/invite-popup/invite-popup')
+          .then((m) => this.injector.get(m.InvitePopupService).present(invite))
+          .catch(() => undefined);
       });
     });
 

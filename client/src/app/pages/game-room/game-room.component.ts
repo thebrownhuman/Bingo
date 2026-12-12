@@ -40,6 +40,7 @@ import { InviteActions, RoomInviteComponent } from '../../components/room-invite
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
 import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
 import { ReactionsComponent } from '../../components/reactions/reactions.component';
+import { InviteOnlineComponent } from '../../components/invite-online/invite-online.component';
 import { GodModeBridge } from '../../components/god-mode/god-mode.bridge';
 import { GodModeComponent } from '../../components/god-mode/god-mode.component';
 import { joinNames } from '../../components/shared/names';
@@ -110,6 +111,7 @@ function andList(items: string[]): string {
     ButtonComponent,
     IconComponent,
     ProgressComponent,
+    InviteOnlineComponent,
   ],
   host: { style: 'display:contents' },
   providers: [GodModeBridge],
@@ -170,6 +172,7 @@ function andList(items: string[]): string {
                 @if (canAddBot()) {
                   <button type="button" class="btn btn--sm room__addbot js-add-bot" [disabled]="busy()" (click)="addBot()"><svg icon="plus" />Add bot</button>
                 }
+                @if (canInviteOnline()) {<app-invite-online [roomCode]="s.roomCode" />}
                 <app-player-list
                   [players]="s.players"
                   [adminUserId]="s.adminUserId"
@@ -237,6 +240,7 @@ function andList(items: string[]): string {
                   @if (canAddBot()) {
                     <button type="button" class="btn btn--sm room__addbot js-add-bot" [disabled]="busy()" (click)="addBot()"><svg icon="plus" />Add bot</button>
                   }
+                  @if (canInviteOnline()) {<app-invite-online [roomCode]="s.roomCode" />}
                   <app-player-list
                     [players]="s.players"
                     [adminUserId]="s.adminUserId"
@@ -399,6 +403,11 @@ export class GameRoomComponent implements OnInit {
   readonly canAddBot = computed(() => {
     const s = this.state();
     return !!s && s.status === 'setup' && this.isHost() && s.players.length < s.maxPlayers;
+  });
+  /** Host in setup, not a practice game, with a free seat: may invite everyone online. */
+  readonly canInviteOnline = computed(() => {
+    const s = this.state();
+    return this.canAddBot() && !!s && s.practice !== true && !s.players.some((p) => p.bot);
   });
   readonly me = computed(() => this.state()?.players.find((p) => p.userId === this.meId()));
   readonly hasQuit = computed(() => this.me()?.quit ?? false);

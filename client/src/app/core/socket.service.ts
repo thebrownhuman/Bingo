@@ -74,6 +74,8 @@ export class SocketService {
    * "acknowledged" away — the lobby uses it to offer a way back in.
    */
   readonly liveRoomCode = signal<string | null>(null);
+  /** The latest `invite:received` payload, unchecked; the app shell hands it to the lazy invite pop-up. */
+  readonly invite = signal<unknown>(null);
 
   /** The room whose state we want (joined, created or resumed). See `shouldAcceptState`. */
   private activeRoomCode: string | null = null;
@@ -169,6 +171,7 @@ export class SocketService {
       if (!shouldAcceptState(payload.roomCode, this.activeRoomCode, this.departedRoomCode)) return;
       this.notice.set({ roomCode: payload.roomCode.toUpperCase(), message: payload.message });
     });
+    socket.on('invite:received', (payload: unknown) => this.invite.set(payload ?? null));
     socket.on('party:resume', (payload: { roomCode: string }) => {
       this.liveRoomCode.set(payload.roomCode);
       // Auto-navigate rule: only the resume that follows the *first* connect
@@ -375,6 +378,7 @@ export class SocketService {
     this.gameEnded.set(null);
     this.resumeRoomCode.set(null);
     this.liveRoomCode.set(null);
+    this.invite.set(null);
   }
 
   /**

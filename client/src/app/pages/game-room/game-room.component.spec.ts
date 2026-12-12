@@ -400,6 +400,21 @@ describe('GameRoomComponent', () => {
       expect(el.querySelector('.js-add-bot')).not.toBeNull();
     });
 
+    it('offers Invite everyone online only to the host, in setup, in a game without bots, with a free seat', () => {
+      render(hostState());
+      expect(el.querySelector('.js-invite-online')?.textContent?.trim()).toBe('Invite everyone online');
+      update(hostState({ adminUserId: 'l' }));
+      expect(el.querySelector('.js-invite-online')).toBeNull();
+      update(hostState({ maxPlayers: 2 }));
+      expect(el.querySelector('.js-invite-online')).toBeNull();
+      update(hostState({ practice: true }));
+      expect(el.querySelector('.js-invite-online')).toBeNull();
+      update(hostState({ players: [p({ userId: 'me', displayName: 'Ben' }), p({ userId: 'bot-1', displayName: 'Bot 1', bot: { level: 'easy' } })] }));
+      expect(el.querySelector('.js-invite-online')).toBeNull();
+      update(playing({ adminUserId: 'me' }));
+      expect(el.querySelector('.js-invite-online')).toBeNull();
+    });
+
     it('removes a bot in setup without asking', async () => {
       render(hostState({ players: [p({ userId: 'me', displayName: 'Ben' }), p({ userId: 'bot-1', displayName: 'Bot 1', bot: { level: 'easy' } })] }));
       await fixture.componentInstance.confirmKick('bot-1');
