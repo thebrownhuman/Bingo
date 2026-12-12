@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { LocationStrategy } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, UrlTree } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { FlashService } from '../../core/flash.service';
+import { GUEST_HOST_CLOSED_MESSAGE } from '../../core/party-closed';
 import { GUEST_NAME_HINT, GUEST_NAME_MAX, guestNameError, tidyGuestName } from '../../core/guest-name';
 import { joinPath, parseJoinCode } from '../../core/invite';
 import { ThemeService } from '../../core/theme.service';
@@ -17,7 +18,7 @@ import { IconComponent } from '../../ui/icon.component';
 /**
  * The invite link's screen for a signed-out visitor (`/join/<code>`): sign
  * in with an account, or join this one room as a guest with just a name.
- * The plain login page never offers guests a way in; this is the only one.
+ * Both the invite link and the login page's "Play as guest" code step land here.
  * A guest pass lasts a few hours, works for this room only and saves nothing.
  */
 @Component({
@@ -43,6 +44,14 @@ import { IconComponent } from '../../ui/icon.component';
         <h1 class="logo__word">Bingo Party</h1>
         <p class="logo__tag">You're invited to play. Five lines wins.</p>
       </section>
+      @if (closed) {
+        <section class="card auth__form js-closed" aria-labelledby="closed-h">
+          <p class="notice notice--ticket"><span class="k">Invite</span><span>Room <b class="js-code">{{ code }}</b></span></p>
+          <h2 class="card__title" id="closed-h">{{ notice() }}</h2>
+          <p>Room {{ code }} is gone, so there is nothing left to join. Thanks for playing!</p>
+          <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">Sign in with an account</a>
+        </section>
+      } @else {
       <form class="card auth__form" aria-labelledby="guest-h" (ngSubmit)="submit()" novalidate>
         @if (errorMessage(); as err) {
           <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
@@ -60,8 +69,12 @@ import { IconComponent } from '../../ui/icon.component';
           {{ loading() ? 'Joining…' : 'Join as guest' }}
         </button>
         <p class="auth__foot">Guests play in this room only. Nothing is saved after the party.</p>
+        @if (errorMessage()) {
+          <a class="btn btn--ghost btn--block js-other-code" [href]="otherCodeHref" (click)="otherCode($event)">Use a different room code</a>
+        }
         <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">Sign in with an account</a>
       </form>
+      }
     </main>
   `,
 })
@@ -76,7 +89,11 @@ export class GuestJoinComponent {
   readonly joinUrl = joinPath(this.code);
   /** Login, coming back here after. A plain link: RouterLink would add ~8 kB to the initial bundle. */
   private readonly signInUrl = this.router.createUrlTree(['/login'], { queryParams: { redirect: this.joinUrl } });
-  readonly signInHref = inject(LocationStrategy).prepareExternalUrl(this.router.serializeUrl(this.signInUrl));
+  private readonly location = inject(LocationStrategy);
+  readonly signInHref = this.location.prepareExternalUrl(this.router.serializeUrl(this.signInUrl));
+  /** Back to the login page's guest code step with this code filled in, after the server turned it down. */
+  private readonly otherCodeUrl = this.router.createUrlTree(['/login'], { queryParams: { guest: 1, code: this.code } });
+  readonly otherCodeHref = this.location.prepareExternalUrl(this.router.serializeUrl(this.otherCodeUrl));
   readonly hint = GUEST_NAME_HINT;
   readonly maxLength = GUEST_NAME_MAX;
 
@@ -86,12 +103,22 @@ export class GuestJoinComponent {
   readonly errorMessage = signal<string | null>(null);
   /** Carried in from the room, e.g. "The host removed you from room 7K4P." */
   readonly notice = signal<string | null>(inject(FlashService).consume());
+  /** Sent here because the host closed the party: a short closed screen instead of the join form. */
+  readonly closed = this.notice() === GUEST_HOST_CLOSED_MESSAGE;
 
   /** In-app navigation for a plain click; modified clicks (new tab etc.) follow the href. */
   signIn(event: MouseEvent): void {
+    this.followInApp(event, this.signInUrl);
+  }
+
+  otherCode(event: MouseEvent): void {
+    this.followInApp(event, this.otherCodeUrl);
+  }
+
+  private followInApp(event: MouseEvent, url: UrlTree): void {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    this.router.navigateByUrl(this.signInUrl);
+    this.router.navigateByUrl(url);
   }
 
   howToPlay(): void {

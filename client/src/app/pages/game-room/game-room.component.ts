@@ -23,6 +23,9 @@ import { BoardSetupComponent } from '../board-setup/board-setup.component';
 import {
   PlayerListComponent,
   PlayersDialogComponent,
+  HostPickerDialogComponent,
+  HostPickerData,
+  hostBlock,
   PlayersDialogData,
   PlayersStripComponent,
 } from '../../components/player-list/player-list.component';
@@ -136,6 +139,8 @@ function andList(items: string[]): string {
           (addBot)="addBot()"
           (removePlayer)="openPlayers()"
           (endGame)="confirmEndGame()"
+          (makeHost)="openHostPicker()"
+          (closeParty)="confirmCloseParty()"
           (quit)="confirmQuit()"
           (leave)="confirmLeave()"
         />
@@ -168,7 +173,9 @@ function andList(items: string[]): string {
                   status="setup"
                   [maxPlayers]="s.maxPlayers"
                   [showKick]="isHost()"
+                  [showMakeHost]="isHost()"
                   (kick)="confirmKick($event)"
+                  (makeHost)="confirmMakeHost($event)"
                   (invite)="openInvite()"
                 />
               </section>
@@ -232,7 +239,9 @@ function andList(items: string[]): string {
                     [meId]="meId()"
                     status="setup"
                     [showKick]="isHost()"
+                    [showMakeHost]="isHost()"
                     (kick)="confirmKick($event)"
+                    (makeHost)="confirmMakeHost($event)"
                   />
                 </section>
                 <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" />
@@ -516,6 +525,8 @@ export class GameRoomComponent implements OnInit {
 
   /** Last host seen for this room, so a host hand-off can be announced. */
   private lastHost: { roomCode: string; adminUserId: string; players: PublicPlayer[] } | null = null;
+  /** The last "Room update" toast, so a host hand-over can replace it with one fuller toast. */
+  private noticeToast: number | null = null;
   /** Last calls seen for this room, so only fresh auto-calls get a toast. */
   private lastCalls: { roomCode: string; calls: CallRecord[]; meAway: boolean } | null = null;
   /** Last state the sound effect reacted to. */
@@ -563,7 +574,9 @@ export class GameRoomComponent implements OnInit {
       if (!notice) return;
       untracked(() => {
         this.socket.acknowledgeNotice();
-        if (notice.roomCode === this.roomCode) this.toasts.info('Room update', { icon: 'info', detail: notice.message, durationMs: 8_000 });
+        if (notice.roomCode === this.roomCode) {
+          this.noticeToast = this.toasts.info('Room update', { icon: 'info', detail: notice.message, durationMs: 8_000 });
+        }
       });
     });
 
@@ -716,6 +729,20 @@ export class GameRoomComponent implements OnInit {
     }
     const oldHost = state.players.find((p) => p.userId === prev.adminUserId);
     const oldName = oldHost?.displayName ?? prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? 'The host';
+    const can =
+      state.status === 'in_progress'
+        ? 'You can end the game or remove players.'
+        : state.status === 'setup'
+          ? 'You start the game when everyone is ready.'
+          : 'You can start the next round.';
+    if (oldHost && !oldHost.quit && presenceOf(oldHost) === 'connected') {
+      // Handed over on purpose ("Make host"): the server's notice already told
+      // the room. The new host gets one toast that also says what they can do.
+      if (state.adminUserId !== this.meId()) return;
+      if (this.noticeToast !== null) this.toasts.dismiss(this.noticeToast);
+      this.toasts.info("You're the host now", { icon: 'crown', detail: `${oldName} made you the host. ${can}` });
+      return;
+    }
     const why = !oldHost
       ? `${oldName} left the room.`
       : oldHost.quit
@@ -724,12 +751,6 @@ export class GameRoomComponent implements OnInit {
           ? `${oldName} went away.`
           : `${oldName} lost connection.`;
     if (state.adminUserId === this.meId()) {
-      const can =
-        state.status === 'in_progress'
-          ? 'You can end the game or remove players.'
-          : state.status === 'setup'
-            ? 'You start the game when everyone is ready.'
-            : 'You can start the next round.';
       this.toasts.info("You're the host now", { icon: 'crown', detail: `${why} ${can}` });
     } else {
       const newHost = state.players.find((p) => p.userId === state.adminUserId);
@@ -852,8 +873,82 @@ export class GameRoomComponent implements OnInit {
         this.dialogs.closeAll();
         void this.confirmKick(userId);
       },
+      makeHost: (userId) => {
+        this.dialogs.closeAll();
+        void this.confirmMakeHost(userId);
+      },
     };
     this.dialogs.open(PlayersDialogComponent, { data });
+  }
+
+  /** Host: the room menu's "Make someone else host…": pick who, then confirm. */
+  openHostPicker(): void {
+    const data: HostPickerData = {
+      state: this.state,
+      meId: this.meId(),
+      pick: (userId) => {
+        this.dialogs.closeAll();
+        void this.confirmMakeHost(userId);
+      },
+    };
+    this.dialogs.open(HostPickerDialogComponent, { data });
+  }
+
+  /**
+   * Host only: hands the host role to another account player who is here.
+   * Works in setup, mid-game and on the results screen; the old host stays as
+   * a player. The server checks the same rules and tells the room.
+   */
+  async confirmMakeHost(userId: string): Promise<void> {
+    const player = this.state()?.players.find((p) => p.userId === userId);
+    if (!player || !this.isHost()) return;
+    const block = hostBlock(player);
+    if (block) {
+      this.showError(`${player.displayName} can't be the host: ${block.toLowerCase()}.`);
+      return;
+    }
+    const name = player.displayName;
+    const ok = await this.dialogs.confirm({
+      title: `Make ${name} the host?`,
+      body: "You'll stay in the room as a player.",
+      confirmLabel: `Make ${name} host`,
+      icon: 'crown',
+      confirmIcon: 'crown',
+    });
+    if (!ok) return;
+    await this.withBusy(async () => {
+      const ack = await this.socket.emitWithAck('party:transferHost', { roomCode: this.roomCode, userId });
+      if (!ack.ok) this.showError(ack.error ?? 'Could not change the host.');
+    });
+  }
+
+  /**
+   * Host only: ends any game in progress with no winner (nothing saved) and
+   * removes the room. Everyone else is sent out with a note; the code can't
+   * be joined again.
+   */
+  async confirmCloseParty(): Promise<void> {
+    const ok = await this.dialogs.confirm({
+      title: 'Close the party for everyone?',
+      body: 'This ends the game and the room.',
+      confirmLabel: 'Close party',
+      cancelLabel: 'Keep it open',
+      icon: 'x',
+      confirmIcon: 'x',
+      destructive: true,
+    });
+    if (!ok) return;
+    await this.withBusy(async () => {
+      const code = this.roomCode;
+      const ack = await this.socket.emitWithAck('party:close', { roomCode: code });
+      if (!ack.ok) {
+        this.showError(ack.error ?? 'Could not close the party.');
+        return;
+      }
+      this.socket.leaveRoomLocally(code);
+      this.toasts.info('You closed the party', { icon: 'x', detail: `Room ${code} is gone for everyone.` });
+      this.router.navigate(['/lobby']);
+    });
   }
 
   /** Leaves before the game starts: no loss recorded. */

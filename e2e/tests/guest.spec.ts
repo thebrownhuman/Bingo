@@ -26,9 +26,11 @@ import { RawSocket } from '../support/raw-socket';
  * that one room under a display name. The guest pass works for that room
  * only, can't host, and ends with the party.
  *
- * Every guest pass minted here counts against the server's per-IP mint
- * limit (20 per 15 minutes), so the protocol-level checks run on the
- * desktop project only.
+ * Every browser here reaches the server from the same address, and a wrong
+ * room code counts against that address's guest limit (10 per 15 minutes;
+ * good codes never count), so the protocol-level checks run on the desktop
+ * project only and tests that try wrong codes on purpose use their own
+ * address (see guest-button.spec.ts).
  */
 
 const AUTH_KEY = 'bingo-party-auth';
@@ -126,7 +128,7 @@ test('the host removes a guest mid-game; the guest pass ends and the room stays 
 });
 
 test('a guest cannot create a room, nor use any REST route', async ({ players, newGuest }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'protocol check: desktop only (guest mint limit)');
+  test.skip(testInfo.project.name !== 'desktop', 'protocol check: desktop only');
   const [ava] = await players(1);
   const code = await createParty(ava.page);
   const { page } = await newGuest();
@@ -152,7 +154,7 @@ test('a guest cannot create a room, nor use any REST route', async ({ players, n
 });
 
 test("a guest pass is refused for any other room", async ({ players, newGuest }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'protocol check: desktop only (guest mint limit)');
+  test.skip(testInfo.project.name !== 'desktop', 'protocol check: desktop only');
   const [ava, ben] = await players(2);
   const roomA = await createParty(ava.page);
   const roomB = await createParty(ben.page);
@@ -183,7 +185,7 @@ test("a guest pass is refused for any other room", async ({ players, newGuest },
 });
 
 test("a guest the host removed can't come back from the same browser, even after a reload under a new name", async ({ players, newGuest }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'mints two guest passes: desktop only (guest mint limit)');
+  test.skip(testInfo.project.name !== 'desktop', 'mints two guest passes: desktop only');
   const [ava] = await players(1);
   const code = await createParty(ava.page);
   const { page } = await newGuest();
@@ -206,7 +208,7 @@ test("a guest the host removed can't come back from the same browser, even after
 });
 
 test('names never clash: a guest cannot take a seated name, and an account joining under a guest\'s name keeps it', async ({ players, newGuest }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'mints two guest passes: desktop only (guest mint limit)');
+  test.skip(testInfo.project.name !== 'desktop', 'mints two guest passes: desktop only');
   const [ava, ben] = await players(2);
   const code = await createParty(ava.page);
   const { page } = await newGuest();

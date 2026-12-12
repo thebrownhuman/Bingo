@@ -163,10 +163,42 @@ describe('SocketService', () => {
       expect(svc.removed()).toEqual({
         roomCode: 'ABCD',
         reason: 'ended',
-        message: 'Removed: the host ended the game.',
         hostName: 'Maya',
       });
       expect(svc.state()).toBeNull();
+    });
+
+    it("party:closed from the host is a 'hostClosed' removal naming them; the party:removed after it adds nothing", () => {
+      const fire = listen();
+      svc.enterRoom('ABCD');
+      svc.state.set(roomState('ABCD'));
+      fire('party:closed', { roomCode: 'ABCD', by: 'Ben', byUserId: 'ben' });
+      const first = svc.removed();
+      expect(first).toEqual({ roomCode: 'ABCD', reason: 'hostClosed', hostName: 'Ben' });
+      fire('party:removed', { roomCode: 'ABCD', reason: 'hostClosed' });
+      expect(svc.removed()).toBe(first);
+      expect(svc.state()).toBeNull();
+    });
+
+    it("party:closed with no host is the room closing by itself ('closed')", () => {
+      const fire = listen();
+      svc.enterRoom('ABCD');
+      svc.state.set(roomState('ABCD'));
+      fire('party:closed', { roomCode: 'ABCD', by: null, byUserId: null });
+      expect(svc.removed()).toEqual({ roomCode: 'ABCD', reason: 'closed', hostName: 'Maya' });
+      fire('party:closed');
+      expect(svc.removed()?.reason).toBe('closed');
+    });
+
+    it('leaveRoomLocally drops the room on screen and ignores its late pushes', () => {
+      listen();
+      svc.enterRoom('ABCD');
+      svc.state.set(roomState('ABCD'));
+      svc.liveRoomCode.set('ABCD');
+      svc.leaveRoomLocally('ABCD');
+      expect(svc.state()).toBeNull();
+      expect(svc.liveRoomCode()).toBeNull();
+      expect(svc.removed()).toBeNull();
     });
 
     it('an unknown removal reason still removes, with a generic message', () => {
@@ -174,7 +206,7 @@ describe('SocketService', () => {
       svc.enterRoom('ABCD');
       fire('party:removed', { roomCode: 'ABCD', reason: 'mystery' });
       expect(svc.removed()?.reason).toBeNull();
-      expect(svc.removed()?.message).toBe('You are no longer in that party.');
+      expect(svc.removed()?.roomCode).toBe('ABCD');
     });
 
     it('a handshake refused with "Password change required." asks for the change screen, not a sign-out', () => {
@@ -217,7 +249,18 @@ describe('SocketService', () => {
         svc.state.set(roomState('ABCD'));
         svc.liveRoomCode.set('ABCD');
         await reconnect(fire);
-        expect(svc.removed()).toEqual({ roomCode: 'ABCD', reason: 'gone', message: 'You are no longer in that room.', hostName: 'Maya' });
+        expect(svc.removed()).toEqual({ roomCode: 'ABCD', reason: 'gone', hostName: 'Maya' });
+        expect(svc.state()).toBeNull();
+        expect(svc.liveRoomCode()).toBeNull();
+      });
+
+      it('gives the host-closed notice, with the name the server sends, when the host closed it while we were offline', async () => {
+        const fire = listen(() => Promise.resolve({ ok: true, present: false, closed: true, by: 'Ben', message: 'This party was closed.' }));
+        svc.enterRoom('ABCD');
+        svc.state.set(roomState('ABCD'));
+        svc.liveRoomCode.set('ABCD');
+        await reconnect(fire);
+        expect(svc.removed()).toEqual({ roomCode: 'ABCD', reason: 'hostClosed', hostName: 'Ben' });
         expect(svc.state()).toBeNull();
         expect(svc.liveRoomCode()).toBeNull();
       });

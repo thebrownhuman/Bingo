@@ -7,6 +7,8 @@ import { SocketService } from './core/socket.service';
 import { AuthService } from './core/auth.service';
 import { FlashService } from './core/flash.service';
 import { GUEST_PASS_ENDED_MESSAGE } from './core/socket-utils';
+import { GUEST_HOST_CLOSED_MESSAGE } from './core/party-closed';
+import { ToastService } from './ui/toast.service';
 
 @Component({ template: '' })
 class BlankComponent {}
@@ -54,7 +56,7 @@ describe('AppComponent', () => {
   it('leaves the room and explains a removal after the host ended the game', async () => {
     const fixture = TestBed.createComponent(AppComponent);
     await router.navigateByUrl('/room/7K4P');
-    socket.removed.set({ roomCode: '7K4P', reason: 'ended', hostName: 'Maya', message: '' } as never);
+    socket.removed.set({ roomCode: '7K4P', reason: 'ended', hostName: 'Maya' } as never);
     fixture.detectChanges();
     await fixture.whenStable();
 
@@ -66,7 +68,7 @@ describe('AppComponent', () => {
 
   it('rejoins the room from the removal dialog and acknowledges it', async () => {
     const fixture = TestBed.createComponent(AppComponent);
-    socket.removed.set({ roomCode: '7K4P', reason: 'ended', hostName: 'Maya', message: '' } as never);
+    socket.removed.set({ roomCode: '7K4P', reason: 'ended', hostName: 'Maya' } as never);
     fixture.detectChanges();
     await fixture.whenStable();
 
@@ -80,12 +82,28 @@ describe('AppComponent', () => {
 
   it('offers no rejoin after a kick', async () => {
     const fixture = TestBed.createComponent(AppComponent);
-    socket.removed.set({ roomCode: '7K4P', reason: 'kicked', hostName: 'Maya', message: '' } as never);
+    socket.removed.set({ roomCode: '7K4P', reason: 'kicked', hostName: 'Maya' } as never);
     fixture.detectChanges();
     await fixture.whenStable();
 
     expect(overlayText()).toContain('Maya removed you from room 7K4P.');
     expect(overlayButtons().map((b) => b.textContent?.trim())).toEqual(['OK']);
+  });
+
+  it('sends account players to the lobby with a toast, no dialog, when the host closed the party', async () => {
+    const toasts = TestBed.inject(ToastService);
+    // A real toast keeps a timer running, so the app would never settle.
+    const info = spyOn(toasts, 'info').and.returnValue(1);
+    const fixture = TestBed.createComponent(AppComponent);
+    await router.navigateByUrl('/room/7K4P');
+    socket.removed.set({ roomCode: '7K4P', reason: 'hostClosed', hostName: 'Ben' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/lobby');
+    expect(overlayButtons().length).toBe(0);
+    expect(info).toHaveBeenCalledWith('Ben closed the party.', jasmine.objectContaining({ icon: 'x' }));
+    expect(socket.removed()).toBeNull();
   });
 
   it('goes to the change screen when the server wants a new password, staying signed in', async () => {
@@ -122,7 +140,7 @@ describe('AppComponent', () => {
     it('ends the guest pass on a kick and explains it on the join screen, with no dialog', async () => {
       const fixture = TestBed.createComponent(AppComponent);
       await router.navigateByUrl('/room/7K4P');
-      socket.removed.set({ roomCode: '7K4P', reason: 'kicked', hostName: 'Maya', message: '' } as never);
+      socket.removed.set({ roomCode: '7K4P', reason: 'kicked', hostName: 'Maya' } as never);
       fixture.detectChanges();
       await fixture.whenStable();
 
@@ -130,6 +148,18 @@ describe('AppComponent', () => {
       expect(auth.current()).toBeNull();
       expect(overlayButtons().length).toBe(0);
       expect(TestBed.inject(FlashService).consume()).toBe('Maya removed you from room 7K4P.');
+    });
+
+    it('ends the guest pass with the closed screen message when the host closed the party', async () => {
+      const fixture = TestBed.createComponent(AppComponent);
+      await router.navigateByUrl('/room/7K4P');
+      socket.removed.set({ roomCode: '7K4P', reason: 'hostClosed', hostName: 'Ben' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(router.url).toBe('/join/7K4P');
+      expect(auth.current()).toBeNull();
+      expect(TestBed.inject(FlashService).consume()).toBe(GUEST_HOST_CLOSED_MESSAGE);
     });
 
     it('sends a refused guest pass back to the join screen with its own message', async () => {

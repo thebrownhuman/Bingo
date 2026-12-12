@@ -2,12 +2,13 @@ import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
 import { PASSWORD_CHANGE_REQUIRED_CODE, PASSWORD_CHANGE_REQUIRED_MESSAGE } from '../auth/auth.middleware';
 import { onSessionsRevoked } from '../auth/sessionRevocation';
-import { gameEngine, JOIN_ERROR, MAX_PLAYERS, RemovalReason } from '../game/game.engine';
+import { gameEngine, MAX_PLAYERS, missingRoomError, RemovalReason } from '../game/game.engine';
+import { PARTY_CLOSED_ERROR } from '../party/host.controls';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
 import { AckFn, safeHandler, whenActiveSession } from '../session/session.guard';
 import { PartyState } from '../types';
-import { RATE_LIMIT_ERROR, newEventBucket, tryTakeBotAction, tryTakeJoin } from './rateLimiter';
+import { RATE_LIMIT_ERROR, newEventBucket, tryTakeBotAction, tryTakeHostAction, tryTakeJoin } from './rateLimiter';
 import { guestTokens, GuestPass } from '../guest/guest.token';
 import { deviceKey, GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } from '../guest/guest.identity';
 import { BOT_LEVEL_ERROR, GUEST_BOT_ERROR, isBotId, isBotLevel } from '../bot/bot.identity';
@@ -56,6 +57,17 @@ export const SESSION_REVOKED_EVENT = 'session:revoked';
 export interface PartyRemovedEvent {
   roomCode: string;
   reason: RemovalReason;
+}
+
+/**
+ * Payload shape of `party:closed`, sent to everyone in a room as it closes.
+ * `by` / `byUserId` name the host who pressed Close party; both are null
+ * when the room closed by itself (emptied, abandoned, expired).
+ */
+export interface PartyClosedEvent {
+  roomCode: string;
+  by: string | null;
+  byUserId: string | null;
 }
 
 /** Payload shape of `party:notice`: a line for the people in a room (a name change, bots sent away). */
@@ -180,10 +192,14 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   });
   // Only reachable once nobody is left to take over as host, but a player
   // still inside their disconnect grace may be listening.
-  gameEngine.onPartyClosed((roomCode) => {
+  // Close party (the host's button) says who closed it, and its removal
+  // reason is 'hostClosed' so clients can tell it from a room that emptied.
+  gameEngine.onPartyClosed((roomCode, closedBy) => {
     const room = roomOf(roomCode);
-    const event: PartyRemovedEvent = { roomCode: roomCode.toUpperCase(), reason: 'closed' };
-    io.to(room).emit('party:closed');
+    const code = roomCode.toUpperCase();
+    const closed: PartyClosedEvent = { roomCode: code, by: closedBy?.displayName ?? null, byUserId: closedBy?.userId ?? null };
+    const event: PartyRemovedEvent = { roomCode: code, reason: closedBy ? 'hostClosed' : 'closed' };
+    io.to(room).emit('party:closed', closed);
     io.to(room).emit('party:removed', event);
     io.in(room).socketsLeave(room);
   });
@@ -491,7 +507,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         return;
       }
       if (typeof payload.roomCode !== 'string' || !partyStore.get(payload.roomCode)) {
-        ack({ ok: false, error: JOIN_ERROR });
+        ack({ ok: false, error: missingRoomError(payload.roomCode) });
         return;
       }
       if (!guestMayUse(payload.roomCode)) {
@@ -601,11 +617,19 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * that quit mid-game (kicked while offline, or quit on another device)
      * no longer counts: putting it back in the room would skip the removal
      * notice it missed.
-     *   emit `party:rejoin` `{ roomCode }`  ack `{ ok: true, present: boolean }`
+     * A room the host closed answers `closed: true`, the closing host's name
+     * as `by`, and "This party was closed." (for 2 hours, or until the server
+     * restarts; after that the code is simply not found: `present: false`).
+     *   emit `party:rejoin` `{ roomCode }`  ack `{ ok: true, present: boolean, closed?: true, by?, message? }`
      */
     onActiveSession('party:rejoin', (payload: { roomCode?: unknown }, ack) => {
       const party = partyStore.get(payload.roomCode);
       const seat = party?.players.get(user.userId);
+      const closed = party ? undefined : partyStore.closedInfo(payload.roomCode);
+      if (closed) {
+        ack({ ok: true, present: false, closed: true, by: closed.byName, message: PARTY_CLOSED_ERROR });
+        return;
+      }
       if (!party || !seat || seat.quit || !guestMayUse(party.roomCode)) {
         ack({ ok: true, present: false });
         return;
@@ -680,6 +704,55 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         // Still in the room (quit players keep watching the game they left)
         // until they create or join another party, which leaves it.
       } catch (err) {
+        ack({ ok: false, error: errorMessage(err) });
+      }
+    });
+
+    /**
+     * Make host (host only, any phase): hands the role to another seated
+     * account that is here and still playing. Everyone hears the notice
+     * "Ben made Maya the host." and gets the new state.
+     *   emit `party:transferHost` `{ roomCode, userId }`  ack `{ ok: true }` | `{ ok: false, error }`
+     */
+    onActiveSession('party:transferHost', (payload: { roomCode?: unknown; userId?: unknown }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
+      if (!tryTakeHostAction(user.userId)) {
+        ack({ ok: false, error: RATE_LIMIT_ERROR });
+        return;
+      }
+      try {
+        const party = gameEngine.transferHost(payload.roomCode as string, user.userId, payload.userId);
+        ack({ ok: true });
+        gameEngine.publishStateChange(party);
+      } catch (err) {
+        ack({ ok: false, error: errorMessage(err) });
+      }
+    });
+
+    /**
+     * Close party (host only, any phase): ends a game in progress with no
+     * winner and nothing recorded, then removes the room. Everyone else in
+     * it hears `party:closed` `{ roomCode, by, byUserId }` and `party:removed`
+     * (reason 'hostClosed'). The host's own sockets leave the room first:
+     * the ack is their answer. Afterwards the code answers "This party was
+     * closed." to `party:join` and `closed: true` to `party:rejoin`.
+     *   emit `party:close` `{ roomCode }`  ack `{ ok: true }` | `{ ok: false, error }`
+     */
+    onActiveSession('party:close', (payload: { roomCode?: unknown }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
+      if (!tryTakeHostAction(user.userId)) {
+        ack({ ok: false, error: RATE_LIMIT_ERROR });
+        return;
+      }
+      const party = partyStore.get(payload.roomCode);
+      const room = party ? roomOf(party.roomCode) : undefined;
+      const mine = room ? socketsForUserInRoom(io, room, user.userId) : [];
+      for (const own of mine) own.leave(room!);
+      try {
+        gameEngine.closeByHost(payload.roomCode as string, user.userId);
+        ack({ ok: true });
+      } catch (err) {
+        for (const own of mine) own.join(room!);
         ack({ ok: false, error: errorMessage(err) });
       }
     });

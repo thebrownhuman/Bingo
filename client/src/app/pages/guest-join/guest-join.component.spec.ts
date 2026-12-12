@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { FlashService } from '../../core/flash.service';
+import { GUEST_HOST_CLOSED_MESSAGE } from '../../core/party-closed';
 import { GuestJoinComponent } from './guest-join.component';
 
 describe('GuestJoinComponent', () => {
@@ -85,6 +86,21 @@ describe('GuestJoinComponent', () => {
     expect(alert.textContent).toContain('already uses that name');
   });
 
+  it('offers a different room code once the server turns this one down, back on the login code step', async () => {
+    await setup();
+    expect(el.querySelector('.js-other-code')).toBeNull();
+    auth.joinAsGuest.and.rejectWith(
+      new HttpErrorResponse({ status: 404, error: { error: { message: 'Room not found or not joinable.' } } }),
+    );
+    await submitName('Maya');
+    expect(text('.js-error')).toBe('Room not found or not joinable.');
+    const link = el.querySelector<HTMLAnchorElement>('.js-other-code')!;
+    expect(link.getAttribute('href')).toBe('/login?guest=1&code=7K4P');
+    const navigate = spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    link.click();
+    expect(router.serializeUrl(navigate.calls.mostRecent().args[0] as never)).toBe('/login?guest=1&code=7K4P');
+  });
+
   it('says so when the server is unreachable', async () => {
     await setup();
     auth.joinAsGuest.and.rejectWith(new HttpErrorResponse({ status: 0 }));
@@ -95,5 +111,13 @@ describe('GuestJoinComponent', () => {
   it('shows a message carried over from the room, e.g. after a kick', async () => {
     await setup('The host removed you from room 7K4P.');
     expect(text('.js-notice')).toBe('The host removed you from room 7K4P.');
+  });
+
+  it('shows a simple closed screen, with no join form, when the host closed the party', async () => {
+    await setup(GUEST_HOST_CLOSED_MESSAGE);
+    expect(text('.js-closed h2')).toBe('The host closed the party.');
+    expect(text('.js-closed')).toContain('Room 7K4P is gone');
+    expect(el.querySelector('input[name="displayName"]')).toBeNull();
+    expect(el.querySelector('.js-signin')).not.toBeNull();
   });
 });

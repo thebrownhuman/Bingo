@@ -13,7 +13,6 @@ import {
   isAuthConnectError,
   isPasswordChangeConnectError,
   RemovalReason,
-  removalMessage,
   safeLocalStorage,
   shouldAcceptState,
   toRemovalReason,
@@ -26,7 +25,6 @@ export interface PartyRemoval {
   roomCode: string | null;
   /** Null for older servers' `party:closed` / `party:kicked` without a known reason. */
   reason: RemovalReason | null;
-  message: string;
   /** The room's host when we were removed, from the last state we saw; null if unknown. */
   hostName: string | null;
 }
@@ -156,7 +154,10 @@ export class SocketService {
     socket.on('party:removed', (payload?: { roomCode?: string; reason?: string }) =>
       this.markRemoved(payload?.roomCode ?? null, toRemovalReason(payload?.reason)),
     );
-    socket.on('party:closed', (payload?: { roomCode?: string }) => this.markRemoved(payload?.roomCode ?? null, 'closed'));
+    // `by` is the host's name when they closed it ("Close party"); null when the room closed by itself.
+    socket.on('party:closed', (payload?: { roomCode?: string; by?: string | null }) =>
+      this.markRemoved(payload?.roomCode ?? null, payload?.by ? 'hostClosed' : 'closed', payload?.by),
+    );
     socket.on('party:kicked', (payload?: { roomCode?: string }) => this.markRemoved(payload?.roomCode ?? null, 'kicked'));
     socket.on('game:ended', (payload?: { roomCode?: string; byUserId?: string }) => {
       if (typeof payload?.roomCode !== 'string' || typeof payload.byUserId !== 'string') return;
@@ -210,17 +211,18 @@ export class SocketService {
     this.retryTimer = undefined;
   }
 
-  private markRemoved(roomCode: string | null, reason: RemovalReason | null): void {
+  private markRemoved(roomCode: string | null, reason: RemovalReason | null, by?: string | null): void {
     const code = roomCode ?? this.activeRoomCode ?? this.state()?.roomCode ?? null;
     // Read the host before the room's state is dropped, so the notice can say who ended it.
     const state = this.state();
     const sameRoom = !!state && !!code && state.roomCode.toUpperCase() === code.toUpperCase();
     const hostName = sameRoom ? (state!.players.find((p) => p.userId === state!.adminUserId)?.displayName ?? null) : null;
-    // `party:kicked` follows `party:removed` for the same kick: keep the first, richer notice.
+    // One event can arrive twice (`party:removed` with `party:kicked` or
+    // `party:closed`): keep the first, richer notice.
     const current = this.removed();
-    if (current?.reason === 'kicked' && reason === 'kicked' && (!roomCode || current.roomCode === code)) return;
+    if (current && reason && current.reason === reason && (!roomCode || current.roomCode === code)) return;
     this.leaveRoomLocally(code);
-    this.removed.set({ roomCode: code, reason, message: removalMessage(reason ?? undefined), hostName: hostName ?? current?.hostName ?? null });
+    this.removed.set({ roomCode: code, reason, hostName: by || hostName || current?.hostName || null });
   }
 
   /**
@@ -228,7 +230,9 @@ export class SocketService {
    * so it puts this socket back in the room and pushes its state; if not
    * (closed while we were offline, expired across a server restart, removed
    * while we were away), the room is dropped with a 'gone' notice, which
-   * sends the app to the lobby. A failed ack (old server, timeout) changes
+   * sends the app to the lobby. A room the host closed answers `closed: true`
+   * and the host's name (`by`): that gets the same notice as players who saw
+   * it close. A failed ack (old server, timeout) changes
    * nothing: presence pings keep trying to bring the room back.
    */
   private async rejoinActiveRoom(): Promise<void> {
@@ -237,7 +241,8 @@ export class SocketService {
     const ack = await this.emitWithAck('party:rejoin', { roomCode: code });
     if (!ack.ok || ack['present'] !== false) return;
     if (this.activeRoomCode !== code) return; // moved on while we were asking
-    this.markRemoved(code, 'gone');
+    const by = ack['by'];
+    this.markRemoved(code, ack['closed'] === true ? 'hostClosed' : 'gone', typeof by === 'string' ? by : null);
   }
 
   /** The room screen calls this on entry so only that room's state is accepted from now on. */
@@ -253,8 +258,8 @@ export class SocketService {
     if (this.state() && this.state()!.roomCode.toUpperCase() !== code) this.state.set(null);
   }
 
-  /** Forget a room client-side and ignore its late pushes. */
-  private leaveRoomLocally(roomCode: string | null): void {
+  /** Forget a room client-side and ignore its late pushes (also after the host closes their own party). */
+  leaveRoomLocally(roomCode: string | null): void {
     const code = roomCode?.toUpperCase() ?? null;
     if (code && this.activeRoomCode && this.activeRoomCode !== code) {
       // Not the room on screen: just stop treating it as ours.

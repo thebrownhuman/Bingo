@@ -563,7 +563,7 @@ describe('leaveParty', () => {
     gameEngine.onPartyClosed(onClosed);
     gameEngine.leaveParty(party.roomCode, 'a');
     expect(partyStore.get(party.roomCode)).toBeUndefined();
-    expect(onClosed).toHaveBeenCalledWith(party.roomCode);
+    expect(onClosed).toHaveBeenCalledWith(party.roomCode, null);
   });
 
   it('a finished game can be left too, and the host role moves on', () => {
@@ -620,7 +620,7 @@ describe('host migration', () => {
     gameEngine.handleDisconnect(party.roomCode, 'a', () => {});
     vi.advanceTimersByTime(DISCONNECT_GRACE_MS);
     expect(partyStore.get(party.roomCode)).toBeUndefined();
-    expect(onClosed).toHaveBeenCalledWith(party.roomCode);
+    expect(onClosed).toHaveBeenCalledWith(party.roomCode, null);
   });
 
   it('keeps the host when they come back within grace', () => {

@@ -13,12 +13,16 @@ and nothing to download.
    If the card is not there, use the browser menu (⋮) → **Install app** or
    **Add to Home screen**.
 
-**iPhone and iPad (Safari)**
+**iPhone and iPad**
 
-1. Open the Bingo Party link in Safari.
-2. Tap **Share**, then **Add to Home Screen**.
+No iOS browser offers a one-tap install, so the lobby shows the steps for the
+browser in use until the hint is dismissed (×):
 
-The lobby shows this as a hint on iPhone/iPad until it is dismissed (×).
+- Safari: **Share** (on iOS 26 it sits behind the ••• button), then **Add to Home Screen**.
+- Chrome: the **Share** icon in the address bar, then **Add to Home Screen**.
+- Firefox: the **Share** icon in the address bar (or the menu, then Share), then **Add to Home Screen**.
+- Edge: the ••• menu at the bottom, then **Share**, then **Add to Home Screen**.
+- In-app browsers (Instagram, Facebook, the Google app, …): open the page in Safari first.
 
 Both the card and the hint are hidden once the app runs from the home screen.
 

@@ -150,35 +150,17 @@ export function getOrCreateDeviceId(storage: Pick<Storage, 'getItem' | 'setItem'
 
 /**
  * Why the server took this account out of a party (`party:removed`'s
- * `reason`). 'gone' is the client's own: after a reconnect the server said we
+ * `reason`). 'hostClosed' is the host closing the party; 'closed' is the room
+ * closing by itself (everyone left or went quiet). 'gone' is the client's own: after a reconnect the server said we
  * no longer have a seat in the room on screen (`party:rejoin`): it closed,
  * our seat was freed or we were kicked while offline, or it did not survive a
  * restart.
  */
-export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed' | 'gone';
+export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed' | 'hostClosed' | 'gone';
 
-const REMOVAL_REASONS: readonly string[] = ['restart', 'ended', 'timeout', 'kicked', 'closed', 'gone'];
+const REMOVAL_REASONS: readonly string[] = ['restart', 'ended', 'timeout', 'kicked', 'closed', 'hostClosed', 'gone'];
 
 /** The reason, if it's one this client knows; anything else is shown as a plain "no longer in that party". */
 export function toRemovalReason(reason: unknown): RemovalReason | null {
   return typeof reason === 'string' && REMOVAL_REASONS.includes(reason) ? (reason as RemovalReason) : null;
-}
-
-export function removalMessage(reason: string | undefined): string {
-  switch (reason) {
-    case 'restart':
-      return 'Removed: the game restarted.';
-    case 'ended':
-      return 'Removed: the host ended the game.';
-    case 'timeout':
-      return 'Removed: you timed out.';
-    case 'kicked':
-      return 'Removed: the host removed you from the party.';
-    case 'closed':
-      return 'Removed: the party was closed.';
-    case 'gone':
-      return 'You are no longer in that room.';
-    default:
-      return 'You are no longer in that party.';
-  }
 }

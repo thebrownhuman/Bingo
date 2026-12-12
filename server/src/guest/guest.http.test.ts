@@ -90,7 +90,7 @@ async function request(method: string, url: string, { token, body, ip }: { token
   return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
 }
 
-const mint = (roomCode: unknown, displayName: unknown, ip = nextIp()) => request('POST', '/api/guest/join', { body: { roomCode, displayName }, ip });
+const mint = (roomCode: unknown, displayName: unknown, ip: string = nextIp()) => request('POST', '/api/guest/join', { body: { roomCode, displayName }, ip });
 
 function room(maxPlayers?: number) {
   seq += 1;
@@ -124,6 +124,20 @@ describe('POST /api/guest/join', () => {
     expect((await mint('ZZZZ', 'Visitor')).status).toBe(404);
     expect((await mint(undefined, 'Visitor')).status).toBe(404);
     expect((await mint({ $ne: null }, 'Visitor')).status).toBe(404);
+  });
+
+  it('refuses a room its host closed, saying so, and a pass minted before stops working', async () => {
+    const party = room();
+    const before = await mint(party.roomCode, 'Early');
+    expect(before.status).toBe(200);
+    engine.closeByHost(party.roomCode, party.adminUserId);
+    const reply = await mint(party.roomCode, 'Visitor');
+    expect(reply.status).toBe(404);
+    expect(reply.body.error.message).toBe('This party was closed.');
+    // The earlier pass names a room that no longer exists.
+    const { partyStore } = await import('../party/party.store');
+    const pass = guestTokens.verify(before.body.token)!;
+    expect(partyStore.get(pass.roomCode)).toBeUndefined();
   });
 
   it('refuses a room whose game has started', async () => {
@@ -183,27 +197,90 @@ describe('POST /api/guest/join', () => {
     expect(reply.body.error.message).toMatch(/^Name must be 2-20 characters/);
   });
 
-  it('rate-limits per client IP: 20 tries per 15 minutes, good or bad', async () => {
+  it('rate-limits failed room codes per client IP: 10 per 15 minutes, then 429 for every try', async () => {
     const party = room();
     const ip = nextIp();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 10; i++) {
       expect((await mint('ZZZZ', 'Visitor', ip)).status).toBe(404);
     }
+    // Even a good code is refused now, and so is a bad name: nothing is looked up.
     const limited = await mint(party.roomCode, 'Visitor', ip);
     expect(limited.status).toBe(429);
+    expect(limited.body.error.message).toBe('Too many tries. Wait a few minutes.');
     expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await mint(party.roomCode, 'x', ip)).status).toBe(429);
     // Someone else is not affected.
     expect((await mint(party.roomCode, 'Visitor')).status).toBe(200);
+  });
+
+  it('counts unknown, started, full and malformed codes alike', async () => {
+    const ip = nextIp();
+    const started = room();
+    engine.joinParty(started.roomCode, 'bob-count', 'BOB', 'player');
+    for (const id of started.players.keys()) {
+      engine.randomizeLayout(started.roomCode, id);
+      engine.setReady(started.roomCode, id);
+    }
+    engine.startGame(started.roomCode, started.adminUserId);
+    const full = room(2);
+    engine.joinParty(full.roomCode, 'bob-count-full', 'BOB', 'player');
+    const codes: unknown[] = ['ZZZZ', started.roomCode, full.roomCode, 'O0I1', 'TOOLONG', '', 42, null, undefined, { $ne: null }];
+    for (const code of codes) {
+      const reply = await mint(code, 'Visitor', ip);
+      expect(reply.status).toBe(404);
+      expect(reply.body.error.message).toBe('Room not found or not joinable.');
+    }
+    expect((await mint(room().roomCode, 'Visitor', ip)).status).toBe(429);
+  });
+
+  it('never counts a successful join, so a whole party behind one address gets in', async () => {
+    const ip = nextIp();
+    for (let i = 0; i < 30; i++) {
+      expect((await mint(room().roomCode, 'Visitor', ip)).status).toBe(200);
+    }
+    for (let i = 0; i < 9; i++) {
+      expect((await mint('ZZZZ', 'Visitor', ip)).status).toBe(404);
+    }
+    expect((await mint(room().roomCode, 'Visitor', ip)).status).toBe(200);
+    expect((await mint('ZZZZ', 'Visitor', ip)).status).toBe(404);
+    expect((await mint(room().roomCode, 'Visitor', ip)).status).toBe(429);
+  });
+
+  it('does not count name problems on a good code (bad, bot-style or taken names)', async () => {
+    const party = room();
+    const ip = nextIp();
+    const hostName = party.players.get(party.adminUserId)!.displayName;
+    for (let i = 0; i < 5; i++) {
+      expect((await mint(party.roomCode, 'x', ip)).status).toBe(400);
+      expect((await mint(party.roomCode, 'Bot 3', ip)).status).toBe(400);
+      expect((await mint(party.roomCode, hostName, ip)).status).toBe(409);
+    }
+    expect((await mint(party.roomCode, 'Visitor', ip)).status).toBe(200);
+  });
+
+  it('rate-limits per device id too, across addresses', async () => {
+    const party = room();
+    const withDevice = (roomCode: string, deviceId: string, ip = nextIp()) =>
+      request('POST', '/api/guest/join', { body: { roomCode, displayName: 'Visitor', deviceId }, ip });
+    for (let i = 0; i < 10; i++) {
+      expect((await withDevice('ZZZZ', 'hopping-browser')).status).toBe(404);
+    }
+    const limited = await withDevice(party.roomCode, 'hopping-browser');
+    expect(limited.status).toBe(429);
+    expect(limited.body.error.message).toBe('Too many tries. Wait a few minutes.');
+    // Another browser on a fresh address is fine.
+    expect((await withDevice(party.roomCode, 'other-browser')).status).toBe(200);
   });
 
   it('keys the limit on the address the proxy saw, not a client-supplied X-Forwarded-For prefix', async () => {
     const party = room();
     const proxySaw = nextIp();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 10; i++) {
       expect((await mint('ZZZZ', 'Visitor', `198.51.100.${i}, ${proxySaw}`)).status).toBe(404);
     }
     expect((await mint(party.roomCode, 'Visitor', `198.51.100.250, ${proxySaw}`)).status).toBe(429);
   });
+
 });
 
 describe('a guest pass on the REST routes', () => {

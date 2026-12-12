@@ -29,6 +29,15 @@ import {
   parseSettingsPatch,
   turnTimeoutFor,
 } from '../party/room.settings';
+import {
+  CLOSE_HOST_ONLY_ERROR,
+  PARTY_CLOSED_ERROR,
+  TRANSFER_HOST_ONLY_ERROR,
+  TRANSFER_MISSING_ERROR,
+  TRANSFER_SELF_ERROR,
+  describeHostTransfer,
+  hostTransferBlock,
+} from '../party/host.controls';
 
 export const DISCONNECT_GRACE_MS = 30_000;
 /** If no heartbeat ping arrives within this window, treat the player as disconnected even though their socket never fired a "disconnect" event (e.g. a phone screen turning off can leave the socket half-open for a long time). Client pings every 2s, so this tolerates a couple of missed beats before flipping. */
@@ -64,7 +73,19 @@ export const JOIN_ERROR = 'Room not found or not joinable.';
 export const QUIT_REJOIN_ERROR = "You left this game or were removed from it. You can join this room again once the game ends.";
 
 /** Why a player was taken out of a party; sent to them as `party:removed`'s `reason`. 'ended': the host ended the game (`game:end`). */
-export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed';
+/** 'closed': the room closed by itself (emptied, abandoned, expired); 'hostClosed': the host pressed Close party. */
+export type RemovalReason = 'restart' | 'ended' | 'timeout' | 'kicked' | 'closed' | 'hostClosed';
+
+/** Who closed a room with Close party; null when it closed by itself. */
+export interface ClosedBy {
+  userId: string;
+  displayName: string;
+}
+
+/** What `party:join` (and the guest pass route) answer for a code with no room: a host-closed room says so. */
+export function missingRoomError(roomCode: unknown): string {
+  return partyStore.closedInfo(roomCode) ? PARTY_CLOSED_ERROR : JOIN_ERROR;
+}
 
 export interface Timing {
   disconnectGraceMs: number;
@@ -103,7 +124,7 @@ const turnDeadlines = new Map<string, number>();
 const abandonTimers = new Map<string, NodeJS.Timeout>();
 
 type StateChangeListener = (party: PartyState) => void;
-type PartyClosedListener = (roomCode: string) => void;
+type PartyClosedListener = (roomCode: string, closedBy: ClosedBy | null) => void;
 type PlayerRemovedListener = (roomCode: string, userId: string, reason: RemovalReason) => void;
 /** A line for people in the room (`party:notice`): to `userIds` only, or everyone when null. */
 type NoticeListener = (roomCode: string, message: string, userIds: string[] | null) => void;
@@ -153,9 +174,9 @@ function emitStateChange(party: PartyState): void {
   for (const o of [...observers]) if (o.stateChange) callSafely('stateChange', () => o.stateChange!(party));
 }
 
-function emitPartyClosed(roomCode: string): void {
-  if (partyClosedListener) callSafely('partyClosed', () => partyClosedListener!(roomCode));
-  for (const o of [...observers]) if (o.partyClosed) callSafely('partyClosed', () => o.partyClosed!(roomCode));
+function emitPartyClosed(roomCode: string, closedBy: ClosedBy | null): void {
+  if (partyClosedListener) callSafely('partyClosed', () => partyClosedListener!(roomCode, closedBy));
+  for (const o of [...observers]) if (o.partyClosed) callSafely('partyClosed', () => o.partyClosed!(roomCode, closedBy));
 }
 
 export class GameError extends Error {}
@@ -381,7 +402,7 @@ export const gameEngine = {
     const botLevel: BotLevel | null = options.bot ?? (isBotId(userId) ? 'normal' : null);
     const guest = botLevel === null && (options.guest === true || isGuestId(userId));
     const party = partyStore.get(roomCode);
-    if (!party) throw new GameError(JOIN_ERROR);
+    if (!party) throw new GameError(missingRoomError(roomCode));
     this.assertNotInOtherParty(userId, party.roomCode);
     const existing = party.players.get(userId);
     if (party.status !== 'setup' && !existing) throw new GameError(JOIN_ERROR);
@@ -486,6 +507,48 @@ export const gameEngine = {
     const message = describeSettingsChange(hostName, before, told);
     const others = [...party.players.values()].filter((p) => p.userId !== requesterUserId && isHuman(p)).map((p) => p.userId);
     if (message && others.length > 0) emitNotice(party.roomCode, message, others);
+    return party;
+  },
+
+  /**
+   * Make host: the host hands the role to another seated account, in setup,
+   * mid-game or on the results screen. The target must be here and still
+   * playing: never a guest, a bot, someone who quit or was kicked, or an
+   * away player (see `hostTransferBlock`). The old host stays as a player.
+   * Everyone hears "Ben made Maya the host." The new host has every host
+   * power at once; the room snapshot picks the change up on its next flush.
+   */
+  transferHost(roomCode: string, requesterUserId: string, targetUserId: unknown): PartyState {
+    const party = this.requireParty(roomCode);
+    if (!isHost(party, requesterUserId)) throw new GameError(TRANSFER_HOST_ONLY_ERROR);
+    if (targetUserId === requesterUserId) throw new GameError(TRANSFER_SELF_ERROR);
+    const target = typeof targetUserId === 'string' ? party.players.get(targetUserId) : undefined;
+    if (!target) throw new GameError(TRANSFER_MISSING_ERROR);
+    const blocked = hostTransferBlock(target);
+    if (blocked) throw new GameError(blocked);
+    const fromName = party.players.get(requesterUserId)?.displayName ?? 'The host';
+    party.adminUserId = target.userId;
+    touchActivity(party, requesterUserId);
+    emitNotice(party.roomCode, describeHostTransfer(fromName, target.displayName));
+    return party;
+  },
+
+  /**
+   * Close party: the host removes the room for everyone, in any phase. A
+   * game in progress just stops: no winner, and nothing is written to
+   * anyone's stats, history or leaderboard (a loss already recorded for an
+   * earlier quit stays). Bots are released through `partyClosed`, the code
+   * is remembered as closed for 2 hours or until the server restarts
+   * (`partyStore.markClosed`), and the snapshot is
+   * deleted on the next flush. Guest passes for the room stop working with
+   * it, since a pass only fits a room that still exists.
+   */
+  closeByHost(roomCode: string, requesterUserId: string): PartyState {
+    const party = this.requireParty(roomCode);
+    if (!isHost(party, requesterUserId)) throw new GameError(CLOSE_HOST_ONLY_ERROR);
+    const displayName = party.players.get(requesterUserId)?.displayName ?? 'The host';
+    partyStore.markClosed(party.roomCode, requesterUserId, displayName);
+    this.closeParty(party, { userId: requesterUserId, displayName });
     return party;
   },
 
@@ -868,15 +931,19 @@ export const gameEngine = {
     if (nextHost) party.adminUserId = nextHost.userId;
   },
 
-  /** Removes the party and every timer tied to it, then tells the socket layer. */
-  closeParty(party: PartyState): void {
+  /**
+   * Removes the party and every timer tied to it, then tells the socket
+   * layer. Records nothing: a game in progress ends with no winner.
+   * `closedBy` is set only for the host's Close party.
+   */
+  closeParty(party: PartyState, closedBy: ClosedBy | null = null): void {
     // Idempotent: several paths (host hand-off, timers, the TTL sweep) can reach here for the same party.
     if (partyStore.get(party.roomCode) !== party) return;
     this.clearTurnTimer(party.roomCode);
     this.clearAbandonTimer(party.roomCode);
     for (const userId of party.players.keys()) this.clearDisconnectTimer(party.roomCode, userId);
     partyStore.remove(party.roomCode);
-    emitPartyClosed(party.roomCode);
+    emitPartyClosed(party.roomCode, closedBy);
   },
 
   /**
@@ -1021,7 +1088,7 @@ export const gameEngine = {
 
   requireParty(roomCode: string): PartyState {
     const party = partyStore.get(roomCode);
-    if (!party) throw new GameError('Room not found.');
+    if (!party) throw new GameError(partyStore.closedInfo(roomCode) ? PARTY_CLOSED_ERROR : 'Room not found.');
     return party;
   },
 
@@ -1342,7 +1409,7 @@ export const gameEngine = {
   },
 
   /** Registered once by the socket layer; called with the room code whenever a party is closed. */
-  onPartyClosed(listener: (roomCode: string) => void): void {
+  onPartyClosed(listener: PartyClosedListener): void {
     partyClosedListener = listener;
   },
 

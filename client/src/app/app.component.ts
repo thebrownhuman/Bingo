@@ -9,6 +9,7 @@ import { GUEST_PASS_ENDED_MESSAGE, SESSION_EXPIRED_MESSAGE } from './core/socket
 import type { ConflictChoice, RemovalChoice } from './core/session-dialogs.component';
 import { AppDialog } from './ui/app-dialog.service';
 import { ToastHostComponent } from './ui/toast-host.component';
+import { ToastService } from './ui/toast.service';
 
 @Component({
   selector: 'app-root',
@@ -22,6 +23,7 @@ export class AppComponent {
   private flash = inject(FlashService);
   private dialogs = inject(AppDialog);
   private pendingTasks = inject(PendingTasks);
+  private toasts = inject(ToastService);
 
   private conflictRef: DialogRef<ConflictChoice> | null = null;
   private revokedRef: DialogRef<void> | null = null;
@@ -63,6 +65,11 @@ export class AppComponent {
           // A guest's pass ends with the room they were in: say why on its join screen.
           if (guest) {
             this.endGuestSession(m.guestRemovalMessage(removal));
+            return;
+          }
+          // The host closed the party: nothing to rejoin, so a toast in the lobby says it.
+          if (m.toastRemoval(removal, this.toasts)) {
+            this.socket.acknowledgeRemoved();
             return;
           }
           const ref = this.dialogs.open<RemovalChoice>(m.PartyRemovedDialogComponent, { data: removal });
