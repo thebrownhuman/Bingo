@@ -57,7 +57,8 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
     .game .timer,.game .pausebadge{width:44px;height:44px}
     .game .timer::before{inset:5px}
     .game .timer span{font-size:17px}
-    @media (max-height:600px){.game .turn{height:54px}.game .turn__s{-webkit-line-clamp:1}}
+    /* Short phones: a smaller heading, but the line under it keeps its two lines ("X lost connection…"). */
+    @media (max-height:600px){.game .turn{height:56px;padding-block:2px}.game .turn__h{font-size:17px}}
     @media (min-height:561px){@container app (min-width:880px){
       .game .turn{height:auto;flex-direction:column;align-items:flex-start;padding:16px}
       .game .turn .avatar{--size:40px}
