@@ -1,12 +1,20 @@
 import { TestBed } from '@angular/core/testing';
 import { BROWSER_WINDOW } from './browser-window';
-import { InstallPromptService, isIos } from './install-prompt.service';
+import { InstallPromptService, iosBrowser, isIos } from './install-prompt.service';
 import { FakeWindowOptions, fakeWindow } from './testing/fake-window';
 
 const IPHONE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
 const MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';
 const KEY = 'bingo-party-ios-install-hint';
+const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+const CHROME_IOS_UA = `${IOS} CriOS/143.0.7499.92 Mobile/15E148 Safari/604.1`;
+const FIREFOX_IOS_UA = `${IOS} FxiOS/146.0 Mobile/15E148 Safari/605.1.15`;
+const EDGE_IOS_UA = `${IOS} Version/26.0 EdgiOS/143.3650.80 Mobile/15E148 Safari/605.1.15`;
+const SAFARI_26_UA = `${IOS} Version/26.1 Mobile/15E148 Safari/604.1`;
+const INSTAGRAM_UA = `${IOS} Mobile/15E148 Instagram 407.0.0.0.0 (iPhone16,2; iOS 26_1; en_US)`;
+const FACEBOOK_UA = `${IOS} Mobile/15E148 [FBAN/FBIOS;FBAV/530.0.0.0;FBBV/1;FBDV/iPhone16,2;FBMD/iPhone;FBSN/iOS;FBSV/26.1]`;
+const GOOGLE_APP_UA = `${IOS} GSA/400.0.0 Mobile/15E148 Safari/604.1`;
 
 function promptEvent(outcome: 'accepted' | 'dismissed' = 'accepted') {
   const event = new Event('beforeinstallprompt', { cancelable: true });
@@ -94,5 +102,24 @@ describe('InstallPromptService', () => {
     expect(isIos({ userAgent: IPHONE_UA, maxTouchPoints: 5 } as Navigator)).toBeTrue();
     expect(isIos({ userAgent: MAC_UA, maxTouchPoints: 5 } as Navigator)).withContext('iPadOS').toBeTrue();
     expect(isIos({ userAgent: MAC_UA, maxTouchPoints: 0 } as Navigator)).withContext('Mac').toBeFalse();
+  });
+
+  it('tells the iOS browsers apart for the hint', () => {
+    expect(iosBrowser(IPHONE_UA)).toBe('safari');
+    expect(iosBrowser(SAFARI_26_UA)).toBe('safari');
+    expect(iosBrowser(MAC_UA)).withContext('iPad asking for the desktop site').toBe('safari');
+    expect(iosBrowser(CHROME_IOS_UA)).toBe('chrome');
+    expect(iosBrowser(FIREFOX_IOS_UA)).toBe('firefox');
+    expect(iosBrowser(EDGE_IOS_UA)).toBe('edge');
+    expect(iosBrowser(INSTAGRAM_UA)).toBe('other');
+    expect(iosBrowser(FACEBOOK_UA)).toBe('other');
+    expect(iosBrowser(GOOGLE_APP_UA)).toBe('other');
+    expect(iosBrowser('')).toBe('other');
+  });
+
+  it('shows the hint in Chrome on iPhone too, worded for Chrome', () => {
+    const { svc } = setup({ userAgent: CHROME_IOS_UA });
+    expect(svc.showIosHint()).toBeTrue();
+    expect(svc.iosBrowser).toBe('chrome');
   });
 });

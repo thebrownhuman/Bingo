@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { InstallPromptService } from '../../core/install-prompt.service';
+import { InstallPromptService, IosBrowser } from '../../core/install-prompt.service';
 import { IconComponent } from '../../ui/icon.component';
 
 /**
  * Lobby card that puts Bingo Party on the home screen: an "Install app"
  * button where the browser offers it (Android, desktop Chrome), or a
- * dismissible Share → Add to Home Screen hint on iPhone/iPad. Renders
+ * dismissible Add to Home Screen hint on iPhone/iPad, worded for the
+ * browser in use (Safari, Chrome, Firefox, Edge, or a generic line). Renders
  * nothing when the app already runs from the home screen.
  */
 @Component({
@@ -35,9 +36,12 @@ import { IconComponent } from '../../ui/icon.component';
             <svg icon="x" />
           </button>
         </div>
-        <p class="card__sub">
-          Tap Share <svg icon="share" class="ic--sm install__share" /> then <strong>Add to Home Screen</strong>.
-          Bingo Party then opens full screen, like an app.
+        <p class="card__sub js-ios-steps">
+          @let steps = iosSteps[prompt.iosBrowser];
+          {{ steps[0] }} <svg icon="share" class="ic--sm install__share" />{{ steps[1] }} <strong>Add to Home Screen</strong>.
+          @if (prompt.iosBrowser !== 'other') {
+            Bingo Party then opens full screen, like an app.
+          }
         </p>
       </section>
     }
@@ -45,4 +49,22 @@ import { IconComponent } from '../../ui/icon.component';
 })
 export class InstallAppComponent {
   protected readonly prompt = inject(InstallPromptService);
+  protected readonly iosSteps = IOS_STEPS;
 }
+
+/**
+ * Add to Home Screen steps per iOS browser, as [text before the share icon, text after it].
+ * None of them can install in one tap (no `beforeinstallprompt` on iOS).
+ * - Safari: Share is in the toolbar up to iOS 18; on iOS 26 it sits behind the ••• button.
+ * - Chrome (CriOS): the share icon is in the address bar.
+ * - Firefox (FxiOS): the share icon is in the address bar, also reachable from the menu.
+ * - Edge (EdgiOS): the ••• menu at the bottom, then Share.
+ * - Anything else (in-app browsers): open the page in Safari first.
+ */
+const IOS_STEPS: Record<IosBrowser, readonly [string, string]> = {
+  safari: ['Tap Share', " (on newer iPhones it's under the ••• button), then"],
+  chrome: ['Tap Share', ' in the address bar, then'],
+  firefox: ['Tap Share', ' in the address bar (or the menu, then Share), then'],
+  edge: ['Tap the menu (•••) at the bottom, then Share', ', then'],
+  other: ['To add it to your home screen, open this page in Safari, then tap Share', ' and'],
+};
