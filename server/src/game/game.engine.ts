@@ -241,12 +241,6 @@ function emptyLayout(): (number | null)[] {
 }
 
 /**
- * recordGame saves in the background and logs its own disk errors; this
- * guard is a backstop so nothing there can ever take a game, or the process,
- * down with it. Guests and bots have no account, so nothing is ever written
- * for them, and a practice game (any bot seated) is written for nobody.
- */
-/**
  * Why a call from someone whose turn it isn't was too late, when it was: the
  * turn they tapped in was already auto-called for them (the client only
  * offers taps on your own turn, so a tap that lands off-turn raced that).
@@ -257,6 +251,12 @@ function lateCallError(party: PartyState, userId: string): string | null {
   return mine?.auto ? `Too late: your time ran out and ${mine.number} was called for you.` : null;
 }
 
+/**
+ * recordGame saves in the background and logs its own disk errors; this
+ * guard is a backstop so nothing there can ever take a game, or the process,
+ * down with it. Guests and bots have no account, so nothing is ever written
+ * for them, and a practice game (any bot seated) is written for nobody.
+ */
 function safeRecordGame(party: PartyState, player: PlayerState, record: Parameters<typeof userStore.recordGame>[1]): void {
   if (isGuestSeat(player) || isBotSeat(player) || isPracticeGame(party)) return;
   const userId = player.userId;
