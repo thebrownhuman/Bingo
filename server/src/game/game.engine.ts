@@ -521,7 +521,8 @@ export const gameEngine = {
    * game in progress just stops: no winner, and nothing is written to
    * anyone's stats, history or leaderboard (a loss already recorded for an
    * earlier quit stays). Bots are released through `partyClosed`, the code
-   * is remembered as closed (`partyStore.markClosed`), and the snapshot is
+   * is remembered as closed for 2 hours or until the server restarts
+   * (`partyStore.markClosed`), and the snapshot is
    * deleted on the next flush. Guest passes for the room stop working with
    * it, since a pass only fits a room that still exists.
    */

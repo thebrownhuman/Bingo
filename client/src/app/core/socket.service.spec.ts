@@ -254,6 +254,17 @@ describe('SocketService', () => {
         expect(svc.liveRoomCode()).toBeNull();
       });
 
+      it('gives the host-closed notice, with the name the server sends, when the host closed it while we were offline', async () => {
+        const fire = listen(() => Promise.resolve({ ok: true, present: false, closed: true, by: 'Ben', message: 'This party was closed.' }));
+        svc.enterRoom('ABCD');
+        svc.state.set(roomState('ABCD'));
+        svc.liveRoomCode.set('ABCD');
+        await reconnect(fire);
+        expect(svc.removed()).toEqual({ roomCode: 'ABCD', reason: 'hostClosed', hostName: 'Ben' });
+        expect(svc.state()).toBeNull();
+        expect(svc.liveRoomCode()).toBeNull();
+      });
+
       it('changes nothing when the rejoin ack fails (older server, timeout)', async () => {
         const fire = listen(() => Promise.reject(new Error('operation has timed out')));
         svc.enterRoom('ABCD');

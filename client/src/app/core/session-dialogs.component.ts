@@ -92,7 +92,7 @@ export function removalCopy(removal: PartyRemoval): RemovalCopy {
       };
     case 'hostClosed':
       return {
-        title: `${host} closed the party`,
+        title: removal.hostName ? `${removal.hostName} closed the party` : 'This party was closed',
         body: `${Room} is closed. An unfinished game there counts as neither a win nor a loss.`,
         canRejoin: false,
       };

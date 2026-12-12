@@ -37,7 +37,10 @@ describe('a party the host closed', () => {
     expect(toasts.info).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to "The host" without a name', () => {
-    expect(removalCopy({ ...closed, hostName: null }).title).toBe('The host closed the party');
+  it('says "This party was closed" without a name', () => {
+    expect(removalCopy({ ...closed, hostName: null }).title).toBe('This party was closed');
+    const toasts = jasmine.createSpyObj<ToastService>('ToastService', ['info']);
+    toastRemoval({ ...closed, hostName: null }, toasts);
+    expect(toasts.info).toHaveBeenCalledOnceWith('This party was closed.', jasmine.objectContaining({ icon: 'x' }));
   });
 });

@@ -230,7 +230,9 @@ export class SocketService {
    * so it puts this socket back in the room and pushes its state; if not
    * (closed while we were offline, expired across a server restart, removed
    * while we were away), the room is dropped with a 'gone' notice, which
-   * sends the app to the lobby. A failed ack (old server, timeout) changes
+   * sends the app to the lobby. A room the host closed answers `closed: true`
+   * and the host's name (`by`): that gets the same notice as players who saw
+   * it close. A failed ack (old server, timeout) changes
    * nothing: presence pings keep trying to bring the room back.
    */
   private async rejoinActiveRoom(): Promise<void> {
@@ -239,7 +241,8 @@ export class SocketService {
     const ack = await this.emitWithAck('party:rejoin', { roomCode: code });
     if (!ack.ok || ack['present'] !== false) return;
     if (this.activeRoomCode !== code) return; // moved on while we were asking
-    this.markRemoved(code, 'gone');
+    const by = ack['by'];
+    this.markRemoved(code, ack['closed'] === true ? 'hostClosed' : 'gone', typeof by === 'string' ? by : null);
   }
 
   /** The room screen calls this on entry so only that room's state is accepted from now on. */

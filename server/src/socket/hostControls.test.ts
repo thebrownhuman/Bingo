@@ -256,6 +256,19 @@ describe('party:close', () => {
     await waitUntil(() => ben.states.length > before, 'host still hears the room');
   });
 
+  it('a player offline when the host closed it hears who closed it on reconnect', async () => {
+    const ben = await connect('Ben');
+    const maya = await connect('Maya');
+    const roomCode = await partyOf(ben, maya);
+    maya.close();
+    expect((await ben.emit('party:close', { roomCode })).ok).toBe(true);
+    const back = await connectWith(maya.userId, jwt.sign({ userId: maya.userId, username: maya.userId, displayName: 'Maya', role: 'player' }, secret));
+    expect(await back.emit('party:rejoin', { roomCode })).toEqual({ ok: true, present: false, closed: true, by: name(ben), message: PARTY_CLOSED_ERROR });
+    // Once the record is gone (2 hours, or a server restart) the code is just not found.
+    partyStore.clear();
+    expect(await back.emit('party:rejoin', { roomCode })).toEqual({ ok: true, present: false });
+  });
+
   it('afterwards: join and rejoin say the party was closed, and a presence ping cannot revive it', async () => {
     const ben = await connect('Ben');
     const maya = await connect('Maya');
@@ -266,7 +279,7 @@ describe('party:close', () => {
     const zed = await connect('Zed');
     expect(await zed.emit('party:join', { roomCode })).toEqual({ ok: false, error: PARTY_CLOSED_ERROR });
     expect(await maya.emit('party:join', { roomCode })).toEqual({ ok: false, error: PARTY_CLOSED_ERROR });
-    expect(await maya.emit('party:rejoin', { roomCode })).toEqual({ ok: true, present: false, closed: true, message: PARTY_CLOSED_ERROR });
+    expect(await maya.emit('party:rejoin', { roomCode })).toEqual({ ok: true, present: false, closed: true, by: name(ben), message: PARTY_CLOSED_ERROR });
     maya.socket.emit('presence:ping', { roomCode });
     ben.socket.emit('presence:ping', {});
     await sleep(100);

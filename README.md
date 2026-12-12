@@ -26,7 +26,9 @@ design export the visual language was pulled from.
   - **Close party** ends any game in progress with no winner (nothing saved to stats,
     history or the leaderboard) and removes the room for everyone: account players land
     in the lobby told who closed it, guests see a closed screen and their passes end, and
-    the code answers "This party was closed." for two hours (it is not reused meanwhile).
+    the code answers "This party was closed." (and is not reused) for 2 hours, or until
+    the server restarts; after that it is just an unknown room code. A player who was
+    offline when it closed gets the same notice when they reconnect.
   - Both live in the room menu's Host section (Make host is also a crown button on each
     eligible player in the players list). Host actions share a per-account rate limit.
 - **Dropped connections:** a player who loses connection has a 30 s grace to come back.

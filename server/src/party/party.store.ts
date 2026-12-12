@@ -7,7 +7,9 @@ const parties = new Map<string, PartyState>();
 /**
  * How long a room a host closed is remembered: its old invite link and any
  * client still holding the code hear "This party was closed.", and the code
- * isn't handed to a new room in that time. Kept in memory only.
+ * isn't handed to a new room in that time. Kept in process memory only, on
+ * purpose: a server restart forgets every record, and the code then just
+ * answers "room not found". So: for 2 hours, or until the server restarts.
  */
 export const CLOSED_ROOM_MEMORY_MS = 2 * 60 * 60_000;
 /** At most this many closed rooms are remembered; the oldest is forgotten first. */
@@ -89,7 +91,8 @@ export const partyStore = {
     parties.set(party.roomCode, party);
   },
   /**
-   * Remembers that the host closed this room (see CLOSED_ROOM_MEMORY_MS).
+   * Remembers that the host closed this room, for 2 hours or until the
+   * server restarts (see CLOSED_ROOM_MEMORY_MS).
    * Call before the room is removed.
    */
   markClosed(roomCode: string, byUserId: string, byName: string, now: number = Date.now()): void {
@@ -103,8 +106,8 @@ export const partyStore = {
   },
   /**
    * The record of a host closing this code, if that is why no room has it.
-   * Undefined while a room holds the code, for a code nobody closed, and
-   * once the memory has expired.
+   * Undefined while a room holds the code, for a code nobody closed, once
+   * the memory has expired (2 hours), and after a server restart.
    */
   closedInfo(roomCode: unknown, now: number = Date.now()): ClosedRoom | undefined {
     if (typeof roomCode !== 'string') return undefined;

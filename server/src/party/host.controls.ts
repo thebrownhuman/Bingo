@@ -18,7 +18,10 @@ export const TRANSFER_QUIT_ERROR = 'That player left the game.';
 export const TRANSFER_AWAY_ERROR = 'That player is away right now.';
 
 export const CLOSE_HOST_ONLY_ERROR = 'Only the host can close the party.';
-/** For any action on a code whose room the host closed (see partyStore.closedInfo). */
+/**
+ * For any action on a code whose room the host closed, for 2 hours or until
+ * the server restarts (see partyStore.closedInfo); after that, room not found.
+ */
 export const PARTY_CLOSED_ERROR = 'This party was closed.';
 
 /**

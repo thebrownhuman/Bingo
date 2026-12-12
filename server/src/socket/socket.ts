@@ -597,14 +597,17 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * that quit mid-game (kicked while offline, or quit on another device)
      * no longer counts: putting it back in the room would skip the removal
      * notice it missed.
-     * A room the host closed answers `closed: true` with "This party was closed.".
-     *   emit `party:rejoin` `{ roomCode }`  ack `{ ok: true, present: boolean, closed?: true, message? }`
+     * A room the host closed answers `closed: true`, the closing host's name
+     * as `by`, and "This party was closed." (for 2 hours, or until the server
+     * restarts; after that the code is simply not found: `present: false`).
+     *   emit `party:rejoin` `{ roomCode }`  ack `{ ok: true, present: boolean, closed?: true, by?, message? }`
      */
     onActiveSession('party:rejoin', (payload: { roomCode?: unknown }, ack) => {
       const party = partyStore.get(payload.roomCode);
       const seat = party?.players.get(user.userId);
-      if (!party && partyStore.closedInfo(payload.roomCode)) {
-        ack({ ok: true, present: false, closed: true, message: PARTY_CLOSED_ERROR });
+      const closed = party ? undefined : partyStore.closedInfo(payload.roomCode);
+      if (closed) {
+        ack({ ok: true, present: false, closed: true, by: closed.byName, message: PARTY_CLOSED_ERROR });
         return;
       }
       if (!party || !seat || seat.quit || !guestMayUse(party.roomCode)) {
