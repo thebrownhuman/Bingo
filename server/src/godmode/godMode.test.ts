@@ -44,6 +44,7 @@ import {
   SwapLimiter,
   swapLimiter,
 } from './godMode';
+import { notifyGodModeGranted } from './godModeGrants';
 
 const TEST_TIMING = { disconnectGraceMs: 300, heartbeatTimeoutMs: 2_000, turnTimeoutMs: 60_000, awayTurnDelayMs: 50, abandonedGameMs: 60_000 };
 const TEST_RATE_LIMITS = { eventBurst: 10_000, eventsPerSec: 10_000, joinBurst: 10_000, joinsPerMin: 10_000 };
@@ -278,6 +279,55 @@ describe('swap power: who and when', () => {
     // The next state it gets no longer carries the field.
     gameEngine.publishStateChange(partyStore.get(roomCode)!);
     await waitUntil(() => !('yourGodMode' in p2.latest()!), 'field gone');
+  });
+
+  it('a grant or revoke mid-game refreshes only that player, and a re-grant starts off', async () => {
+    const host = await connect('host');
+    const p2 = await connect('p');
+    const p3 = await connect('p');
+    const roomCode = await partyOf(host, p2, p3);
+    await startGame(roomCode, host, [host, p2, p3]);
+    await sleep(50);
+    expect('yourGodMode' in p2.latest()!).toBe(false);
+    const others = [host, p3];
+    const heardBefore = others.map((c) => c.heard.length);
+
+    // Granted (what the admin route does after saving): the menu appears at once, off.
+    powers.add(p2.userId);
+    notifyGodModeGranted(p2.userId, true);
+    await waitUntil(() => p2.latest()?.yourGodMode !== undefined, 'granted state');
+    expect(p2.latest()!.yourGodMode).toEqual({ on: false });
+
+    expect((await p2.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    await waitUntil(() => p2.latest()?.yourGodMode?.on === true, 'switched on');
+
+    // Revoked: the field goes and the seat is switched off.
+    powers.delete(p2.userId);
+    notifyGodModeGranted(p2.userId, false);
+    await waitUntil(() => !('yourGodMode' in p2.latest()!), 'revoked state');
+    expect(partyStore.get(roomCode)!.players.get(p2.userId)!.godModeOn).toBeUndefined();
+
+    // Granted again in the same game: back, but off.
+    powers.add(p2.userId);
+    notifyGodModeGranted(p2.userId, true);
+    await waitUntil(() => p2.latest()?.yourGodMode !== undefined, 're-granted state');
+    expect(p2.latest()!.yourGodMode).toEqual({ on: false });
+
+    await sleep(100);
+    // Not one event, of any kind, reached anyone else.
+    others.forEach((c, i) => expect(c.heard.slice(heardBefore[i])).toEqual([]));
+  });
+
+  it('a grant sends nothing to a player who is not in a game in progress', async () => {
+    const host = await connect('host');
+    const p2 = await connect('p');
+    await partyOf(host, p2);
+    await sleep(50);
+    const heard = [host, p2].map((c) => c.heard.length);
+    powers.add(p2.userId);
+    notifyGodModeGranted(p2.userId, true);
+    await sleep(100);
+    [host, p2].forEach((c, i) => expect(c.heard.slice(heard[i])).toEqual([]));
   });
 
   it('needs it switched on for this game, and it starts off in every game', async () => {

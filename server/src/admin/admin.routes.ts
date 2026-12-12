@@ -6,6 +6,7 @@ import { User, isAdminTier } from '../types';
 import { isValidUsername, USERNAME_RULE_MESSAGE } from '../db/username';
 import { newPasswordError } from '../auth/passwordRules';
 import { notifySessionsRevoked } from '../auth/sessionRevocation';
+import { notifyGodModeGranted } from '../godmode/godModeGrants';
 import { asyncRoute } from '../auth/asyncRoute';
 import { passwordHasher } from '../auth/passwordHasher';
 
@@ -139,8 +140,9 @@ adminRouter.post('/users/delete', requireAdmin, (req: AuthedRequest, res) => {
 /**
  * Grants or revokes the in-game swap power ("God mode") for a player account.
  * Admin-tier accounts always have it, so they can't be changed here. Takes
- * effect at once: every swap reads the flag from the store, so a revoke stops
- * a game already in progress.
+ * effect at once: every swap reads the flag from the store, and a player
+ * already in a game is sent a fresh state of their own (only they get it), so
+ * the in-game menu appears or goes away without waiting for the next call.
  *   POST `{ userId, on }`  ->  `{ ok: true, godMode }`
  */
 adminRouter.post(
@@ -169,6 +171,7 @@ adminRouter.post(
       else delete target.godMode;
       try {
         await userStore.upsert(target, { expectTokenVersion: target.tokenVersion });
+        notifyGodModeGranted(target.id, on);
         res.json({ ok: true, godMode: on });
         return;
       } catch (err) {

@@ -15,7 +15,8 @@ import { PushAlerts } from '../push/push.alerts';
 import { PushAlert, pushService } from '../push/push.service';
 import { startPresenceWatchdog } from './presenceWatchdog';
 import { registerReactionHandlers } from './reactions';
-import { registerGodModeHandlers } from '../godmode/godMode';
+import { refreshGodModeGrant, registerGodModeHandlers } from '../godmode/godMode';
+import { onGodModeGranted } from '../godmode/godModeGrants';
 
 /** How often to scan every party for players whose heartbeat has gone stale. Kept well under the heartbeat timeout so "away" shows up within about a second of actually going stale. */
 const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
@@ -208,6 +209,15 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       socket.disconnect(true);
     }
   });
+
+  // An admin granted or revoked God mode: refresh that player's own state in
+  // any game they are playing, so the menu shows or goes. Only their sockets.
+  const stopGodModeGrants = onGodModeGranted((userId, on) =>
+    refreshGodModeGrant(userId, on, (party) => {
+      const state = gameEngine.toPublicState(party, userId);
+      for (const own of socketsForUserInRoom(io, roomOf(party.roomCode), userId)) own.emit('state', state);
+    })
+  );
 
   io.use((socket: AuthedSocket, next) => {
     const token = socket.handshake.auth?.token as string | undefined;
@@ -719,6 +729,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   return () => {
     stopWatchdog();
     stopRevocations();
+    stopGodModeGrants();
     stopPushAlerts();
   };
 }

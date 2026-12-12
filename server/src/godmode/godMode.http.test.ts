@@ -95,6 +95,27 @@ describe('POST /api/admin/users/god-mode', () => {
     expect('godMode' in JSON.parse(fs.readFileSync(path.join(dir, `${pat.username}.json`), 'utf-8'))).toBe(false);
   });
 
+  it('tells the socket layer after each saved change, and not after a refusal', async () => {
+    const { onGodModeGranted } = await import('./godModeGrants');
+    const heard: Array<[string, boolean]> = [];
+    const stop = onGodModeGranted((userId, on) => heard.push([userId, on]));
+    try {
+      const admin = await createUser('adm', 'admin');
+      const pat = await createUser('pat');
+      const token = await tokenOf(admin);
+      await grant(token, pat.id, true);
+      await grant(token, pat.id, false);
+      await grant(token, admin.id, false);
+      await grant(token, 'nobody', true);
+      expect(heard).toEqual([
+        [pat.id, true],
+        [pat.id, false],
+      ]);
+    } finally {
+      stop();
+    }
+  });
+
   it('a super admin can grant it too', async () => {
     const root = await createUser('root', 'super_admin');
     const pat = await createUser('pat');

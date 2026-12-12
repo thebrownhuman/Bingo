@@ -101,6 +101,22 @@ export function holderSeat(userId: string, isGuestSocket: boolean, roomCode: unk
   return { ok: true, party, seat };
 }
 
+/**
+ * After an admin grants or revokes the power: a revoke switches it off in
+ * every room the player sits in (so a re-grant mid-game starts off, like every
+ * game does), and each game in progress they are still playing gets a fresh
+ * state sent to them alone through `sendOwnState`. Nobody else hears anything.
+ */
+export function refreshGodModeGrant(userId: string, on: boolean, sendOwnState: (party: PartyState) => void): void {
+  if (isGuestId(userId)) return;
+  for (const party of partyStore.all()) {
+    const seat = party.players.get(userId);
+    if (!seat || isGuestSeat(seat) || isBotSeat(seat)) continue;
+    if (!on) delete seat.godModeOn;
+    if (party.status === 'in_progress' && !seat.quit) sendOwnState(party);
+  }
+}
+
 export interface GodModeContext {
   /** The connection's `onActiveSession`: active-session check, payload sanitising, per-socket event limit. */
   onActiveSession: (event: string, handler: (payload: any, ack: AckFn) => void) => void;

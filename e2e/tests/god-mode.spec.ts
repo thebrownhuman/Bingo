@@ -77,6 +77,14 @@ test('God mode: granted by an admin, used only in a game, unseen by the others',
   await expect(gameOptions(ben.page)).toHaveCount(0);
   await expect(ava.page.locator('.gm-hint')).toHaveCount(0);
 
+  // Granting Ben mid-game shows him the menu at once; revoking takes it away again.
+  await benSwitch.click();
+  await expect(benSwitch).toBeChecked();
+  await expect(gameOptions(ben.page)).toBeVisible();
+  await benSwitch.click();
+  await expect(benSwitch).not.toBeChecked();
+  await expect(gameOptions(ben.page)).toHaveCount(0);
+
   await playCalls([ava, ben], rig.calls);
   await expect(linesCount(ava.page)).toHaveText('0');
   await expect(linesCount(ben.page)).toHaveText('0');
