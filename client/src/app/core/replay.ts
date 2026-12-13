@@ -1,0 +1,285 @@
+import { BoardLine, LINES_TO_WIN, allLines, completedLines } from './game-rules';
+import { CallRecord, YourReplay } from './models';
+
+/**
+ * "How it ended": a step-by-step replay of your own board through the calls,
+ * and a short coach. Pure functions only (unit tested in replay.spec.ts).
+ * Everything here comes from your own board (`yourReplay`, sent to you alone
+ * once the game is over) and the public call log: never anyone else's board.
+ */
+
+/** Your board after `callsMade` calls: the starting board with every swap made by then. */
+export function boardAfter(replay: YourReplay, callsMade: number): (number | null)[] {
+  const layout = [...replay.initialLayout];
+  for (const swap of replay.moves ?? []) {
+    if (swap.afterCalls > callsMade) continue;
+    [layout[swap.a], layout[swap.b]] = [layout[swap.b], layout[swap.a]];
+  }
+  return layout;
+}
+
+/** One frame of the replay: the board once `callsMade` calls were made. */
+export interface ReplayStep {
+  /** Calls made so far, 0 (the board as the game started) to the number of calls. */
+  callsMade: number;
+  /** The call this step shows, or null on step 0. */
+  call: CallRecord | null;
+  layout: (number | null)[];
+  called: number[];
+  lines: BoardLine[];
+  /** Lines this step finished (none on step 0). */
+  newLines: BoardLine[];
+  lineCount: number;
+}
+
+/**
+ * Where the replay starts: 0, or the number of calls made when a game was
+ * restored after a server restart (`fromCalls`): the board before that is
+ * unknown, so nothing before it is replayed or coached.
+ */
+export function replayStart(replay: YourReplay, calls: readonly unknown[]): number {
+  return Math.min(Math.max(0, Math.floor(replay.fromCalls ?? 0)), calls.length);
+}
+
+/**
+ * Every frame of the replay, from the starting board to the last call. The
+ * first frame is the board before any call, or after `replayStart` calls
+ * (those already marked) for a game resumed after a restart.
+ */
+export function replaySteps(replay: YourReplay, calls: readonly CallRecord[]): ReplayStep[] {
+  const steps: ReplayStep[] = [];
+  const start = replayStart(replay, calls);
+  let previous: BoardLine[] = [];
+  for (let k = start; k <= calls.length; k++) {
+    const layout = boardAfter(replay, k);
+    const called = calls.slice(0, k).map((c) => c.number);
+    const lines = completedLines(layout, called);
+    const before = new Set(previous.map(lineKey));
+    steps.push({
+      callsMade: k,
+      call: k > start ? calls[k - 1] : null,
+      layout,
+      called,
+      lines,
+      newLines: k > start ? lines.filter((l) => !before.has(lineKey(l))) : [],
+      lineCount: Math.min(lines.length, LINES_TO_WIN),
+    });
+    previous = lines;
+  }
+  return steps;
+}
+
+function lineKey(line: BoardLine): string {
+  return line.cells.join(',');
+}
+
+function lineCount(layout: readonly (number | null)[], called: readonly number[]): number {
+  return completedLines(layout, called).length;
+}
+
+export interface CoachInput {
+  replay: YourReplay;
+  calls: readonly CallRecord[];
+  meId: string;
+  /** You are one of the winners. */
+  iWon: boolean;
+}
+
+/** A call of yours that finished no line while another number would have. */
+export interface MissedLine {
+  /** 1-based call number. */
+  callNo: number;
+  called: number;
+  auto: boolean;
+  /** The best number you could have called instead (most lines, then the lowest). */
+  better: number;
+  /** Lines that number would have finished. */
+  lines: number;
+}
+
+/**
+ * Your calls that finished no line while some other number on your board
+ * would have, in call order. An auto-call counts too: it was your turn.
+ */
+export function missedLines(input: CoachInput): MissedLine[] {
+  const missed: MissedLine[] = [];
+  const start = replayStart(input.replay, input.calls);
+  input.calls.forEach((call, i) => {
+    if (call.byUserId !== input.meId || i < start) return;
+    const layout = boardAfter(input.replay, i);
+    const before = input.calls.slice(0, i).map((c) => c.number);
+    const base = lineCount(layout, before);
+    if (lineCount(layout, [...before, call.number]) > base) return;
+    const calledSet = new Set(before);
+    let best: { n: number; gain: number } | null = null;
+    for (const n of layout) {
+      if (n === null || calledSet.has(n) || n === call.number) continue;
+      const gain = lineCount(layout, [...before, n]) - base;
+      if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && n < best.n))) best = { n, gain };
+    }
+    if (best) missed.push({ callNo: i + 1, called: call.number, auto: call.auto, better: best.n, lines: best.gain });
+  });
+  return missed;
+}
+
+/** Where you stood at the end, when you didn't win: your lines, and what your nearest next line still needed. */
+export interface Shortfall {
+  lines: number;
+  /** The call that gave you your last line (0 with no lines). */
+  reachedOnCall: number;
+  /**
+   * Uncalled numbers of your nearest unfinished line, lowest first; or, when
+   * several lines each lacked a single number, those numbers (`anyOf`).
+   */
+  needed: number[];
+  /** Any one of `needed` would have done (several lines each one number short). */
+  anyOf: boolean;
+  /** You had a turn after reaching your lines, so you could have called one of them. */
+  hadTurnAfter: boolean;
+}
+
+export function shortfall(input: CoachInput): Shortfall | null {
+  if (input.iWon) return null;
+  const total = input.calls.length;
+  const layout = boardAfter(input.replay, total);
+  if (layout.some((n) => n === null)) return null;
+  const called = input.calls.map((c) => c.number);
+  const lines = lineCount(layout, called);
+  if (lines >= LINES_TO_WIN) return null;
+  // Before the replay's start the board is unknown: lines already there count from it.
+  const start = replayStart(input.replay, input.calls);
+  let reachedOnCall = lines > 0 ? start : 0;
+  for (let k = total; k > start; k--) {
+    if (lineCount(boardAfter(input.replay, k - 1), called.slice(0, k - 1)) < lines) {
+      reachedOnCall = k;
+      break;
+    }
+  }
+  const calledSet = new Set(called);
+  const open = allLines()
+    .map((line) => line.cells.map((i) => layout[i] as number).filter((n) => !calledSet.has(n)).sort((a, b) => a - b))
+    .filter((o) => o.length > 0);
+  if (!open.length) return null;
+  const fewest = Math.min(...open.map((o) => o.length));
+  const nearest = open.filter((o) => o.length === fewest);
+  const anyOf = fewest === 1 && nearest.length > 1;
+  const needed = anyOf
+    ? [...new Set(nearest.map((o) => o[0]))].sort((a, b) => a - b)
+    : nearest.sort((a, b) => a[0] - b[0] || a.join().localeCompare(b.join()))[0];
+  const hadTurnAfter = input.calls.some((c, i) => i + 1 > reachedOnCall && c.byUserId === input.meId);
+  return { lines, reachedOnCall, needed, anyOf: anyOf && needed.length > 1, hadTurnAfter };
+}
+
+/** The 12 lines as cell sets, and every way to pick 5 of them (792), worked out once. */
+const LINE_CELLS = allLines().map((l) => l.cells);
+const FIVE_LINE_SETS: number[][] = (() => {
+  const sets: number[][] = [];
+  const pick = (start: number, chosen: number[]) => {
+    if (chosen.length === LINES_TO_WIN) {
+      sets.push([...new Set(chosen.flatMap((l) => LINE_CELLS[l]))]);
+      return;
+    }
+    for (let l = start; l < LINE_CELLS.length; l++) pick(l + 1, [...chosen, l]);
+  };
+  pick(0, []);
+  return sets;
+})();
+
+/**
+ * The fewest calls this game could have taken you to five lines, had you
+ * picked your own numbers best and everyone else called exactly what they
+ * did: the first call k where some five lines of your starting board need
+ * no more of your own numbers than the turns you had in the first k calls.
+ * Null if even that would not have finished within this game's calls.
+ */
+export function fastestFinish(input: CoachInput): number | null {
+  // A replay that starts mid-game has no starting board to work from.
+  if (replayStart(input.replay, input.calls) > 0) return null;
+  const layout = input.replay.initialLayout;
+  if (layout.length !== 25 || layout.some((n) => n === null)) return null;
+  const theirs = new Set<number>();
+  let myTurns = 0;
+  for (let k = 1; k <= input.calls.length; k++) {
+    const call = input.calls[k - 1];
+    if (call.byUserId === input.meId) myTurns++;
+    else theirs.add(call.number);
+    for (const cells of FIVE_LINE_SETS) {
+      let need = 0;
+      for (const c of cells) if (!theirs.has(layout[c] as number)) need++;
+      if (need <= myTurns) return k;
+    }
+  }
+  return null;
+}
+
+/** The call on which you got your fifth line, or null. */
+function finishedOnCall(input: CoachInput): number | null {
+  for (let k = Math.max(1, replayStart(input.replay, input.calls)); k <= input.calls.length; k++) {
+    const called = input.calls.slice(0, k).map((c) => c.number);
+    if (lineCount(boardAfter(input.replay, k), called) >= LINES_TO_WIN) return k;
+  }
+  return null;
+}
+
+const LINE_WORDS = ['no lines', 'a line', 'two lines', 'three lines', 'four lines', 'five lines'];
+
+/** "17", "9 and 17", "4, 9 and 17" (or "or") */
+function listNumbers(ns: number[], word: 'and' | 'or' = 'and'): string {
+  if (ns.length <= 1) return String(ns[0] ?? '');
+  return `${ns.slice(0, -1).join(', ')} ${word} ${ns[ns.length - 1]}`;
+}
+
+/**
+ * Up to three short tips from your own game, most useful first:
+ * a clean win gets "Nice game", then the best call you missed, what your
+ * last line needed, and the fastest finish your board allowed.
+ */
+export function coachTips(input: CoachInput): string[] {
+  const tips: string[] = [];
+  const missed = missedLines(input);
+  const fastest = fastestFinish(input);
+  const finished = finishedOnCall(input);
+
+  if (input.iWon && missed.length === 0) {
+    tips.push(
+      fastest !== null && finished !== null && fastest >= finished
+        ? 'Nice game: no wasted calls, and you finished as fast as your board allowed.'
+        : 'Nice game: none of your calls missed a line you could have finished.',
+    );
+  }
+
+  if (missed.length) {
+    // The miss that cost the most; the earliest of those.
+    const worst = missed.reduce((a, b) => (b.lines > a.lines ? b : a));
+    const what = worst.lines > 1 ? `${LINE_WORDS[worst.lines]}` : 'a line';
+    tips.push(
+      worst.auto
+        ? `On call ${worst.callNo} your time ran out and ${worst.called} was called for you. ${worst.better} would have completed ${what}.`
+        : `On call ${worst.callNo} you called ${worst.called}. ${worst.better} would have completed ${what}.`,
+    );
+  }
+
+  const short = shortfall(input);
+  if (short) {
+    const numbers = short.anyOf ? `one of ${listNumbers(short.needed, 'or')}` : listNumbers(short.needed);
+    // Only a line one number short gets "never called": a longer one simply wasn't reached.
+    let never = '';
+    if (short.anyOf) never = short.hadTurnAfter ? ', none of which you called' : ', none of which was called';
+    else if (short.needed.length === 1) never = short.hadTurnAfter ? ', which you never called' : ', which was never called';
+    if (short.lines === 0) {
+      tips.push(`You finished without a line. Your nearest line needed ${numbers}.`);
+    } else {
+      const next = short.lines === LINES_TO_WIN - 1 ? 'Your last line' : 'Your next line';
+      const had = short.lines === 1 ? '1 line' : `${short.lines} lines`;
+      tips.push(`You had ${had} after call ${short.reachedOnCall}. ${next} needed ${numbers}${never}.`);
+    }
+  }
+
+  const took = finished ?? input.calls.length;
+  if (fastest !== null && fastest < took) {
+    const yours = finished !== null ? ` You took ${finished}.` : '';
+    tips.push(`Fastest you could have finished: ${fastest} calls, with everyone else's calls the same.${yours}`);
+  }
+
+  return tips.slice(0, 3);
+}

@@ -3,6 +3,9 @@ import { provideRouter } from '@angular/router';
 import { BurstSize, ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer, PublicSeries } from '../../core/models';
 import { GameOverComponent } from './game-over.component';
+import { EffectsSettingsService } from '../../core/effects-settings.service';
+import { BROWSER_WINDOW } from '../../core/browser-window';
+import { fakeWindow } from '../../core/testing/fake-window';
 
 const p = (userId: string, displayName: string, linesCompleted: number, over: Partial<PublicPlayer> = {}): PublicPlayer => ({
   userId,
@@ -31,9 +34,11 @@ describe('GameOverComponent', () => {
       imports: [GameOverComponent],
       providers: [
         provideRouter([]),
+        { provide: BROWSER_WINDOW, useFactory: () => fakeWindow().win },
         {
           provide: ConfettiService,
           useValue: {
+            canBurst: () => TestBed.inject(EffectsSettingsService).motion(),
             celebrate: (canvas: HTMLCanvasElement, size: BurstSize) => {
               bursts.push({ canvas, size });
               return () => stopped++;
@@ -55,6 +60,47 @@ describe('GameOverComponent', () => {
     const text = (sel: string) => el.querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
     return { fixture, el, text };
   }
+
+  it('confetti follows Effects: a burst on Full, still paper on Reduced, nothing on Off', () => {
+    const fx = TestBed.inject(EffectsSettingsService);
+
+    fx.setLevel('full');
+    let el = render({ winnerUserIds: ['a'], meId: 'c' }).el;
+    expect(el.querySelector('canvas.burst')).not.toBeNull();
+    expect(el.querySelector('.over')!.classList).not.toContain('over--still');
+    expect(bursts.length).toBe(1);
+
+    fx.setLevel('reduced');
+    el = render({ winnerUserIds: ['a'], meId: 'c' }).el;
+    expect(el.querySelector('.over')!.classList).toContain('over--still');
+    expect(el.querySelectorAll('.confetti i').length).toBeGreaterThan(0);
+
+    fx.setLevel('off');
+    el = render({ winnerUserIds: ['a'], meId: 'c' }).el;
+    expect(el.querySelector('.confetti')).toBeNull();
+    expect(el.querySelector('canvas.burst')).toBeNull();
+    expect(bursts.length).toBe(2); // Reduced asked (the real service draws nothing); Off never asks.
+  });
+
+  it('says "So close!" with a shake to a player left on 4 lines', () => {
+    const close = [p('c', 'Cara', 4), p('a', 'Ann', 5)];
+    TestBed.inject(EffectsSettingsService).setLevel('full');
+    const { el, text } = render({ winnerUserIds: ['a'], meId: 'c' }, close);
+    expect(text('.js-so-close')).toBe('So close!');
+    expect(el.querySelector('.js-so-close')!.classList).toContain('so-close--shake');
+  });
+
+  it('keeps "So close!" still under Reduced, hides it under Off, and never shows it to the winner or on 3 lines', () => {
+    const close = [p('c', 'Cara', 4), p('a', 'Ann', 5), p('e', 'Eve', 3)];
+    const fx = TestBed.inject(EffectsSettingsService);
+    fx.setLevel('reduced');
+    const still = render({ winnerUserIds: ['a'], meId: 'c' }, close).el.querySelector('.js-so-close')!;
+    expect(still.classList).not.toContain('so-close--shake');
+    expect(render({ winnerUserIds: ['a'], meId: 'a' }, close).el.querySelector('.js-so-close')).toBeNull();
+    expect(render({ winnerUserIds: ['a'], meId: 'e' }, close).el.querySelector('.js-so-close')).toBeNull();
+    fx.setLevel('off');
+    expect(render({ winnerUserIds: ['a'], meId: 'c' }, close).el.querySelector('.js-so-close')).toBeNull();
+  });
 
   it('says "You win!" with the winning call for a sole winner', () => {
     const { text } = render({ winnerUserIds: ['a'], meId: 'a' });

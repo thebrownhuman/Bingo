@@ -206,6 +206,8 @@ button{cursor:pointer}
 .dialog__actions{display:flex;flex-direction:column-reverse;gap:12px;width:100%;margin-top:4px}
 .dialog__actions .btn{width:100%}
 .dialog__x{position:absolute;top:10px;right:10px}
+/* A full-screen sheet on phones ("How it ended"): top to bottom, scrolling inside. */
+.dialog.dialog--full{top:calc(8px + env(safe-area-inset-top));max-height:none}
 @keyframes t-sheet{from{transform:translateY(24px);opacity:0}}
 @keyframes t-fade{from{opacity:0}}
 .menu{position:relative;width:268px;max-width:calc(100vw - 16px);padding:6px;background:var(--paper);border:var(--bw-edge) solid var(--edge);border-radius:18px;box-shadow:var(--shadow-pop);animation:t-pop var(--dur-2) var(--ease-out) both;transform-origin:top right}
@@ -455,6 +457,7 @@ button{cursor:pointer}
   .dialog{left:50%;right:auto;bottom:auto;top:50%;width:460px;max-height:calc(100% - 64px);padding:28px;transform:translate(-50%,-50%);animation-name:t-dialog}
   .dialog::before{display:none}
   .dialog--wide{width:600px}
+  .dialog.dialog--full{top:50%;bottom:auto;max-height:calc(100% - 32px)}
   .dialog__actions{flex-direction:row;justify-content:flex-end}
   .dialog__actions .btn{width:auto}
   .dialog--center .dialog__actions{justify-content:center}

@@ -1,8 +1,9 @@
-import { CdkMenu, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuTrigger } from '@angular/cdk/menu';
+import { CdkMenu, CdkMenuGroup, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuItemRadio, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, OnInit, inject, input, output } from '@angular/core';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
+import { EFFECTS_LEVELS, EffectsLevel, EffectsSettingsService } from '../../core/effects-settings.service';
 import { HapticsService } from '../../core/haptics.service';
 import { PartyStatus } from '../../core/models';
 import { PushAlertsService } from '../../core/push-alerts.service';
@@ -23,7 +24,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
  */
 @Component({
   selector: 'app-room-menu',
-  imports: [CdkMenuTrigger, CdkMenu, CdkMenuItem, CdkMenuItemCheckbox, IconComponent],
+  imports: [CdkMenuTrigger, CdkMenu, CdkMenuGroup, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuItemRadio, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <button type="button" class="icon-btn" aria-label="Room menu" [cdkMenuTriggerFor]="menu"
@@ -56,6 +57,15 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <span class="switch"><span>Sounds</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="!sound.muted()" /></span>
         </button>
+        <div class="fx" cdkMenuGroup role="group" aria-labelledby="fx-label">
+          <p class="fx__l" id="fx-label"><svg icon="bolt"></svg>Effects</p>
+          <div class="fx__seg">
+            @for (l of fxLevels; track l) {
+              <button type="button" class="fx__b js-fx-{{ l }}" cdkMenuItemRadio [cdkMenuItemChecked]="effects.level() === l"
+                      (cdkMenuItemTriggered)="effects.setLevel(l)">{{ fxLabel[l] }}</button>
+            }
+          </div>
+        </div>
         @if (voice.supported) {
           <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="voice.enabled()"
                   (cdkMenuItemTriggered)="voice.toggle()">
@@ -135,6 +145,12 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
   `,
   styles: `
     .alerts{display:flex;flex-direction:column;gap:2px}
+    .fx{padding:4px 12px 8px}
+    .fx__l{display:flex;align-items:center;gap:12px;min-height:36px;margin:0;font-weight:600;font-size:var(--fs-md)}
+    .fx__seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:3px;border-radius:12px;background:var(--inset);border:var(--bw-line) solid var(--line)}
+    .fx__b{min-height:40px;padding:0 6px;border:0;border-radius:9px;background:none;font-weight:600;font-size:var(--fs-sm);color:var(--ink)}
+    .fx__b[aria-checked="true"]{background:var(--paper);box-shadow:var(--lift-1);outline:var(--bw-line) solid var(--edge)}
+    .fx__b:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
     .alerts__hint{font-weight:500;font-size:var(--fs-xs);line-height:1.3;color:var(--ink-2)}
   `,
   host: { style: 'display:contents' },
@@ -146,6 +162,10 @@ export class RoomMenuComponent implements OnInit {
   /** Its own switch, shown only where the browser can vibrate (not iPhone). */
   protected readonly haptics = inject(HapticsService);
   protected readonly theme = inject(ThemeService);
+  /** Full / Reduced / Off for the tension effects (Sounds stays its own switch). */
+  protected readonly effects = inject(EffectsSettingsService);
+  protected readonly fxLevels = EFFECTS_LEVELS;
+  protected readonly fxLabel: Record<EffectsLevel, string> = { full: 'Full', reduced: 'Reduced', off: 'Off' };
   /** Opt-in push alerts: shown only for accounts on a server with push keys. */
   protected readonly push = inject(PushAlertsService);
   private readonly dialogs = inject(AppDialog);

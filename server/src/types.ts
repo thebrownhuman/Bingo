@@ -248,6 +248,36 @@ export interface PlayerState {
    * godmode/godSuggest.ts). Server-only and cleared like `godModeOn`.
    */
   godSuggestOn?: boolean;
+  /**
+   * This game's board as it started, plus every swap the seat's holder made
+   * (see `swapOwnCells`), so "How it ended" can replay the board exactly.
+   * Server-only and secret like `godModeOn`: sent to this player alone
+   * (`yourReplay`), never in public state, snapshots or history. Set when a
+   * game starts, dropped when the room goes back to setup.
+   */
+  layoutHistory?: LayoutHistory;
+}
+
+/** One swap of two cells on a player's own board, after `afterCalls` calls had been made. */
+export interface LayoutSwap {
+  /** Cell indexes (0-24, row-major). */
+  a: number;
+  b: number;
+  /** How many calls had been made when the swap happened (0 = before the first call). */
+  afterCalls: number;
+}
+
+/** A player's own board through one game: where it started and each swap since. */
+export interface LayoutHistory {
+  initial: (number | null)[];
+  swaps: LayoutSwap[];
+  /**
+   * How many calls had been made when `initial` was taken: 0 for a history
+   * started with the game, more for one started when a game was restored
+   * after a server restart (swaps are never saved, so the board before that
+   * can't be known). The replay starts there.
+   */
+  fromCalls?: number;
 }
 
 /** One entry per number called, in call order. */
