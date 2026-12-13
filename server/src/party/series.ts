@@ -70,12 +70,22 @@ function rowFor(series: SeriesState, player: PlayerState): SeriesScore {
   return row;
 }
 
-/** Drops the oldest 0-point rows of people no longer seated until the table fits. */
+/**
+ * Keeps the table within MAX_SERIES_SCORES by dropping rows of people no
+ * longer seated: fewest points first (so 0-point rows go before any with a
+ * point), oldest first among equals. Seated players and champions are never
+ * dropped. Seats are capped well below the table size, so this always fits.
+ */
 function prune(series: SeriesState, seated: Set<string>): void {
+  const champions = new Set(series.championUserIds);
   while (series.scores.length > MAX_SERIES_SCORES) {
-    const i = series.scores.findIndex((s) => s.points === 0 && !seated.has(s.userId));
-    if (i === -1) return;
-    series.scores.splice(i, 1);
+    let drop = -1;
+    series.scores.forEach((s, i) => {
+      if (seated.has(s.userId) || champions.has(s.userId)) return;
+      if (drop === -1 || s.points < series.scores[drop].points) drop = i;
+    });
+    if (drop === -1) return;
+    series.scores.splice(drop, 1);
   }
 }
 

@@ -7,6 +7,7 @@ vi.mock('../db/userStore', () => ({
 import { DEFAULT_TIMING, configureTiming, gameEngine } from '../game/game.engine';
 import { partyStore } from './party.store';
 import { parseRoomSnapshot, ROOM_SNAPSHOT_VERSION, snapshotBody } from './room.snapshot';
+import { MAX_SERIES_SCORES, recordSeriesGame } from './series';
 import { PartyState } from '../types';
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
@@ -470,6 +471,22 @@ describe('room snapshot: series', () => {
     party.series!.championUserIds = ['dan'];
     const parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
     expect(parsed.ok && parsed.party.series?.championUserIds).toEqual(['dan']);
+  });
+
+  it('restores a room whose series met more than the table holds', () => {
+    const party = seriesRoom();
+    const seated = [party.players.get('dan')!, party.players.get('eve')!];
+    // 70 drop-ins who each win a game and leave on 1 point, below the target.
+    for (let i = 0; i < 70; i++) {
+      const leaver = { ...seated[1], userId: `drop-${i}`, displayName: `Drop ${i}` };
+      recordSeriesGame(party.series!, [...seated, leaver], [leaver.userId]);
+    }
+    expect(party.series!.scores.length).toBeLessThanOrEqual(MAX_SERIES_SCORES);
+    const parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.series).toEqual(party.series);
+    expect(parsed.party.series!.scores.map((s) => s.userId)).toEqual(expect.arrayContaining(['dan', 'eve']));
   });
 
   it('writes nothing when series play is off, and reads a file without it as off', () => {
