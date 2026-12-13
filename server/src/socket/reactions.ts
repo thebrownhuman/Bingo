@@ -90,10 +90,12 @@ export interface ReactionContext {
   mayUseRoom: (roomCode: unknown) => boolean;
   /** socket.io room name for a room code. */
   roomOf: (roomCode: string) => string;
+  /** Also told of every reaction sent (TV screens show them). */
+  onReaction?: (event: PartyReactionEvent) => void;
 }
 
 /** Wires `party:react` for one connection. */
-export function registerReactionHandlers({ io, onActiveSession, userId, mayUseRoom, roomOf }: ReactionContext): void {
+export function registerReactionHandlers({ io, onActiveSession, userId, mayUseRoom, roomOf, onReaction }: ReactionContext): void {
   onActiveSession('party:react', (payload: { roomCode?: unknown; emoji?: unknown }, ack) => {
     if (!isReactionId(payload.emoji)) {
       ack({ ok: false, error: REACTION_UNKNOWN_ERROR });
@@ -117,6 +119,7 @@ export function registerReactionHandlers({ io, onActiveSession, userId, mayUseRo
       at: Date.now(),
     };
     io.to(roomOf(party.roomCode)).emit('party:reaction', event);
+    onReaction?.(event);
     ack({ ok: true });
   });
 }

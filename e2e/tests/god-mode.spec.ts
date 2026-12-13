@@ -21,12 +21,18 @@ function gameOptions(page: Page): Locator {
   return page.getByRole('button', { name: 'Game options' });
 }
 
-/** Socket.IO events (not acks or pings) a page receives on sockets it opens from now on. */
+/**
+ * Socket.IO events (not acks or pings) a page receives on sockets it opens from now on.
+ * A player's own new badges are left out: a game finished between midnight and 5 am
+ * IST earns "Night owl", which says nothing about anyone's God mode.
+ */
 function eventsReceived(page: Page): string[] {
   const events: string[] = [];
   page.on('websocket', (ws) =>
     ws.on('framereceived', ({ payload }) => {
-      if (typeof payload === 'string' && payload.startsWith('42')) events.push(payload);
+      if (typeof payload !== 'string' || !payload.startsWith('42')) return;
+      if (payload.startsWith('42["profile:badges",') && !/god|swap|suggest/i.test(payload)) return;
+      events.push(payload);
     }),
   );
   return events;
