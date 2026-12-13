@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { GameRoomComponent } from './game-room.component';
 import { AuthService } from '../../core/auth.service';
-import { GameEnded, SocketService } from '../../core/socket.service';
+import { BadgesEarned, GameEnded, SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
 import { VoiceService } from '../../core/voice.service';
 import { ConfettiService } from '../../core/confetti.service';
@@ -86,6 +86,8 @@ class FakeSocket {
   readonly gameEnded = signal<GameEnded | null>(null);
   readonly notice = signal<{ roomCode: string; message: string } | null>(null);
   readonly acknowledgeNotice = jasmine.createSpy('acknowledgeNotice').and.callFake(() => this.notice.set(null));
+  readonly badgesEarned = signal<BadgesEarned | null>(null);
+  readonly acknowledgeBadges = jasmine.createSpy('acknowledgeBadges').and.callFake(() => this.badgesEarned.set(null));
   readonly connect = jasmine.createSpy('connect');
   readonly enterRoom = jasmine.createSpy('enterRoom');
   readonly joinParty = jasmine.createSpy('joinParty').and.resolveTo({ ok: true });
@@ -695,6 +697,24 @@ describe('GameRoomComponent', () => {
         durationMs: 8_000,
       });
       expect(socket.acknowledgeNotice).toHaveBeenCalled();
+    });
+
+    it('toasts each badge the game earned, for this room only, and acknowledges them', () => {
+      render(state());
+      socket.badgesEarned.set({ roomCode: 'ZZZZ', badges: [{ id: 'x', name: 'Other room', icon: '⭐' }] });
+      fixture.detectChanges();
+      expect(toasts.success).not.toHaveBeenCalled();
+      socket.badgesEarned.set({
+        roomCode: '7K4P',
+        badges: [
+          { id: 'first-bingo', name: 'First BINGO', icon: '🎉' },
+          { id: 'speedster', name: 'Speedster', icon: '⚡' },
+        ],
+      });
+      fixture.detectChanges();
+      expect(toasts.success.calls.allArgs().map((a) => a[0])).toEqual(['🎉 New badge: First BINGO', '⚡ New badge: Speedster']);
+      expect(socket.acknowledgeBadges).toHaveBeenCalled();
+      expect(socket.badgesEarned()).toBeNull();
     });
 
     it('shows a guest who ended the game, then acknowledges it', () => {

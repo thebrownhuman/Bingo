@@ -1,3 +1,4 @@
+import type { PublicAvatar } from '../types';
 import { isPracticeGame } from '../game/game.engine';
 import { isBotId } from '../bot/bot.identity';
 import { isGuestId } from '../guest/guest.identity';
@@ -34,6 +35,8 @@ export interface InviteReceivedEvent {
   roomCode: string;
   /** The host's display name in the room. */
   fromName: string;
+  /** The host's avatar, or null for the default look. */
+  fromAvatar: PublicAvatar | null;
   /** Server epoch ms after which the invite is no longer shown. */
   expiresAt: number;
   /** Server epoch ms when sent: the client counts `expiresAt - serverNow` from arrival, whatever its own clock says. */

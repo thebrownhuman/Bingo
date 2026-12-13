@@ -783,6 +783,24 @@ export class GameRoomComponent implements OnInit {
       });
     });
 
+    // The game that just ended earned you badges: a toast for each, with a way to see them.
+    effect(() => {
+      const earned = this.socket.badgesEarned();
+      if (!earned) return;
+      untracked(() => {
+        this.socket.acknowledgeBadges();
+        if (earned.roomCode !== this.roomCode) return;
+        for (const badge of earned.badges) {
+          this.toasts.success(`${badge.icon} New badge: ${badge.name}`, {
+            icon: 'trophy',
+            // No action button: a toast with one stays until dismissed, over the game-over card.
+            detail: 'Added to your profile.',
+            durationMs: 9_000,
+          });
+        }
+      });
+    });
+
     // The host ended the game: everyone else gets an info dialog on the arrange screen.
     effect(() => {
       const ended = this.socket.gameEnded();

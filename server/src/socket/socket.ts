@@ -1,3 +1,7 @@
+import { onBadgesEarned } from '../profile/game.result';
+import { badgeById } from '../profile/badges';
+import { wireSeriesWins } from '../profile/series';
+import { userStore } from '../db/userStore';
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
 import { PASSWORD_CHANGE_REQUIRED_CODE, PASSWORD_CHANGE_REQUIRED_MESSAGE } from '../auth/auth.middleware';
@@ -7,7 +11,7 @@ import { PARTY_CLOSED_ERROR } from '../party/host.controls';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
 import { AckFn, safeHandler, whenActiveSession } from '../session/session.guard';
-import { PartyState } from '../types';
+import { BadgesEarnedEvent, PartyState } from '../types';
 import { RATE_LIMIT_ERROR, newEventBucket, tryTakeBotAction, tryTakeHostAction, tryTakeJoin } from './rateLimiter';
 import { guestTokens, GuestPass } from '../guest/guest.token';
 import { deviceKey, GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } from '../guest/guest.identity';
@@ -241,6 +245,19 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       socket.disconnect(true);
     }
   });
+
+  // A game just earned someone badges: tell only their own sockets in that room.
+  const stopBadges = onBadgesEarned((userId, roomCode, badgeIds) => {
+    const badges = badgeIds.flatMap((id) => {
+      const badge = badgeById(id);
+      return badge ? [{ id, name: badge.name, icon: badge.icon }] : [];
+    });
+    const event: BadgesEarnedEvent = { roomCode: roomCode.toUpperCase(), badges };
+    for (const own of socketsForUserInRoom(io, roomOf(roomCode), userId)) own.emit('profile:badges', event);
+  });
+
+  // Series wins count toward the Series champion badge (see profile/series.ts).
+  const stopSeriesWins = wireSeriesWins(gameEngine);
 
   // An admin granted or revoked God mode: refresh that player's own state in
   // any game they are playing, so the menu shows or goes. Only their sockets.
@@ -591,7 +608,13 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       }
       const fromName = party.players.get(user.userId)?.displayName ?? user.displayName;
       const serverNow = Date.now();
-      const event: InviteReceivedEvent = { roomCode: party.roomCode, fromName, expiresAt: serverNow + INVITE_TTL_MS, serverNow };
+      const event: InviteReceivedEvent = {
+        roomCode: party.roomCode,
+        fromName,
+        fromAvatar: userStore.avatarOf?.(user.userId) ?? null,
+        expiresAt: serverNow + INVITE_TTL_MS,
+        serverNow,
+      };
       let invited = 0;
       for (const userId of pickInviteRecipients(sessionRegistry.activeUserIds(), party, user.userId, partyStore.all())) {
         const target = activeSocketOf(userId);
@@ -928,6 +951,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   return () => {
     stopWatchdog();
     stopRevocations();
+    stopBadges();
+    stopSeriesWins();
     stopGodModeGrants();
     setSuggestionReadyListener(null);
     closeSearchWorkers();

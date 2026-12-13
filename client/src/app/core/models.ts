@@ -1,3 +1,4 @@
+import type { PublicAvatar } from './avatars';
 /**
  * 'admin' can create/host parties and manage player accounts.
  * 'super_admin' can do everything 'admin' can, plus sees the in-game admin
@@ -83,6 +84,8 @@ export interface PublicPlayer {
   bot?: { level: BotLevel } | null;
   /** Hints this player used this game (public, shown at game over). Missing from older servers. */
   hintsUsed?: number;
+  /** Chosen avatar, or null/missing for the default initials disc. */
+  avatar?: PublicAvatar | null;
 }
 
 /** One entry per number called, in call order. */

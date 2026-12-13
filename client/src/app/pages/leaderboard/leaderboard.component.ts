@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { Location, NgTemplateOutlet } from '@angular/common';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { ThemeService } from '../../core/theme.service';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
@@ -35,7 +35,7 @@ export function rowDetail(row: LeaderboardRow): string {
  */
 @Component({
   selector: 'app-leaderboard',
-  imports: [NgTemplateOutlet, AvatarComponent, IconComponent, SpinnerComponent],
+  imports: [NgTemplateOutlet, RouterLink, AvatarComponent, IconComponent, SpinnerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar topbar--back">
@@ -98,11 +98,21 @@ export function rowDetail(row: LeaderboardRow): string {
           [attr.aria-current]="r.you ? 'true' : null">
         <span class="lb__rank lb__rank--{{ r.rank <= 3 ? r.rank : 'n' }}" aria-hidden="true">{{ r.rank }}</span>
         <span class="vh">{{ rankLabel(r) }}</span>
-        <app-avatar [name]="r.displayName" [seat]="i" />
-        <span class="lb__t">
-          <span class="lb__n">{{ r.displayName }}@if (r.you) {<span class="chip chip--you"> You</span>}</span>
-          <span class="lb__s">{{ detail(r) }}</span>
-        </span>
+        @if (r.userId) {
+          <a class="lb__who js-profile-link" [routerLink]="['/profile', r.userId]" [attr.aria-label]="'Profile of ' + r.displayName">
+            <app-avatar [name]="r.displayName" [seat]="i" [avatar]="r.avatar" />
+            <span class="lb__t">
+              <span class="lb__n">{{ r.displayName }}@if (r.you) {<span class="chip chip--you"> You</span>}</span>
+              <span class="lb__s">{{ detail(r) }}</span>
+            </span>
+          </a>
+        } @else {
+          <app-avatar [name]="r.displayName" [seat]="i" />
+          <span class="lb__t">
+            <span class="lb__n">{{ r.displayName }}@if (r.you) {<span class="chip chip--you"> You</span>}</span>
+            <span class="lb__s">{{ detail(r) }}</span>
+          </span>
+        }
         <span class="lb__w"><b class="num">{{ r.wins }}</b><small> {{ r.wins === 1 ? 'win' : 'wins' }}</small></span>
       </li>
     </ng-template>
@@ -125,6 +135,8 @@ export function rowDetail(row: LeaderboardRow): string {
     .lb__rank--1{background:var(--mus)}
     .lb__rank--2{background:#C9CDD3}
     .lb__rank--3{background:#D08A4E}
+    .lb__who{flex:1;min-width:0;display:flex;align-items:center;gap:var(--s-3);color:inherit;text-decoration:none;border-radius:var(--r-md)}
+    .lb__who:hover .lb__n{text-decoration:underline;text-underline-offset:3px}
     .lb__t{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
     .lb__n{display:flex;align-items:center;gap:6px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
     .lb__row--medal .lb__n{font-size:var(--fs-lg)}

@@ -70,11 +70,10 @@ export class AuthService {
    * This browser's device id goes along, so a guest the host removed can't
    * come back on a fresh pass (a private window or another browser can).
    */
-  async joinAsGuest(roomCode: string, displayName: string): Promise<void> {
+  async joinAsGuest(roomCode: string, displayName: string, avatar?: { emoji: string; color: string }): Promise<void> {
     const deviceId = getOrCreateDeviceId(safeLocalStorage());
-    const result = await firstValueFrom(
-      this.http.post<StoredAuth>(`${serverUrl()}/api/guest/join`, { roomCode, displayName, deviceId })
-    );
+    const body = avatar ? { roomCode, displayName, deviceId, avatar } : { roomCode, displayName, deviceId };
+    const result = await firstValueFrom(this.http.post<StoredAuth>(`${serverUrl()}/api/guest/join`, body));
     if (!result?.token || result.user?.guest !== true) throw new Error('Unexpected guest pass reply.');
     this.store({ token: result.token, user: result.user });
   }
