@@ -203,6 +203,7 @@ export function percent(rate: number): string {
   `,
   styles: `
     .pf{max-width:640px;width:100%;margin:0 auto;gap:var(--s-4)}
+    .pf>*{flex-shrink:0}
     .pf__hero{gap:var(--s-4);overflow:hidden;position:relative}
     .pf__hero::before{content:"";position:absolute;inset:0 0 auto 0;height:64px;pointer-events:none;
       background:repeating-linear-gradient(-45deg,var(--inset) 0 10px,transparent 10px 20px);opacity:.9}

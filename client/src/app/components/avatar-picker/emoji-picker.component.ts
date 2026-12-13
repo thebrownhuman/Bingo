@@ -57,6 +57,7 @@ const COLOR_NAMES: Record<string, string> = {
     .ep__colors{display:flex;flex-wrap:wrap;gap:8px}
     .ep__color{position:relative;width:36px;height:36px;border-radius:50%;cursor:pointer;background:var(--sw);
       border:var(--bw-line) solid var(--line)}
+    .ep__emoji input,.ep__color input{top:50%;left:50%}
     .ep__color.is-on{border:var(--bw-edge) solid var(--edge);box-shadow:0 0 0 3px var(--paper),0 0 0 5px var(--edge)}
     .ep__emoji:has(input:focus-visible),.ep__color:has(input:focus-visible){outline:3px solid var(--focus, var(--edge));outline-offset:2px}
     @media (prefers-reduced-motion: reduce){.ep__emoji{transition:none}.ep__emoji:hover{transform:none}}
