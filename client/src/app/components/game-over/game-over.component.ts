@@ -11,12 +11,13 @@ import {
   viewChild,
 } from '@angular/core';
 import { ConfettiService } from '../../core/confetti.service';
-import { CallRecord, PublicPlayer } from '../../core/models';
+import { CallRecord, PublicPlayer, PublicSeries } from '../../core/models';
 import { LINES_TO_WIN, completedLines, presenceOf } from '../../core/game-rules';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { joinNames } from '../shared/names';
 import { botTag } from '../shared/bots';
+import { SeriesTableComponent, isSeriesOver, seriesLabel, seriesWinLine } from '../series/series.component';
 
 export interface Standing {
   player: PublicPlayer;
@@ -51,7 +52,7 @@ const CONFETTI = [
 /** End-of-game screen: winners, final standings, Play again (host) and Back to lobby. */
 @Component({
   selector: 'app-game-over',
-  imports: [AvatarComponent, IconComponent],
+  imports: [AvatarComponent, IconComponent, SeriesTableComponent],
   host: { style: 'display:contents' },
   template: `
     <main class="main over" aria-labelledby="over-heading">
@@ -82,6 +83,19 @@ const CONFETTI = [
         }
       </section>
 
+      @if (series(); as sr) {
+        <section class="card series-over js-series-over" [class.is-won]="seriesWon()" aria-labelledby="series-over-h">
+          @if (seriesWon()) {
+            <div class="series-over__crown" aria-hidden="true"><svg icon="crown" /></div>
+            <h2 class="series-over__h js-series-win" id="series-over-h">{{ winLine() }}</h2>
+          } @else {
+            <h2 class="series-over__h" id="series-over-h">Series · best of {{ sr.bestOf }}<span class="sm muted"> · first to {{ sr.target }}</span></h2>
+          }
+          <p class="vh" role="status">{{ seriesStatus() }}</p>
+          <app-series-table [series]="sr" [meId]="meId()" />
+        </section>
+      }
+
       <ol class="card stand" aria-label="Final standings">
         @for (s of standings(); track s.player.userId) {
           <li [class.me]="s.isMe">
@@ -102,7 +116,7 @@ const CONFETTI = [
       <div class="over__acts">
         @if (isHost()) {
           <button type="button" class="btn btn--primary btn--block js-again" (click)="playAgain.emit()">
-            <svg icon="replay" />Play again
+            <svg [icon]="seriesWon() ? 'crown' : 'replay'" />{{ againLabel() }}
           </button>
         } @else if (hostLeft()) {
           <p class="notice js-host-left" role="status">
@@ -111,7 +125,7 @@ const CONFETTI = [
         } @else {
           <p class="notice" role="status">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span>{{ hostName() ? hostName() + ' can start a new round.' : 'The host can start a new round.' }}</span>
+            <span>{{ (hostName() || 'The host') + (seriesWon() ? ' can start a new series.' : ' can start a new round.') }}</span>
           </p>
         }
         <button type="button" class="btn btn--block js-lobby" (click)="backToLobby.emit()">{{ guest() ? 'Leave room' : 'Back to lobby' }}</button>
@@ -137,6 +151,8 @@ export class GameOverComponent implements AfterViewInit {
   /** My own board and the called numbers, to tell a player one short which numbers would have finished it. */
   readonly yourLayout = input<(number | null)[]>([]);
   readonly calledNumbers = input<number[]>([]);
+  /** The room's best-of series with this game counted, or null when series play is off. */
+  readonly series = input<PublicSeries | null>(null);
 
   readonly playAgain = output<void>();
   readonly backToLobby = output<void>();
@@ -159,6 +175,15 @@ export class GameOverComponent implements AfterViewInit {
 
   readonly me = computed(() => this.players().find((p) => p.userId === this.meId()) ?? null);
   readonly iWon = computed(() => this.winners().some((w) => w.userId === this.meId()));
+  readonly seriesWon = computed(() => isSeriesOver(this.series()));
+  /** "Ann wins the series 3–1" once this game decided it. */
+  readonly winLine = computed(() => seriesWinLine(this.series(), this.meId()));
+  readonly againLabel = computed(() => (this.seriesWon() ? 'New series' : 'Play again'));
+  /** Read out once with the result: the score after this game. */
+  readonly seriesStatus = computed(() => {
+    const s = this.series();
+    return s ? seriesLabel(s, this.meId()) : '';
+  });
   readonly hostName = computed(() => this.players().find((p) => p.userId === this.adminUserId())?.displayName ?? '');
 
   readonly headline = computed(() => {
