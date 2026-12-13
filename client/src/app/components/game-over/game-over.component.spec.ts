@@ -58,7 +58,7 @@ describe('GameOverComponent', () => {
     const { text } = render({ winnerUserIds: ['a'], meId: 'a' });
     expect(text('h1')).toBe('You win!');
     expect(text('.stamp')).toBe('Bingo');
-    expect(text('.over__sub')).toBe('You finished line five on call 21.');
+    expect(text('.over__sub')).toBe('You got BINGO. Last call: 21 by you (call 21).');
   });
 
   it('offers "Leave room" instead of the lobby to a guest', () => {
@@ -69,21 +69,56 @@ describe('GameOverComponent', () => {
   it('names another winner and tells me my lines', () => {
     const { text } = render({ winnerUserIds: ['a'], meId: 'c' });
     expect(text('h1')).toBe('Ann wins');
-    expect(text('.over__sub')).toBe('Line five on call 21. You had 3 of 5.');
+    expect(text('.over__sub')).toBe('Ann got BINGO. Last call: 21 by Ann (call 21). You had 3 of 5 lines.');
   });
 
   it('names co-winners with "&" and stamps co-winners', () => {
     const { el, text } = render({ winnerUserIds: ['a', 'b'], meId: 'c' });
     expect(text('h1')).toBe('Ann & Ben win');
     expect(text('.stamp')).toBe('Bingo · co-winners');
-    expect(text('.over__sub')).toBe('Both finished line five on the same call: 21.');
+    expect(text('.over__sub')).toBe('Ann and Ben got BINGO together. Last call: 21 by Ann (call 21). You had 3 of 5 lines.');
     expect(el.querySelectorAll('.hero__duo .crown').length).toBe(2);
   });
 
   it('puts me first when I share the win', () => {
     const { text } = render({ winnerUserIds: ['a', 'b'], meId: 'b' });
     expect(text('h1')).toBe('You & Ann win');
-    expect(text('.over__sub')).toBe('You and Ann finished line five on the same call: 21.');
+    expect(text('.over__sub')).toBe('You and Ann got BINGO together. Last call: 21 by Ann (call 21).');
+  });
+
+  it('names three co-winners together', () => {
+    const list = [p('a', 'Ann', 5), p('b', 'Ben', 5), p('c', 'Cara', 6), p('d', 'Dev', 2)];
+    const { text } = render({ winnerUserIds: ['a', 'b', 'c'], meId: 'd' }, list);
+    expect(text('h1')).toBe('Ann, Ben & Cara win');
+    expect(text('.over__sub')).toBe('Ann, Ben and Cara got BINGO together. Last call: 21 by Ann (call 21). You had 2 of 5 lines.');
+  });
+
+  it('says when the last call was auto-called, and for whom', () => {
+    const auto: CallRecord[] = [...calls.slice(0, 20), { number: 21, byUserId: 'c', auto: true, at: 20 }];
+    expect(render({ winnerUserIds: ['a'], meId: 'a', calls: auto }).text('.over__sub')).toBe(
+      'You got BINGO. Last call: 21, auto-called for Cara (call 21).',
+    );
+    expect(render({ winnerUserIds: ['a'], meId: 'c', calls: auto }).text('.over__sub')).toBe(
+      'Ann got BINGO. Last call: 21, auto-called for you (call 21). You had 3 of 5 lines.',
+    );
+  });
+
+  it('tells a player one short of BINGO which numbers would have finished it', () => {
+    // 1..25 row-major with 1..20 called except 17 and 20: rows 0-2 and column 0 done (4 lines).
+    const layout = Array.from({ length: 25 }, (_, i) => i + 1);
+    const called = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21];
+    const list = [p('a', 'Ann', 5), p('c', 'Cara', 4)];
+    const { text } = render({ winnerUserIds: ['a'], meId: 'c', yourLayout: layout, calledNumbers: called }, list);
+    expect(text('.over__sub')).toBe('Ann got BINGO. Last call: 21 by Ann (call 21). You had 4 of 5 lines: 17 would have made your fifth.');
+  });
+
+  it('lists every number that would have finished a board one short', () => {
+    // Rows 0-3 called: any one of 21..25 finishes a column.
+    const layout = Array.from({ length: 25 }, (_, i) => i + 1);
+    const called = Array.from({ length: 20 }, (_, i) => i + 1);
+    const list = [p('a', 'Ann', 5), p('c', 'Cara', 4)];
+    const { text } = render({ winnerUserIds: ['a'], meId: 'c', yourLayout: layout, calledNumbers: called }, list);
+    expect(text('.over__sub')).toContain('You had 4 of 5 lines: 21, 22, 23, 24 or 25 would have made your fifth.');
   });
 
   it('explains a win by default when everyone else quit', () => {

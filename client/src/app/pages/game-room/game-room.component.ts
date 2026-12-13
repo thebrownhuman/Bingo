@@ -435,6 +435,8 @@ function andList(items: string[]): string {
             [hostLeft]="s.hostLeft === true"
             [adminUserId]="s.adminUserId"
             [calls]="s.calls"
+            [yourLayout]="s.yourLayout"
+            [calledNumbers]="s.calledNumbers"
             (playAgain)="playAgain()"
             (backToLobby)="backToLobby()"
           />

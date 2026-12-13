@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer } from '../../core/models';
-import { LINES_TO_WIN, presenceOf } from '../../core/game-rules';
+import { LINES_TO_WIN, completedLines, presenceOf } from '../../core/game-rules';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { joinNames } from '../shared/names';
@@ -132,8 +132,11 @@ export class GameOverComponent implements AfterViewInit {
   readonly practice = input(false);
   /** Nobody hosts this room any more: no Play again for anyone. */
   readonly hostLeft = input(false);
-  /** Every call of the game, to say on which call the game was won. */
+  /** Every call of the game, to say which call the game ended on and who made it. */
   readonly calls = input<CallRecord[]>([]);
+  /** My own board and the called numbers, to tell a player one short which numbers would have finished it. */
+  readonly yourLayout = input<(number | null)[]>([]);
+  readonly calledNumbers = input<number[]>([]);
 
   readonly playAgain = output<void>();
   readonly backToLobby = output<void>();
@@ -168,27 +171,58 @@ export class GameOverComponent implements AfterViewInit {
     return winners.length > 1 ? `${joinNames(names)} win` : `${names[0]} wins`;
   });
 
-  /** Trusted markup: only numbers and our own words are interpolated (names are escaped). */
+  /**
+   * How it ended, in plain words: who got BINGO (co-winners named together),
+   * the last call and who made it (or that it was auto-called), and for
+   * anyone else their lines and the numbers that would have made their fifth.
+   * Only facts every player already saw are used: the last call is named as
+   * the last call, not as the winning one.
+   * Trusted markup: only numbers and our own words are interpolated (names are escaped).
+   */
   readonly subline = computed(() => {
     const winners = this.winners();
-    const callNo = `<b>${this.calls().length}</b>`;
     if (!winners.length) return 'Nobody finished five lines.';
     // Won by default: everyone else quit before anyone finished line five.
     if (winners.every((w) => w.linesCompleted < LINES_TO_WIN)) {
       return this.iWon() ? 'Everyone else left, so the game is yours.' : `${escapeHtml(winners[0].displayName)} was the last player left.`;
     }
-    if (winners.length > 1) {
-      const who = this.iWon() ? 'You' : winners.length === 2 ? 'Both' : `All ${winners.length}`;
-      const tail = this.iWon() && winners.length === 2
-        ? `You and ${escapeHtml(winners.find((w) => w.userId !== this.meId())!.displayName)} finished`
-        : `${who} finished`;
-      return `${tail} line five on the same call: ${callNo}.`;
-    }
-    if (this.iWon()) return `You finished line five on call ${callNo}.`;
-    const me = this.me();
-    const mine = me && !me.quit ? ` You had ${Math.min(me.linesCompleted, LINES_TO_WIN)} of ${LINES_TO_WIN}.` : '';
-    return `Line five on call ${callNo}.${mine}`;
+    const meId = this.meId();
+    const names = winners.map((w) => (w.userId === meId ? 'You' : escapeHtml(w.displayName)));
+    names.sort((a, b) => Number(b === 'You') - Number(a === 'You'));
+    const who = winners.length > 1 ? `${listWith(names, 'and')} got BINGO together.` : `${names[0]} got BINGO.`;
+    return [who, this.lastCallText(), this.myShortfall()].filter(Boolean).join(' ');
   });
+
+  /** "Last call: 21 by Ann (call 21)." or "Last call: 21, auto-called for you (call 21)." */
+  private lastCallText(): string {
+    const calls = this.calls();
+    const last = calls.at(-1);
+    if (!last) return '';
+    const by =
+      last.byUserId === this.meId()
+        ? 'you'
+        : escapeHtml(this.players().find((p) => p.userId === last.byUserId)?.displayName ?? 'someone who left');
+    const what = last.auto ? `<b>${last.number}</b>, auto-called for ${by}` : `<b>${last.number}</b> by ${by}`;
+    return `Last call: ${what} (call ${calls.length}).`;
+  }
+
+  /** "You had 4 of 5 lines: 17 would have made your fifth." for a player still in who didn't win. */
+  private myShortfall(): string {
+    const me = this.me();
+    if (!me || me.quit || this.iWon()) return '';
+    const lines = Math.min(me.linesCompleted, LINES_TO_WIN);
+    const had = `You had ${lines} of ${LINES_TO_WIN} lines`;
+    const layout = this.yourLayout();
+    const called = this.calledNumbers();
+    if (lines !== LINES_TO_WIN - 1 || !layout.length) return `${had}.`;
+    const calledSet = new Set(called);
+    const finishing = layout
+      .filter((n): n is number => n !== null && !calledSet.has(n))
+      .filter((n) => completedLines(layout, [...called, n]).length >= LINES_TO_WIN)
+      .sort((a, b) => a - b);
+    if (!finishing.length) return `${had}.`;
+    return `${had}: ${listWith(finishing.map(String), 'or')} would have made your fifth.`;
+  }
 
   readonly standings = computed<Standing[]>(() => {
     const winnerIds = new Set(this.winnerUserIds());
@@ -234,6 +268,12 @@ export class GameOverComponent implements AfterViewInit {
     const canvas = this.burst()?.nativeElement;
     if (canvas) this.stopBurst = this.bursts.celebrate(canvas, this.iWon() ? 'big' : 'light');
   }
+}
+
+/** ["A","B","C"] -> "A, B and C" (or "or"). */
+function listWith(items: string[], word: 'and' | 'or'): string {
+  if (items.length <= 1) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} ${word} ${items[items.length - 1]}`;
 }
 
 function escapeHtml(s: string): string {

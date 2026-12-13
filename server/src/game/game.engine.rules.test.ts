@@ -12,6 +12,7 @@ import {
   JOIN_ERROR,
   MAX_PLAYERS,
   QUIT_REJOIN_ERROR,
+  TURN_GRACE_MS,
   TURN_TIMEOUT_MS,
   configureTiming,
   gameEngine,
@@ -494,7 +495,7 @@ describe('call log', () => {
     gameEngine.callNumber(party.roomCode, first, 9);
     expect(party.calls).toEqual([{ number: 9, byUserId: first, auto: false, at: Date.now() }]);
 
-    vi.advanceTimersByTime(TURN_TIMEOUT_MS);
+    vi.advanceTimersByTime(TURN_TIMEOUT_MS + TURN_GRACE_MS);
     expect(party.calls).toHaveLength(2);
     expect(party.calls[1]).toMatchObject({ byUserId: second, auto: true, at: Date.now() });
     expect(party.calls.map((c) => c.number)).toEqual(party.calledNumbers);

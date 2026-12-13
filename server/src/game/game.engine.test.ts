@@ -4,7 +4,7 @@ vi.mock('../db/userStore', () => ({
   userStore: { recordGame: vi.fn() },
 }));
 
-import { AWAY_TURN_DELAY_MS, DEFAULT_TIMING, DISCONNECT_GRACE_MS, GameError, configureTiming, MAX_PLAYERS, MIN_PLAYERS, TURN_TIMEOUT_MS, gameEngine } from './game.engine';
+import { AWAY_TURN_DELAY_MS, DEFAULT_TIMING, DISCONNECT_GRACE_MS, GameError, configureTiming, MAX_PLAYERS, MIN_PLAYERS, TURN_GRACE_MS, TURN_TIMEOUT_MS, gameEngine } from './game.engine';
 import { partyStore } from '../party/party.store';
 import { userStore } from '../db/userStore';
 import { PartyState } from '../types';
@@ -289,7 +289,8 @@ describe('timers', () => {
     const [first, second] = party.turnOrder;
     const listener = vi.fn();
     gameEngine.onStateChange(listener);
-    vi.advanceTimersByTime(TURN_TIMEOUT_MS - 1);
+    // The shown deadline plus the grace for a tap still in flight.
+    vi.advanceTimersByTime(TURN_TIMEOUT_MS + TURN_GRACE_MS - 1);
     expect(party.calledNumbers).toHaveLength(0);
     vi.advanceTimersByTime(1);
     expect(party.calledNumbers).toHaveLength(1);
@@ -662,8 +663,8 @@ describe('turnEndsAt in public state', () => {
   it('is reset for the next turn after a timeout auto-call', () => {
     vi.setSystemTime(2_000_000);
     const party = startedParty(['a', 'b']);
-    vi.advanceTimersByTime(TURN_TIMEOUT_MS);
-    expect(gameEngine.toPublicState(party, 'a').turnEndsAt).toBe(2_000_000 + 2 * TURN_TIMEOUT_MS);
+    vi.advanceTimersByTime(TURN_TIMEOUT_MS + TURN_GRACE_MS);
+    expect(gameEngine.toPublicState(party, 'a').turnEndsAt).toBe(2_000_000 + 2 * TURN_TIMEOUT_MS + TURN_GRACE_MS);
   });
 
   it('is null once the game is finished', () => {

@@ -27,9 +27,10 @@ test('four players: three reach BINGO on the same call and all are co-winners', 
     }
     await expect(heading).not.toContainText('Dev');
     await expect(p.page.locator('.stamp')).toHaveText('Bingo · co-winners');
-    await expect(p.page.getByText(/line five on the same call/)).toBeVisible();
+    await expect(p.page.locator('.over__sub')).toContainText(/got BINGO together\. Last call: \d+ by /);
     await expect(p.page.locator('.over .win')).toHaveCount(3);
   }
+  await expect(dev.page.locator('.over__sub')).toContainText(/You had [0-4] of 5 lines/);
   // "You" comes first for a co-winner.
   await expect(overHeading(ben.page)).toHaveText(/^You, /);
 });
