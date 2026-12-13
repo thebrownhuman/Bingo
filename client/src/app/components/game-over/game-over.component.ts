@@ -11,7 +11,8 @@ import {
   viewChild,
 } from '@angular/core';
 import { ConfettiService } from '../../core/confetti.service';
-import { CallRecord, PublicPlayer, PublicSeries } from '../../core/models';
+import { CallRecord, PublicDaily, PublicPlayer, PublicSeries } from '../../core/models';
+import { DailyResultsComponent } from '../daily/daily-results.component';
 import { LINES_TO_WIN, completedLines, presenceOf } from '../../core/game-rules';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
@@ -52,7 +53,7 @@ const CONFETTI = [
 /** End-of-game screen: winners, final standings, Play again (host) and Back to lobby. */
 @Component({
   selector: 'app-game-over',
-  imports: [AvatarComponent, IconComponent, SeriesTableComponent],
+  imports: [AvatarComponent, IconComponent, SeriesTableComponent, DailyResultsComponent],
   host: { style: 'display:contents' },
   template: `
     <main class="main over" aria-labelledby="over-heading">
@@ -78,7 +79,7 @@ const CONFETTI = [
         }
         <h1 id="over-heading" class="over__h" tabindex="-1" #heading>{{ headline() }}</h1>
         <p class="over__sub" [innerHTML]="subline()"></p>
-        @if (practice()) {
+        @if (practice() && !daily()) {
           <p class="sm muted js-practice">Practice game with a bot: not saved to anyone's history or stats.</p>
         }
       </section>
@@ -113,8 +114,13 @@ const CONFETTI = [
         }
       </ol>
 
+      @if (daily(); as d) {
+        <app-daily-results [daily]="d" [won]="iWon()" [calls]="calledNumbers().length" [guest]="guest()" (practice)="dailyPractice.emit()" />
+      }
+
       <div class="over__acts">
-        @if (isHost()) {
+        @if (daily()) {
+        } @else if (isHost()) {
           <button type="button" class="btn btn--primary btn--block js-again" (click)="playAgain.emit()">
             <svg [icon]="seriesWon() ? 'crown' : 'replay'" />{{ againLabel() }}
           </button>
@@ -154,7 +160,10 @@ export class GameOverComponent implements AfterViewInit {
   /** The room's best-of series with this game counted, or null when series play is off. */
   readonly series = input<PublicSeries | null>(null);
 
+  /** Set in a daily challenge room: shows the daily result instead of next-round controls. */
+  readonly daily = input<PublicDaily | null>(null);
   readonly playAgain = output<void>();
+  readonly dailyPractice = output<void>();
   readonly backToLobby = output<void>();
 
   readonly confetti = CONFETTI;

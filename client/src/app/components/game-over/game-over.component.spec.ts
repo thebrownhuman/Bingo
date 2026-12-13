@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { BurstSize, ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer, PublicSeries } from '../../core/models';
+import { DailyBoard, DailyService } from '../../core/daily';
 import { GameOverComponent } from './game-over.component';
 
 const p = (userId: string, displayName: string, linesCompleted: number, over: Partial<PublicPlayer> = {}): PublicPlayer => ({
@@ -261,6 +262,35 @@ describe('GameOverComponent', () => {
     it('speaks to the champion', () => {
       const { text } = render({ winnerUserIds: ['a'], meId: 'a', series: won });
       expect(text('.js-series-win')).toBe('You win the series 3–1');
+    });
+  });
+
+  describe('in a daily challenge room', () => {
+    const board: DailyBoard = {
+      day: '2026-12-13', number: 1, scope: 'all', players: 1, winners: 1,
+      rows: [{ rank: 1, displayName: 'Ann', outcome: 'won', calls: 21, finishedAt: 1, you: true }],
+      me: { rank: 1, displayName: 'Ann', outcome: 'won', calls: 21, finishedAt: 1, you: true },
+    };
+
+    beforeEach(() => {
+      TestBed.overrideProvider(DailyService, {
+        useValue: { board: () => Promise.resolve(board), status: () => Promise.reject(new Error('offline')) },
+      });
+    });
+
+    it('shows the daily result instead of next-round controls', async () => {
+      const list = [p('a', 'Ann', 5), p('bot-1', 'Bot 1', 3, { bot: { level: 'hard' } })];
+      const { fixture, el, text } = render(
+        { winnerUserIds: ['a'], meId: 'a', isHost: true, practice: true, calledNumbers: calls.map((c) => c.number), daily: { day: '2026-12-13', number: 1, ranked: true } },
+        list
+      );
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(el.querySelector('.js-daily-results')).not.toBeNull();
+      expect(el.querySelector('.js-again')).toBeNull();
+      expect(el.querySelector('.js-practice')).toBeNull();
+      expect(text('.js-daily-you')).toBe('You won in 21 calls');
+      expect(text('.js-daily-rank')).toBe('#1 of 1 winner today');
     });
   });
 });
