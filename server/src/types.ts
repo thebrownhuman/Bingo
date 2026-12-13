@@ -73,6 +73,8 @@ export interface PlayerTotals {
   opponents: string[];
   /** Per opponent account id: [this player's wins, their wins, games together]. A co-win between them counts for neither. */
   h2h: Record<string, [number, number, number]>;
+  /** Per opponent account id, for best-of series played together: [this player's series wins, theirs, series together]. Co-champions count for neither. */
+  seriesH2h: Record<string, [number, number, number]>;
 }
 
 /** Practice games against bots, per level: [games, wins]. Kept apart from history and the leaderboard. */

@@ -3,7 +3,7 @@ import path from 'path';
 import { AvatarChoice, BotLevel, GameRecord, PublicAvatar, RecentResult, User, isAdminTier } from '../types';
 import { isValidUsername } from './username';
 import { PHOTO_TOKEN, isAvatarColor, isAvatarEmoji, publicAvatar } from '../profile/avatar';
-import { applyRecord, emptyTotals, normalizeBotRecord, normalizeTotals, refreshBadges } from '../profile/stats';
+import { applyRecord, applySeries, emptyTotals, normalizeBotRecord, normalizeTotals, refreshBadges } from '../profile/stats';
 
 // One JSON file per player, named after their username, kept outside src/ so
 // ts-node-dev's file watcher never sees these writes and restarts the
@@ -537,13 +537,17 @@ export const userStore = {
     void scheduleWrite(key);
     return fresh;
   },
-  /** Counts a series this account won (see profile/series.ts); returns badges it newly earns. Saves in the background. */
-  recordSeriesWin(userId: string, at: number = Date.now()): string[] {
+  /**
+   * A won series this account played (see profile/series.ts): its series
+   * wins and series head-to-head with the other accounts at the table.
+   * Returns badges it newly earns. Saves in the background.
+   */
+  recordSeries(userId: string, opponentIds: readonly string[], championIds: readonly string[], at: number = Date.now()): string[] {
     const entry = entryById(userId);
     if (!entry) return [];
     const [key, user] = entry;
     user.totals ??= emptyTotals();
-    user.totals.seriesWins += 1;
+    applySeries(user.totals, user.id, opponentIds, championIds);
     const fresh = refreshBadges(user, at);
     storeVersion += 1;
     void scheduleWrite(key);

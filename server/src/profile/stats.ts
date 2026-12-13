@@ -38,6 +38,7 @@ export function emptyTotals(): PlayerTotals {
     seriesWins: 0,
     opponents: [],
     h2h: {},
+    seriesH2h: {},
   };
 }
 
@@ -86,6 +87,25 @@ export function applyRecord(totals: PlayerTotals, record: GameRecord, userId: st
   }
 }
 
+/**
+ * A won series, on one account's totals: a series win when it is among the
+ * champions, and one series together with each other account at the table.
+ * Like games, co-champions count for neither in their head-to-head.
+ */
+export function applySeries(totals: PlayerTotals, userId: string, opponentIds: readonly string[], championIds: readonly string[]): void {
+  const iWon = championIds.includes(userId);
+  if (iWon) totals.seriesWins += 1;
+  for (const id of new Set(opponentIds)) {
+    if (id === userId) continue;
+    const entry = totals.seriesH2h[id] ?? [0, 0, 0];
+    const theyWon = championIds.includes(id);
+    if (iWon && !theyWon) entry[0] += 1;
+    if (theyWon && !iWon) entry[1] += 1;
+    entry[2] += 1;
+    totals.seriesH2h[id] = entry;
+  }
+}
+
 /** Totals rebuilt from the kept history (oldest first), for files written before totals existed. */
 export function totalsFromHistory(games: GameRecord[], userId: string): PlayerTotals {
   const totals = emptyTotals();
@@ -98,12 +118,15 @@ export function normalizeTotals(raw: unknown, games: GameRecord[], userId: strin
   if (!raw || typeof raw !== 'object') return totalsFromHistory(games, userId);
   const t = raw as Partial<PlayerTotals>;
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
-  const h2h: PlayerTotals['h2h'] = {};
-  if (t.h2h && typeof t.h2h === 'object') {
-    for (const [id, v] of Object.entries(t.h2h)) {
-      if (Array.isArray(v) && v.length === 3) h2h[id] = [num(v[0]), num(v[1]), num(v[2])];
+  const triples = (raw: unknown): PlayerTotals['h2h'] => {
+    const out: PlayerTotals['h2h'] = {};
+    if (raw && typeof raw === 'object') {
+      for (const [id, v] of Object.entries(raw)) {
+        if (Array.isArray(v) && v.length === 3) out[id] = [num(v[0]), num(v[1]), num(v[2])];
+      }
     }
-  }
+    return out;
+  };
   return {
     coWins: num(t.coWins),
     currentStreak: num(t.currentStreak),
@@ -115,7 +138,9 @@ export function normalizeTotals(raw: unknown, games: GameRecord[], userId: strin
     bigGames: num(t.bigGames),
     seriesWins: num(t.seriesWins),
     opponents: Array.isArray(t.opponents) ? t.opponents.filter((o): o is string => typeof o === 'string').slice(0, MAX_TRACKED_OPPONENTS) : [],
-    h2h,
+    h2h: triples(t.h2h),
+    // Files from before series head-to-head have none: it starts empty.
+    seriesH2h: triples(t.seriesH2h),
   };
 }
 

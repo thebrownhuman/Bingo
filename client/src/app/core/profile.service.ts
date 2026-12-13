@@ -56,6 +56,8 @@ export interface Profile {
   recent: ProfileRecentGame[];
   /** You against this player: your wins, their wins, games together. Null on your own profile or before you've met. */
   versus: { wins: number; losses: number; games: number } | null;
+  /** Best-of series together, from your side; missing from servers before series records. */
+  seriesVersus?: { wins: number; losses: number; series: number } | null;
   rivals: ProfileRival[];
 }
 

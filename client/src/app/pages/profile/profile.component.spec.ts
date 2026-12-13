@@ -31,6 +31,7 @@ function profile(over: Partial<Profile> = {}): Profile {
     ],
     recent: [{ playedAt: new Date().toISOString(), won: true, coWin: false, quit: false, calls: 18, lines: 5, opponents: ['Ben'], winners: ['Ava'] }],
     versus: { wins: 11, losses: 14, games: 26 },
+    seriesVersus: { wins: 1, losses: 2, series: 3 },
     rivals: [{ userId: 'ben', displayName: 'Ben', avatar: null, wins: 9, losses: 3, games: 12 }],
     ...over,
   };
@@ -79,6 +80,7 @@ describe('ProfileComponent', () => {
     const vs = el.querySelector('.js-versus')!;
     expect(vs.classList).toContain('pf__vs--them');
     expect(vs.textContent).toContain('Ava leads · 26 games together');
+    expect(el.querySelector('.js-series-versus')!.textContent).toContain('Series: Ava leads 2–1');
     expect(el.querySelector('.js-rival')!.getAttribute('href')).toBe('/profile/ben');
     expect(el.querySelector('.pf__bots')!.textContent).toContain('Easy');
     expect(el.querySelector('.pf__bots')!.textContent).not.toContain('Normal');
@@ -94,6 +96,7 @@ describe('ProfileComponent', () => {
     expect(el.querySelector('.js-edit-avatar')).not.toBeNull();
     expect(el.querySelector('.js-account')).not.toBeNull();
     expect(el.querySelector('.js-versus')).toBeNull();
+    expect(el.querySelector('.js-series-versus')).toBeNull();
     expect(TestBed.inject(ProfileService).myAvatar()).toEqual({ emoji: '🦊', color: 'coral', photoUrl: null });
   });
 

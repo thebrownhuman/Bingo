@@ -62,6 +62,8 @@ export interface ProfileResponse {
   recent: ProfileRecentGame[];
   /** The viewer against this player (null on your own profile, or before you've played each other). */
   versus: { wins: number; losses: number; games: number } | null;
+  /** Best-of series between the viewer and this player, from the viewer's side; null on your own profile or before the first. */
+  seriesVersus: { wins: number; losses: number; series: number } | null;
   rivals: ProfileRival[];
 }
 
@@ -106,6 +108,7 @@ export function buildProfile(user: User, viewerId: string): ProfileResponse {
   }
   const own = user.id === viewerId;
   const vs = own ? undefined : totals.h2h[viewerId];
+  const svs = own ? undefined : totals.seriesH2h[viewerId];
   return {
     userId: user.id,
     displayName: user.displayName,
@@ -126,6 +129,7 @@ export function buildProfile(user: User, viewerId: string): ProfileResponse {
     recent: user.games.slice(0, PROFILE_RECENT_GAMES).map(recentGame),
     // Stored on the profile owner's side, so flipped to the viewer's.
     versus: vs ? { wins: vs[1], losses: vs[0], games: vs[2] } : null,
+    seriesVersus: svs ? { wins: svs[1], losses: svs[0], series: svs[2] } : null,
     rivals,
   };
 }

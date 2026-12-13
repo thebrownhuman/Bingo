@@ -102,6 +102,9 @@ export function percent(rate: number): string {
                 <span class="pf__vs-k">{{ p.displayName }}</span>
               </span>
               <p class="pf__vs-cap">{{ versusLine() }}</p>
+              @if (seriesLine(); as s) {
+                <p class="pf__vs-cap pf__vs-series js-series-versus"><span aria-hidden="true">🏆 </span>{{ s }}</p>
+              }
             </div>
           }
           @if (p.you) {
@@ -224,6 +227,7 @@ export function percent(rate: number): string {
     .pf__vs--you .pf__vs-side:first-child .pf__vs-n,.pf__vs--them .pf__vs-side--r .pf__vs-n{
       background:var(--mus);color:var(--on-mus);border:var(--bw-edge) solid var(--edge);box-shadow:var(--lift-1)}
     .pf__vs-cap{grid-column:1 / -1;text-align:center;font-size:var(--fs-sm);color:var(--ink-2)}
+    .pf__vs-series{margin-top:-4px;font-weight:700;color:var(--ink)}
     .pf__acts{flex-wrap:wrap;gap:var(--s-2)}
     .pf__stats{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-2)}
     .pf__tile{display:flex;flex-direction:column;justify-content:center;gap:2px;min-height:76px;padding:var(--s-3);
@@ -304,6 +308,16 @@ export class ProfileComponent {
       games: bots[level].games,
       wins: bots[level].wins,
     }));
+  });
+  /** "Series: you lead 2–1", or null before the first series together. */
+  readonly seriesLine = computed(() => {
+    const p = this.profile();
+    const s = p?.seriesVersus;
+    if (!p || !s || s.series < 1) return null;
+    const score = `${Math.max(s.wins, s.losses)}–${Math.min(s.wins, s.losses)}`;
+    if (s.wins > s.losses) return `Series: you lead ${score}`;
+    if (s.losses > s.wins) return `Series: ${p.displayName} leads ${score}`;
+    return `Series: all square ${score}`;
   });
   readonly versusLine = computed(() => {
     const p = this.profile();
