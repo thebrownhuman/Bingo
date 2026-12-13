@@ -87,6 +87,25 @@ describe('LAN host and guest over a real data channel', () => {
     expect(host.players()).not.toContain('G0');
   });
 
+  it('drops a player whose code could not be made, so the seat is free again', async () => {
+    let failNext = true;
+    host = new LanHost('Hana', () => {
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      if (failNext) {
+        failNext = false;
+        spyOn(pc, 'createOffer').and.rejectWith(new Error('no network'));
+      }
+      return pc;
+    });
+    guests = [];
+    await expectAsync(host.addGuest()).toBeRejectedWithError('no network');
+    expect(host.slots()).toEqual([]);
+    expect(host.activeGuests()).toBe(0);
+    const slot = await host.addGuest();
+    expect(slot?.offerCode()).toMatch(/^BL1O/);
+    expect(host.activeGuests()).toBe(1);
+  });
+
   it('refuses a second reply for the same player', async () => {
     host = new LanHost('Hana');
     guests = [new LanGuest('Gus'), new LanGuest('Ivo')];

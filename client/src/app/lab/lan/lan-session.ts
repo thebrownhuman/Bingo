@@ -268,7 +268,14 @@ export class LanHost {
     slot.link.onMessage = (msg) => this.fromGuest(slot, msg);
     slot.link.onOpen = () => this.broadcast();
     this.slots.update((s) => [...s.filter((x) => !['lost', 'failed'].includes(x.link.status())), slot]);
-    slot.offerCode.set(await slot.link.offer());
+    try {
+      slot.offerCode.set(await slot.link.offer());
+    } catch (err) {
+      // A slot stuck in 'preparing' would still count as active and has no Remove button.
+      slot.link.close();
+      this.slots.update((s) => s.filter((x) => x !== slot));
+      throw err;
+    }
     return slot;
   }
 
