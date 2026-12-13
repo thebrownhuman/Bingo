@@ -42,5 +42,18 @@ export const routes: Routes = [
     canActivate: [joinGuard],
     loadComponent: () => import('./pages/guest-join/guest-join.component').then((m) => m.GuestJoinComponent),
   },
+  // TV mode: a big screen that follows one room, read only. No account and
+  // no guard: the TV pairs through the host's "Show on TV".
+  {
+    path: 'tv',
+    loadComponent: () => import('./pages/tv/tv.component').then((m) => m.TvComponent),
+  },
+  // The TV's QR scanned with the phone's own camera: on to the room you're in,
+  // which pairs the TV if you host it.
+  {
+    path: 'tv/pair/:code',
+    canActivate: [authGuard],
+    loadComponent: () => import('./pages/tv/tv-pair-landing.component').then((m) => m.TvPairLandingComponent),
+  },
   { path: '**', redirectTo: 'login' },
 ];

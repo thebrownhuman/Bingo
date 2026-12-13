@@ -15,6 +15,7 @@ import { GHOST_CLICK_MS, OverlayCloseGuard } from '../../ui/overlay-close-guard'
 import { ToastService } from '../../ui/toast.service';
 import { DialogRef } from '@angular/cdk/dialog';
 import { of } from 'rxjs';
+import { TvHostService } from '../../components/tv-pair/tv-host.service';
 import { BotLevelDialogComponent } from '../../components/bot-level/bot-level-dialog.component';
 import { HostPickerDialogComponent, HostPickerData } from '../../components/player-list/player-list.component';
 
@@ -138,6 +139,7 @@ describe('GameRoomComponent', () => {
         },
         { provide: VoiceService, useValue: voice },
         { provide: ConfettiService, useValue: { celebrate: () => () => undefined } },
+        { provide: TvHostService, useValue: { pendingCode: signal(null), screens: () => 0, refresh: async () => undefined } },
       ],
     }).compileComponents();
     TestBed.inject(AuthService).current.set({

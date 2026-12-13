@@ -130,7 +130,7 @@ const END_MESSAGES: Record<string, string> = {
                       <text x="50" y="50" class="tv-ring__secs">{{ turnLeft() }}</text>
                     </svg>
                     <app-avatar size="lg" [name]="t.player.displayName" [seat]="t.seat" [turn]="true" />
-                    <span class="tv-turn__who"><b>{{ t.player.displayName }}</b><span>'s turn</span></span>
+                    <span class="tv-turn__who"><span>Up now</span><b>{{ t.player.displayName }}</b></span>
                   </div>
                 }
               </div>

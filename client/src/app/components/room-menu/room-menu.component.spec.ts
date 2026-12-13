@@ -10,8 +10,8 @@ import { RoomMenuComponent } from './room-menu.component';
 
 @Component({
   imports: [RoomMenuComponent],
-  template: `<app-room-menu [phase]="phase()" [isHost]="isHost()" [hasQuit]="hasQuit()" [canAddBot]="canAddBot()"
-    (invite)="events.push('invite')" (addBot)="events.push('bot')" (removePlayer)="events.push('remove')" (endGame)="events.push('end')"
+  template: `<app-room-menu [phase]="phase()" [isHost]="isHost()" [hasQuit]="hasQuit()" [canAddBot]="canAddBot()" [tvScreens]="tvScreens()"
+    (showOnTv)="events.push('tv')" (invite)="events.push('invite')" (addBot)="events.push('bot')" (removePlayer)="events.push('remove')" (endGame)="events.push('end')"
     (makeHost)="events.push('makeHost')" (closeParty)="events.push('close')"
     (quit)="events.push('quit')" (leave)="events.push('leave')" />`,
 })
@@ -20,6 +20,7 @@ class Host {
   readonly isHost = signal(false);
   readonly hasQuit = signal(false);
   readonly canAddBot = signal(false);
+  readonly tvScreens = signal(0);
   readonly events: string[] = [];
 }
 
@@ -61,6 +62,23 @@ describe('RoomMenuComponent', () => {
     document.querySelectorAll('.cdk-overlay-container').forEach((el) => (el.innerHTML = ''));
   });
 
+  it('gives only the host Show on TV, and marks the menu button while a TV shows the room', () => {
+    expect(labels(open('setup'))).not.toContain('Show on TV…');
+    fixture.destroy();
+    document.querySelectorAll('.cdk-overlay-container').forEach((el) => (el.innerHTML = ''));
+    const items = open('setup', true);
+    expect(fixture.nativeElement.querySelector('.js-tv-chip')).toBeNull();
+    items.find((b) => b.textContent?.includes('Show on TV…'))!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.events).toEqual(['tv']);
+    fixture.componentInstance.tvScreens.set(2);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.js-tv-chip')).not.toBeNull();
+    fixture.nativeElement.querySelector('[aria-label="Room menu"]').click();
+    fixture.detectChanges();
+    expect(document.querySelector('.cdk-overlay-container .js-menu-tv')!.textContent).toContain('On TV (2)…');
+  });
+
   it('offers the invite and Leave party during setup', () => {
     const items = open('setup');
     expect(labels(items)).toEqual(['How to play', 'Show QR code', 'Sounds', 'Dark mode', 'Leave party']);
@@ -73,7 +91,7 @@ describe('RoomMenuComponent', () => {
   it('gives the host Remove a player and End game mid-game', () => {
     const items = open('in_progress', true);
     expect(labels(items)).toEqual([
-      'How to play', 'Sounds', 'Dark mode', 'Remove a player…', 'Make someone else host…', 'End game for everyone', 'Close party', 'Quit this game',
+      'How to play', 'Sounds', 'Dark mode', 'Remove a player…', 'Show on TV…', 'Make someone else host…', 'End game for everyone', 'Close party', 'Quit this game',
     ]);
     items[3].click();
     fixture.detectChanges();
@@ -85,7 +103,7 @@ describe('RoomMenuComponent', () => {
   it('gives the host Remove a player during setup, without End game', () => {
     const items = open('setup', true);
     expect(labels(items)).toEqual([
-      'How to play', 'Show QR code', 'Sounds', 'Dark mode', 'Remove a player…', 'Make someone else host…', 'Close party', 'Leave party',
+      'How to play', 'Show QR code', 'Sounds', 'Dark mode', 'Remove a player…', 'Show on TV…', 'Make someone else host…', 'Close party', 'Leave party',
     ]);
     items[4].click();
     fixture.detectChanges();
@@ -95,7 +113,7 @@ describe('RoomMenuComponent', () => {
   it('gives the host Add a bot when a seat is free in setup', () => {
     const items = open('setup', true, false, true);
     expect(labels(items)).toEqual([
-      'How to play', 'Show QR code', 'Sounds', 'Dark mode', 'Add a bot…', 'Remove a player…', 'Make someone else host…', 'Close party', 'Leave party',
+      'How to play', 'Show QR code', 'Sounds', 'Dark mode', 'Add a bot…', 'Remove a player…', 'Show on TV…', 'Make someone else host…', 'Close party', 'Leave party',
     ]);
     items[4].click();
     fixture.detectChanges();
@@ -108,7 +126,7 @@ describe('RoomMenuComponent', () => {
 
   it('keeps only Make host and Close party for the host once the game is over', () => {
     expect(labels(open('finished', true))).toEqual([
-      'How to play', 'Leaderboard', 'Sounds', 'Dark mode', 'Make someone else host…', 'Close party', 'Leave party',
+      'How to play', 'Leaderboard', 'Sounds', 'Dark mode', 'Show on TV…', 'Make someone else host…', 'Close party', 'Leave party',
     ]);
   });
 

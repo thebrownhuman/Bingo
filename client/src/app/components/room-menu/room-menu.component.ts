@@ -26,9 +26,10 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
   imports: [CdkMenuTrigger, CdkMenu, CdkMenuItem, CdkMenuItemCheckbox, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <button type="button" class="icon-btn" aria-label="Room menu" [cdkMenuTriggerFor]="menu"
+    <button type="button" class="icon-btn menu-trigger" aria-label="Room menu" [cdkMenuTriggerFor]="menu"
             [cdkMenuPosition]="positions" (cdkMenuClosed)="closeGuard.markClosed()">
       <svg icon="more"></svg>
+      @if (tvScreens() > 0) { <span class="menu-tv js-tv-chip" aria-hidden="true">📺</span> }
     </button>
     <ng-template #menu>
       <div class="menu" cdkMenu aria-label="Room menu">
@@ -101,6 +102,9 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
               <svg icon="user-x"></svg>Remove a player…
             </button>
           }
+          <button type="button" class="menu__item js-menu-tv" cdkMenuItem (cdkMenuItemTriggered)="showOnTv.emit()">
+            <svg icon="devices"></svg>{{ tvScreens() > 0 ? 'On TV (' + tvScreens() + ')…' : 'Show on TV…' }}
+          </button>
           <button type="button" class="menu__item js-menu-make-host" cdkMenuItem (cdkMenuItemTriggered)="makeHost.emit()">
             <svg icon="crown"></svg>Make someone else host…
           </button>
@@ -129,6 +133,8 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
     </ng-template>
   `,
   styles: `
+    .menu-trigger{position:relative}
+    .menu-tv{position:absolute;top:-4px;right:-6px;font-size:13px;line-height:1;pointer-events:none}
     .alerts{display:flex;flex-direction:column;gap:2px}
     .alerts__hint{font-weight:500;font-size:var(--fs-xs);line-height:1.3;color:var(--ink-2)}
   `,
@@ -160,6 +166,10 @@ export class RoomMenuComponent implements OnInit {
   readonly canAddBot = input(false);
 
   readonly invite = output<void>();
+  /** Host: TVs showing this room (a small 📺 on the menu button when any). */
+  readonly tvScreens = input(0);
+  /** Host: pair a TV, or stop showing the room on TVs. */
+  readonly showOnTv = output<void>();
   readonly removePlayer = output<void>();
   readonly addBot = output<void>();
   readonly endGame = output<void>();

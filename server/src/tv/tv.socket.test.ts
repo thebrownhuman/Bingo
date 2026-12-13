@@ -307,7 +307,9 @@ describe('a TV is read only', () => {
     expect(host.state).toHaveProperty('yourGodMode');
     expect(host.state).toHaveProperty('yourLayout');
 
-    expect((await host.emit('game:call', { roomCode, number: 7 })).ok).toBe(true);
+    // Whoever the server picked to go first calls.
+    const caller = host.state!.currentTurnUserId === host.userId ? host : ann;
+    expect((await caller.emit('game:call', { roomCode, number: 7 })).ok).toBe(true);
     expect((await ann.emit('party:react', { roomCode, emoji: 'fire' })).ok).toBe(true);
     await waitUntil(() => screen.states.some((s) => s.calledNumbers.includes(7)) && screen.reactions.length === 1, 'call and reaction on TV');
 

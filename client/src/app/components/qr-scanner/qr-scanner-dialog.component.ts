@@ -1,4 +1,4 @@
-import { DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import {
   ChangeDetectionStrategy, Component, DOCUMENT, ElementRef, OnDestroy, afterNextRender, computed, inject, signal, viewChild,
 } from '@angular/core';
@@ -9,6 +9,7 @@ import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { FRAME_DECODER_LOADER, FrameDecoder } from './qr-decoder';
 import { parseScannedCode } from './scanned-code';
+import { parseTvScan } from '../../core/tv';
 
 export type ScanState =
   | 'starting' | 'scanning' | 'denied' | 'no-camera' | 'busy' | 'insecure' | 'unsupported' | 'decoder' | 'failed';
@@ -34,6 +35,12 @@ export const SCAN_MESSAGES: Record<ScanState, string> = {
   failed: "Couldn't start the camera. Try again, or type the room code instead.",
 };
 export const NOT_OURS_MESSAGE = "That's not a Bingo room code. Point at the QR code in the Bingo room.";
+export const NOT_A_TV_MESSAGE = "That's not a Bingo TV code. Point at the QR code on the TV.";
+
+/** Optional dialog data: `{ mode: 'tv' }` scans a TV's pairing code and closes with it instead of joining a room. */
+export interface QrScannerData {
+  mode?: 'join' | 'tv';
+}
 
 /** getUserMedia error name → what to tell the person. */
 function cameraErrorState(err: unknown): ScanState {
@@ -79,8 +86,8 @@ function cameraErrorState(err: unknown): ScanState {
     .scan__status--err{color:var(--red-text)}
   `],
   template: `
-    <app-dialog-shell center closable heading="Scan to join">
-      Scan the room's QR code to join the party.
+    <app-dialog-shell center closable [heading]="tvMode ? 'Scan the TV' : 'Scan to join'">
+      {{ tvMode ? 'Point your camera at the QR code on the TV.' : "Scan the room's QR code to join the party." }}
       <div dialogExtra class="scan">
         <div class="scan__view" [hidden]="!live()">
           <video #video class="scan__video js-scan-video" playsinline muted autoplay aria-label="Camera preview"></video>
@@ -100,6 +107,8 @@ export class QrScannerDialogComponent implements OnDestroy {
   private readonly doc = inject(DOCUMENT);
   private readonly router = inject(Router);
   private readonly ref = inject(DialogRef, { optional: true });
+  /** Scanning a TV's pairing code: closes with the code, never navigates. */
+  protected readonly tvMode = inject<QrScannerData | null>(DIALOG_DATA, { optional: true })?.mode === 'tv';
   private readonly loadDecoder = inject(FRAME_DECODER_LOADER);
   private readonly video = viewChild<ElementRef<HTMLVideoElement>>('video');
 
@@ -111,7 +120,7 @@ export class QrScannerDialogComponent implements OnDestroy {
   protected readonly live = computed(() => this.state() === 'starting' || this.state() === 'scanning');
   protected readonly isError = computed(() => !this.live() || this.notOurs());
   protected readonly canRetry = computed(() => !this.live() && this.state() !== 'insecure' && this.state() !== 'unsupported');
-  readonly message = computed(() => (this.state() === 'scanning' && this.notOurs() ? NOT_OURS_MESSAGE : SCAN_MESSAGES[this.state()]));
+  readonly message = computed(() => (this.state() === 'scanning' && this.notOurs() ? (this.tvMode ? NOT_A_TV_MESSAGE : NOT_OURS_MESSAGE) : SCAN_MESSAGES[this.state()]));
 
   private stream: MediaStream | null = null;
   private decoder: Promise<FrameDecoder> | null = null;
@@ -204,6 +213,15 @@ export class QrScannerDialogComponent implements OnDestroy {
     }
     if (run !== this.run) return;
     for (const value of values) {
+      if (this.tvMode) {
+        const tvCode = parseTvScan(value, this.doc.baseURI);
+        if (tvCode) {
+          this.stop();
+          this.ref?.close(tvCode);
+          return;
+        }
+        continue;
+      }
       const code = parseScannedCode(value, this.doc.baseURI);
       if (code) {
         this.joinRoom(code);

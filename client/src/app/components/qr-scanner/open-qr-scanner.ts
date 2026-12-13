@@ -19,3 +19,20 @@ export async function openQrScanner(dialogs: AppDialog): Promise<ScanOutcome> {
   const ref = dialogs.open<string>(component);
   return (await firstValueFrom(ref.closed)) === 'type' ? 'type' : 'closed';
 }
+
+/**
+ * Opens the scanner for a TV's pairing code ("Show on TV"). Resolves to the
+ * code, or to `type` / `closed` / `unavailable` like openQrScanner.
+ */
+export async function scanTvCode(dialogs: AppDialog): Promise<{ code: string } | ScanOutcome> {
+  let component;
+  try {
+    ({ QrScannerDialogComponent: component } = await import('./qr-scanner-dialog.component'));
+  } catch {
+    return 'unavailable';
+  }
+  const ref = dialogs.open<string>(component, { data: { mode: 'tv' } });
+  const result = await firstValueFrom(ref.closed);
+  if (result === 'type') return 'type';
+  return typeof result === 'string' && result.length === 8 ? { code: result } : 'closed';
+}
