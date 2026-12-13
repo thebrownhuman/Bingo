@@ -56,7 +56,8 @@ const CONFETTI = [
   host: { style: 'display:contents' },
   template: `
     <main class="main over" [class.over--still]="!burstDrawn" aria-labelledby="over-heading">
-      @if (winners().length) {
+      <!-- Effects Full: the canvas burst. Reduced: the still paper confetti (over--still). Off: none at all. -->
+      @if (winners().length && effects.on()) {
         <canvas class="burst" aria-hidden="true" #burst></canvas>
         <div class="confetti" aria-hidden="true">
           @for (c of confetti; track $index) {
@@ -160,7 +161,7 @@ export class GameOverComponent implements AfterViewInit {
   private readonly burst = viewChild<ElementRef<HTMLCanvasElement>>('burst');
   private readonly bursts = inject(ConfettiService);
   protected readonly effects = inject(EffectsSettingsService);
-  /** The canvas burst plays (Effects on Full, motion allowed); otherwise the still confetti shows. */
+  /** The canvas burst plays (Effects on Full, motion allowed); otherwise the still confetti shows, unless Effects is Off. */
   protected readonly burstDrawn = this.bursts.canBurst();
   private stopBurst: (() => void) | null = null;
 

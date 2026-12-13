@@ -36,7 +36,7 @@ describe('GameOverComponent', () => {
         {
           provide: ConfettiService,
           useValue: {
-            canBurst: () => true,
+            canBurst: () => TestBed.inject(EffectsSettingsService).motion(),
             celebrate: (canvas: HTMLCanvasElement, size: BurstSize) => {
               bursts.push({ canvas, size });
               return () => stopped++;
@@ -58,6 +58,27 @@ describe('GameOverComponent', () => {
     const text = (sel: string) => el.querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
     return { fixture, el, text };
   }
+
+  it('confetti follows Effects: a burst on Full, still paper on Reduced, nothing on Off', () => {
+    const fx = TestBed.inject(EffectsSettingsService);
+
+    fx.setLevel('full');
+    let el = render({ winnerUserIds: ['a'], meId: 'c' }).el;
+    expect(el.querySelector('canvas.burst')).not.toBeNull();
+    expect(el.querySelector('.over')!.classList).not.toContain('over--still');
+    expect(bursts.length).toBe(1);
+
+    fx.setLevel('reduced');
+    el = render({ winnerUserIds: ['a'], meId: 'c' }).el;
+    expect(el.querySelector('.over')!.classList).toContain('over--still');
+    expect(el.querySelectorAll('.confetti i').length).toBeGreaterThan(0);
+
+    fx.setLevel('off');
+    el = render({ winnerUserIds: ['a'], meId: 'c' }).el;
+    expect(el.querySelector('.confetti')).toBeNull();
+    expect(el.querySelector('canvas.burst')).toBeNull();
+    expect(bursts.length).toBe(2); // Reduced asked (the real service draws nothing); Off never asks.
+  });
 
   it('says "So close!" with a shake to a player left on 4 lines', () => {
     const close = [p('c', 'Cara', 4), p('a', 'Ann', 5)];
