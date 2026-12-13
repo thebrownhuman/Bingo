@@ -212,6 +212,30 @@ describe('RoomMenuComponent', () => {
     expect(browser.store.get('bingo-party-voice')).toBe('0');
   });
 
+  it('offers Effects as Full / Reduced / Off, and remembers the choice', () => {
+    open('in_progress');
+    const seg = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.cdk-overlay-container .fx__b'));
+    expect(seg().map((b) => b.textContent?.trim())).toEqual(['Full', 'Reduced', 'Off']);
+    expect(seg().map((b) => b.getAttribute('role'))).toEqual(['menuitemradio', 'menuitemradio', 'menuitemradio']);
+    expect(seg()[0].getAttribute('aria-checked')).toBe('true');
+    seg()[1].click();
+    fixture.detectChanges();
+    expect(browser.store.get('bingo-party-effects')).toBe('reduced');
+    fixture.nativeElement.querySelector('[aria-label="Room menu"]').click();
+    fixture.detectChanges();
+    expect(seg()[1].getAttribute('aria-checked')).toBe('true');
+    seg()[2].click();
+    fixture.detectChanges();
+    expect(browser.store.get('bingo-party-effects')).toBe('off');
+  });
+
+  it('starts Effects on Reduced when the system asks for reduced motion', () => {
+    browser = fakeWindow({ reducedMotion: true });
+    open('setup');
+    const checked = document.querySelector('.cdk-overlay-container .fx__b[aria-checked="true"]');
+    expect(checked?.textContent?.trim()).toBe('Reduced');
+  });
+
   it('keeps Voice out of the menu where the browser cannot speak', () => {
     expect(labels(open('setup'))).not.toContain('Voice');
   });
