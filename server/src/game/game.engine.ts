@@ -1616,7 +1616,6 @@ export const gameEngine = {
     noticeListener = listener;
   },
 
-  /** Registered once by the socket layer; called with the room code whenever a party is closed. */
   /**
    * Hook for lifetime records: called once each time a best-of series is
    * won, with the final table (see `SeriesResult`). Not called for a series
@@ -1630,6 +1629,7 @@ export const gameEngine = {
     };
   },
 
+  /** Registered once by the socket layer; called with the room code whenever a party is closed. */
   onPartyClosed(listener: PartyClosedListener): void {
     partyClosedListener = listener;
   },
