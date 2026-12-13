@@ -62,7 +62,7 @@ describe('GuestJoinComponent', () => {
   it('joins as a guest with a tidied name and goes to the room', async () => {
     await setup();
     await submitName('  Mary   Ann ');
-    expect(auth.joinAsGuest).toHaveBeenCalledWith('7K4P', 'Mary Ann');
+    expect(auth.joinAsGuest).toHaveBeenCalledWith('7K4P', 'Mary Ann', jasmine.objectContaining({ emoji: jasmine.any(String), color: jasmine.any(String) }));
     expect(router.navigate).toHaveBeenCalledWith(['/room', '7K4P']);
   });
 

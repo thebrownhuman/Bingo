@@ -230,7 +230,7 @@ describe('party:inviteOnline: who hears it', () => {
     for (const left of [host, seated, guest, gamer, rival, waiter]) expect(left.invites).toEqual([]);
 
     const event = idle.invites[0];
-    expect(event).toEqual({ roomCode, fromName: host.userId.toUpperCase(), expiresAt: expect.any(Number), serverNow: expect.any(Number) });
+    expect(event).toEqual({ roomCode, fromName: host.userId.toUpperCase(), fromAvatar: null, expiresAt: expect.any(Number), serverNow: expect.any(Number) });
     // serverNow lets a client with a wrong clock still count down the right time.
     expect(event.expiresAt - event.serverNow).toBe(INVITE_TTL_MS);
     expect(event.serverNow).toBeGreaterThan(Date.now() - 5_000);

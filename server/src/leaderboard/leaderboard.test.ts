@@ -234,15 +234,16 @@ describe('periods', () => {
 });
 
 describe('what a row exposes', () => {
-  it('has the display name and stats only, and marks the viewer', async () => {
+  it('has the display name, stats, avatar and the id for opening a profile, and marks the viewer', async () => {
     const admin = await addUser('Boss', 'admin');
     const other = await addUser('Pal');
     play(admin, 'W');
     play(other, 'L');
     const res = await board('all', other);
+    // The account id is the same one every room's state already shows; it opens the profile.
     expect(res.rows.map((r) => Object.keys(r).sort())).toEqual([
-      ['displayName', 'games', 'rank', 'streak', 'winRate', 'wins', 'you'],
-      ['displayName', 'games', 'rank', 'streak', 'winRate', 'wins', 'you'],
+      ['avatar', 'displayName', 'games', 'rank', 'streak', 'userId', 'winRate', 'wins', 'you'],
+      ['avatar', 'displayName', 'games', 'rank', 'streak', 'userId', 'winRate', 'wins', 'you'],
     ]);
     expect(res.rows.map((r) => [r.displayName, r.you])).toEqual([
       ['Boss', false],
@@ -250,8 +251,7 @@ describe('what a row exposes', () => {
     ]);
     expect(res.me).toMatchObject({ displayName: 'Pal', you: true, rank: 2 });
     const text = JSON.stringify(res);
-    expect(text).not.toContain('id-lb');
-    expect(text).not.toMatch(/admin|username/);
+    expect(text).not.toMatch(/admin|username|role|password|god/i);
   });
 
   it('caps the rows but still returns the viewer’s own row', async () => {

@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { BurstSize, ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer, PublicSeries } from '../../core/models';
 import { DailyBoard, DailyService } from '../../core/daily';
@@ -33,6 +34,7 @@ describe('GameOverComponent', () => {
     TestBed.configureTestingModule({
       imports: [GameOverComponent],
       providers: [
+        provideRouter([]),
         { provide: BROWSER_WINDOW, useFactory: () => fakeWindow().win },
         {
           provide: ConfettiService,

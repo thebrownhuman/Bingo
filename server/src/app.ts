@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { authRouter } from './auth/auth.routes';
 import { adminRouter } from './admin/admin.routes';
 import { playersRouter } from './players/players.routes';
+import { avatarsRouter, profileRouter } from './profile/profile.routes';
 import { leaderboardRouter } from './leaderboard/leaderboard.routes';
 import { guestRouter } from './guest/guest.routes';
 import { pushRouter } from './push/push.routes';
@@ -85,6 +86,9 @@ export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
   app.use('/api/admin', adminRouter);
   app.use('/api/players', playersRouter);
   app.use('/api/leaderboard', leaderboardRouter);
+  // Profiles, avatars and photo uploads (see profile/profile.routes.ts).
+  app.use('/api/profile', profileRouter);
+  app.use('/api/avatars', avatarsRouter);
   // Signed-out route: mints a guest pass for one room (see guest.routes.ts).
   app.use('/api/guest', guestRouter);
   // Opt-in Web Push alerts (off unless the VAPID_* env vars are set).

@@ -23,7 +23,7 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
   template: `
     <section class="turn turn--{{ cssKind() }}" aria-label="Turn">
       @if (showAvatar() && player(); as p) {
-        <app-avatar [name]="p.displayName" [seat]="seat()" [away]="kind() === 'auto'" [badges]="avatarBadges()" />
+        <app-avatar [name]="p.displayName" [seat]="seat()" [avatar]="p.avatar" [away]="kind() === 'auto'" [badges]="avatarBadges()" />
       }
       <div class="turn__t">
         <p class="turn__h">{{ heading() }}</p>

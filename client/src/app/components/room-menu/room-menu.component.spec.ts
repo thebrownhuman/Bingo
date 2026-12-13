@@ -108,7 +108,7 @@ describe('RoomMenuComponent', () => {
 
   it('keeps only Make host and Close party for the host once the game is over', () => {
     expect(labels(open('finished', true))).toEqual([
-      'How to play', 'Leaderboard', 'Sounds', 'Dark mode', 'Make someone else host…', 'Close party', 'Leave party',
+      'How to play', 'Leaderboard', 'Your profile', 'Sounds', 'Dark mode', 'Make someone else host…', 'Close party', 'Leave party',
     ]);
   });
 
@@ -132,12 +132,25 @@ describe('RoomMenuComponent', () => {
     expect(navigate).toHaveBeenCalledWith(['/leaderboard']);
   });
 
+  it('offers your profile once the game is over, and opens it', () => {
+    expect(labels(open('in_progress'))).not.toContain('Your profile');
+    fixture.destroy();
+    const router = TestBed.inject(Router);
+    const navigate = spyOn(router, 'navigate').and.resolveTo(true);
+    const items = open('finished');
+    items.find((b) => b.classList.contains('js-menu-profile'))!.click();
+    fixture.detectChanges();
+    expect(navigate).toHaveBeenCalledWith(['/profile', 'me']);
+  });
+
   it('never offers the leaderboard to a guest, whose pass ends if they leave the room', () => {
     TestBed.inject(AuthService).current.set({
       token: 'g',
       user: { userId: 'guest-1', username: '', displayName: 'Visitor', role: 'player', guest: true, roomCode: 'AB12' },
     });
-    expect(labels(open('finished'))).not.toContain('Leaderboard');
+    const guestItems = labels(open('finished'));
+    expect(guestItems).not.toContain('Leaderboard');
+    expect(guestItems).not.toContain('Your profile');
     TestBed.inject(AuthService).current.set(null);
   });
 

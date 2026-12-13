@@ -232,6 +232,11 @@ describe('InvitePopupService', () => {
     expect(parseInvite({ roomCode: 'ab12', fromName: ' Maya ', expiresAt: 5 })).toEqual({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5 });
     expect(parseInvite({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, serverNow: 2 })).toEqual({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, serverNow: 2 });
     expect(parseInvite({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, serverNow: 'x' })).toEqual({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5 });
+    // The host's avatar comes along when well formed; anything else is dropped.
+    const avatar = { emoji: '🦊', color: 'coral', photoUrl: null };
+    expect(parseInvite({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, fromAvatar: avatar })?.fromAvatar).toEqual(avatar);
+    expect(parseInvite({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, fromAvatar: { emoji: 7 } })?.fromAvatar).toBeUndefined();
+    expect(parseInvite({ roomCode: 'AB12', fromName: 'Maya', expiresAt: 5, fromAvatar: null })?.fromAvatar).toBeUndefined();
     expect(parseInvite(null)).toBeNull();
     expect(parseInvite({ roomCode: '../x', fromName: 'Maya', expiresAt: 5 })).toBeNull();
     expect(parseInvite({ roomCode: 'AB12', fromName: '  ', expiresAt: 5 })).toBeNull();

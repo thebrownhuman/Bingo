@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
 import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.service';
+import { ProfileService } from '../../core/profile.service';
 import { newPasswordError, passwordBytes, PASSWORD_MAX_BYTES } from '../../core/password-rules';
 import { PasswordRulesComponent } from '../../components/shared/password-rules.component';
 import { GameListComponent, GameStatsComponent } from './game-stats.component';
@@ -41,7 +42,7 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
   template: `
     <app-dialog-shell closable heading="Your profile">
       <div class="row profile__who">
-        <app-avatar size="lg" [name]="displayName" />
+        <app-avatar size="lg" [name]="displayName" [avatar]="myAvatar()" />
         <div>
           <p class="h3">{{ displayName }}</p>
           <p class="sm muted">{{ roleLabel }} · {{ username }}</p>
@@ -91,6 +92,7 @@ export class ProfileDialogComponent implements OnInit {
   private readonly profiles = inject(PlayerProfileService);
 
   readonly displayName = this.auth.user?.displayName ?? '';
+  protected readonly myAvatar = inject(ProfileService).myAvatar;
   readonly username = this.auth.user?.username ?? '';
   readonly roleLabel =
     this.auth.user?.role === 'super_admin' ? 'Super admin' : this.auth.user?.role === 'admin' ? 'Admin' : 'Player';

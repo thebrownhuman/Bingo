@@ -80,7 +80,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
     <ul class="plist" [class.plist--setup]="inSetup()">
       @for (r of rows(); track r.player.userId) {
         <li class="prow">
-          <app-avatar [name]="r.player.displayName" [seat]="r.seat" [turn]="r.isTurn" [away]="r.presence === 'away' || r.quit" [badges]="badges(r)" />
+          <app-avatar [name]="r.player.displayName" [seat]="r.seat" [avatar]="r.player.avatar" [turn]="r.isTurn" [away]="r.presence === 'away' || r.quit" [badges]="badges(r)" />
           <div class="prow__t">
             <span class="prow__n">
               {{ r.player.displayName }}
@@ -233,6 +233,7 @@ export class PlayerListComponent {
             <app-avatar
               [name]="r.player.displayName"
               [seat]="r.seat"
+              [avatar]="r.player.avatar"
               [turn]="r.isTurn"
               [away]="r.presence === 'away' || r.quit"
               [badges]="badges(r)"
@@ -379,7 +380,7 @@ export interface HostPickerData {
         <ul class="plist">
           @for (r of rows(); track r.player.userId) {
             <li class="prow">
-              <app-avatar [name]="r.player.displayName" [seat]="r.seat" [away]="!!r.block" />
+              <app-avatar [name]="r.player.displayName" [seat]="r.seat" [avatar]="r.player.avatar" [away]="!!r.block" />
               <div class="prow__t">
                 <span class="prow__n" [title]="r.player.displayName">{{ r.player.displayName }}</span>
                 @if (r.block) {<span class="prow__s js-host-block">{{ r.block }}</span>}

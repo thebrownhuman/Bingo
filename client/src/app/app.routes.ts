@@ -28,6 +28,12 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./pages/leaderboard/leaderboard.component').then((m) => m.LeaderboardComponent),
   },
+  // Player profiles (`me` for your own): signed-in accounts only.
+  {
+    path: 'profile/:userId',
+    canActivate: [authGuard],
+    loadComponent: () => import('./pages/profile/profile.component').then((m) => m.ProfileComponent),
+  },
   {
     path: 'room/:code',
     canActivate: [authGuard],

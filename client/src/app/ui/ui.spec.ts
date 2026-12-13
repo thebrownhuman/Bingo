@@ -2,6 +2,7 @@ import { Component, Type, signal } from '@angular/core';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { AppDialog } from './app-dialog.service';
 import { AvatarBadge, AvatarComponent, seatColor } from './avatar.component';
+import { AVATAR_COLORS, PublicAvatar } from '../core/avatars';
 import { ButtonComponent } from './button.component';
 import { ChipComponent, ChipKind } from './chip.component';
 import { FieldComponent, FieldInputDirective } from './field.component';
@@ -122,6 +123,46 @@ describe('AvatarComponent', () => {
     fixture.detectChanges();
     expect(avatar.querySelectorAll('.avatar__b').length).toBe(2);
     expect(avatar.querySelector('.avatar__b--recon .spin')).not.toBeNull();
+  });
+
+  it('shows a chosen emoji on its colour, a photo over both, and falls back when a photo breaks', () => {
+    @Component({
+      imports: [AvatarComponent],
+      template: `<app-avatar name="Maya Lopez" [seat]="2" [avatar]="avatar()" />`,
+    })
+    class Picked {
+      readonly avatar = signal<PublicAvatar | null>({ emoji: '🦊', color: 'coral', photoUrl: null });
+    }
+    const { fixture, el } = render(Picked);
+    const avatar = el.querySelector<HTMLElement>('app-avatar')!;
+    expect(avatar.querySelector('.avatar__emoji')!.textContent).toBe('🦊');
+    expect(avatar.style.getPropertyValue('--c').toUpperCase()).toBe(AVATAR_COLORS['coral'].toUpperCase());
+
+    const token = 'a'.repeat(32);
+    fixture.componentInstance.avatar.set({ emoji: '🦊', color: 'coral', photoUrl: `/api/avatars/u1/${token}` });
+    fixture.detectChanges();
+    const img = avatar.querySelector<HTMLImageElement>('.avatar__img')!;
+    expect(img.getAttribute('src')).toMatch(new RegExp(`/api/avatars/u1/${token}$`));
+    expect(img.getAttribute('alt')).toBe('');
+    img.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(avatar.querySelector('.avatar__img')).toBeNull();
+    expect(avatar.querySelector('.avatar__emoji')!.textContent).toBe('🦊');
+  });
+
+  it('ignores avatar values off the lists or off this server', () => {
+    @Component({
+      imports: [AvatarComponent],
+      template: `<app-avatar name="Maya Lopez" [seat]="2" [avatar]="avatar()" />`,
+    })
+    class Odd {
+      readonly avatar = signal<PublicAvatar | null>({ emoji: '🦊', color: 'url(x)', photoUrl: 'https://evil.example/x.png' });
+    }
+    const { el } = render(Odd);
+    const avatar = el.querySelector<HTMLElement>('app-avatar')!;
+    expect(avatar.querySelector('img')).toBeNull();
+    expect(avatar.textContent?.trim()).toBe('ML');
+    expect(avatar.style.getPropertyValue('--c')).toBe('var(--p3)');
   });
 
   it('wraps seat colours around eight seats', () => {

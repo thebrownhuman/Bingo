@@ -2,6 +2,7 @@ import { BotLevel, LayoutHistory, LayoutSwap, PartyState, PlayerState, PublicPar
 import { partyStore } from '../party/party.store';
 import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import { userStore } from '../db/userStore';
+import { recordResult, seatAvatar } from '../profile/game.result';
 import {
   GUEST_BOT_NAME_ERROR,
   GUEST_CREATE_ERROR,
@@ -325,16 +326,13 @@ function lateCallError(party: PartyState, userId: string): string | null {
  * recordGame saves in the background and logs its own disk errors; this
  * guard is a backstop so nothing there can ever take a game, or the process,
  * down with it. Guests and bots have no account, so nothing is ever written
- * for them, and a practice game (any bot seated) is written for nobody.
+ * for them, and a practice game (any bot seated) only counts toward each
+ * account's record against bots, never its history.
  */
-function safeRecordGame(party: PartyState, player: PlayerState, record: Parameters<typeof userStore.recordGame>[1]): void {
-  if (isGuestSeat(player) || isBotSeat(player) || isPracticeGame(party)) return;
-  const userId = player.userId;
-  try {
-    userStore.recordGame(userId, record);
-  } catch (err) {
-    console.error(`[game] failed to record game for ${userId}:`, err);
-  }
+function safeRecordGame(party: PartyState, player: PlayerState, won: boolean, quit = false): void {
+  if (isGuestSeat(player) || isBotSeat(player)) return;
+  // A practice game only adds to the player's record against bots (see profile/game.result).
+  recordResult(party, player, won, quit);
 }
 
 /** Timer callbacks run outside any request, so anything they throw would be an uncaught exception. */
@@ -1254,13 +1252,7 @@ export const gameEngine = {
       }
     }
 
-    const opponents = [...party.players.values()].filter((p) => p.userId !== userId).map((p) => p.displayName);
-    safeRecordGame(party, player, {
-      roomCode: party.roomCode,
-      playedAt: new Date().toISOString(),
-      opponents,
-      won: false,
-    });
+    safeRecordGame(party, player, false, true);
 
     // If a quit or kick leaves only one player still in the game, they win
     // by default (even if they're away) — nobody's left to play against.
@@ -1339,16 +1331,7 @@ export const gameEngine = {
   recordGameHistory(party: PartyState): void {
     const allPlayers = [...party.players.values()];
     const players = allPlayers.filter((p) => !p.quit);
-    const playedAt = new Date().toISOString();
-    for (const player of players) {
-      const opponents = allPlayers.filter((p) => p.userId !== player.userId).map((p) => p.displayName);
-      safeRecordGame(party, player, {
-        roomCode: party.roomCode,
-        playedAt,
-        opponents,
-        won: party.winnerUserIds.includes(player.userId),
-      });
-    }
+    for (const player of players) safeRecordGame(party, player, party.winnerUserIds.includes(player.userId));
   },
 
   advanceTurn(party: PartyState): void {
@@ -1410,6 +1393,7 @@ export const gameEngine = {
       quit: p.quit,
       guest: isGuestSeat(p),
       bot: p.bot ? { level: p.bot.level } : null,
+      avatar: seatAvatar(p),
     }));
     const you = party.players.get(forUserId);
     // Only a holder seated in a game in progress ever gets this field.
