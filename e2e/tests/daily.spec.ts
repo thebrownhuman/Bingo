@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test, type Player } from '../support/fixtures';
-import { gameBoard, markReady, overHeading } from '../support/game';
+import { confirmButton, gameBoard, markReady, openRoomMenu, overHeading } from '../support/game';
 
 /*
  * The daily challenge: the same three seeded bots for everyone today. The
@@ -50,20 +50,25 @@ test('the daily from the lobby: played to the end, ranked once, then practice', 
   await expect(ava.page.locator('.js-again')).toHaveCount(0);
   await expectNoSideScroll(ava.page, 'the daily results at 320px');
 
-  // A second go, straight from the results, is practice in a new room.
+  // A second go, straight from the results, opens a new daily room.
   const rankedUrl = ava.page.url();
   await results.getByRole('button', { name: "Practice today's daily" }).click();
   await expect(ava.page).not.toHaveURL(rankedUrl);
   await expect(ava.page).toHaveURL(/\/room\/[A-Z0-9]{4}$/);
-  const practiceUrl = ava.page.url();
+  await expect(ava.page.getByRole('heading', { name: 'Arrange your board' })).toBeVisible();
+
+  // Leave it from the room menu, in the app: a fresh page load would jump
+  // straight back into any unfinished room, this one included.
+  await openRoomMenu(ava.page);
+  await ava.page.getByRole('menuitem', { name: 'Leave party' }).click();
+  await confirmButton(ava.page).click();
+  await expect(ava.page).toHaveURL(/\/lobby$/);
 
   // The lobby card shows the finished daily; any further go is practice.
-  // (Checked before getting ready: a running game sends the lobby back to its room.)
-  await ava.page.goto('lobby');
   await expect(card.locator('.js-daily-status')).toHaveText(/^Done: (Won in \d+ \(#\d+\)|Lost)$/);
   await expect(card.locator('.js-daily-play')).toHaveText("Practice today's daily");
-
-  await ava.page.goto(practiceUrl);
+  await card.locator('.js-daily-play').click();
+  await expect(ava.page).toHaveURL(/\/room\/[A-Z0-9]{4}$/);
   await markReady(ava.page);
   await expect(ava.page.locator('.js-daily-room')).toHaveText(/^Daily #\d+ · Practice$/);
 });
