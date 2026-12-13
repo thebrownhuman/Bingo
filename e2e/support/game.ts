@@ -108,14 +108,29 @@ export async function markReady(page: Page): Promise<void> {
   await expect(page.locator('.board--setup')).toHaveCount(0);
 }
 
-/** Host starts the game once everyone is ready; waits until every player sees a board. */
+/**
+ * Host starts the game once everyone is ready; waits until every player sees a board.
+ * With everyone ready the auto-start countdown runs, so the host presses its
+ * "Start now" (the same start as the Start button) instead of waiting it out;
+ * after the host pressed Wait, the Start button is back and is pressed.
+ */
 export async function startGame(host: Player, everyone: Player[]): Promise<void> {
+  const startNow = host.page.locator('.js-start-now');
   const start = host.page.locator('.js-start');
-  await expect(start).toHaveText(/Start game/);
-  await expect(start).toBeEnabled();
-  await start.click();
+  await expect(startNow.or(start)).toBeVisible();
+  if (await startNow.isVisible()) {
+    // The countdown may reach zero first: then the game started by itself, which is just as good.
+    await startNow.click({ timeout: 3_000 }).catch(() => undefined);
+  } else {
+    await expect(start).toHaveText(/Start game/);
+    await expect(start).toBeEnabled();
+    await start.click();
+  }
   await Promise.all(everyone.map((p) => expect(gameBoard(p.page)).toBeVisible()));
 }
+
+/** The auto-start countdown on a player's setup screen. */
+export const autoStart = (page: Page) => page.locator('app-auto-start');
 
 // ---------------------------------------------------------------- board rigging
 //

@@ -39,6 +39,7 @@ import {
 import { GameOverComponent } from '../../components/game-over/game-over.component';
 import { InviteActions, RoomInviteComponent } from '../../components/room-invite/room-invite.component';
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
+import { AutoStartComponent } from '../../components/auto-start/auto-start.component';
 import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
 import { ReactionsComponent } from '../../components/reactions/reactions.component';
 import { InviteOnlineComponent } from '../../components/invite-online/invite-online.component';
@@ -97,6 +98,7 @@ function andList(items: string[]): string {
 @Component({
   selector: 'app-game-room',
   imports: [
+    AutoStartComponent,
     BoardSetupComponent,
     PlayerListComponent,
     PlayersStripComponent,
@@ -271,14 +273,16 @@ function andList(items: string[]): string {
                 </div>
               </section>
               <div class="room__acts">
-                @if (isHost()) {
+                @if (s.autoStartAt) {
+                  <app-auto-start [roomCode]="s.roomCode" [at]="s.autoStartAt" [isHost]="isHost()" [busy]="busy()" (startNow)="startGame()" />
+                } @else if (isHost()) {
                   <button type="button" class="btn btn--primary btn--block js-start" [busy]="busy()" [disabled]="!canStart()" (click)="startGame()">
                     @if (canStart()) {<svg icon="arrow" />}{{ startLabel() }}
                   </button>
                 } @else {
                   <p class="notice" role="status">
                     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span>{{ hostName() }} starts the game when everyone is ready.</span>
+                    <span>{{ s.autoStartHeld ? hostName() + ' will start the game.' : 'The game starts by itself once everyone is ready.' }}</span>
                   </p>
                 }
                 <button type="button" class="btn btn--ghost room__rearrange-m js-rearrange" (click)="confirmUnready()"><svg icon="shuffle" />Rearrange my board</button>
@@ -293,7 +297,7 @@ function andList(items: string[]): string {
                     </div>
                     <div class="stack room__mine-t">
                       <h2 class="h3" id="mine-h">Your board is set</h2>
-                      <p class="sm muted">Locked in until the host starts.</p>
+                      <p class="sm muted">Locked in until the game starts.</p>
                       <button type="button" class="btn btn--ghost" (click)="confirmUnready()">Rearrange</button>
                     </div>
                   </div>
@@ -540,14 +544,16 @@ export class GameRoomComponent implements OnInit {
     const s = this.state();
     const count = s?.players.length ?? 0;
     if (count < MIN_PLAYERS) return 'Invite your friends';
+    if (s?.autoStartAt) return "Everyone's ready";
     if (s && count >= s.maxPlayers && this.allReady()) return "Everyone's in";
-    return this.isHost() ? 'Waiting for boards' : `Waiting for ${this.hostName()} to start`;
+    return !this.isHost() && s?.autoStartHeld ? `Waiting for ${this.hostName()} to start` : 'Waiting for boards';
   });
   readonly roomSub = computed(() => {
     const s = this.state();
     if (!s) return '';
     const count = s.players.length;
     if (count < MIN_PLAYERS) return 'You need at least one more player to start.';
+    if (s.autoStartAt) return 'The game starts in a few seconds.';
     if (count >= s.maxPlayers && this.allReady()) return `${count} of ${s.maxPlayers} seats filled, all ready.`;
     return `${this.readyCount()} of ${count} players ready.${this.isHost() ? '' : " You're ready."}`;
   });
@@ -1167,6 +1173,13 @@ export class GameRoomComponent implements OnInit {
 
   /** Un-readies this player so they can rearrange their board. */
   async confirmUnready(): Promise<void> {
+    // A running countdown stops first, as going back would: the game must not start under the sheet.
+    // "Stay ready" then readies again, which starts a fresh countdown.
+    const stoppedCountdown = !!this.state()?.autoStartAt;
+    if (stoppedCountdown) {
+      const ack = await this.socket.setNotReady(this.roomCode);
+      if (!ack.ok) return this.showError(ack.error ?? 'Could not go back to rearranging.');
+    }
     const ok = await this.dialogs.confirm({
       title: 'Go back and rearrange?',
       body: "You'll be marked not ready and can reshuffle your board.",
@@ -1174,7 +1187,14 @@ export class GameRoomComponent implements OnInit {
       cancelLabel: 'Stay ready',
       icon: 'shuffle',
     });
-    if (!ok) return;
+    if (!ok) {
+      if (stoppedCountdown && this.state()?.status === 'setup') {
+        const ack = await this.socket.setReady(this.roomCode);
+        if (!ack.ok) this.showError(ack.error ?? 'Could not mark ready.');
+      }
+      return;
+    }
+    if (stoppedCountdown) return;
     await this.withBusy(async () => {
       const ack = await this.socket.setNotReady(this.roomCode);
       if (!ack.ok) this.showError(ack.error ?? 'Could not go back to rearranging.');

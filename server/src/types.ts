@@ -203,6 +203,8 @@ export interface PartyState {
   createdAt: number;
   /** Epoch ms when the game last finished (null otherwise); idle finished parties are swept after a TTL. */
   finishedAt: number | null;
+  /** The host pressed Wait on the auto-start countdown: no auto-start until the room is next back in setup (Play again, End game). */
+  autoStartHeld?: boolean;
 }
 
 export interface PublicPlayer {
@@ -278,6 +280,19 @@ export interface PublicPlayer {
  * with no human action for `idleSetupBotsMs` (20 min) sends its bots away to
  * free their pool slots; the room hears `party:notice`.
  *
+ * Auto-start: in setup, once there are at least 2 players, every one of them
+ * is ready and at least one person (not a bot) is connected, the server
+ * starts a countdown (`AUTO_START_MS`, 5 s) and sends its deadline as
+ * `autoStartAt` (correct it with `serverNow`). When it runs out the game
+ * starts through the same `startGame` call as the host's Start. It stops
+ * (`autoStartAt: null`) the moment that no longer holds, and starts again
+ * from the full 5 s when it holds again; a change of seats (join, leave,
+ * kick, bot added or removed) or settings during the countdown also starts
+ * it again. The host can press Start (`game:start`) at any time, or Wait:
+ *   emit `game:holdAutoStart` `{ roomCode }`  ack `{ ok: true }` | `{ ok: false, error }`
+ * which stops the countdown for this setup round (`autoStartHeld: true`):
+ * the host starts by hand. Play again and End game clear it.
+ *
  * Room settings (`settings`): the turn limit (15, 30, 60 or 90 s) and the
  * practice bot pace ('relaxed', 'normal', 'fast'). Only the host changes
  * them, only in setup:
@@ -322,6 +337,10 @@ export interface PublicPartyState {
   practice: boolean;
   /** The last account left (see PartyState.hostLeft): no host (`adminUserId` ''), the game plays on, no rematch. */
   hostLeft: boolean;
-  /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` for clock skew. */
+  /** Epoch ms when the game starts by itself (setup, everyone ready); null when no auto-start countdown is running. See the contract above. */
+  autoStartAt: number | null;
+  /** The host pressed Wait for this setup round: the host starts by hand. */
+  autoStartHeld: boolean;
+  /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` and `autoStartAt` for clock skew. */
   serverNow: number;
 }

@@ -51,6 +51,8 @@ export interface RoomSnapshotBody {
   lastHumanActivityAt?: number;
   /** See PartyState.settings. Missing in older files (or a missing field): the defaults. */
   settings?: Partial<RoomSettings>;
+  /** See PartyState.autoStartHeld. Written only when true; missing means false. The countdown itself is never saved. */
+  autoStartHeld?: boolean;
 }
 
 export interface RoomSnapshotFile {
@@ -89,6 +91,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
     kickedGuests: { guestIds: [...party.kickedGuests.guestIds], deviceKeys: [...party.kickedGuests.deviceKeys] },
     lastHumanActivityAt: party.lastHumanActivityAt,
     settings: { turnSeconds: party.settings.turnSeconds, botSpeed: party.settings.botSpeed },
+    ...(party.autoStartHeld ? { autoStartHeld: true } : {}),
   };
 }
 
@@ -235,6 +238,8 @@ function parseBody(room: unknown, now: number): PartyState {
       kickedGuests.deviceKeys.add(key);
     }
   }
+  if (room.autoStartHeld !== undefined && typeof room.autoStartHeld !== 'boolean') fail('autoStartHeld must be a boolean');
+  const autoStartHeld = room.autoStartHeld === true && status === 'setup';
   const settings = defaultRoomSettings();
   if (room.settings !== undefined) {
     const raw = room.settings;
@@ -317,6 +322,7 @@ function parseBody(room: unknown, now: number): PartyState {
     winnerUserIds,
     createdAt: room.createdAt as number,
     finishedAt: finishedAt as number | null,
+    ...(autoStartHeld ? { autoStartHeld: true } : {}),
   };
 }
 

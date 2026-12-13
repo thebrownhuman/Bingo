@@ -95,6 +95,7 @@ class FakeSocket {
   readonly kickPlayer = jasmine.createSpy('kickPlayer').and.resolveTo({ ok: true });
   readonly addBot = jasmine.createSpy('addBot').and.resolveTo({ ok: true, botUserId: 'bot-1' });
   readonly startGame = jasmine.createSpy('startGame').and.resolveTo({ ok: true });
+  readonly holdAutoStart = jasmine.createSpy('holdAutoStart').and.resolveTo({ ok: true });
   readonly setNotReady = jasmine.createSpy('setNotReady').and.resolveTo({ ok: true });
   readonly setBoard = jasmine.createSpy('setBoard').and.resolveTo({ ok: true });
   readonly setReady = jasmine.createSpy('setReady').and.resolveTo({ ok: true });
@@ -180,12 +181,47 @@ describe('GameRoomComponent', () => {
       expect(text('.setup__side .chip')).toBe('1 of 2');
     });
 
-    it('as a ready guest, waits for the host by name', () => {
+    it('as a ready guest, waits for the other boards; the game starts by itself', () => {
       render(state({ players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben' }), p({ userId: 'c', displayName: 'Cara', ready: false })] }));
-      expect(text('.room__head h1')).toBe('Waiting for Maya to start');
+      expect(text('.room__head h1')).toBe('Waiting for boards');
       expect(text('.room__head p')).toBe("2 of 3 players ready. You're ready.");
-      expect(text('.room__acts .notice')).toBe('Maya starts the game when everyone is ready.');
+      expect(text('.room__acts .notice')).toBe('The game starts by itself once everyone is ready.');
       expect(el.querySelector('.js-start')).toBeNull();
+      expect(el.querySelector('app-auto-start')).toBeNull();
+    });
+
+    it('as a ready guest, waits for the host by name once the host pressed Wait', () => {
+      render(state({ autoStartHeld: true, players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben' })] }));
+      expect(text('.room__head h1')).toBe('Waiting for Maya to start');
+      expect(text('.room__acts .notice')).toBe('Maya will start the game.');
+    });
+
+    it('shows the countdown instead of Start while it runs; the guest gets no buttons', () => {
+      render(state({ autoStartAt: Date.now() + 5_000, players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben' })] }));
+      expect(text('.room__head h1')).toBe("Everyone's ready");
+      expect(text('.room__head p')).toBe('The game starts in a few seconds.');
+      expect(el.querySelector('.room__acts app-auto-start')).not.toBeNull();
+      expect(el.querySelector('.room__acts .notice')).toBeNull();
+      expect(el.querySelector('.js-start-now')).toBeNull();
+      expect(el.querySelector('.js-wait')).toBeNull();
+    });
+
+    it('as host, Start now during the countdown runs the normal start', async () => {
+      render(state({ adminUserId: 'me', autoStartAt: Date.now() + 5_000 }));
+      expect(el.querySelector('.js-start')).toBeNull();
+      el.querySelector<HTMLButtonElement>('.js-start-now')!.click();
+      await settle();
+      expect(socket.startGame).toHaveBeenCalledOnceWith('7K4P');
+    });
+
+    it('as host, Wait holds the countdown and brings back the Start button', async () => {
+      render(state({ adminUserId: 'me', autoStartAt: Date.now() + 5_000 }));
+      el.querySelector<HTMLButtonElement>('.js-wait')!.click();
+      await settle();
+      expect(socket.holdAutoStart).toHaveBeenCalledOnceWith('7K4P');
+      update(state({ adminUserId: 'me', autoStartAt: null, autoStartHeld: true }));
+      expect(el.querySelector('app-auto-start')).toBeNull();
+      expect(text('.js-start')).toBe('Start game');
     });
 
     it('as host, keeps Start disabled with the reason', () => {
@@ -215,6 +251,26 @@ describe('GameRoomComponent', () => {
       el.querySelector<HTMLButtonElement>('.js-start')!.click();
       await settle();
       expect(socket.startGame).toHaveBeenCalledWith('7K4P');
+    });
+
+    it('stops a running countdown before asking, so the game never starts under the sheet', async () => {
+      dialogs.confirm.and.resolveTo(false);
+      render(state({ autoStartAt: Date.now() + 5_000 }));
+      el.querySelector<HTMLButtonElement>('.js-rearrange')!.click();
+      await settle();
+      expect(socket.setNotReady).toHaveBeenCalledOnceWith('7K4P');
+      expect(socket.setNotReady).toHaveBeenCalledBefore(dialogs.confirm);
+      // "Stay ready": ready again, a fresh countdown.
+      expect(socket.setReady).toHaveBeenCalledOnceWith('7K4P');
+    });
+
+    it('going back after a stopped countdown does not un-ready twice', async () => {
+      dialogs.confirm.and.resolveTo(true);
+      render(state({ autoStartAt: Date.now() + 5_000 }));
+      el.querySelector<HTMLButtonElement>('.js-rearrange')!.click();
+      await settle();
+      expect(socket.setNotReady).toHaveBeenCalledTimes(1);
+      expect(socket.setReady).not.toHaveBeenCalled();
     });
 
     it('confirms before going back to rearrange', async () => {

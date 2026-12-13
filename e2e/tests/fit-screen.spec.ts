@@ -2,7 +2,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import { adminState } from '../support/api';
 import { ADMIN_FOR_PROJECT } from '../support/env';
 import { expect, signIn, test, type Player } from '../support/fixtures';
-import { callNumber, gatherParty, latestCall, markReady, startGame, turnBanner, turnHolder } from '../support/game';
+import { autoStart, callNumber, confirmButton, gatherParty, latestCall, markReady, startGame, turnBanner, turnHolder } from '../support/game';
 
 /*
  * The play screen fits the window: while a game is on, nothing in the room
@@ -161,6 +161,8 @@ async function expectSetupFits(page: Page, who: string, testInfo: TestInfo, [wid
       .filter((el) => {
         const r = el.getBoundingClientRect();
         if (!r.width || getComputedStyle(el).visibility === 'hidden') return false;
+        // Screen-reader-only text (.vh) is a clipped 1 px box on purpose.
+        if (el.closest('.vh')) return false;
         const clipsX = ['hidden', 'clip'].includes(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1;
         return r.left < -0.5 || r.right > window.innerWidth + 0.5 || clipsX;
       })
@@ -292,6 +294,25 @@ test('the setup screen fits phones for a host with free seats, Invite everyone o
     await expectSetupFits(ava.page, 'host-open-ready', testInfo, [...size]);
     await inviteOnline.scrollIntoViewIfNeeded();
     await expect(inviteOnline, `host ready at ${size.join('x')}: invite online`).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test('the ready room fits phones while the auto-start countdown runs, for host and player', async ({ players }, testInfo) => {
+  const [ava, ben] = await players(2);
+  await gatherParty(ava, [ben]);
+  await markReady(ava.page);
+  for (const size of [[320, 568], [390, 664]] as const) {
+    for (const [p, who] of [[ava, 'host-countdown'], [ben, 'player-countdown']] as const) {
+      // A fresh 5 s countdown for each check: Ben readies, the check runs, Ben goes back.
+      await markReady(ben.page);
+      await expectSetupFits(p.page, who, testInfo, [...size]);
+      // Like Invite everyone online: the room may scroll to it, but it is whole once there.
+      await autoStart(p.page).scrollIntoViewIfNeeded();
+      await expect(autoStart(p.page), `${who} at ${size.join('x')}: countdown`).toBeInViewport({ ratio: 1 });
+      await ben.page.getByRole('button', { name: /Rearrange/ }).filter({ visible: true }).first().click();
+      await confirmButton(ben.page).click();
+      await expect(autoStart(ava.page)).toHaveCount(0);
+    }
   }
 });
 
