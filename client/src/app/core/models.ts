@@ -96,6 +96,25 @@ export interface CallRecord {
   at: number;
 }
 
+/** One swap of two cells (indexes 0-24) on your own board, after `afterCalls` calls. */
+export interface ReplaySwap {
+  a: number;
+  b: number;
+  afterCalls: number;
+}
+
+/** Your own board through one game: where it started and each swap since. */
+export interface YourReplay {
+  initialLayout: (number | null)[];
+  /** Your own swaps, if you made any (the server leaves it out otherwise). */
+  moves?: ReplaySwap[];
+  /**
+   * Only for a game resumed after a server restart: calls made before the
+   * restart, whose board is unknown. The replay starts after them.
+   */
+  fromCalls?: number;
+}
+
 export interface PublicPartyState {
   roomCode: string;
   adminUserId: string;
@@ -140,6 +159,12 @@ export interface PublicPartyState {
     /** With God mode on: two of your own cells (0-24) to swap first; `left` swaps in the plan, this one included. */
     swap?: { a: number; b: number; left: number };
   };
+  /**
+   * Sent to you alone once the game is over: your own board as the game
+   * started and each swap you made, for "How it ended". Missing from older
+   * servers and before the end.
+   */
+  yourReplay?: YourReplay;
   /** A bot is (or was) in this game: practice, so nothing is recorded. Missing from older servers. */
   practice?: boolean;
   /**

@@ -22,11 +22,11 @@ function fakeConfetti() {
 }
 
 describe('ConfettiService', () => {
-  function setup(reducedMotion = false) {
+  function setup(reducedMotion = false, storage: Record<string, string> = {}) {
     const lib = fakeConfetti();
     TestBed.configureTestingModule({
       providers: [
-        { provide: BROWSER_WINDOW, useValue: fakeWindow({ reducedMotion }).win },
+        { provide: BROWSER_WINDOW, useValue: fakeWindow({ reducedMotion, storage }).win },
         { provide: CONFETTI_LOADER, useValue: lib.loader },
       ],
     });
@@ -63,6 +63,18 @@ describe('ConfettiService', () => {
     expect(lib.loader).not.toHaveBeenCalled();
     expect(lib.fired).toEqual([]);
     expect(() => stop()).not.toThrow();
+  }));
+
+  it('draws nothing when Effects is Reduced or Off', fakeAsync(() => {
+    for (const level of ['reduced', 'off']) {
+      TestBed.resetTestingModule();
+      const { svc, lib, canvas } = setup(false, { 'bingo-party-effects': level });
+      expect(svc.canBurst()).withContext(level).toBeFalse();
+      svc.celebrate(canvas, 'big');
+      flushMicrotasks();
+      tick(1000);
+      expect(lib.loader).withContext(level).not.toHaveBeenCalled();
+    }
   }));
 
   it('stop() cancels the later volleys and clears the canvas', fakeAsync(() => {
