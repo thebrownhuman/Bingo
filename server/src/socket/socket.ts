@@ -17,6 +17,7 @@ import { PushAlert, pushService } from '../push/push.service';
 import { startPresenceWatchdog } from './presenceWatchdog';
 import { registerReactionHandlers } from './reactions';
 import { refreshGodModeGrant, registerGodModeHandlers } from '../godmode/godMode';
+import { closeSearchWorkers, setSuggestionReadyListener } from '../godmode/godSuggest';
 import { onGodModeGranted } from '../godmode/godModeGrants';
 import { pushStore } from '../push/push.store';
 import { INVITE_RATE_ERROR, INVITE_TTL_MS, InviteLimiter, InviteReceivedEvent, inviteAlert, inviteBlock, pickInviteRecipients } from '../invite/invite.online';
@@ -247,6 +248,13 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       for (const own of socketsForUserInRoom(io, roomOf(party.roomCode), userId)) own.emit('state', state);
     })
   );
+
+  // A God mode search finished (godSuggest.ts): the holder's own state again,
+  // now with the suggestion in it. Only their sockets.
+  setSuggestionReadyListener((party, holderId) => {
+    const state = gameEngine.toPublicState(party, holderId);
+    for (const own of socketsForUserInRoom(io, roomOf(party.roomCode), holderId)) own.emit('state', state);
+  });
 
   io.use((socket: AuthedSocket, next) => {
     const token = socket.handshake.auth?.token as string | undefined;
@@ -882,6 +890,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     stopWatchdog();
     stopRevocations();
     stopGodModeGrants();
+    setSuggestionReadyListener(null);
+    closeSearchWorkers();
     stopPushAlerts();
   };
 }

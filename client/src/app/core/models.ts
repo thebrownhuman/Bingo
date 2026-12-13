@@ -92,7 +92,14 @@ export interface PublicPartyState {
   /** Sent to you alone, and only while you can use it in this game. */
   yourGodMode?: { on: boolean };
   /** Sent to you alone, while you hold God mode and switched suggestions on: what to call, and what not to. */
-  yourSuggestion?: { best: number | null; avoid: number[] };
+  yourSuggestion?: {
+    best: number | null;
+    avoid: number[];
+    /** Your chance to win after calling `best`, 0-100; only when the server knows it well. */
+    winPercent?: number;
+    /** With God mode on: two of your own cells (0-24) to swap first; `left` swaps in the plan, this one included. */
+    swap?: { a: number; b: number; left: number };
+  };
   /** A bot is (or was) in this game: practice, so nothing is recorded. Missing from older servers. */
   practice?: boolean;
   /**

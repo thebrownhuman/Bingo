@@ -225,6 +225,10 @@ export interface YourGodMode {
 export interface YourSuggestion {
   best: number | null;
   avoid: number[];
+  /** The holder's chance to win after calling `best`, 0-100; only when it is known well. */
+  winPercent?: number;
+  /** With swaps on: two of the holder's own cells (0-24) to swap now, and the swaps the plan takes in all. */
+  swap?: { a: number; b: number; left: number };
 }
 
 function timerKey(roomCode: string, userId: string) {

@@ -195,7 +195,8 @@ test('God mode suggestions: the holder sees what to call, the other player sees 
   // The menu shows the switch on and names the tip; the swap switch is still off.
   await gameOptions(ava.page).click();
   await expect(suggest).toHaveAttribute('aria-checked', 'true');
-  await expect(suggest.locator('.gm-tip')).toHaveText(`Try ${winning}`);
+  // A sure win: the chance is shown, 100%.
+  await expect(suggest.locator('.gm-tip')).toHaveText(`Try ${winning} · 100%`);
   await expect(ava.page.getByRole('menuitemcheckbox', { name: 'God mode' })).toHaveAttribute('aria-checked', 'false');
   await ava.page.keyboard.press('Escape');
   await expect(suggest).toHaveCount(0);

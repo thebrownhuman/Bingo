@@ -997,6 +997,25 @@ describe('GameRoomComponent', () => {
         expect(document.querySelector('.js-god-suggest .gm-tip')?.textContent?.trim()).toBe('Try 14');
       });
 
+      it('name the win chance in the menu when the server sends one', () => {
+        render(suggesting({ yourSuggestion: { best: 14, avoid: [3, 9], winPercent: 63 } }));
+        expect(openMenu().querySelector('.gm-tip')?.textContent?.trim()).toBe('Try 14 · 63%');
+      });
+
+      it('with God mode on, mark the two cells to swap and say so, instead of a number', () => {
+        render(holder(true, { yourSuggestion: { best: null, avoid: [], swap: { a: 4, b: 20, left: 1 } } }));
+        const marked = cells().filter((c) => c.classList.contains('is-swap-tip')).map((c) => c.textContent!.trim());
+        expect(marked).toEqual(['5', '21']);
+        expect(el.querySelector('.cell.is-tip')).toBeNull();
+        expect(openMenu().querySelector('.gm-tip')?.textContent?.trim()).toBe('Swap the marked pair');
+      });
+
+      it('never mark a swap while God mode is off', () => {
+        render(holder(false, { yourSuggestion: { best: 14, avoid: [], swap: { a: 4, b: 20, left: 1 } } }));
+        expect(el.querySelector('.cell.is-swap-tip')).toBeNull();
+        expect(openMenu().querySelector('.gm-tip')?.textContent?.trim()).toBe('Try 14');
+      });
+
       it('leave no trace for a player without God mode, even if a state carried one', () => {
         render(playing({ yourSuggestion: { best: 14, avoid: [3] } }));
         expect(el.querySelector('app-god-mode')).toBeNull();

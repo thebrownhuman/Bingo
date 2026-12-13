@@ -1,6 +1,6 @@
 import { CdkMenu, CdkMenuItemCheckbox, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
-import { ChangeDetectionStrategy, Component, DestroyRef, ViewEncapsulation, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ViewEncapsulation, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { SocketService } from '../../core/socket.service';
 import { IconComponent } from '../../ui/icon.component';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -22,7 +22,9 @@ interface Ack {
  * It switches the power on or off for this game; while on, two taps on your
  * own board swap those two numbers. A second switch, Suggestions, has the
  * server tell this player what to call (`yourSuggestion`); the room marks it
- * on the board and the menu names it ("Try 14"). It lives in the lazy game-room chunk and
+ * on the board and the menu names it ("Try 14 · 63%", the chance only when the
+ * server knows it well), or, with God mode on, marks two of your cells to swap
+ * ("Swap the marked pair"). It lives in the lazy game-room chunk and
  * its events go out through `SocketService.raw()`, so it adds nothing to the
  * initial bundle.
  */
@@ -48,7 +50,7 @@ interface Ack {
         <button type="button" class="menu__item js-god-suggest" cdkMenuItemCheckbox [cdkMenuItemChecked]="suggest()"
                 [cdkMenuItemDisabled]="busy()" (cdkMenuItemTriggered)="toggleSuggest()">
           <svg icon="eye"></svg>
-          <span class="switch"><span>Suggestions@if (suggest() && tip() !== null) {<small class="gm-tip">Try {{ tip() }}</small>}</span>
+          <span class="switch"><span>Suggestions@if (suggest() && tipText(); as text) {<small class="gm-tip">{{ text }}</small>}</span>
             <input type="checkbox" role="presentation" tabindex="-1" aria-hidden="true" [checked]="suggest()" /></span>
         </button>
       </div>
@@ -62,6 +64,7 @@ interface Ack {
     @media (prefers-reduced-motion:reduce){.board .cell.is-swap-pick{transform:none}}
     .gm-tip{display:block;font-size:var(--fs-xs);font-weight:500;color:var(--ink-2)}
     .board .cell.is-tip{background:color-mix(in srgb,var(--mus) 16%,var(--paper))}
+    .board .cell.is-swap-tip{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--mus) 70%,transparent)}
     .board .cell.is-avoid::before{content:"";position:absolute;top:9%;right:9%;width:5px;height:5px;border-radius:50%;background:var(--ink-2);opacity:.4}
   `,
 })
@@ -73,6 +76,19 @@ export class GodModeComponent {
   readonly suggest = input(false);
   /** The number the server suggests calling, while suggestions are on. */
   readonly tip = input<number | null>(null);
+  /** The holder's chance to win after the tip, 0-100, when the server knows it well. */
+  readonly winPercent = input<number | null>(null);
+  /** The server suggests a swap first (its two cells are marked on the board). */
+  readonly swapTip = input(false);
+
+  /** What the menu says under Suggestions, or null for nothing. */
+  readonly tipText = computed(() => {
+    if (this.swapTip()) return 'Swap the marked pair';
+    const tip = this.tip();
+    if (tip === null) return null;
+    const pct = this.winPercent();
+    return pct === null ? `Try ${tip}` : `Try ${tip} · ${pct}%`;
+  });
 
   private readonly socket = inject(SocketService);
   private readonly bridge = inject(GodModeBridge);
