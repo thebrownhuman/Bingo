@@ -1,7 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import { GameRecord, RecentResult, User, isAdminTier } from '../types';
+import { AvatarChoice, BotLevel, GameRecord, PublicAvatar, RecentResult, User, isAdminTier } from '../types';
 import { isValidUsername } from './username';
+import { PHOTO_TOKEN, isAvatarColor, isAvatarEmoji, publicAvatar } from '../profile/avatar';
+import { applyRecord, emptyTotals, normalizeBotRecord, normalizeTotals, refreshBadges } from '../profile/stats';
 
 // One JSON file per player, named after their username, kept outside src/ so
 // ts-node-dev's file watcher never sees these writes and restarts the
@@ -129,8 +131,41 @@ function normalize(user: User): User {
   if (typeof user.gamesWon !== 'number') user.gamesWon = user.games.filter((g) => g.won).length;
   // Seeded before the cap below, so a long history written before either keeps every recent game.
   user.recent = recentResults(user);
+  // Profile totals: rebuilt from the full history on files written before them, also before the cap.
+  user.totals = normalizeTotals(user.totals, user.games, user.id);
+  user.botRecord = normalizeBotRecord(user.botRecord);
+  user.badges = normalizeBadges(user.badges);
+  // Badges the history already earns, marked 0: earned before badges were tracked.
+  refreshBadges(user, 0);
+  const avatar = normalizeAvatar(user.avatar);
+  if (avatar) user.avatar = avatar;
+  else delete user.avatar;
+  if (typeof user.createdAt !== 'number') delete user.createdAt;
   if (user.games.length > GAME_HISTORY_LIMIT) user.games = user.games.slice(0, GAME_HISTORY_LIMIT);
   return user;
+}
+
+function normalizeBadges(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [id, at] of Object.entries(raw)) if (typeof at === 'number' && Number.isFinite(at)) out[id] = at;
+  return out;
+}
+
+/**
+ * A stored avatar, or undefined when it holds nothing valid. An emoji and
+ * colour off the lists are dropped; a photo uploaded before any emoji was
+ * picked is kept on its own, with an empty emoji and colour.
+ */
+function normalizeAvatar(raw: unknown): AvatarChoice | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { emoji, color, photo } = raw as Partial<AvatarChoice>;
+  const hasEmoji = isAvatarEmoji(emoji) && isAvatarColor(color);
+  const hasPhoto = typeof photo === 'string' && PHOTO_TOKEN.test(photo);
+  if (!hasEmoji && !hasPhoto) return undefined;
+  const choice: AvatarChoice = hasEmoji ? { emoji, color } : { emoji: '', color: '' };
+  if (hasPhoto) choice.photo = photo;
+  return choice;
 }
 
 /** A game's end time in epoch ms; a missing or unreadable one counts as now. */
@@ -302,6 +337,13 @@ function keepHistory(next: User, current: User | undefined): void {
   next.gamesPlayed = current.gamesPlayed;
   next.gamesWon = current.gamesWon;
   next.recent = current.recent;
+  next.totals = current.totals;
+  next.botRecord = current.botRecord;
+  next.badges = current.badges;
+  // The avatar belongs to setAvatar, and the creation time never changes.
+  if (current.avatar) next.avatar = current.avatar;
+  else delete next.avatar;
+  if (current.createdAt !== undefined) next.createdAt = current.createdAt;
 }
 
 /** Throws if `next` may not replace `current`, the account stored under its username right now. */
@@ -332,6 +374,8 @@ export interface HistorySummary {
   results: { at: number; won: boolean }[];
   /** Every game of the last RECENT_RESULTS_WINDOW_MS (up to RECENT_RESULTS_LIMIT), newest first, the same shape: what week and month boards count. */
   recent: { at: number; won: boolean }[];
+  /** The account's avatar, or null for the default look. */
+  avatar: PublicAvatar | null;
 }
 
 export const userStore = {
@@ -353,6 +397,7 @@ export const userStore = {
         gamesWon: user.gamesWon ?? user.games.filter((g) => g.won).length,
         results: user.games.map((g) => ({ at: Date.parse(g.playedAt), won: g.won })),
         recent: (user.recent ?? []).map(([at, won]) => ({ at, won: won === 1 })),
+        avatar: publicAvatar(user.id, user.avatar),
       };
     }
   },
@@ -419,6 +464,8 @@ export const userStore = {
       checkSave(next, current, options);
       settleTokenVersion(next, current, options);
       keepHistory(next, current);
+      // A new account (no stored one under this name) remembers when it was made.
+      if (!current && next.createdAt === undefined) next.createdAt = Date.now();
       await writeAtomic(filePath, JSON.stringify(next, null, 2));
       if (removedIds.has(next.id)) {
         // Deleted while the write was in flight: the rename may have put the file back.
@@ -454,9 +501,9 @@ export const userStore = {
    * never blocks on disk: it runs at game end, inside socket handlers and
    * timers that every room shares.
    */
-  recordGame(userId: string, record: GameRecord): void {
+  recordGame(userId: string, record: GameRecord): string[] {
     const entry = entryById(userId);
-    if (!entry) return;
+    if (!entry) return [];
     const [key, user] = entry;
     user.games.unshift(record);
     if (user.games.length > GAME_HISTORY_LIMIT) user.games.length = GAME_HISTORY_LIMIT;
@@ -465,8 +512,50 @@ export const userStore = {
     user.recent = pruneRecent(recent);
     user.gamesPlayed = (user.gamesPlayed ?? 0) + 1;
     if (record.won) user.gamesWon = (user.gamesWon ?? 0) + 1;
+    user.totals ??= emptyTotals();
+    applyRecord(user.totals, record, user.id);
+    const fresh = refreshBadges(user, endedAt(record));
     storeVersion += 1;
     void scheduleWrite(key);
+    return fresh;
+  },
+  /**
+   * A practice game against bots: counted per bot level faced, apart from
+   * the history, totals and leaderboard (practice games record nothing
+   * there). Returns badges it newly earns. Saves in the background.
+   */
+  recordPractice(userId: string, levels: readonly BotLevel[], won: boolean, at: number = Date.now()): string[] {
+    const entry = entryById(userId);
+    if (!entry || levels.length === 0) return [];
+    const [key, user] = entry;
+    const record = (user.botRecord ??= {});
+    for (const level of new Set(levels)) {
+      const [games, wins] = record[level] ?? [0, 0];
+      record[level] = [games + 1, wins + (won ? 1 : 0)];
+    }
+    const fresh = refreshBadges(user, at);
+    void scheduleWrite(key);
+    return fresh;
+  },
+  /**
+   * Sets (or, with null, clears) the account's avatar in memory and saves it
+   * in the background. Resolves to the stored choice, or undefined when the
+   * account doesn't exist. The caller validates the choice.
+   */
+  setAvatar(userId: string, choice: AvatarChoice | null): AvatarChoice | null | undefined {
+    const entry = entryById(userId);
+    if (!entry) return undefined;
+    const [key, user] = entry;
+    if (choice) user.avatar = { ...choice };
+    else delete user.avatar;
+    storeVersion += 1;
+    void scheduleWrite(key);
+    return choice ? { ...choice } : null;
+  },
+  /** The account's public avatar, without copying the account: cheap enough for every state broadcast. */
+  avatarOf(userId: string): PublicAvatar | null {
+    const entry = entryById(userId);
+    return entry ? publicAvatar(entry[1].id, entry[1].avatar) : null;
   },
   /** Resolves once every queued save has finished (or failed). */
   async flush(): Promise<void> {

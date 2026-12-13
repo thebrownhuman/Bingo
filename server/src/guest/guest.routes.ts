@@ -14,6 +14,7 @@ import {
 } from './guest.identity';
 import { GUEST_CODE_LIMIT_MESSAGE, guestCodeLimiter } from './guest.limiter';
 import { guestTokens } from './guest.token';
+import { guestAvatarStore, parseAvatarChoice } from '../profile/avatar';
 
 export const guestRouter = Router();
 
@@ -33,7 +34,7 @@ export const guestRouter = Router();
 guestRouter.post('/join', (req, res) => {
   // req.ip honours X-Forwarded-For only as far as `trust proxy` allows (see app.ts).
   const ip = req.ip ?? 'unknown';
-  const { roomCode, displayName, deviceId } = req.body ?? {};
+  const { roomCode, displayName, deviceId, avatar } = req.body ?? {};
   const device = deviceKey(deviceId);
   // Room-code guessing guard (see guest.limiter.ts): only failed codes count.
   const limit = guestCodeLimiter.check(ip, device);
@@ -71,6 +72,9 @@ guestRouter.post('/join', (req, res) => {
     return;
   }
   const guestId = newGuestId();
+  // An emoji avatar for this session only, kept in memory (see profile/avatar.ts).
+  const choice = parseAvatarChoice(avatar);
+  if (choice) guestAvatarStore.set(guestId, choice);
   const { token, expiresAt } = guestTokens.issue({
     guestId,
     displayName: name,

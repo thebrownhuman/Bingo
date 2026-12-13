@@ -1,3 +1,4 @@
+import { avatarPhotos } from '../profile/avatar.photos';
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import { requireAdmin, AuthedRequest } from '../auth/auth.middleware';
@@ -133,6 +134,7 @@ adminRouter.post('/users/delete', requireAdmin, (req: AuthedRequest, res) => {
   // Removing the file already makes every token of this account fail; this
   // also drops its live sockets.
   userStore.remove(userId);
+  if (target.avatar?.photo) avatarPhotos.remove(target.id, target.avatar.photo);
   notifySessionsRevoked(target.id);
   res.json({ ok: true });
 });

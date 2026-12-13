@@ -13,9 +13,68 @@ export function isAdminTier(role: Role | undefined): boolean {
 export interface GameRecord {
   roomCode: string;
   playedAt: string;
+  /** Everyone else seated, by display name at the time (guests and bots included). */
   opponents: string[];
   won: boolean;
+  // Added with profiles; records written before them have none of these.
+  /** Numbers called by the end (or by the time this player quit). */
+  calls?: number;
+  /** Won together with someone else on the same call. */
+  coWin?: boolean;
+  /** Display names of the winners, empty when nobody won (a quit, an abandoned game). */
+  winners?: string[];
+  /** Account ids of the winners (guests and bots are not accounts). */
+  winnerIds?: string[];
+  /** This player's completed lines at the end. */
+  lines?: number;
+  /** Account ids of the other people seated (not guests or bots), for head-to-head records. */
+  opponentIds?: string[];
+  /** Calls made on this player's own turns (their own or auto-called for them). */
+  turns?: number;
+  /** The most lines this player was ever behind the leader during the game. */
+  trailedBy?: number;
+  /** Seats in the game, this player included. */
+  seats?: number;
+  /** This player left early (quit or removed): a loss. */
+  quit?: boolean;
 }
+
+/** The emoji avatar every account and guest can pick; `color` is a key of AVATAR_COLORS (see profile/avatar.ts). */
+export interface AvatarChoice {
+  emoji: string;
+  color: string;
+  /** Uploaded photo, by its random file token; the emoji shows when there is none. */
+  photo?: string;
+}
+
+/** What clients get for a seat or a leaderboard row. `photoUrl` is relative to the API origin (`/api/avatars/...`). */
+export interface PublicAvatar {
+  emoji: string;
+  color: string;
+  photoUrl: string | null;
+}
+
+/** Running totals for profiles and badges. Unlike `games`, they survive the history cap. */
+export interface PlayerTotals {
+  coWins: number;
+  currentStreak: number;
+  bestStreak: number;
+  /** Fewest calls in a win, or null before the first win that recorded it. */
+  fastestWin: number | null;
+  comebacks: number;
+  /** Games that ended between midnight and 5 am, and between 5 and 8 am (see profile/stats.ts for the time zone). */
+  nightGames: number;
+  earlyGames: number;
+  /** Games with 6 or more seats. */
+  bigGames: number;
+  /** Distinct people played with: account ids, or `name:<display name>` for records written before ids. */
+  opponents: string[];
+  /** Per opponent account id: [this player's wins, their wins, games together]. A co-win between them counts for neither. */
+  h2h: Record<string, [number, number, number]>;
+}
+
+/** Practice games against bots, per level: [games, wins]. Kept apart from history and the leaderboard. */
+export type BotRecord = Partial<Record<BotLevel, [number, number]>>;
 
 export interface User {
   id: string;
@@ -56,6 +115,16 @@ export interface User {
    * false; only an explicit true is kept on save.
    */
   godMode?: boolean;
+  /** Epoch ms the account was created; missing on accounts made before profiles. */
+  createdAt?: number;
+  /** The player's avatar choice; missing means the default initials disc. */
+  avatar?: AvatarChoice;
+  /** Running totals (see PlayerTotals). Seeded from `games` for files written before them. */
+  totals?: PlayerTotals;
+  /** Practice results against bots (see BotRecord). */
+  botRecord?: BotRecord;
+  /** Badges earned: id -> epoch ms (0 when it was earned before badges were tracked). */
+  badges?: Record<string, number>;
 }
 
 /** One recent game: when it ended (epoch ms) and 1 if this player won it, else 0. A pair keeps the file small. */
@@ -222,6 +291,8 @@ export interface PublicPlayer {
   guest: boolean;
   /** A practice bot and its level, or null for a person: clients show a "Bot" tag. */
   bot: BotInfo | null;
+  /** The player's chosen avatar, or null for the default initials disc (always null for bots). */
+  avatar: PublicAvatar | null;
 }
 
 /**
@@ -343,4 +414,10 @@ export interface PublicPartyState {
   autoStartHeld: boolean;
   /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` and `autoStartAt` for clock skew. */
   serverNow: number;
+}
+
+/** `profile:badges`: badges the game that just ended earned you (ids from profile/badges.ts). */
+export interface BadgesEarnedEvent {
+  roomCode: string;
+  badges: string[];
 }

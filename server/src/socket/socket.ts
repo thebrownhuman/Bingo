@@ -1,3 +1,4 @@
+import { onBadgesEarned } from '../profile/game.result';
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
 import { PASSWORD_CHANGE_REQUIRED_CODE, PASSWORD_CHANGE_REQUIRED_MESSAGE } from '../auth/auth.middleware';
@@ -7,7 +8,7 @@ import { PARTY_CLOSED_ERROR } from '../party/host.controls';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
 import { AckFn, safeHandler, whenActiveSession } from '../session/session.guard';
-import { PartyState } from '../types';
+import { BadgesEarnedEvent, PartyState } from '../types';
 import { RATE_LIMIT_ERROR, newEventBucket, tryTakeBotAction, tryTakeHostAction, tryTakeJoin } from './rateLimiter';
 import { guestTokens, GuestPass } from '../guest/guest.token';
 import { deviceKey, GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } from '../guest/guest.identity';
@@ -238,6 +239,12 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       socket.emit(SESSION_REVOKED_EVENT);
       socket.disconnect(true);
     }
+  });
+
+  // A game just earned someone badges: tell only their own sockets in that room.
+  const stopBadges = onBadgesEarned((userId, roomCode, badgeIds) => {
+    const event: BadgesEarnedEvent = { roomCode: roomCode.toUpperCase(), badges: badgeIds };
+    for (const own of socketsForUserInRoom(io, roomOf(roomCode), userId)) own.emit('profile:badges', event);
   });
 
   // An admin granted or revoked God mode: refresh that player's own state in
@@ -889,6 +896,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   return () => {
     stopWatchdog();
     stopRevocations();
+    stopBadges();
     stopGodModeGrants();
     setSuggestionReadyListener(null);
     closeSearchWorkers();
