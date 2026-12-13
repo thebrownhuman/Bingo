@@ -239,7 +239,8 @@ export interface YourSuggestion {
  */
 export interface YourReplay {
   initialLayout: (number | null)[];
-  swaps: LayoutSwap[];
+  /** Only when there were any, so a board nobody changed looks like any other. */
+  moves?: LayoutSwap[];
 }
 
 function timerKey(roomCode: string, userId: string) {
@@ -1306,7 +1307,12 @@ export const gameEngine = {
     // Never anyone else's, and never to a bot (it has no use for it).
     const history = party.status === 'finished' && you && !isBotSeat(you) ? you.layoutHistory : undefined;
     const replay = history
-      ? { yourReplay: { initialLayout: [...history.initial], swaps: history.swaps.map((sw) => ({ ...sw })) } }
+      ? {
+          yourReplay: {
+            initialLayout: [...history.initial],
+            ...(history.swaps.length ? { moves: history.swaps.map((sw) => ({ ...sw })) } : {}),
+          },
+        }
       : {};
     return {
       roomCode: party.roomCode,

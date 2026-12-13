@@ -723,12 +723,12 @@ describe('"How it ended": your own board history', () => {
     const mine = holder.latest()!.yourReplay;
     expect(mine).toEqual({
       initialLayout: IDENTITY,
-      swaps: [
+      moves: [
         { a: 0, b: 1, afterCalls: CALLED.length },
         { ...WIN_SWAP, afterCalls: CALLED.length },
       ],
     });
-    expect(host.latest()!.yourReplay).toEqual({ initialLayout: hostBoard, swaps: [] });
+    expect(host.latest()!.yourReplay).toEqual({ initialLayout: hostBoard });
     // No state before the end carried it, for anyone.
     for (const c of [host, holder]) expect(c.states.filter((s) => s.status !== 'finished').every((s) => !('yourReplay' in s))).toBe(true);
     // Nothing the host heard, ever, holds the holder's swaps or board history.

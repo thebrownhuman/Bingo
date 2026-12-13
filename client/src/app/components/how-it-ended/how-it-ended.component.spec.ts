@@ -33,7 +33,7 @@ describe('HowItEndedComponent', () => {
       calls,
       winnerUserIds: ['ann'],
       meId: 'me',
-      replay: { initialLayout: IDENTITY, swaps: [] },
+      replay: { initialLayout: IDENTITY },
       yourLayout: IDENTITY,
       ...over,
     };
@@ -144,7 +144,7 @@ describe('HowItEndedComponent', () => {
     // Cells 4 and 24 start swapped (row 1 reads 1 2 3 4 25); the swap back comes after call 5.
     const start = [...IDENTITY];
     [start[4], start[24]] = [start[24], start[4]];
-    render({ replay: { initialLayout: start, swaps: [{ a: 4, b: 24, afterCalls: 5 }] } });
+    render({ replay: { initialLayout: start, moves: [{ a: 4, b: 24, afterCalls: 5 }] } });
     key('ArrowRight');
     expect(el.querySelectorAll('.board .cell')[4].textContent!.trim()).toBe('25');
     key('End');
@@ -180,7 +180,7 @@ describe('HowItEndedButtonComponent', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('.js-how')).toBeNull();
 
-    const replay = { initialLayout: IDENTITY, swaps: [] };
+    const replay = { initialLayout: IDENTITY };
     fixture.componentRef.setInput('calls', calls);
     fixture.componentRef.setInput('replay', replay);
     fixture.detectChanges();

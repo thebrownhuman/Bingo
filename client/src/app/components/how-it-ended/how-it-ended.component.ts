@@ -135,7 +135,7 @@ export class HowItEndedComponent {
   readonly letters = LETTERS;
   readonly linesToWin = LINES_TO_WIN;
 
-  private readonly replay: YourReplay = this.data.replay ?? { initialLayout: [...this.data.yourLayout], swaps: [] };
+  private readonly replay: YourReplay = this.data.replay ?? { initialLayout: [...this.data.yourLayout] };
   readonly steps: ReplayStep[] = replaySteps(this.replay, this.data.calls);
   readonly lastIndex = signal(this.steps.length - 1);
   /** Starts on the board as the game began; Next or Play moves through the calls. */

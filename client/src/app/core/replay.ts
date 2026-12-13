@@ -11,7 +11,7 @@ import { CallRecord, YourReplay } from './models';
 /** Your board after `callsMade` calls: the starting board with every swap made by then. */
 export function boardAfter(replay: YourReplay, callsMade: number): (number | null)[] {
   const layout = [...replay.initialLayout];
-  for (const swap of replay.swaps) {
+  for (const swap of replay.moves ?? []) {
     if (swap.afterCalls > callsMade) continue;
     [layout[swap.a], layout[swap.b]] = [layout[swap.b], layout[swap.a]];
   }

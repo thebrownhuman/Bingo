@@ -68,7 +68,8 @@ export interface ReplaySwap {
 /** Your own board through one game: where it started and each swap since. */
 export interface YourReplay {
   initialLayout: (number | null)[];
-  swaps: ReplaySwap[];
+  /** Your own swaps, if you made any (the server leaves it out otherwise). */
+  moves?: ReplaySwap[];
 }
 
 export interface PublicPartyState {

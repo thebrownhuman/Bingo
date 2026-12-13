@@ -2,7 +2,7 @@ import { CallRecord, YourReplay } from './models';
 import { CoachInput, boardAfter, coachTips, fastestFinish, missedLines, replaySteps, shortfall } from './replay';
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
-const replayOf = (initialLayout: number[], swaps: YourReplay['swaps'] = []): YourReplay => ({ initialLayout, swaps });
+const replayOf = (initialLayout: number[], moves: YourReplay['moves'] = []): YourReplay => ({ initialLayout, moves });
 
 /** Calls of these numbers, taking turns between the ids given (me first by default). */
 function callsOf(numbers: number[], turns: string[] = ['me', 'opp'], auto: number[] = []): CallRecord[] {
