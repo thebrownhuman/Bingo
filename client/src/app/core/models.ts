@@ -96,6 +96,15 @@ export interface CallRecord {
   at: number;
 }
 
+/** A daily challenge room (see core/daily.ts). */
+export interface PublicDaily {
+  /** IST day, YYYY-MM-DD. */
+  day: string;
+  /** Daily #N since launch. */
+  number: number;
+  ranked: boolean;
+}
+
 /** One swap of two cells (indexes 0-24) on your own board, after `afterCalls` calls. */
 export interface ReplaySwap {
   a: number;
@@ -147,6 +156,8 @@ export interface PublicPartyState {
   series?: PublicSeries | null;
   /** Server `Date.now()` when this state was sent — lets the client correct for clock skew. Missing from older servers. */
   serverNow?: number;
+  /** Only in a daily challenge room: which daily, and whether this game counts for the day's board. */
+  daily?: PublicDaily;
   yourLayout: (number | null)[];
   /** Sent to you alone, and only while you can use it in this game. */
   yourGodMode?: { on: boolean };

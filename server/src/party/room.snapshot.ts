@@ -1,10 +1,11 @@
 import { NUMBERS_MAX, countCompletedLines } from '../game/board.util';
-import { BotInfo, CallRecord, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState } from '../types';
+import { BotInfo, CallRecord, DailyRoom, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState } from '../types';
 import { MAX_SERIES_SCORES, seriesTarget } from './series';
 import { defaultRoomSettings, isBotSpeed, isHintsSetting, isTurnSeconds } from './room.settings';
 import { isRoomCode } from './party.store';
 import { MAX_KICKED_GUESTS, isGuestId } from '../guest/guest.identity';
 import { isBotId, isBotLevel } from '../bot/bot.identity';
+import { isDay } from '../daily/daily.calendar';
 
 /**
  * On-disk shape of one live room (`<rooms dir>/<CODE>.json`), so a party
@@ -60,6 +61,8 @@ export interface RoomSnapshotBody {
   hintsLocked?: boolean;
   /** See PartyState.series. Written only when series play is on; missing means off. */
   series?: SeriesState;
+  /** See PartyState.daily. Only on a daily challenge room. */
+  daily?: DailyRoom;
 }
 
 export interface RoomSnapshotFile {
@@ -111,6 +114,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
           },
         }
       : {}),
+    ...(party.daily ? { daily: structuredClone(party.daily) } : {}),
   };
 }
 
@@ -266,6 +270,7 @@ function parseBody(room: unknown, now: number): PartyState {
   if (byId.size !== players.length) fail('players has duplicate userIds');
   const known = new Set(byId.keys());
 
+  const daily = room.daily === undefined ? undefined : parseDaily(room.daily, byId);
   const hostLeft = room.hostLeft === undefined ? false : bool(room.hostLeft, 'hostLeft');
   let adminUserId: string;
   if (hostLeft) {
@@ -276,7 +281,8 @@ function parseBody(room: unknown, now: number): PartyState {
   } else {
     adminUserId = shortString(room.adminUserId, MAX_ID_LENGTH, 'adminUserId');
     if (!known.has(adminUserId)) fail('adminUserId is not in the room');
-    if (byId.get(adminUserId)!.guest) fail('the host is a guest');
+    // A guest hosts only their own daily (nobody else is in it).
+    if (byId.get(adminUserId)!.guest && daily?.playerId !== adminUserId) fail('the host is a guest');
     if (byId.get(adminUserId)!.bot) fail('the host is a bot');
   }
 
@@ -389,7 +395,30 @@ function parseBody(room: unknown, now: number): PartyState {
     ...(autoStartHeld ? { autoStartHeld: true } : {}),
     ...(series ? { series } : {}),
     ...(room.hintsLocked === true ? { hintsLocked: true } : {}),
+    ...(daily ? { daily } : {}),
   };
+}
+
+/** A daily room's plan: every seat it names is in the room, the bots as bots of the stated level. */
+function parseDaily(value: unknown, byId: Map<string, PlayerState>): DailyRoom {
+  if (!isObject(value)) fail('daily must be an object');
+  if (!isDay(value.day)) fail('daily.day is not a day');
+  if (!Number.isInteger(value.number)) fail('daily.number must be an integer');
+  const ranked = bool(value.ranked, 'daily.ranked');
+  if (!Number.isInteger(value.seed) || (value.seed as number) < 0 || (value.seed as number) > 0xffffffff) fail('daily.seed is invalid');
+  const playerId = shortString(value.playerId, MAX_ID_LENGTH, 'daily.playerId');
+  const player = byId.get(playerId);
+  if (!player || player.bot) fail('daily.playerId is not a person in the room');
+  if (!Array.isArray(value.bots)) fail('daily.bots must be an array');
+  const bots = value.bots.map((b) => {
+    if (!isObject(b)) fail('daily.bots has an invalid seat');
+    const userId = shortString(b.userId, MAX_ID_LENGTH, 'daily.bots.userId');
+    if (!Number.isInteger(b.seat) || (b.seat as number) < 1) fail('daily.bots.seat is invalid');
+    if (!isBotLevel(b.level) || byId.get(userId)?.bot?.level !== b.level) fail('daily.bots names a seat that is not that bot');
+    return { userId, seat: b.seat as number, level: b.level };
+  });
+  const order = uniqueIds(value.order, new Set(byId.keys()), 'daily.order');
+  return { day: value.day, number: value.number as number, ranked, seed: value.seed as number, playerId, bots, order };
 }
 
 /**
