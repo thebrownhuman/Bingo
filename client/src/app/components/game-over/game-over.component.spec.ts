@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { BurstSize, ConfettiService } from '../../core/confetti.service';
-import { CallRecord, PublicPlayer } from '../../core/models';
+import { CallRecord, PublicPlayer, PublicSeries } from '../../core/models';
 import { GameOverComponent } from './game-over.component';
 import { EffectsSettingsService } from '../../core/effects-settings.service';
 import { BROWSER_WINDOW } from '../../core/browser-window';
@@ -265,5 +265,48 @@ describe('GameOverComponent', () => {
   it('names a winning bot', () => {
     const list = [p('me', 'Maya', 3), p('bot-1', 'Bot 1', 5, { bot: { level: 'hard' } })];
     expect(render({ winnerUserIds: ['bot-1'], meId: 'me', practice: true }, list).text('h1')).toBe('Bot 1 wins');
+  });
+
+  describe('series', () => {
+    const row = (userId: string, displayName: string, points: number, left = false) => ({ userId, displayName, points, left, guest: false, bot: false });
+    const running: PublicSeries = { bestOf: 5, target: 3, games: 2, scores: [row('a', 'Ann', 2), row('b', 'Ben', 0), row('c', 'Cara', 0), row('d', 'Dev', 0, true)], championUserIds: [] };
+    const won: PublicSeries = { bestOf: 5, target: 3, games: 4, scores: [row('a', 'Ann', 3), row('b', 'Ben', 1), row('c', 'Cara', 0)], championUserIds: ['a'] };
+
+    it('shows nothing about a series when it is off', () => {
+      const { el, text } = render({ winnerUserIds: ['a'], meId: 'b', isHost: true });
+      expect(el.querySelector('.js-series-over')).toBeNull();
+      expect(text('.js-again')).toBe('Play again');
+    });
+
+    it('shows the updated score, people who left greyed out, and Play again', () => {
+      const { el, text } = render({ winnerUserIds: ['a'], meId: 'b', isHost: true, series: running });
+      expect(text('#series-over-h')).toBe('Series · best of 5 · first to 3');
+      const rows = Array.from(el.querySelectorAll('.js-series-row'));
+      const cells = (r: Element) => Array.from(r.children).map((c) => c.textContent!.replace(/\s+/g, ' ').trim()).join(' | ');
+      expect(rows.map(cells)).toEqual(['Ann | 2', 'Ben You | 0', 'Cara | 0', 'Dev left | 0']);
+      expect(rows[3].classList).toContain('is-left');
+      expect(el.querySelector('.js-champ')).toBeNull();
+      expect(text('.js-again')).toBe('Play again');
+      expect(text('[role="status"].vh')).toBe('Best of 5 series, first to 3 wins. Ann 2, You 0, Cara 0, Dev 0 (left).');
+    });
+
+    it('crowns the series winner and offers New series to the host', () => {
+      const { el, text } = render({ winnerUserIds: ['a'], meId: 'b', isHost: true, series: won });
+      expect(text('.js-series-win')).toBe('Ann wins the series 3–1');
+      expect(el.querySelector('.series-over__crown svg')).not.toBeNull();
+      expect(text('.js-champ')).toBe('Champion');
+      expect(text('.js-again')).toBe('New series');
+      expect(text('[role="status"].vh')).toContain('Ann wins the series 3 to 1.');
+    });
+
+    it('tells everyone else the host can start a new series', () => {
+      const { el } = render({ winnerUserIds: ['a'], meId: 'b', isHost: false, series: won });
+      expect(el.textContent).toContain('Cara can start a new series.');
+    });
+
+    it('speaks to the champion', () => {
+      const { text } = render({ winnerUserIds: ['a'], meId: 'a', series: won });
+      expect(text('.js-series-win')).toBe('You win the series 3–1');
+    });
   });
 });

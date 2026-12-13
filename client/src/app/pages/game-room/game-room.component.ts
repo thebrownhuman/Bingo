@@ -42,6 +42,7 @@ import { RoomMenuComponent } from '../../components/room-menu/room-menu.componen
 import { AutoStartComponent } from '../../components/auto-start/auto-start.component';
 import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
 import { ReactionsComponent } from '../../components/reactions/reactions.component';
+import { SeriesChipComponent } from '../../components/series/series.component';
 import { InviteOnlineComponent } from '../../components/invite-online/invite-online.component';
 import { GodModeBridge } from '../../components/god-mode/god-mode.bridge';
 import { GodModeComponent } from '../../components/god-mode/god-mode.component';
@@ -121,6 +122,7 @@ function andList(items: string[]): string {
     ProgressComponent,
     InviteOnlineComponent,
     GameFxComponent,
+    SeriesChipComponent,
   ],
   host: { style: 'display:contents' },
   providers: [GodModeBridge],
@@ -211,6 +213,7 @@ function andList(items: string[]): string {
           </button>
           <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
         } @else {
+          @if (s.series; as series) {<app-series-chip [series]="series" [meId]="meId()" />}
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' players'" (click)="openPlayers()">
             <svg icon="users" />{{ s.players.length }}
           </button>
@@ -259,6 +262,7 @@ function andList(items: string[]): string {
                   [adminUserId]="s.adminUserId"
                   [meId]="meId()"
                   status="setup"
+                  [championIds]="s.series?.championUserIds ?? []"
                   [maxPlayers]="s.maxPlayers"
                   [showKick]="isHost()"
                   [showMakeHost]="isHost()"
@@ -267,7 +271,7 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
                   <div class="grow">
@@ -319,7 +323,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -335,13 +339,14 @@ function andList(items: string[]): string {
                     [adminUserId]="s.adminUserId"
                     [meId]="meId()"
                     status="setup"
+                    [championIds]="s.series?.championUserIds ?? []"
                     [showKick]="isHost()"
                     [showMakeHost]="isHost()"
                     (kick)="confirmKick($event)"
                     (makeHost)="confirmMakeHost($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
                 <app-room-invite [code]="s.roomCode" />
               </aside>
             </main>
@@ -451,6 +456,7 @@ function andList(items: string[]): string {
             [calls]="s.calls"
             [yourLayout]="s.yourLayout"
             [calledNumbers]="s.calledNumbers"
+            [series]="s.series ?? null"
             (playAgain)="playAgain()"
             (backToLobby)="backToLobby()"
           />

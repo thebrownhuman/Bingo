@@ -111,6 +111,16 @@ describe('PlayerListComponent', () => {
     expect(rowText(2)).toContain('Reconnecting…');
   });
 
+  it('crowns the series champions until a new series starts', () => {
+    setup({ status: 'setup', championIds: ['me'] });
+    const champs = el.querySelectorAll('.js-champ');
+    expect(champs.length).toBe(1);
+    expect(rowText(1)).toContain('Champion');
+    expect(champs[0].querySelector('svg')).not.toBeNull();
+    setup({ status: 'setup' });
+    expect(el.querySelector('.js-champ')).toBeNull();
+  });
+
   it('tags guest seats in the list, in setup and in game', () => {
     const withGuest = [...players.slice(0, 2), p({ userId: 'guest-1', displayName: 'Visitor', guest: true })];
     setup({ status: 'setup' }, withGuest);
