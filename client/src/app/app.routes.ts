@@ -55,5 +55,11 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./pages/tv/tv-pair-landing.component').then((m) => m.TvPairLandingComponent),
   },
+  // Hidden lab: phones playing over one Wi-Fi or hotspot with no internet
+  // (WebRTC, QR handshake). Linked from nowhere; needs no account.
+  {
+    path: 'lab/lan',
+    loadComponent: () => import('./lab/lan/lan-lab.component').then((m) => m.LanLabComponent),
+  },
   { path: '**', redirectTo: 'login' },
 ];

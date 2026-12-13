@@ -2,11 +2,15 @@
  * All-seeing call suggestions for a God mode holder (see godMode.ts).
  *
  * Unlike the bots, this reads every player's board: it is the prank's other
- * half. The result that leaves the server is only two things, the number to
- * call (`best`) and numbers not to call (`avoid`), never any other player's
- * layout or per-player detail.
+ * half. The result that leaves the server is only numbers: the number to
+ * call (`best`), numbers not to call (`avoid`), the holder's win chance
+ * when it is known well, and a swap of two of the holder's own cells; never
+ * any other player's layout or per-player detail.
  *
- * How a suggestion is picked, for each uncalled number `n`:
+ * The suggestion comes from the search in godSearch.ts, run on worker
+ * threads (godSuggestPool.ts) by `suggestionFor` at the end of this file.
+ * `computeSuggestion` below is the first engine, kept as the fallback when
+ * a search fails or times out. It picks, for each uncalled number `n`:
  *  1. Immediate result with every board known. A number that wins for the
  *     holder alone beats everything; one that wins for the holder and someone
  *     else (a co-win, which still counts as a win) comes next; one that hands
@@ -38,12 +42,18 @@
 import { LINES_TO_WIN, NUMBERS_MAX, NUMBERS_MIN } from '../game/board.util';
 import { BotView, CallEntry, LINES, Level, chooseCall, seededRng } from '../bot/bot.strategy';
 import type { BotLevel, PartyState } from '../types';
+import { BUDGET_MS, SearchInput, SearchResult, decisive } from './godSearch';
+import { SearchPool, SearchRunner, StaleJob } from './godSuggestPool';
 
 export interface Suggestion {
-  /** The number to call next, or null when none is left. */
+  /** The number to call next, or null when none is left (or swaps alone win). */
   best: number | null;
   /** Numbers not to call, most harmful first. Never contains `best`. */
   avoid: number[];
+  /** The holder's chance to win after calling `best`, 0-100, when known well enough to show. */
+  winPercent?: number;
+  /** Two of the holder's own cells (0-24) to swap first, and how many swaps the plan takes in all. */
+  swap?: { a: number; b: number; left: number };
 }
 
 /** One player still in the game, as the suggester sees them: board and all. */
@@ -369,16 +379,61 @@ export function computeSuggestion(input: SuggestInput, now: () => number = () =>
 }
 
 // ---------------------------------------------------------------------------
-// Per-room cache
+// Per-room cache and the search workers
 // ---------------------------------------------------------------------------
+
+/**
+ * Searches run on worker threads (godSuggestPool.ts) with this budget; the
+ * exact endgame is bounded by its state cap instead. Tests swap the runner.
+ */
+let runner: SearchRunner | null = null;
+let pool: SearchPool | null = null;
+function currentRunner(): SearchRunner {
+  if (runner) return runner;
+  pool ??= new SearchPool();
+  return pool.run;
+}
+
+/** Replaces the search runner (tests); null goes back to the worker pool. */
+export function setSearchRunner(next: SearchRunner | null): void {
+  runner = next;
+}
+
+/** Stops the search workers (graceful shutdown, tests). The next search starts new ones. */
+export function closeSearchWorkers(): void {
+  pool?.close();
+  pool = null;
+}
+
+type ReadyListener = (party: PartyState, holderId: string) => void;
+let onReady: ReadyListener = () => undefined;
+
+/**
+ * Called when a search finishes for a position that is still current, so
+ * the holder's own state can be sent again with the suggestion in it
+ * (socket.ts sends it to the holder's sockets only).
+ */
+export function setSuggestionReadyListener(listener: ReadyListener | null): void {
+  onReady = listener ?? (() => undefined);
+}
 
 interface CacheEntry {
   key: string;
-  value: Suggestion;
+  /** Null while the search runs. */
+  value: Suggestion | null;
 }
 
 /** Per room, per holder. Keyed on the party object, so a closed room's entries go with it. */
 const cache = new WeakMap<PartyState, Map<string, CacheEntry>>();
+/** Searches in flight, for `settleSuggestions`. */
+const inFlight = new Set<Promise<void>>();
+
+/** Resolves once every search started so far has finished and been cached (tests). */
+export async function settleSuggestions(): Promise<void> {
+  while (inFlight.size > 0) await Promise.all([...inFlight]);
+}
+
+const EMPTY: Suggestion = { best: null, avoid: [] };
 
 /** Players still in the game, in turn order. */
 function seatsOf(party: PartyState): SuggestSeat[] {
@@ -393,32 +448,94 @@ function seatsOf(party: PartyState): SuggestSeat[] {
 
 /**
  * Everything the suggestion depends on: the called numbers (not just how many:
- * the party object lives on into the next game), the turn, and every board
- * still in play.
+ * the party object lives on into the next game), the turn, every board still
+ * in play, and whether swap tips are wanted.
  */
-function keyOf(party: PartyState, holderId: string, seats: readonly SuggestSeat[]): string {
-  let key = `${holderId}|${party.calls.map((c) => c.number).join(',')}|${party.currentTurnIndex}`;
+function keyOf(party: PartyState, holderId: string, seats: readonly SuggestSeat[], swaps: boolean): string {
+  let key = `${holderId}|${swaps ? 's' : '-'}|${party.calls.map((c) => c.number).join(',')}|${party.currentTurnIndex}`;
   for (const s of seats) key += `|${s.userId}:${s.layout.join(',')}`;
   return key;
 }
 
+function searchInputOf(holderId: string, seats: readonly SuggestSeat[], party: PartyState, swaps: boolean): SearchInput {
+  return {
+    holderId,
+    seats: seats.map((s) => ({ userId: s.userId, layout: s.layout, model: s.bot ?? 'human' })),
+    calls: party.calls.map((c) => ({ number: c.number, byUserId: c.byUserId, auto: c.auto })),
+    swaps,
+  };
+}
+
+/** What leaves the server: numbers, a percentage, and two of the holder's own cells. */
+export function toSuggestion(r: SearchResult): Suggestion {
+  const out: Suggestion = { best: r.best, avoid: [...r.avoid] };
+  if (r.winChance !== null) out.winPercent = Math.round(r.winChance * 100);
+  if (r.swap) out.swap = { a: r.swap.a, b: r.swap.b, left: r.swap.left };
+  return out;
+}
+
+function copy(s: Suggestion): Suggestion {
+  return { ...s, avoid: [...s.avoid], ...(s.swap ? { swap: { ...s.swap } } : {}) };
+}
+
 /**
- * The holder's suggestion for this game, from the cache when nothing changed.
- * Off the holder's turn it is empty and nothing is computed: the switch still
- * reads as on, and the work waits for the turn that can use it.
+ * The holder's suggestion for this game. Off the holder's turn it is empty
+ * and nothing is computed: the switch still reads as on, and the work waits
+ * for the turn that can use it.
+ *
+ * On the turn: a win (or a swap plan, with swaps on) is found at once, here.
+ * Anything else is searched on a worker; meanwhile the suggestion is empty,
+ * and when the answer comes the ready listener sends the holder a fresh
+ * state, served from the cache. A search that fails or times out falls back
+ * to the old engine (`computeSuggestion`, ~15 ms at most) on this thread.
+ * A position that moved on before its answer came is dropped.
  */
 export function suggestionFor(party: PartyState, holderId: string): Suggestion {
-  if (party.turnOrder[party.currentTurnIndex] !== holderId) return { best: null, avoid: [] };
+  if (party.turnOrder[party.currentTurnIndex] !== holderId) {
+    // A search still running for the holder's last turn is of no use now.
+    cache.get(party)?.delete(holderId);
+    return copy(EMPTY);
+  }
+  const swaps = party.players.get(holderId)?.godModeOn === true;
   const seats = seatsOf(party);
-  const key = keyOf(party, holderId, seats);
+  const key = keyOf(party, holderId, seats, swaps);
   let perRoom = cache.get(party);
   if (!perRoom) {
     perRoom = new Map();
     cache.set(party, perRoom);
   }
-  const hit = perRoom.get(holderId);
-  if (hit && hit.key === key) return { best: hit.value.best, avoid: [...hit.value.avoid] };
-  const value = computeSuggestion({ holderId, seats, calls: party.calls });
-  perRoom.set(holderId, { key, value });
-  return { best: value.best, avoid: [...value.avoid] };
+  const room = perRoom;
+  const hit = room.get(holderId);
+  if (hit && hit.key === key) return copy(hit.value ?? EMPTY);
+
+  const input = searchInputOf(holderId, seats, party, swaps);
+  const instant = decisive(input);
+  if (instant) {
+    const value = toSuggestion(instant);
+    room.set(holderId, { key, value });
+    return copy(value);
+  }
+
+  const entry: CacheEntry = { key, value: null };
+  room.set(holderId, entry);
+  const current = () => room.get(holderId) === entry;
+  let job: Promise<void>;
+  try {
+    job = currentRunner()(input, { budgetMs: BUDGET_MS }, () => !current()).then(toSuggestion, (err) => {
+      if (err instanceof StaleJob || !current()) return null;
+      console.warn('[godmode] suggestion search failed, using the simple engine:', err instanceof Error ? err.message : err);
+      return computeSuggestion({ holderId, seats, calls: party.calls });
+    }).then((value) => {
+      if (!value || !current()) return;
+      entry.value = value;
+      onReady(party, holderId);
+    });
+  } catch (err) {
+    console.warn('[godmode] suggestion search failed, using the simple engine:', err instanceof Error ? err.message : err);
+    entry.value = computeSuggestion({ holderId, seats, calls: party.calls });
+    return copy(entry.value);
+  }
+  const tracked = job.catch((err) => console.error('[godmode] suggestion listener failed:', err)).finally(() => inFlight.delete(tracked));
+  inFlight.add(tracked);
+  return copy(EMPTY);
 }

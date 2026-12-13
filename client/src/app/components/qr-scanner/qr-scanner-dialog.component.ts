@@ -9,7 +9,6 @@ import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { FRAME_DECODER_LOADER, FrameDecoder } from './qr-decoder';
 import { parseScannedCode } from './scanned-code';
-import { parseTvScan } from '../../core/tv';
 
 export type ScanState =
   | 'starting' | 'scanning' | 'denied' | 'no-camera' | 'busy' | 'insecure' | 'unsupported' | 'decoder' | 'failed';
@@ -23,23 +22,46 @@ export const SCAN_INTERVAL_MS = 150;
 /** The "not a Bingo room code" hint goes once no QR has been read for this long. */
 export const NOT_OURS_CLEAR_MS = 2000;
 
-export const SCAN_MESSAGES: Record<ScanState, string> = {
-  starting: 'Starting the camera…',
-  scanning: "Point your camera at the QR code on the host's screen.",
-  denied: 'Camera access is blocked. Allow the camera for this site in your browser settings, or type the room code instead.',
-  'no-camera': 'No camera found on this device. Type the room code instead.',
-  busy: 'The camera is busy in another app. Close that app and try again, or type the room code instead.',
-  insecure: 'The camera only works on a secure (https) connection. Type the room code instead.',
-  unsupported: "This browser can't use the camera here. Type the room code instead.",
-  decoder: "Couldn't load the QR scanner. Type the room code instead.",
-  failed: "Couldn't start the camera. Try again, or type the room code instead.",
-};
-export const NOT_OURS_MESSAGE = "That's not a Bingo room code. Point at the QR code in the Bingo room.";
-export const NOT_A_TV_MESSAGE = "That's not a Bingo TV code. Point at the QR code on the TV.";
+/** The status lines, with the way out ("type the room code instead") filled in. */
+export function scanMessages(instead: string): Record<ScanState, string> {
+  const Instead = instead.charAt(0).toUpperCase() + instead.slice(1);
+  return {
+    starting: 'Starting the camera…',
+    scanning: "Point your camera at the QR code on the host's screen.",
+    denied: `Camera access is blocked. Allow the camera for this site in your browser settings, or ${instead}.`,
+    'no-camera': `No camera found on this device. ${Instead}.`,
+    busy: `The camera is busy in another app. Close that app and try again, or ${instead}.`,
+    insecure: `The camera only works on a secure (https) connection. ${Instead}.`,
+    unsupported: `This browser can't use the camera here. ${Instead}.`,
+    decoder: `Couldn't load the QR scanner. ${Instead}.`,
+    failed: `Couldn't start the camera. Try again, or ${instead}.`,
+  };
+}
 
-/** Optional dialog data: `{ mode: 'tv' }` scans a TV's pairing code and closes with it instead of joining a room. */
-export interface QrScannerData {
-  mode?: 'join' | 'tv';
+export const SCAN_MESSAGES: Record<ScanState, string> = scanMessages('type the room code instead');
+export const NOT_OURS_MESSAGE = "That's not a Bingo room code. Point at the QR code in the Bingo room.";
+
+/**
+ * Scanning for something other than a join link (the LAN lab's pairing
+ * codes): the dialog closes with `{ scanned: value }` for the first decoded
+ * value `accept` takes, and the wording comes from here.
+ */
+export interface ScanRequest {
+  heading: string;
+  intro: string;
+  /** Status line while the camera runs. */
+  prompt: string;
+  accept: (value: string) => boolean;
+  /** Shown while a QR that `accept` refused is in view. */
+  rejected: string;
+  /** Label of the fallback button, e.g. "Paste the code instead". */
+  insteadLabel: string;
+  /** The fallback inside the error messages, e.g. "paste the code instead". */
+  instead: string;
+}
+
+export interface ScanResult {
+  scanned: string;
 }
 
 /** getUserMedia error name → what to tell the person. */
@@ -86,8 +108,8 @@ function cameraErrorState(err: unknown): ScanState {
     .scan__status--err{color:var(--red-text)}
   `],
   template: `
-    <app-dialog-shell center closable [heading]="tvMode ? 'Scan the TV' : 'Scan to join'">
-      {{ tvMode ? 'Point your camera at the QR code on the TV.' : "Scan the room's QR code to join the party." }}
+    <app-dialog-shell center closable [heading]="request?.heading ?? 'Scan to join'">
+      {{ request?.intro ?? "Scan the room's QR code to join the party." }}
       <div dialogExtra class="scan">
         <div class="scan__view" [hidden]="!live()">
           <video #video class="scan__video js-scan-video" playsinline muted autoplay aria-label="Camera preview"></video>
@@ -98,7 +120,7 @@ function cameraErrorState(err: unknown): ScanState {
       @if (canRetry()) {
         <button dialogAction type="button" class="btn js-scan-retry" (click)="retry()"><svg icon="refresh"></svg>Try again</button>
       }
-      <button dialogAction type="button" class="btn js-scan-type" (click)="typeInstead()">Type the code instead</button>
+      <button dialogAction type="button" class="btn js-scan-type" (click)="typeInstead()">{{ request?.insteadLabel ?? 'Type the code instead' }}</button>
     </app-dialog-shell>
   `,
 })
@@ -107,9 +129,11 @@ export class QrScannerDialogComponent implements OnDestroy {
   private readonly doc = inject(DOCUMENT);
   private readonly router = inject(Router);
   private readonly ref = inject(DialogRef, { optional: true });
-  /** Scanning a TV's pairing code: closes with the code, never navigates. */
-  protected readonly tvMode = inject<QrScannerData | null>(DIALOG_DATA, { optional: true })?.mode === 'tv';
   private readonly loadDecoder = inject(FRAME_DECODER_LOADER);
+  protected readonly request = inject<ScanRequest | null | undefined>(DIALOG_DATA, { optional: true });
+  private readonly messages = this.request
+    ? { ...scanMessages(this.request.instead), scanning: this.request.prompt }
+    : SCAN_MESSAGES;
   private readonly video = viewChild<ElementRef<HTMLVideoElement>>('video');
 
   readonly state = signal<ScanState>('starting');
@@ -120,7 +144,9 @@ export class QrScannerDialogComponent implements OnDestroy {
   protected readonly live = computed(() => this.state() === 'starting' || this.state() === 'scanning');
   protected readonly isError = computed(() => !this.live() || this.notOurs());
   protected readonly canRetry = computed(() => !this.live() && this.state() !== 'insecure' && this.state() !== 'unsupported');
-  readonly message = computed(() => (this.state() === 'scanning' && this.notOurs() ? (this.tvMode ? NOT_A_TV_MESSAGE : NOT_OURS_MESSAGE) : SCAN_MESSAGES[this.state()]));
+  readonly message = computed(() =>
+    this.state() === 'scanning' && this.notOurs() ? (this.request?.rejected ?? NOT_OURS_MESSAGE) : this.messages[this.state()],
+  );
 
   private stream: MediaStream | null = null;
   private decoder: Promise<FrameDecoder> | null = null;
@@ -212,16 +238,15 @@ export class QrScannerDialogComponent implements OnDestroy {
       /* frame not ready yet: try the next one */
     }
     if (run !== this.run) return;
-    for (const value of values) {
-      if (this.tvMode) {
-        const tvCode = parseTvScan(value, this.doc.baseURI);
-        if (tvCode) {
-          this.stop();
-          this.ref?.close(tvCode);
-          return;
-        }
-        continue;
+    if (this.request) {
+      const value = values.find((v) => this.request!.accept(v));
+      if (value !== undefined) {
+        this.stop();
+        this.ref?.close({ scanned: value } satisfies ScanResult);
+        return;
       }
+    }
+    for (const value of this.request ? [] : values) {
       const code = parseScannedCode(value, this.doc.baseURI);
       if (code) {
         this.joinRoom(code);

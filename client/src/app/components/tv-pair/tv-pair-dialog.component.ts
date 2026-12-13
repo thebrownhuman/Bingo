@@ -1,13 +1,13 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, DOCUMENT, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { normalizeTvCode } from '../../core/tv';
+import { normalizeTvCode, parseTvScan } from '../../core/tv';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
-import { scanTvCode } from '../qr-scanner/open-qr-scanner';
+import { scanFor } from '../qr-scanner/open-qr-scanner';
 import { TvHostService } from './tv-host.service';
 
 export interface TvPairData {
@@ -58,7 +58,8 @@ export class TvPairDialogComponent {
   private readonly toasts = inject(ToastService);
   private readonly codeInput = viewChild<ElementRef<HTMLInputElement>>('codeInput');
 
-  protected readonly tvUrl = new URL('tv', inject(DOCUMENT).baseURI).toString().replace(/^https?:\/\//, '');
+  private readonly doc = inject(DOCUMENT);
+  protected readonly tvUrl = new URL('tv', this.doc.baseURI).toString().replace(/^https?:\/\//, '');
   protected readonly screens = computed(() => this.host.screens(this.data.roomCode));
   protected readonly busy = signal(false);
   protected readonly error = signal('');
@@ -69,8 +70,17 @@ export class TvPairDialogComponent {
   }
 
   protected async scan(): Promise<void> {
-    const outcome = await scanTvCode(this.dialogs);
-    if (typeof outcome === 'object') await this.pair(outcome.code);
+    const outcome = await scanFor(this.dialogs, {
+      heading: 'Scan the TV',
+      intro: 'Scan the QR code on the TV to show this room there.',
+      prompt: 'Point your camera at the QR code on the TV.',
+      accept: (value) => parseTvScan(value, this.doc.baseURI) !== null,
+      rejected: "That's not a Bingo TV code. Point at the QR code on the TV.",
+      insteadLabel: 'Type the code instead',
+      instead: 'type the TV code instead',
+    });
+    const code = typeof outcome === 'object' ? parseTvScan(outcome.scanned, this.doc.baseURI) : null;
+    if (code) await this.pair(code);
     else if (outcome === 'type' || outcome === 'unavailable') this.codeInput()?.nativeElement.focus();
   }
 

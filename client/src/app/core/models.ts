@@ -27,6 +27,32 @@ export interface RoomSettings {
 }
 export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal' };
 
+/** The host's series choice, sent with `party:settings` `{ series }`. */
+export type SeriesSetting = 'off' | 'bo3' | 'bo5';
+export const SERIES_SETTINGS: readonly SeriesSetting[] = ['off', 'bo3', 'bo5'];
+
+/** One row of the series table. `left`: no longer playing here; the score stays, greyed out. */
+export interface PublicSeriesScore {
+  userId: string;
+  displayName: string;
+  points: number;
+  left: boolean;
+  guest: boolean;
+  bot: boolean;
+}
+
+/** A best-of series across rematches. Points first in `scores`. */
+export interface PublicSeries {
+  bestOf: 3 | 5;
+  /** Wins needed: 2 of 3, 3 of 5. */
+  target: number;
+  /** Games counted so far. */
+  games: number;
+  scores: PublicSeriesScore[];
+  /** Non-empty once won: they wear the crown until the next game starts a new series. */
+  championUserIds: string[];
+}
+
 export interface PublicPlayer {
   userId: string;
   displayName: string;
@@ -86,13 +112,22 @@ export interface PublicPartyState {
   autoStartAt?: number | null;
   /** The host pressed Wait: no auto-start this setup round, the host starts by hand. */
   autoStartHeld?: boolean;
+  /** The best-of series, or null when series play is off. Missing from older servers (off). */
+  series?: PublicSeries | null;
   /** Server `Date.now()` when this state was sent — lets the client correct for clock skew. Missing from older servers. */
   serverNow?: number;
   yourLayout: (number | null)[];
   /** Sent to you alone, and only while you can use it in this game. */
   yourGodMode?: { on: boolean };
   /** Sent to you alone, while you hold God mode and switched suggestions on: what to call, and what not to. */
-  yourSuggestion?: { best: number | null; avoid: number[] };
+  yourSuggestion?: {
+    best: number | null;
+    avoid: number[];
+    /** Your chance to win after calling `best`, 0-100; only when the server knows it well. */
+    winPercent?: number;
+    /** With God mode on: two of your own cells (0-24) to swap first; `left` swaps in the plan, this one included. */
+    swap?: { a: number; b: number; left: number };
+  };
   /** A bot is (or was) in this game: practice, so nothing is recorded. Missing from older servers. */
   practice?: boolean;
   /**

@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { BROWSER_WINDOW } from '../../core/browser-window';
 import { DETECTOR_FAILS_BEFORE_FALLBACK, FRAME_DECODER_LOADER, FrameDecoder, loadFrameDecoder } from './qr-decoder';
-import { NOT_A_TV_MESSAGE, NOT_OURS_CLEAR_MS, NOT_OURS_MESSAGE, QrScannerDialogComponent, SCAN_MESSAGES } from './qr-scanner-dialog.component';
+import { NOT_OURS_CLEAR_MS, NOT_OURS_MESSAGE, QrScannerDialogComponent, SCAN_MESSAGES, ScanRequest } from './qr-scanner-dialog.component';
 
 async function until(check: () => boolean, ms = 3000): Promise<void> {
   const end = Date.now() + ms;
@@ -33,8 +33,8 @@ interface Setup {
   decoderFails?: boolean;
   /** Use the real loader with this window-level BarcodeDetector instead of a fake loader. */
   barcodeDetector?: unknown;
-  /** Scan a TV's pairing code ("Show on TV") instead of a room. */
-  tv?: boolean;
+  /** Scan for other codes (the LAN lab) instead of join links. */
+  request?: ScanRequest;
 }
 
 describe('QrScannerDialogComponent', () => {
@@ -73,7 +73,7 @@ describe('QrScannerDialogComponent', () => {
         { provide: BROWSER_WINDOW, useValue: win },
         { provide: FRAME_DECODER_LOADER, useValue: loader },
         { provide: DialogRef, useValue: { close, config: {} } },
-        ...(opts.tv ? [{ provide: DIALOG_DATA, useValue: { mode: 'tv' } }] : []),
+        ...(opts.request ? [{ provide: DIALOG_DATA, useValue: opts.request }] : []),
       ],
     }).compileComponents();
     navigateByUrl = spyOn(TestBed.inject(Router), 'navigateByUrl').and.resolveTo(true);
@@ -104,6 +104,41 @@ describe('QrScannerDialogComponent', () => {
     expect(allEnded()).toBeFalse();
   });
 
+  describe('scanning for other codes', () => {
+    const request: ScanRequest = {
+      heading: "Scan the host's code",
+      intro: 'Point the camera at the host.',
+      prompt: 'Aim at the host screen.',
+      accept: (v) => v.startsWith('BL1O'),
+      rejected: "That's not a host code.",
+      insteadLabel: 'Paste the code instead',
+      instead: 'paste the code instead',
+    };
+
+    it('closes with the first value it accepts, stops the camera and navigates nowhere', async () => {
+      await setup({ request, frames: [[], ['https://x.example/', 'BL1OABC']] });
+      expect(el.querySelector('.dialog__title')!.textContent).toContain("Scan the host's code");
+      expect(el.querySelector('.js-scan-type')!.textContent).toContain('Paste the code instead');
+      await settle(() => close.calls.count() > 0);
+      expect(close).toHaveBeenCalledOnceWith({ scanned: 'BL1OABC' });
+      expect(navigateByUrl).not.toHaveBeenCalled();
+      expect(allEnded()).toBeTrue();
+    });
+
+    it('uses its own wording, and never treats a join link as a match', async () => {
+      await setup({ request, frames: [[ourLink('7K4P')]] });
+      await settle(() => status() === "That's not a host code.");
+      expect(navigateByUrl).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+    });
+
+    it('offers its own way out in error messages', async () => {
+      await setup({ request, getUserMedia: jasmine.createSpy().and.rejectWith(mediaError('NotFoundError')) });
+      await settle(() => fixture.componentInstance.state() === 'no-camera');
+      expect(status()).toBe('No camera found on this device. Paste the code instead.');
+    });
+  });
+
   it('on a valid join link: stops the camera, closes and goes to /join/CODE', async () => {
     await setup({ frames: [[], [ourLink('7k4p')]] });
     await settle(() => navigateByUrl.calls.count() > 0);
@@ -111,22 +146,6 @@ describe('QrScannerDialogComponent', () => {
     expect(close).toHaveBeenCalled();
     expect(allEnded()).toBeTrue();
     expect(el.querySelector<HTMLVideoElement>('.js-scan-video')!.srcObject).toBeNull();
-  });
-
-  it('in TV mode: closes with the code from the TV\'s pair link, never joins or navigates', async () => {
-    await setup({ tv: true, frames: [[ourLink('7K4P')], [new URL('tv/pair/abcd2345', document.baseURI).href]] });
-    expect(el.querySelector('.dialog__title')!.textContent).toContain('Scan the TV');
-    await settle(() => close.calls.count() > 0);
-    expect(close).toHaveBeenCalledOnceWith('ABCD2345');
-    expect(navigateByUrl).not.toHaveBeenCalled();
-    expect(allEnded()).toBeTrue();
-  });
-
-  it('in TV mode: says a room QR is not a TV code', async () => {
-    await setup({ tv: true, frames: [[ourLink('7K4P')]] });
-    await settle(() => status() === NOT_A_TV_MESSAGE);
-    expect(close).not.toHaveBeenCalled();
-    expect(navigateByUrl).not.toHaveBeenCalled();
   });
 
   it('accepts a bare room code', async () => {

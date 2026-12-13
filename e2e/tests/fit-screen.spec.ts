@@ -327,7 +327,8 @@ async function expectRowsClear(page: Page, at: string): Promise<void> {
     return Array.from(document.querySelectorAll<HTMLElement>('.plist > li.prow'))
       .filter((li) => li.getBoundingClientRect().width > 0)
       .map((li) => {
-        const parts: Array<{ name: string; left: number; right: number; top: number; bottom: number }> = [];
+        const parts: Array<{ name: string; node?: number; left: number; right: number; top: number; bottom: number }> = [];
+        let nodeId = 0;
         for (const el of li.querySelectorAll<HTMLElement>('app-avatar, .seat, .chip, button')) {
           const r = el.getBoundingClientRect();
           if (r.width && getComputedStyle(el).visibility !== 'hidden') parts.push({ name: el.textContent!.trim() || el.className, ...box(r) });
@@ -338,7 +339,13 @@ async function expectRowsClear(page: Page, at: string): Promise<void> {
             if (node.nodeType !== Node.TEXT_NODE || !node.textContent!.trim()) continue;
             const range = document.createRange();
             range.selectNodeContents(node);
-            for (const r of Array.from(range.getClientRects())) if (r.width) parts.push({ name: `"${node.textContent!.trim()}"`, ...box(r) });
+            nodeId++;
+            // Text cut off with an ellipsis counts only as far as its box shows it.
+            const clip = getComputedStyle(holder as HTMLElement).overflowX === 'visible' ? null : (holder as HTMLElement).getBoundingClientRect();
+            for (const r of Array.from(range.getClientRects())) {
+              const shown = clip ? { ...box(r), left: Math.max(r.left, clip.left), right: Math.min(r.right, clip.right) } : box(r);
+              if (shown.right - shown.left > 0) parts.push({ name: `"${node.textContent!.trim()}"`, node: nodeId, ...shown });
+            }
           }
         }
         return { row: li.textContent!.replace(/\s+/g, ' ').trim().slice(0, 40), ...box(li.getBoundingClientRect()), parts };
@@ -350,6 +357,7 @@ async function expectRowsClear(page: Page, at: string): Promise<void> {
     for (const [i, a] of row.parts.entries()) {
       if (a.left < row.left - 0.5 || a.right > row.right + 0.5) problems.push(`${row.row}: ${a.name} leaves the row`);
       for (const b of row.parts.slice(i + 1)) {
+        if (a.node && a.node === b.node) continue; // one text, two boxes (its lines)
         const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
         const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
         if (x > 0.5 && y > 0.5) problems.push(`${row.row}: ${a.name} over ${b.name}`);
@@ -388,4 +396,28 @@ test('setup players rows never overlap, with the longest names, as host and play
     await p.page.screenshot({ path: testInfo.outputPath(`rows-dialog-${who}-320x568.png`) });
     await p.page.getByRole('button', { name: 'Done' }).click();
   }
+});
+
+test('the Make someone else host dialog fits a 40-character name with no space on a 320 px phone', async ({ players }) => {
+  const [host, other] = await players(2, ['Ava', 'W'.repeat(40)]);
+  await gatherParty(host, [other]);
+  await host.page.setViewportSize({ width: 320, height: 568 });
+  await host.page.getByRole('button', { name: 'Room menu' }).click();
+  await host.page.getByRole('menuitem', { name: /Make someone else host/ }).click();
+  const dialog = host.page.getByRole('dialog');
+  const pick = dialog.getByRole('button', { name: 'Make host' });
+  await expect(pick).toBeVisible();
+  await expect(dialog.locator('.prow__n').first()).toHaveAttribute('title', 'W'.repeat(40));
+  await expectRowsClear(host.page, 'host picker at 320x568');
+  // The button keeps its full size, and nothing in the dialog sticks out sideways.
+  expect((await pick.boundingBox())!.width).toBeGreaterThan(100);
+  const wide = await host.page.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] *'))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && (r.left < -0.5 || r.right > window.innerWidth + 0.5);
+      })
+      .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).trim()}`),
+  );
+  expect(wide, 'host picker sticks out sideways').toEqual([]);
 });

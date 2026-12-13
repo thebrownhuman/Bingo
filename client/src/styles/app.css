@@ -147,6 +147,7 @@ button{cursor:pointer}
 .chip .ic{width:14px;height:14px}
 .chip--ready{background:var(--green);color:var(--on-green);border-color:var(--edge)}
 .chip--host{background:var(--mus);color:var(--on-mus);border-color:var(--edge)}
+.chip--champ{background:var(--mus);color:var(--on-mus);border-color:var(--edge)}
 .chip--away{background:var(--warn-bg);color:var(--warn-fg);border-color:transparent}
 .chip--live{background:var(--paper);border-style:dashed;border-color:var(--ink-2)}
 .chip--guest{background:transparent;border-style:dashed;border-color:var(--ink-2)}
@@ -349,6 +350,14 @@ button{cursor:pointer}
 .stand .nm{flex:1;font-weight:700;font-size:var(--fs-md);line-height:1.2}
 .stand .nm small{display:block;font-weight:500;font-size:var(--fs-xs);color:var(--ink-2)}
 .stand li.me{background:var(--inset);margin:0 -14px;padding:0 14px}
+.series-over{padding:12px 16px;display:flex;flex-direction:column;gap:4px}
+.series-over.is-won{align-items:stretch;text-align:center;background:var(--inset)}
+.series-over__crown{align-self:center;color:var(--mus);display:flex;filter:drop-shadow(0 2px 0 var(--edge))}
+.series-over__crown .ic{width:40px;height:40px}
+.series-over__h{font:700 20px/1.2 var(--font-display);overflow-wrap:anywhere}
+.series-over.is-won .series-over__h{font-size:24px}
+@media (prefers-reduced-motion:no-preference){.series-over.is-won .series-over__crown{animation:series-crown .7s cubic-bezier(.2,1.4,.4,1) both}}
+@keyframes series-crown{from{transform:translateY(-14px) scale(.4) rotate(-20deg);opacity:0}to{transform:none;opacity:1}}
 .win{font-weight:800;font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:5px 9px;border-radius:8px;background:var(--mus);color:var(--on-mus);border:1.5px solid var(--edge)}
 
 /* ---------- empty / loading / error ---------- */
@@ -432,6 +441,8 @@ button{cursor:pointer}
   .over .stand{grid-column:2;grid-row:1 / span 2}
   .over .over__acts{grid-column:1;grid-row:2;flex-direction:row;justify-content:center;margin-top:0}
   .over .confetti{height:320px}
+  .over .series-over{grid-column:2;grid-row:1}
+  .over:has(.series-over) .stand{grid-row:2}
   .center{padding:56px}
 }
 .players__title{display:none;padding:6px 8px 4px}

@@ -85,6 +85,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
             <span class="prow__n">
               {{ r.player.displayName }}
               @if (r.isMe) {<span class="chip chip--you">You</span>}
+              @if (isChampion(r)) {<span class="chip chip--champ js-champ"><svg icon="crown" />Champion</span>}
               @if (r.isHost && inSetup()) {<span class="chip chip--host"><svg icon="crown" />Host</span>}
               @if (r.isGuest) {<span class="chip chip--guest">Guest</span>}
               @if (r.bot) {<span class="chip chip--bot">{{ r.bot }}</span>}
@@ -185,6 +186,8 @@ export class PlayerListComponent {
   readonly kick = output<string>();
   /** Show the host-only "Make host" button on players who can take over. */
   readonly showMakeHost = input(false);
+  /** Who won the room's last series: crowned until the next game starts a new one. */
+  readonly championIds = input<string[]>([]);
   readonly makeHost = output<string>();
   readonly invite = output<void>();
   readonly pips = PIPS;
@@ -200,6 +203,10 @@ export class PlayerListComponent {
       status: this.status(),
     }),
   );
+
+  isChampion(r: PlayerRow): boolean {
+    return this.championIds().includes(r.player.userId);
+  }
 
   badges(r: PlayerRow): AvatarBadge[] {
     const out: AvatarBadge[] = [];
@@ -326,6 +333,7 @@ export interface PlayersDialogData {
             [meId]="data.meId"
             [status]="s.status"
             [currentTurnUserId]="s.currentTurnUserId"
+            [championIds]="s.series?.championUserIds ?? []"
             [showKick]="data.isHost() && s.status !== 'finished'"
             [showMakeHost]="data.isHost()"
             (kick)="data.kick($event)"
@@ -370,7 +378,7 @@ export interface HostPickerData {
             <li class="prow">
               <app-avatar [name]="r.player.displayName" [seat]="r.seat" [away]="!!r.block" />
               <div class="prow__t">
-                <span class="prow__n">{{ r.player.displayName }}</span>
+                <span class="prow__n" [title]="r.player.displayName">{{ r.player.displayName }}</span>
                 @if (r.block) {<span class="prow__s js-host-block">{{ r.block }}</span>}
               </div>
               @if (!r.block) {
@@ -384,6 +392,16 @@ export interface HostPickerData {
       </div>
       <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Cancel</button>
     </app-dialog-shell>
+  `,
+  styles: `
+    .plist{container:hostpick / inline-size}
+    /* Avatar, name, button: a long name (40 characters, maybe with no space) ends in an ellipsis; the button keeps its size. */
+    @container hostpick (min-width:0px){
+      .prow{display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+      .prow__n{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .prow__s{overflow-wrap:anywhere}
+      .js-pick-host{flex:none}
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

@@ -1,5 +1,6 @@
 import { countCompletedLines } from '../game/board.util';
-import { BotInfo, CallRecord, PartyState, PartyStatus, PlayerState, Role, RoomSettings } from '../types';
+import { BotInfo, CallRecord, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState } from '../types';
+import { MAX_SERIES_SCORES, seriesTarget } from './series';
 import { defaultRoomSettings, isBotSpeed, isTurnSeconds } from './room.settings';
 import { isRoomCode } from './party.store';
 import { MAX_KICKED_GUESTS, isGuestId } from '../guest/guest.identity';
@@ -53,6 +54,8 @@ export interface RoomSnapshotBody {
   settings?: Partial<RoomSettings>;
   /** See PartyState.autoStartHeld. Written only when true; missing means false. The countdown itself is never saved. */
   autoStartHeld?: boolean;
+  /** See PartyState.series. Written only when series play is on; missing means off. */
+  series?: SeriesState;
 }
 
 export interface RoomSnapshotFile {
@@ -92,6 +95,16 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
     lastHumanActivityAt: party.lastHumanActivityAt,
     settings: { turnSeconds: party.settings.turnSeconds, botSpeed: party.settings.botSpeed },
     ...(party.autoStartHeld ? { autoStartHeld: true } : {}),
+    ...(party.series
+      ? {
+          series: {
+            bestOf: party.series.bestOf,
+            games: party.series.games,
+            scores: party.series.scores.map((s) => ({ ...s })),
+            championUserIds: [...party.series.championUserIds],
+          },
+        }
+      : {}),
   };
 }
 
@@ -192,6 +205,36 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
   };
 }
 
+/** A best-of series from the file. Rows may name people no longer in the room (they left and keep their score). */
+function parseSeries(raw: unknown): SeriesState {
+  if (!isObject(raw)) fail('series must be an object');
+  if (raw.bestOf !== 3 && raw.bestOf !== 5) fail('series.bestOf must be 3 or 5');
+  const bestOf = raw.bestOf;
+  const games = raw.games;
+  if (!Number.isInteger(games) || (games as number) < 0 || (games as number) > 10_000) fail('series.games is invalid');
+  if (!Array.isArray(raw.scores) || raw.scores.length > MAX_SERIES_SCORES) fail('series.scores is invalid');
+  const scores: SeriesScore[] = raw.scores.map((row, i) => {
+    const label = `series.scores[${i}]`;
+    if (!isObject(row)) fail(`${label} must be an object`);
+    const points = row.points;
+    if (!Number.isInteger(points) || (points as number) < 0 || (points as number) > (games as number)) fail(`${label}.points is invalid`);
+    const userId = shortString(row.userId, MAX_ID_LENGTH, `${label}.userId`);
+    const guest = bool(row.guest, `${label}.guest`);
+    const bot = bool(row.bot, `${label}.bot`);
+    if (guest !== isGuestId(userId) || bot !== isBotId(userId)) fail(`${label} flags do not match its userId`);
+    return { userId, displayName: shortString(row.displayName, MAX_NAME_LENGTH, `${label}.displayName`), points: points as number, guest, bot };
+  });
+  const ids = new Set(scores.map((s) => s.userId));
+  if (ids.size !== scores.length) fail('series.scores has duplicate userIds');
+  const championUserIds = uniqueIds(raw.championUserIds, ids, 'series.championUserIds');
+  // The champions are exactly the rows at the target; a series still running has nobody there.
+  const atTarget = scores.filter((s) => s.points >= seriesTarget(bestOf)).map((s) => s.userId);
+  if (atTarget.length !== championUserIds.length || !atTarget.every((id) => championUserIds.includes(id))) {
+    fail('series.championUserIds does not match the scores');
+  }
+  return { bestOf, games: games as number, scores, championUserIds };
+}
+
 function parseBody(room: unknown, now: number): PartyState {
   if (!isObject(room)) fail('room must be an object');
   const roomCode = room.roomCode;
@@ -253,6 +296,7 @@ function parseBody(room: unknown, now: number): PartyState {
       settings.botSpeed = raw.botSpeed;
     }
   }
+  const series = room.series === undefined ? null : parseSeries(room.series);
   const lastHumanActivityAt = room.lastHumanActivityAt === undefined ? now : room.lastHumanActivityAt;
   if (!isEpochMs(lastHumanActivityAt)) fail('lastHumanActivityAt is invalid');
 
@@ -323,6 +367,7 @@ function parseBody(room: unknown, now: number): PartyState {
     createdAt: room.createdAt as number,
     finishedAt: finishedAt as number | null,
     ...(autoStartHeld ? { autoStartHeld: true } : {}),
+    ...(series ? { series } : {}),
   };
 }
 

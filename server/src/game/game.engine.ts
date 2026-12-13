@@ -30,6 +30,20 @@ import {
   turnTimeoutFor,
 } from '../party/room.settings';
 import {
+  SERIES_LOCKED_ERROR,
+  SERIES_SETTING_ERROR,
+  SeriesResult,
+  canChangeSeries,
+  describeSeriesSetting,
+  isSeriesOver,
+  isSeriesSetting,
+  newSeries,
+  publicSeries,
+  recordSeriesGame,
+  seriesResult,
+  seriesSettingOf,
+} from '../party/series';
+import {
   CLOSE_HOST_ONLY_ERROR,
   PARTY_CLOSED_ERROR,
   TRANSFER_HOST_ONLY_ERROR,
@@ -163,6 +177,8 @@ let partyClosedListener: PartyClosedListener | null = null;
 let playerRemovedListener: PlayerRemovedListener | null = null;
 /** Registered once by the socket layer to deliver `party:notice`. */
 let noticeListener: NoticeListener | null = null;
+/** Told when a best-of series is won (see `gameEngine.onSeriesEnded`). */
+const seriesEndedListeners = new Set<(result: SeriesResult) => void>();
 
 /** Extra listeners (the practice bots), called after the socket layer's own. See `gameEngine.subscribe`. */
 export interface EngineObserver {
@@ -225,6 +241,10 @@ export interface YourGodMode {
 export interface YourSuggestion {
   best: number | null;
   avoid: number[];
+  /** The holder's chance to win after calling `best`, 0-100; only when it is known well. */
+  winPercent?: number;
+  /** With swaps on: two of the holder's own cells (0-24) to swap now, and the swaps the plan takes in all. */
+  swap?: { a: number; b: number; left: number };
 }
 
 function timerKey(roomCode: string, userId: string) {
@@ -341,7 +361,7 @@ function startBlock(party: PartyState): string | null {
 
 /** What an auto-start countdown was started for: the seats (in order) and the settings. */
 function autoStartKey(party: PartyState): string {
-  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed]);
+  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series)]);
 }
 
 /** A person (account or guest) still in the room, quit or not (quit players still watch the results). */
@@ -562,7 +582,9 @@ export const gameEngine = {
   },
 
   /**
-   * The host changes the room settings (turn limit, bot pace), in setup only.
+   * The host changes the room settings (turn limit, bot pace, series), in setup only.
+   * The series can only change between series (see party/series.ts); a new
+   * choice starts a fresh series, or turns series play off.
    * `patch` comes straight from the socket: unknown values are refused with
    * a GameError. Everyone else in the room hears what changed (`party:notice`).
    * The settings stay for Play again and End game.
@@ -571,17 +593,26 @@ export const gameEngine = {
     const party = this.requireParty(roomCode);
     if (!isHost(party, requesterUserId)) throw new GameError(SETTINGS_HOST_ONLY_ERROR);
     if (party.status !== 'setup') throw new GameError(SETTINGS_SETUP_ONLY_ERROR);
-    const changes = parseSettingsPatch(patch, (message) => new GameError(message));
+    const input = typeof patch === 'object' && patch !== null && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
+    const { series: rawSeries, ...rest } = input;
+    if (rawSeries !== undefined && !isSeriesSetting(rawSeries)) throw new GameError(SERIES_SETTING_ERROR);
+    const seriesBefore = seriesSettingOf(party.series);
+    const seriesChange = rawSeries !== undefined && rawSeries !== seriesBefore;
+    // The series is chosen between series only: before its first game is counted, or once it's won.
+    if (seriesChange && !canChangeSeries(party.series)) throw new GameError(SERIES_LOCKED_ERROR);
+    const others = rest.turnSeconds !== undefined || rest.botSpeed !== undefined;
+    const changes = others || rawSeries === undefined ? parseSettingsPatch(rest, (message) => new GameError(message)) : {};
     const before = party.settings;
     party.settings = { ...before, ...changes };
+    if (seriesChange) party.series = newSeries(rawSeries);
     touchActivity(party, requesterUserId);
     const hostName = party.players.get(requesterUserId)?.displayName ?? 'The host';
     // Bot speed only matters once a bot is seated: a room of people isn't told about it.
     const hasBot = [...party.players.values()].some((p) => !isHuman(p));
     const told = hasBot ? party.settings : { ...party.settings, botSpeed: before.botSpeed };
-    const message = describeSettingsChange(hostName, before, told);
-    const others = [...party.players.values()].filter((p) => p.userId !== requesterUserId && isHuman(p)).map((p) => p.userId);
-    if (message && others.length > 0) emitNotice(party.roomCode, message, others);
+    const message = describeSettingsChange(hostName, before, told, seriesChange ? [describeSeriesSetting(rawSeries)] : []);
+    const otherIds = [...party.players.values()].filter((p) => p.userId !== requesterUserId && isHuman(p)).map((p) => p.userId);
+    if (message && otherIds.length > 0) emitNotice(party.roomCode, message, otherIds);
     return party;
   },
 
@@ -684,6 +715,8 @@ export const gameEngine = {
     if (blocked) throw new GameError(blocked);
 
     this.clearAutoStart(party.roomCode);
+    // The first game after a won series starts a fresh one of the same length: the crown comes off here.
+    if (party.series && isSeriesOver(party.series)) party.series = newSeries(seriesSettingOf(party.series));
     party.turnOrder = shuffle([...party.players.keys()]);
     party.currentTurnIndex = 0;
     party.status = 'in_progress';
@@ -1030,6 +1063,17 @@ export const gameEngine = {
     this.clearTurnTimer(party.roomCode);
     this.clearAbandonTimer(party.roomCode);
     this.recordGameHistory(party);
+    this.recordSeries(party);
+  },
+
+  /** Counts a finished game towards the room's series, and tells `onSeriesEnded` listeners when it decides it. */
+  recordSeries(party: PartyState): void {
+    const series = party.series;
+    if (!series) return;
+    const decided = recordSeriesGame(series, [...party.players.values()], party.winnerUserIds);
+    if (!decided) return;
+    const result = seriesResult(party.roomCode, series, isPracticeGame(party), party.finishedAt ?? Date.now());
+    for (const listener of [...seriesEndedListeners]) callSafely('seriesEnded', () => listener(result));
   },
 
   /**
@@ -1292,6 +1336,7 @@ export const gameEngine = {
       hostLeft: party.hostLeft,
       autoStartAt: party.status === 'setup' ? this.autoStartAt(party.roomCode) : null,
       autoStartHeld: party.autoStartHeld === true,
+      series: publicSeries(party.series, party.players),
       serverNow: Date.now(),
       yourLayout: you ? you.layout : emptyLayout(),
       ...godMode,
@@ -1569,6 +1614,19 @@ export const gameEngine = {
   /** Registered once by the socket layer; delivers `party:notice` lines (name changes, bots sent away). */
   onNotice(listener: NoticeListener): void {
     noticeListener = listener;
+  },
+
+  /**
+   * Hook for lifetime records: called once each time a best-of series is
+   * won, with the final table (see `SeriesResult`). Not called for a series
+   * cut short (room closed, host switched it off between series). A listener
+   * that throws never stops the game. Returns an unsubscribe function.
+   */
+  onSeriesEnded(listener: (result: SeriesResult) => void): () => void {
+    seriesEndedListeners.add(listener);
+    return () => {
+      seriesEndedListeners.delete(listener);
+    };
   },
 
   /** Registered once by the socket layer; called with the room code whenever a party is closed. */

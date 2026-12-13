@@ -18,6 +18,7 @@ import { startPresenceWatchdog } from './presenceWatchdog';
 import { registerReactionHandlers } from './reactions';
 import { TvHub, TvHubOptions, registerTvHostHandlers } from '../tv/tv.hub';
 import { refreshGodModeGrant, registerGodModeHandlers } from '../godmode/godMode';
+import { closeSearchWorkers, setSuggestionReadyListener } from '../godmode/godSuggest';
 import { onGodModeGranted } from '../godmode/godModeGrants';
 import { pushStore } from '../push/push.store';
 import { INVITE_RATE_ERROR, INVITE_TTL_MS, InviteLimiter, InviteReceivedEvent, inviteAlert, inviteBlock, pickInviteRecipients } from '../invite/invite.online';
@@ -253,6 +254,13 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     })
   );
 
+  // A God mode search finished (godSuggest.ts): the holder's own state again,
+  // now with the suggestion in it. Only their sockets.
+  setSuggestionReadyListener((party, holderId) => {
+    const state = gameEngine.toPublicState(party, holderId);
+    for (const own of socketsForUserInRoom(io, roomOf(party.roomCode), holderId)) own.emit('state', state);
+  });
+
   io.use((socket: AuthedSocket, next) => {
     const token = socket.handshake.auth?.token as string | undefined;
     if (!token) return next(new Error('Missing auth token.'));
@@ -473,16 +481,19 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     });
 
     /**
-     * Host only, in setup: changes the room settings (turn limit, bot pace).
-     * Unknown values are refused; everyone else hears `party:notice`.
-     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed? }`  ack `{ ok: true }` | `{ ok: false, error }`
+     * Host only, in setup: changes the room settings (turn limit, bot pace,
+     * series; the series only between series). Unknown values are refused;
+     * everyone else hears `party:notice`.
+     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, series? }`  ack `{ ok: true }` | `{ ok: false, error }`
      */
-    onActiveSession('party:settings', (payload: { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown }, ack) => {
+    type SettingsPayload = { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown; series?: unknown };
+    onActiveSession('party:settings', (payload: SettingsPayload, ack) => {
       if (refuseGuestHostAction(ack)) return;
       try {
         const party = gameEngine.updateSettings(payload.roomCode as string, user.userId, {
           turnSeconds: payload.turnSeconds,
           botSpeed: payload.botSpeed,
+          series: payload.series,
         });
         ack({ ok: true });
         gameEngine.publishStateChange(party);
@@ -896,6 +907,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     stopWatchdog();
     stopRevocations();
     stopGodModeGrants();
+    setSuggestionReadyListener(null);
+    closeSearchWorkers();
     stopPushAlerts();
   };
 }
