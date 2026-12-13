@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { BurstSize, ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer } from '../../core/models';
 import { GameOverComponent } from './game-over.component';
@@ -29,6 +30,7 @@ describe('GameOverComponent', () => {
     TestBed.configureTestingModule({
       imports: [GameOverComponent],
       providers: [
+        provideRouter([]),
         {
           provide: ConfettiService,
           useValue: {

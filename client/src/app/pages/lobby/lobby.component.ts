@@ -7,6 +7,7 @@ import { FlashService } from '../../core/flash.service';
 import { ThemeService } from '../../core/theme.service';
 import { AdminService, ManagedUser } from '../../core/admin.service';
 import { PlayerProfile, PlayerProfileService } from '../../core/player-profile.service';
+import { ProfileService } from '../../core/profile.service';
 import { MAX_PLAYERS, MIN_PLAYERS } from '../../core/models';
 import { newPasswordError, passwordBytes, PASSWORD_MAX_BYTES } from '../../core/password-rules';
 import { openHowToPlay } from '../../components/how-to-play/how-to-play.component';
@@ -60,8 +61,8 @@ export const DEFAULT_SEATS = 6;
               [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
         <svg icon="moon" />
       </button>
-      <button type="button" class="icon-btn icon-btn--plain js-profile" aria-label="Your profile" aria-haspopup="dialog" (click)="openProfile()">
-        <app-avatar size="sm" [name]="displayName" />
+      <button type="button" class="icon-btn icon-btn--plain js-profile" aria-label="Your profile" (click)="openMyProfile()">
+        <app-avatar size="sm" [name]="displayName" [avatar]="myAvatar()" />
       </button>
     </header>
     <app-connection-banner />
@@ -79,7 +80,7 @@ export const DEFAULT_SEATS = 6;
               <h2 class="card__title" id="rt">{{ r.title }}</h2>
               <p class="sm lobby__return-sub">{{ r.detail }}</p>
             </div>
-            <app-avatar size="md" [name]="displayName" />
+            <app-avatar size="md" [name]="displayName" [avatar]="myAvatar()" />
           </div>
           <button type="button" class="btn btn--primary btn--block js-return" (click)="backToParty()"><svg icon="arrow" />{{ r.action }}</button>
         </section>
@@ -138,7 +139,7 @@ export const DEFAULT_SEATS = 6;
           <section class="card card--flat lobby__stats" aria-labelledby="gs">
             <div class="card__head">
               <h2 class="eyebrow" id="gs">Your games</h2>
-              <button type="button" class="btn btn--ghost" aria-haspopup="dialog" (click)="openProfile()">Profile</button>
+              <button type="button" class="btn btn--ghost js-profile-card" (click)="openMyProfile()">Profile</button>
             </div>
             <app-game-stats [profile]="p" />
             <app-game-list [games]="p.games" [limit]="3" />
@@ -247,6 +248,9 @@ export class LobbyComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly admin = inject(AdminService);
   private readonly profiles = inject(PlayerProfileService);
+  private readonly profileApi = inject(ProfileService);
+  /** Your avatar (undefined until loaded: the initials disc meanwhile). */
+  readonly myAvatar = this.profileApi.myAvatar;
   private readonly flash = inject(FlashService);
   private readonly dialogs = inject(AppDialog);
   private readonly toasts = inject(ToastService);
@@ -321,6 +325,7 @@ export class LobbyComponent implements OnInit {
     if (carried) this.joinError.set(carried);
     this.socket.connect();
     void this.loadProfile();
+    void this.profileApi.loadMine();
     if (this.isAdminTier) void this.refreshUsers();
   }
 
@@ -349,6 +354,11 @@ export class LobbyComponent implements OnInit {
     } catch {
       // The stats card just stays hidden; the profile dialog shows its own error.
     }
+  }
+
+  /** Your profile page: avatar, stats, badges; account settings open from there. */
+  openMyProfile(): void {
+    void this.router.navigate(['/profile', 'me']);
   }
 
   openProfile(): void {
@@ -436,6 +446,7 @@ export class LobbyComponent implements OnInit {
   }
 
   logout(): void {
+    this.profileApi.reset();
     this.socket.disconnect();
     this.auth.logout();
     this.router.navigate(['/login']);

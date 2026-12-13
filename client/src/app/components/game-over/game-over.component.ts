@@ -10,6 +10,9 @@ import {
   output,
   viewChild,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { RouterLink } from '@angular/router';
+import { AuthService } from '../../core/auth.service';
 import { ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer } from '../../core/models';
 import { LINES_TO_WIN, completedLines, presenceOf } from '../../core/game-rules';
@@ -51,7 +54,7 @@ const CONFETTI = [
 /** End-of-game screen: winners, final standings, Play again (host) and Back to lobby. */
 @Component({
   selector: 'app-game-over',
-  imports: [AvatarComponent, IconComponent],
+  imports: [NgTemplateOutlet, RouterLink, AvatarComponent, IconComponent],
   host: { style: 'display:contents' },
   template: `
     <main class="main over" aria-labelledby="over-heading">
@@ -68,7 +71,7 @@ const CONFETTI = [
           <div class="hero__duo">
             @for (w of winners(); track w.userId) {
               <span style="position: relative">
-                <app-avatar size="lg" [name]="w.displayName" [seat]="seatOf(w)" />
+                <app-avatar size="lg" [name]="w.displayName" [seat]="seatOf(w)" [avatar]="w.avatar" />
                 <span class="crown"><svg icon="crown" /></span>
               </span>
             }
@@ -86,18 +89,27 @@ const CONFETTI = [
         @for (s of standings(); track s.player.userId) {
           <li [class.me]="s.isMe">
             <span class="rk num">{{ s.rank }}</span>
-            <app-avatar size="sm" [name]="s.player.displayName" [seat]="s.seat" [away]="s.player.quit || s.player.away" />
-            <span class="nm">
-              {{ s.player.displayName }}
-              @if (s.isMe) {<span class="chip chip--you">You</span>}
-              @if (s.isGuest) {<span class="chip chip--guest">Guest</span>}
-              @if (s.bot) {<span class="chip chip--bot">{{ s.bot }}</span>}
-              <small>{{ s.detail }}</small>
-            </span>
+            @if (canOpenProfile(s)) {
+              <a class="stand__who js-standing-profile" [routerLink]="['/profile', s.player.userId]" [attr.aria-label]="'Profile of ' + s.player.displayName">
+                <ng-container *ngTemplateOutlet="who; context: { $implicit: s }" />
+              </a>
+            } @else {
+              <ng-container *ngTemplateOutlet="who; context: { $implicit: s }" />
+            }
             @if (s.isWinner) {<span class="win">Winner</span>}
           </li>
         }
       </ol>
+      <ng-template #who let-s>
+        <app-avatar size="sm" [name]="s.player.displayName" [seat]="s.seat" [avatar]="s.player.avatar" [away]="s.player.quit || s.player.away" />
+        <span class="nm">
+          {{ s.player.displayName }}
+          @if (s.isMe) {<span class="chip chip--you">You</span>}
+          @if (s.isGuest) {<span class="chip chip--guest">Guest</span>}
+          @if (s.bot) {<span class="chip chip--bot">{{ s.bot }}</span>}
+          <small>{{ s.detail }}</small>
+        </span>
+      </ng-template>
 
       <div class="over__acts">
         @if (isHost()) {
@@ -124,6 +136,8 @@ export class GameOverComponent implements AfterViewInit {
   readonly players = input.required<PublicPlayer[]>();
   readonly winnerUserIds = input<string[]>([]);
   readonly meId = input<string | null>(null);
+  /** Guests see no profiles; accounts can open any other account's (not a guest's or a bot's). */
+  private readonly viewerIsGuest = inject(AuthService).isGuest;
   readonly isHost = input(false);
   /** A guest has no lobby: the button leaves the room instead. */
   readonly guest = input(false);
@@ -267,6 +281,10 @@ export class GameOverComponent implements AfterViewInit {
     // A big burst for the winner(s), co-winners included; a small one for everyone else.
     const canvas = this.burst()?.nativeElement;
     if (canvas) this.stopBurst = this.bursts.celebrate(canvas, this.iWon() ? 'big' : 'light');
+  }
+
+  protected canOpenProfile(s: Standing): boolean {
+    return !this.viewerIsGuest && !s.isGuest && !s.bot;
   }
 }
 

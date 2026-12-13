@@ -7,6 +7,8 @@ import { SocketService } from '../../core/socket.service';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
+import { AvatarComponent } from '../../ui/avatar.component';
+import { PublicAvatar } from '../../core/avatars';
 
 /** An `invite:received` from a host who pressed "Invite everyone online". */
 export interface OnlineInvite {
@@ -16,6 +18,16 @@ export interface OnlineInvite {
   expiresAt: number;
   /** Server epoch ms when sent, so the time left doesn't depend on this device's clock. */
   serverNow?: number;
+  /** The host's avatar, when they picked one. */
+  fromAvatar?: PublicAvatar | null;
+}
+
+/** A well-formed avatar from the payload, else null (the avatar component checks the values themselves). */
+export function parseAvatar(raw: unknown): PublicAvatar | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { emoji, color, photoUrl } = raw as Record<string, unknown>;
+  if (typeof emoji !== 'string' || typeof color !== 'string' || emoji.length > 16 || color.length > 16) return null;
+  return { emoji, color, photoUrl: typeof photoUrl === 'string' ? photoUrl : null };
 }
 
 /** The longest an invite is shown, whatever the clocks say. */
@@ -25,22 +37,28 @@ const MAX_NAME_LENGTH = 40;
 /** The server's payload, checked; null when it isn't a usable invite. */
 export function parseInvite(raw: unknown): OnlineInvite | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { roomCode, fromName, expiresAt, serverNow } = raw as Record<string, unknown>;
+  const { roomCode, fromName, expiresAt, serverNow, fromAvatar } = raw as Record<string, unknown>;
   const code = parseJoinCode(typeof roomCode === 'string' ? roomCode : null);
   if (!code || typeof fromName !== 'string' || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null;
   const name = fromName.trim().slice(0, MAX_NAME_LENGTH);
   if (!name) return null;
   const invite: OnlineInvite = { roomCode: code, fromName: name, expiresAt };
   if (typeof serverNow === 'number' && Number.isFinite(serverNow)) invite.serverNow = serverNow;
+  const avatar = parseAvatar(fromAvatar);
+  if (avatar) invite.fromAvatar = avatar;
   return invite;
 }
 
 /** The pop-up itself: "<name> invites you to join room AB12", Join or Not now (Esc). */
 @Component({
   selector: 'app-invite-popup',
-  imports: [DialogShellComponent, IconComponent],
+  imports: [AvatarComponent, DialogShellComponent, IconComponent],
+  styles: `.invite__av{display:flex;margin:0 auto var(--s-2)}`,
   template: `
     <app-dialog-shell center heading="Join a game?" icon="users">
+      @if (data.fromAvatar) {
+        <app-avatar class="invite__av" size="md" [name]="data.fromName" [avatar]="data.fromAvatar" />
+      }
       {{ data.fromName }} invites you to join room {{ data.roomCode }}.
       <button dialogAction type="button" class="btn js-cancel" (click)="ref.close(false)">Not now</button>
       <button dialogAction type="button" class="btn btn--primary js-invite-join" (click)="ref.close(true)"><svg icon="arrow"></svg>Join</button>

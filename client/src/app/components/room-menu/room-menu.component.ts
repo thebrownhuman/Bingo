@@ -40,6 +40,11 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
             <svg icon="trophy"></svg>Leaderboard
           </button>
         }
+        @if (phase() === 'finished' && !auth.isGuest) {
+          <button type="button" class="menu__item js-menu-profile" cdkMenuItem (cdkMenuItemTriggered)="openProfile()">
+            <svg icon="users"></svg>Your profile
+          </button>
+        }
         @if (phase() === 'setup') {
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="invite.emit()">
             <svg icon="qr"></svg>Show QR code
@@ -199,6 +204,11 @@ export class RoomMenuComponent implements OnInit {
   /** After a game: see the friends leaderboard. The finished room stays open to come back to. */
   protected leaderboard(): void {
     void this.router.navigate(['/leaderboard']);
+  }
+
+  /** After a game: your profile page (accounts only). The room stays open to come back to. */
+  protected openProfile(): void {
+    void this.router.navigate(['/profile', 'me']);
   }
 
   protected howTo(): void {

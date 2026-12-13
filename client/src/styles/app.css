@@ -156,6 +156,9 @@ button{cursor:pointer}
   font:800 calc(var(--size) * .34)/1 var(--font-body);letter-spacing:.03em;border:var(--bw-edge) solid var(--edge)}
 .avatar--sm{--size:32px}.avatar--md{--size:48px}.avatar--lg{--size:72px;font-family:var(--font-display);font-weight:700;border-width:2.5px;box-shadow:var(--lift-3)}
 .avatar.is-away{background:var(--line);color:var(--ink-2)}
+.avatar__img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover;background:var(--inset)}
+.avatar__emoji{font-size:calc(var(--size) * .56);line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;letter-spacing:0}
+.avatar--pick.is-away .avatar__img,.avatar--pick.is-away .avatar__emoji{filter:grayscale(1);opacity:.6}
 .avatar.is-turn{box-shadow:0 0 0 3px var(--paper),0 0 0 6px var(--mus)}
 .avatar__b{position:absolute;right:-7px;bottom:-5px;width:21px;height:21px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--edge);background:var(--paper);color:var(--ink)}
 .avatar__b .ic{width:12px;height:12px;stroke-width:2.6}
@@ -345,6 +348,8 @@ button{cursor:pointer}
 .stand{padding:4px 14px}
 .stand li{display:flex;align-items:center;gap:12px;min-height:56px;border-bottom:var(--bw-line) dashed var(--line)}
 .stand li:last-child{border-bottom:0}
+.stand__who{flex:1;min-width:0;display:flex;align-items:center;gap:12px;color:inherit;text-decoration:none;border-radius:var(--r-md)}
+.stand__who:hover .nm{text-decoration:underline;text-underline-offset:3px}
 .stand .rk{width:16px;font:700 17px/1 var(--font-display);color:var(--ink-2);text-align:center}
 .stand .nm{flex:1;font-weight:700;font-size:var(--fs-md);line-height:1.2}
 .stand .nm small{display:block;font-weight:500;font-size:var(--fs-xs);color:var(--ink-2)}
