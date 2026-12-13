@@ -29,8 +29,10 @@ export interface BotAgentOptions {
   thinkMs?: readonly [number, number];
   /** Board style; by default from the level and who else is seated (see layoutStyleFor). */
   layoutStyle?: LayoutStyle;
-  /** Overrides the strategy (the demo's scripted "humans" use this). */
+  /** Overrides the strategy (the demo's scripted "humans" and the daily challenge use this). */
   chooser?: Chooser;
+  /** A fixed board to play instead of arranging one (the daily challenge's seeded boards). */
+  layout?: readonly number[];
   /** Scripted host only: start once this many players are all ready. Real bots never host. */
   startWhenPlayers?: number;
   /** Keep playing after "play again" instead of stopping when the game finishes. */
@@ -127,7 +129,7 @@ export class BotAgent {
       const stale = ready && this.arrangedStyle !== null && this.arrangedStyle !== style;
       if (!ready || stale) {
         if (stale) await seat.unready();
-        await seat.setLayout(chooseLayout(this.options.rng, style));
+        await seat.setLayout(this.options.layout ? [...this.options.layout] : chooseLayout(this.options.rng, style));
         this.arrangedStyle = style;
         await seat.ready();
       }

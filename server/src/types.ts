@@ -269,6 +269,44 @@ export interface PartyState {
   autoStartHeld?: boolean;
   /** The running best-of series, or missing / null when series play is off. */
   series?: SeriesState | null;
+  /** Set only on a daily challenge room (see server/src/daily). */
+  daily?: DailyRoom;
+}
+
+/** A daily bot seat: which of the day's bots plays it. */
+export interface DailyBotSeat {
+  userId: string;
+  /** 1..3, the bot's place in the day's plan. */
+  seat: number;
+  level: BotLevel;
+}
+
+/**
+ * A daily challenge room: one person against the day's three bots, all
+ * fixed by the day's seed. No host controls (bots, kicks, settings, Play
+ * again); the game is the same for everyone.
+ */
+export interface DailyRoom {
+  /** The IST day, `YYYY-MM-DD`. */
+  day: string;
+  /** Daily #N since launch. */
+  number: number;
+  /** This game counts for the day's board. Decided again when it starts. */
+  ranked: boolean;
+  /** The day's seed (bots' boards and calls). Server-only. */
+  seed: number;
+  /** The person playing. */
+  playerId: string;
+  bots: DailyBotSeat[];
+  /** Every seat's user id in the day's turn order. */
+  order: string[];
+}
+
+/** What a daily room tells its player. */
+export interface PublicDaily {
+  day: string;
+  number: number;
+  ranked: boolean;
 }
 
 export interface PublicPlayer {
@@ -443,4 +481,6 @@ export interface PublicPartyState {
   series: PublicSeries | null;
   /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` and `autoStartAt` for clock skew. */
   serverNow: number;
+  /** Only in a daily challenge room: which daily, and whether this game counts. */
+  daily?: PublicDaily;
 }
