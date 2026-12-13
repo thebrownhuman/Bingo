@@ -192,6 +192,16 @@ describe('a daily room', () => {
     expect(parsed.ok && parsed.party.daily).toEqual(party.daily);
   });
 
+  it('keeps series play off: the series setting is refused like the others', () => {
+    const party = startDaily(account());
+    expect(party.series ?? null).toBeNull();
+    for (const series of ['bo3', 'bo5', 'off']) {
+      expect(() => gameEngine.updateSettings(party.roomCode, 'u1', { series })).toThrow(DAILY_LOCKED_ERROR);
+    }
+    expect(party.series ?? null).toBeNull();
+    expect(gameEngine.toPublicState(party, 'u1').series).toBeNull();
+  });
+
   it('has no host controls: bots, kicks, settings, Play again and End game are refused', async () => {
     const party = startDaily(account());
     const botId = party.daily!.bots[0].userId;
