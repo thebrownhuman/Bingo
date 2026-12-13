@@ -55,13 +55,17 @@ test('the daily from the lobby: played to the end, ranked once, then practice', 
   await results.getByRole('button', { name: "Practice today's daily" }).click();
   await expect(ava.page).not.toHaveURL(rankedUrl);
   await expect(ava.page).toHaveURL(/\/room\/[A-Z0-9]{4}$/);
-  await markReady(ava.page);
-  await expect(ava.page.locator('.js-daily-room')).toHaveText(/^Daily #\d+ · Practice$/);
+  const practiceUrl = ava.page.url();
 
   // The lobby card shows the finished daily; any further go is practice.
+  // (Checked before getting ready: a running game sends the lobby back to its room.)
   await ava.page.goto('lobby');
   await expect(card.locator('.js-daily-status')).toHaveText(/^Done: (Won in \d+ \(#\d+\)|Lost)$/);
   await expect(card.locator('.js-daily-play')).toHaveText("Practice today's daily");
+
+  await ava.page.goto(practiceUrl);
+  await markReady(ava.page);
+  await expect(ava.page.locator('.js-daily-room')).toHaveText(/^Daily #\d+ · Practice$/);
 });
 
 test('a guest plays the daily as practice from the sign-in page', async ({ newGuest }) => {
