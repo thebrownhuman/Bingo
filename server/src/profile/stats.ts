@@ -32,6 +32,7 @@ export function emptyTotals(): PlayerTotals {
     nightGames: 0,
     earlyGames: 0,
     bigGames: 0,
+    seriesWins: 0,
     opponents: [],
     h2h: {},
   };
@@ -109,6 +110,7 @@ export function normalizeTotals(raw: unknown, games: GameRecord[], userId: strin
     nightGames: num(t.nightGames),
     earlyGames: num(t.earlyGames),
     bigGames: num(t.bigGames),
+    seriesWins: num(t.seriesWins),
     opponents: Array.isArray(t.opponents) ? t.opponents.filter((o): o is string => typeof o === 'string').slice(0, MAX_TRACKED_OPPONENTS) : [],
     h2h,
   };

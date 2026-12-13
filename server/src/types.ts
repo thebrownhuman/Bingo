@@ -67,6 +67,8 @@ export interface PlayerTotals {
   earlyGames: number;
   /** Games with 6 or more seats. */
   bigGames: number;
+  /** Series won (alone or shared), from the engine's series-ended event. */
+  seriesWins: number;
   /** Distinct people played with: account ids, or `name:<display name>` for records written before ids. */
   opponents: string[];
   /** Per opponent account id: [this player's wins, their wins, games together]. A co-win between them counts for neither. */

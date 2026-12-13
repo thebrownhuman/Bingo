@@ -1,5 +1,6 @@
 import { onBadgesEarned } from '../profile/game.result';
 import { badgeById } from '../profile/badges';
+import { wireSeriesWins } from '../profile/series';
 import { userStore } from '../db/userStore';
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
@@ -252,6 +253,9 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     const event: BadgesEarnedEvent = { roomCode: roomCode.toUpperCase(), badges };
     for (const own of socketsForUserInRoom(io, roomOf(roomCode), userId)) own.emit('profile:badges', event);
   });
+
+  // Series wins count toward the Series champion badge (see profile/series.ts).
+  const stopSeriesWins = wireSeriesWins(gameEngine);
 
   // An admin granted or revoked God mode: refresh that player's own state in
   // any game they are playing, so the menu shows or goes. Only their sockets.
@@ -909,6 +913,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     stopWatchdog();
     stopRevocations();
     stopBadges();
+    stopSeriesWins();
     stopGodModeGrants();
     setSuggestionReadyListener(null);
     closeSearchWorkers();

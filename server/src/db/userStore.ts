@@ -537,6 +537,18 @@ export const userStore = {
     void scheduleWrite(key);
     return fresh;
   },
+  /** Counts a series this account won (see profile/series.ts); returns badges it newly earns. Saves in the background. */
+  recordSeriesWin(userId: string, at: number = Date.now()): string[] {
+    const entry = entryById(userId);
+    if (!entry) return [];
+    const [key, user] = entry;
+    user.totals ??= emptyTotals();
+    user.totals.seriesWins += 1;
+    const fresh = refreshBadges(user, at);
+    storeVersion += 1;
+    void scheduleWrite(key);
+    return fresh;
+  },
   /**
    * Sets (or, with null, clears) the account's avatar in memory and saves it
    * in the background. Resolves to the stored choice, or undefined when the

@@ -58,6 +58,7 @@ export const BADGES: readonly BadgeDef[] = [
     earned: (f) => f.totals.fastestWin !== null && f.totals.fastestWin <= FEWEST_CALLS_TO_WIN,
   },
   { id: 'comeback', name: 'Comeback kid', icon: '🪃', how: 'Win after being 2 or more lines behind.', earned: (f) => f.totals.comebacks >= 1 },
+  { id: 'series-champ', name: 'Series champion', icon: '🏆', how: 'Win a series.', earned: (f) => f.totals.seriesWins >= 1 },
   { id: 'co-winner', name: 'Co-winner', icon: '🤝', how: 'Share a win: BINGO on the same call as someone else.', earned: (f) => f.totals.coWins >= 1 },
   { id: 'social', name: 'Social butterfly', icon: '🦋', how: 'Play with 5 different people.', earned: (f) => f.totals.opponents.length >= 5 },
   { id: 'party-animal', name: 'Party animal', icon: '🎈', how: 'Play a game with 6 or more seats filled.', earned: (f) => f.totals.bigGames >= 1 },

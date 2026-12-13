@@ -28,7 +28,7 @@ export function onBadgesEarned(listener: BadgesListener): () => void {
   };
 }
 
-function announce(userId: string, roomCode: string, ids: string[] | undefined): void {
+export function announce(userId: string, roomCode: string, ids: string[] | undefined): void {
   if (!Array.isArray(ids) || ids.length === 0) return;
   for (const listener of badgeListeners) {
     try {
