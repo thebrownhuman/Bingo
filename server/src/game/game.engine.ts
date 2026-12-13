@@ -1,4 +1,4 @@
-import { BotLevel, PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
+import { BotLevel, LayoutHistory, LayoutSwap, PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
 import { partyStore } from '../party/party.store';
 import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import { userStore } from '../db/userStore';
@@ -273,6 +273,28 @@ export interface YourSuggestion {
   winPercent?: number;
   /** With swaps on: two of the holder's own cells (0-24) to swap now, and the swaps the plan takes in all. */
   swap?: { a: number; b: number; left: number };
+}
+
+/**
+ * Per-recipient only, never shared: once a game is over, the recipient's own
+ * board as it started and each swap they made (cell indexes, and how many
+ * calls had been made then), so their replay shows the board exactly. Every
+ * other player's board stays private.
+ */
+export interface YourReplay {
+  initialLayout: (number | null)[];
+  /** Only when there were any, so a board nobody changed looks like any other. */
+  moves?: LayoutSwap[];
+  /**
+   * Only when above 0: the replay starts after this many calls, where a game
+   * restored after a server restart resumed (the board before is unknown).
+   */
+  fromCalls?: number;
+}
+
+/** A board history taken now, after `callsMade` calls (see LayoutHistory.fromCalls). */
+function startedHistory(layout: readonly (number | null)[], callsMade: number): LayoutHistory {
+  return callsMade > 0 ? { initial: [...layout], swaps: [], fromCalls: callsMade } : { initial: [...layout], swaps: [] };
 }
 
 function timerKey(roomCode: string, userId: string) {
@@ -780,6 +802,7 @@ export const gameEngine = {
     for (const player of party.players.values()) {
       delete player.godModeOn;
       delete player.godSuggestOn;
+      player.layoutHistory = { initial: [...player.layout], swaps: [] };
     }
     this.scheduleTurnTimer(party);
     if (party.daily) tellDaily('start', (h) => h.started(party));
@@ -924,6 +947,7 @@ export const gameEngine = {
       player.away = false;
       delete player.godModeOn;
       delete player.godSuggestOn;
+      delete player.layoutHistory;
     }
     this.rejoinBots(party, reason);
   },
@@ -1299,6 +1323,10 @@ export const gameEngine = {
     const player = party.players.get(userId);
     if (!player || player.quit) throw new GameError('You are not in this game.');
     const layout = player.layout;
+    // For the player's own replay only (see `yourReplay` in toPublicState).
+    // A game restored from a snapshot started its history at the restore.
+    player.layoutHistory ??= startedHistory(layout, party.calls.length);
+    player.layoutHistory.swaps.push({ a, b, afterCalls: party.calls.length });
     [layout[a], layout[b]] = [layout[b], layout[a]];
     if (!hasWon(layout, party.calledNumbers)) return false;
     for (const p of party.players.values()) p.linesCompleted = countCompletedLines(p.layout, party.calledNumbers);
@@ -1362,7 +1390,12 @@ export const gameEngine = {
   toPublicState(
     party: PartyState,
     forUserId: string
-  ): PublicPartyState & { yourLayout: (number | null)[]; yourGodMode?: YourGodMode; yourSuggestion?: YourSuggestion } {
+  ): PublicPartyState & {
+    yourLayout: (number | null)[];
+    yourGodMode?: YourGodMode;
+    yourSuggestion?: YourSuggestion;
+    yourReplay?: YourReplay;
+  } {
     const inGame = party.status === 'in_progress';
     const players: PublicPlayer[] = [...party.players.values()].map((p) => ({
       userId: p.userId,
@@ -1384,6 +1417,18 @@ export const gameEngine = {
     const godMode = holder ? { yourGodMode: { on: you!.godModeOn === true } } : {};
     // ...and suggestions only when that holder switched them on.
     const suggestion = holder && you!.godSuggestOn === true && suggestFor ? { yourSuggestion: suggestFor(party, forUserId) } : {};
+    // Your own board's history, once the game is over: for "How it ended".
+    // Never anyone else's, and never to a bot (it has no use for it).
+    const history = party.status === 'finished' && you && !isBotSeat(you) ? you.layoutHistory : undefined;
+    const replay = history
+      ? {
+          yourReplay: {
+            initialLayout: [...history.initial],
+            ...(history.swaps.length ? { moves: history.swaps.map((sw) => ({ ...sw })) } : {}),
+            ...(history.fromCalls ? { fromCalls: history.fromCalls } : {}),
+          },
+        }
+      : {};
     return {
       roomCode: party.roomCode,
       adminUserId: party.adminUserId,
@@ -1406,6 +1451,7 @@ export const gameEngine = {
       yourLayout: you ? you.layout : emptyLayout(),
       ...godMode,
       ...suggestion,
+      ...replay,
     };
   },
 
@@ -1499,6 +1545,11 @@ export const gameEngine = {
       player.lastSeenAt = now;
       player.disconnectedAt = player.away ? null : now;
       if (!player.away && !player.quit) this.startDisconnectGrace(party.roomCode, player.userId, timing.restoreGraceMs, broadcast);
+    }
+    // Swaps are never saved (they are secret), so a restored game's replay
+    // starts from the board as it was saved.
+    if (party.status !== 'setup') {
+      for (const player of party.players.values()) player.layoutHistory ??= startedHistory(player.layout, party.calls.length);
     }
     this.syncPresence(party);
     // The countdown was never saved: a fresh one starts once someone is back to see it.

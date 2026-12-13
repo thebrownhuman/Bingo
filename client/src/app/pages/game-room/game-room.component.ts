@@ -37,6 +37,7 @@ import {
   CallsDialogData,
 } from '../../components/called-numbers/called-numbers.component';
 import { GameOverComponent } from '../../components/game-over/game-over.component';
+import { HowItEndedButtonComponent } from '../../components/how-it-ended/how-it-ended-button.component';
 import { InviteActions, RoomInviteComponent } from '../../components/room-invite/room-invite.component';
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
 import { AutoStartComponent } from '../../components/auto-start/auto-start.component';
@@ -108,6 +109,7 @@ function andList(items: string[]): string {
     TurnBannerComponent,
     CalledNumbersComponent,
     GameOverComponent,
+    HowItEndedButtonComponent,
     RoomSettingsComponent,
     RoomInviteComponent,
     RoomMenuComponent,
@@ -457,7 +459,17 @@ function andList(items: string[]): string {
             (dailyPractice)="practiceDaily()"
             (playAgain)="playAgain()"
             (backToLobby)="backToLobby()"
-          />
+          >
+            <app-how-it-ended-button
+              overExtra
+              [players]="s.players"
+              [calls]="s.calls"
+              [winnerUserIds]="s.winnerUserIds"
+              [meId]="meId()"
+              [replay]="s.yourReplay ?? null"
+              [yourLayout]="s.yourLayout"
+            />
+          </app-game-over>
         }
       }
     } @else {
