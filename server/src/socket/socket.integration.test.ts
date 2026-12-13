@@ -33,6 +33,7 @@ import { GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR, newG
 import { BOT_SPEED_ERROR, SETTINGS_HOST_ONLY_ERROR, SETTINGS_SETUP_ONLY_ERROR, TURN_SECONDS_ERROR } from '../party/room.settings';
 import { guestTokens } from '../guest/guest.token';
 import { GUEST_PASS_ENDED_CODE } from './socket';
+import { SERIES_LOCKED_ERROR, SERIES_SETTING_ERROR } from '../party/series';
 
 /** Integration clients ping every 50ms, far above the real client's 2s, so the default limits are lifted here and lowered per test. */
 const TEST_RATE_LIMITS = { eventBurst: 10_000, eventsPerSec: 10_000, joinBurst: 10_000, joinsPerMin: 10_000 };
@@ -845,5 +846,52 @@ describe('room settings over the socket', () => {
     const state = host.latest()!;
     expect(state.turnEndsAt! - state.serverNow).toBeGreaterThan(0);
     expect(await host.emit('party:settings', { roomCode, turnSeconds: 60 })).toEqual({ ok: false, error: SETTINGS_SETUP_ONLY_ERROR });
+  });
+});
+
+describe('series over the socket', () => {
+  type SeriesView = { bestOf: number; target: number; games: number; championUserIds: string[]; scores: { userId: string; points: number; left: boolean }[] } | null;
+  const seriesOf = (c: TestClient) => (c.latest() as unknown as { series: SeriesView }).series;
+
+  async function playOut(roomCode: string, all: TestClient[]): Promise<void> {
+    const byId = new Map(all.map((c) => [c.userId, c]));
+    for (let n = 1; all[0].latest()!.status === 'in_progress'; n++) {
+      expect((await byId.get(all[0].latest()!.currentTurnUserId!)!.emit('game:call', { roomCode, number: n })).ok).toBe(true);
+      await waitUntil(() => all.every((c) => c.latest()!.calledNumbers.length === n), `everyone sees call ${n}`);
+    }
+  }
+
+  it('the host sets best of 3; the score and the crown reach everyone, and the setting locks mid-series', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const all = [host, p2];
+    const roomCode = await partyOf(host, p2);
+    expect(seriesOf(p2)).toBeNull();
+
+    expect(await p2.emit('party:settings', { roomCode, series: 'bo3' })).toEqual({ ok: false, error: SETTINGS_HOST_ONLY_ERROR });
+    expect(await host.emit('party:settings', { roomCode, series: 'bo7' })).toEqual({ ok: false, error: SERIES_SETTING_ERROR });
+    expect(await host.emit('party:settings', { roomCode, series: 'bo3' })).toEqual({ ok: true });
+    await waitUntil(() => seriesOf(p2)?.bestOf === 3, 'p2 sees the series');
+    expect(seriesOf(p2)).toMatchObject({ target: 2, games: 0, championUserIds: [] });
+
+    await readyAndStart(roomCode, host, new Map([[host, LOSER], [p2, IDENTITY]]));
+    await playOut(roomCode, all);
+    await waitUntil(() => seriesOf(host)?.games === 1, 'game 1 counted');
+    expect(seriesOf(host)!.scores.map((s) => [s.userId, s.points])).toEqual([[p2.userId, 1], [host.userId, 0]]);
+
+    expect((await host.emit('game:restart', { roomCode })).ok).toBe(true);
+    await waitUntil(() => all.every((c) => c.latest()?.status === 'setup'), 'back in setup');
+    expect(await host.emit('party:settings', { roomCode, series: 'off' })).toEqual({ ok: false, error: SERIES_LOCKED_ERROR });
+
+    await readyAndStart(roomCode, host, new Map([[host, LOSER], [p2, IDENTITY]]));
+    await playOut(roomCode, all);
+    await waitUntil(() => seriesOf(host)?.championUserIds.length === 1, 'series won');
+    for (const c of all) expect(seriesOf(c)!.championUserIds).toEqual([p2.userId]);
+    // Won: the host may now change it again.
+    expect((await host.emit('game:restart', { roomCode })).ok).toBe(true);
+    await waitUntil(() => host.latest()?.status === 'setup', 'back in setup');
+    expect(await host.emit('party:settings', { roomCode, series: 'bo5' })).toEqual({ ok: true });
+    await waitUntil(() => seriesOf(p2)?.bestOf === 5, 'p2 sees the new series');
+    expect(seriesOf(p2)!.championUserIds).toEqual([]);
   });
 });
