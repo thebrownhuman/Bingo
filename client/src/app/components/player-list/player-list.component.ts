@@ -370,7 +370,7 @@ export interface HostPickerData {
             <li class="prow">
               <app-avatar [name]="r.player.displayName" [seat]="r.seat" [away]="!!r.block" />
               <div class="prow__t">
-                <span class="prow__n">{{ r.player.displayName }}</span>
+                <span class="prow__n" [title]="r.player.displayName">{{ r.player.displayName }}</span>
                 @if (r.block) {<span class="prow__s js-host-block">{{ r.block }}</span>}
               </div>
               @if (!r.block) {
@@ -384,6 +384,16 @@ export interface HostPickerData {
       </div>
       <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Cancel</button>
     </app-dialog-shell>
+  `,
+  styles: `
+    .plist{container:hostpick / inline-size}
+    /* Avatar, name, button: a long name (40 characters, maybe with no space) ends in an ellipsis; the button keeps its size. */
+    @container hostpick (min-width:0px){
+      .prow{display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+      .prow__n{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .prow__s{overflow-wrap:anywhere}
+      .js-pick-host{flex:none}
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
