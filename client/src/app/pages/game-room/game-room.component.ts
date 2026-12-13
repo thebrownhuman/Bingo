@@ -81,6 +81,8 @@ export interface GameCell {
   tip: boolean;
   /** God mode suggestions: a number not to call. */
   avoid: boolean;
+  /** God mode suggestions: one of the two cells to swap first. */
+  swapTip: boolean;
 }
 
 const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c));
@@ -375,7 +377,8 @@ function andList(items: string[]): string {
                 </div>
                 <span class="board-head__lines" [class.vh]="godOn()"><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
                 @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
-                @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null" />}
+                @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null"
+                  [winPercent]="suggestion()?.winPercent ?? null" [swapTip]="!!suggestion()?.swap && gm.on" />}
               </div>
               <section class="board-wrap" [class.is-frozen]="frozen()" aria-label="Your board">
                 <div class="board" role="grid" [attr.aria-label]="boardLabel()">
@@ -395,6 +398,7 @@ function andList(items: string[]): string {
                             [class.is-swap-pick]="c.picked"
                             [class.is-tip]="c.tip"
                             [class.is-avoid]="c.avoid"
+                            [class.is-swap-tip]="c.swapTip"
                             [attr.aria-label]="c.label"
                             [attr.aria-disabled]="c.kind === 'open' || godOn() ? null : 'true'"
                             [attr.aria-pressed]="godOn() ? c.picked : null"
@@ -572,6 +576,7 @@ export class GameRoomComponent implements OnInit {
     const pickedIndex = swapping ? this.godBridge.picked() : null;
     const suggestion = this.suggestion();
     const avoid = new Set(suggestion?.avoid ?? []);
+    const swapTip = swapping && suggestion?.swap ? [suggestion.swap.a, suggestion.swap.b] : [];
     return s.yourLayout.map((n, index) => {
       const number = n ?? 0;
       let kind: GameCell['kind'];
@@ -596,7 +601,7 @@ export class GameRoomComponent implements OnInit {
       const uncalled = kind !== 'hit';
       const tip = uncalled && suggestion?.best === number;
       const shun = uncalled && !tip && avoid.has(number);
-      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun };
+      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun, swapTip: swapTip.includes(index) };
     });
   });
   readonly gameRows = computed(() => {
