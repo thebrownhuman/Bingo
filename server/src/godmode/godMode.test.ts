@@ -705,3 +705,36 @@ describe('suggestions', () => {
     expect('yourSuggestion' in holder.latest()!).toBe(false);
   });
 });
+
+describe('"How it ended": your own board history', () => {
+  it('reaches only its owner, only once the game is over, swaps included; nobody else ever hears of them', async () => {
+    const host = await connect('host');
+    const holder = await connect('p');
+    powers.add(holder.userId);
+    const roomCode = await partyOf(host, holder);
+    const hostBoard = [...IDENTITY].reverse();
+    await startGame(roomCode, host, [host, holder], new Map([[host, hostBoard]]));
+    await seedCalls(roomCode, [host, holder], holder);
+    expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+    expect(await holder.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: true, won: false });
+    expect(await holder.emit('party:swap', { roomCode, ...WIN_SWAP })).toEqual({ ok: true, won: true });
+    await waitUntil(() => [host, holder].every((c) => c.latest()?.status === 'finished'), 'finished');
+
+    const mine = holder.latest()!.yourReplay;
+    expect(mine).toEqual({
+      initialLayout: IDENTITY,
+      swaps: [
+        { a: 0, b: 1, afterCalls: CALLED.length },
+        { ...WIN_SWAP, afterCalls: CALLED.length },
+      ],
+    });
+    expect(host.latest()!.yourReplay).toEqual({ initialLayout: hostBoard, swaps: [] });
+    // No state before the end carried it, for anyone.
+    for (const c of [host, holder]) expect(c.states.filter((s) => s.status !== 'finished').every((s) => !('yourReplay' in s))).toBe(true);
+    // Nothing the host heard, ever, holds the holder's swaps or board history.
+    const heard = JSON.stringify(host.heard);
+    expect(heard).not.toContain('"a":0,"b":1');
+    expect(heard).not.toContain(`"a":${WIN_SWAP.a}`);
+    expect(heard).not.toContain(JSON.stringify(IDENTITY));
+  });
+});
