@@ -38,7 +38,8 @@ function profile(over: Partial<Profile> = {}): Profile {
 }
 
 describe('ProfileComponent', () => {
-  let http: HttpTestingController;
+  /** Set by render(); the pure helper test never renders, so it has none. */
+  let http: HttpTestingController | undefined;
   let params: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
 
   function render(id = 'ava') {
@@ -60,11 +61,14 @@ describe('ProfileComponent', () => {
     return fixture;
   }
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    http?.verify();
+    http = undefined;
+  });
 
   it('loads a player and shows stats, badges (locked ones say how), rivals and the head-to-head', async () => {
     const fixture = render('ava');
-    const req = http.expectOne((r) => r.url.endsWith('/api/profile/ava'));
+    const req = http!.expectOne((r) => r.url.endsWith('/api/profile/ava'));
     expect(req.request.headers.get('Authorization')).toBe('Bearer t');
     req.flush(profile());
     await fixture.whenStable();
@@ -89,7 +93,7 @@ describe('ProfileComponent', () => {
 
   it('offers the avatar editor and account settings on your own profile, and remembers your avatar', async () => {
     const fixture = render('me');
-    http.expectOne((r) => r.url.endsWith('/api/profile/me')).flush(profile({ userId: 'me', displayName: 'Me', you: true, versus: null }));
+    http!.expectOne((r) => r.url.endsWith('/api/profile/me')).flush(profile({ userId: 'me', displayName: 'Me', you: true, versus: null }));
     await fixture.whenStable();
     fixture.detectChanges();
     const el: HTMLElement = fixture.nativeElement;
@@ -102,7 +106,7 @@ describe('ProfileComponent', () => {
 
   it('says so when the player is gone', async () => {
     const fixture = render('ghost');
-    http.expectOne((r) => r.url.endsWith('/api/profile/ghost')).flush({}, { status: 404, statusText: 'Not found' });
+    http!.expectOne((r) => r.url.endsWith('/api/profile/ghost')).flush({}, { status: 404, statusText: 'Not found' });
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.js-profile-error').textContent).toContain('isn’t here any more');
