@@ -42,5 +42,11 @@ export const routes: Routes = [
     canActivate: [joinGuard],
     loadComponent: () => import('./pages/guest-join/guest-join.component').then((m) => m.GuestJoinComponent),
   },
+  // Hidden lab: phones playing over one Wi-Fi or hotspot with no internet
+  // (WebRTC, QR handshake). Linked from nowhere; needs no account.
+  {
+    path: 'lab/lan',
+    loadComponent: () => import('./lab/lan/lan-lab.component').then((m) => m.LanLabComponent),
+  },
   { path: '**', redirectTo: 'login' },
 ];
