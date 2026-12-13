@@ -11,6 +11,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { ConfettiService } from '../../core/confetti.service';
+import { EffectsSettingsService } from '../../core/effects-settings.service';
 import { CallRecord, PublicPlayer } from '../../core/models';
 import { LINES_TO_WIN, completedLines, presenceOf } from '../../core/game-rules';
 import { AvatarComponent } from '../../ui/avatar.component';
@@ -54,7 +55,7 @@ const CONFETTI = [
   imports: [AvatarComponent, IconComponent],
   host: { style: 'display:contents' },
   template: `
-    <main class="main over" aria-labelledby="over-heading">
+    <main class="main over" [class.over--still]="!burstDrawn" aria-labelledby="over-heading">
       @if (winners().length) {
         <canvas class="burst" aria-hidden="true" #burst></canvas>
         <div class="confetti" aria-hidden="true">
@@ -74,6 +75,9 @@ const CONFETTI = [
             }
           </div>
           <span class="stamp">{{ winners().length > 1 ? 'Bingo · co-winners' : 'Bingo' }}</span>
+        }
+        @if (nearMiss()) {
+          <span class="so-close js-so-close" [class.so-close--shake]="effects.motion()">So close!</span>
         }
         <h1 id="over-heading" class="over__h" tabindex="-1" #heading>{{ headline() }}</h1>
         <p class="over__sub" [innerHTML]="subline()"></p>
@@ -118,6 +122,16 @@ const CONFETTI = [
       </div>
     </main>
   `,
+  styles: `
+    /* Reduced effects (or the system's reduced motion): the still paper confetti instead of the burst. */
+    .over--still .confetti{display:block}
+    .over--still .burst{display:none}
+    .so-close{display:inline-block;margin-top:8px;padding:4px 12px;border-radius:var(--r-pill);background:var(--warn-bg);color:var(--warn-fg);
+      font-weight:800;font-size:13px;letter-spacing:.04em;border:var(--bw-line) solid var(--edge)}
+    .so-close--shake{animation:so-shake .5s .3s ease-in-out both}
+    @keyframes so-shake{0%,100%{transform:none}20%{transform:translateX(-5px) rotate(-2deg)}40%{transform:translateX(5px) rotate(2deg)}60%{transform:translateX(-3px)}80%{transform:translateX(3px)}}
+    @media (prefers-reduced-motion:reduce){.so-close--shake{animation:none}}
+  `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class GameOverComponent implements AfterViewInit {
@@ -145,6 +159,9 @@ export class GameOverComponent implements AfterViewInit {
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly burst = viewChild<ElementRef<HTMLCanvasElement>>('burst');
   private readonly bursts = inject(ConfettiService);
+  protected readonly effects = inject(EffectsSettingsService);
+  /** The canvas burst plays (Effects on Full, motion allowed); otherwise the still confetti shows. */
+  protected readonly burstDrawn = this.bursts.canBurst();
   private stopBurst: (() => void) | null = null;
 
   constructor() {
@@ -159,6 +176,15 @@ export class GameOverComponent implements AfterViewInit {
 
   readonly me = computed(() => this.players().find((p) => p.userId === this.meId()) ?? null);
   readonly iWon = computed(() => this.winners().some((w) => w.userId === this.meId()));
+  /**
+   * "So close!": I was still playing, had 4 of 5 lines, and someone else won.
+   * Uses only my own public line count. Not with Effects off.
+   */
+  readonly nearMiss = computed(() => {
+    const me = this.me();
+    if (!this.effects.on() || !me || me.quit || this.iWon() || !this.winners().length) return false;
+    return Math.min(me.linesCompleted, LINES_TO_WIN) === LINES_TO_WIN - 1;
+  });
   readonly hostName = computed(() => this.players().find((p) => p.userId === this.adminUserId())?.displayName ?? '');
 
   readonly headline = computed(() => {

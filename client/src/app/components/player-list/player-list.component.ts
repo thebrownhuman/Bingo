@@ -221,7 +221,8 @@ export class PlayerListComponent {
       <li class="players__title eyebrow">Players · {{ rows().length }}</li>
       @for (r of rows(); track r.player.userId) {
         <li>
-          <button type="button" class="pl" [class.is-turn]="r.isTurn" [attr.aria-label]="label(r)" (click)="open.emit()">
+          <button type="button" class="pl" [class.is-turn]="r.isTurn" [class.is-hot]="hot().includes(r.player.userId)"
+                  [attr.data-hot]="hot().includes(r.player.userId) ? 'true' : null" [attr.aria-label]="label(r)" (click)="open.emit()">
             <app-avatar
               [name]="r.player.displayName"
               [seat]="r.seat"
@@ -281,6 +282,8 @@ export class PlayersStripComponent {
   readonly currentTurnUserId = input<string | null>(null);
   readonly adminUserId = input<string | null>(null);
   readonly meId = input<string | null>(null);
+  /** Rivals one line from winning (public line counts), marked on their row. */
+  readonly hot = input<readonly string[]>([]);
   readonly open = output<void>();
   readonly pips = PIPS;
 

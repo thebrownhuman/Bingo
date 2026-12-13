@@ -9,7 +9,7 @@ interface Layer {
   zzfx: ZzfxParams;
 }
 
-export type SoundName = 'call' | 'yourTurn' | 'line' | 'win' | 'lose' | 'join';
+export type SoundName = 'call' | 'yourTurn' | 'line' | 'win' | 'lose' | 'join' | 'tick';
 
 /*
  * The game's sounds as ZzFX presets (see zzfx.ts). Parameter order:
@@ -60,6 +60,8 @@ export const SOUND_PRESETS: Record<SoundName, readonly Layer[]> = {
     { at: 0, zzfx: [0.45, 0, 587.33, 0.003, 0.02, 0.06, 0, 1, 2] },
     { at: 0.07, zzfx: [0.45, 0, 880, 0.003, 0.03, 0.1, 0, 1, 2] },
   ],
+  /** A soft, short wooden tick: the last seconds of your turn. */
+  tick: [{ at: 0, zzfx: [0.4, 0, 1318.5, 0.001, 0.004, 0.035, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, -3000] }],
 };
 
 type AudioContextCtor = new () => AudioContext;
@@ -132,6 +134,11 @@ export class SoundService {
   /** Little fanfare: you won. */
   win(): void {
     this.play('win');
+  }
+
+  /** A soft tick: the last seconds of your turn. */
+  tick(): void {
+    this.play('tick');
   }
 
   /** Gentle descending tones: someone else won. */

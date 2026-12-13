@@ -137,7 +137,7 @@ describe('GameRoomComponent', () => {
           useValue: { muted: signal(false), toggleMute() {}, yourTurn() {}, numberCalled() {}, lineCompleted() {}, win() {}, lose() {} },
         },
         { provide: VoiceService, useValue: voice },
-        { provide: ConfettiService, useValue: { celebrate: () => () => undefined } },
+        { provide: ConfettiService, useValue: { canBurst: () => false, celebrate: () => () => undefined } },
       ],
     }).compileComponents();
     TestBed.inject(AuthService).current.set({

@@ -39,6 +39,16 @@ export class HapticsService {
     this.vibrate([60, 70, 60, 70, 180]);
   }
 
+  /** One soft beat: one more number would give you BINGO. */
+  oneAway(): void {
+    this.vibrate([40]);
+  }
+
+  /** A tiny tick: three seconds left on your turn. */
+  tick(): void {
+    this.vibrate([15]);
+  }
+
   private vibrate(pattern: number[]): void {
     if (!this.supported || !this._enabled()) return;
     try {
