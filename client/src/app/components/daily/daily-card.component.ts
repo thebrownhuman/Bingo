@@ -17,32 +17,35 @@ import { ButtonComponent } from '../../ui/button.component';
   host: { style: 'display:contents' },
   styles: `
     .daily__top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
-    .daily__facts{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 12px;font-size:var(--fs-sm);color:var(--ink-2)}
+    .daily__facts{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 12px;min-height:calc(2lh + 6px);font-size:var(--fs-sm);color:var(--ink-2)}
     .daily__facts b{color:var(--ink)}
     .daily__status{font-weight:700}
   `,
   template: `
-    <section class="card lobby__wide lobby__daily js-daily" aria-labelledby="daily-h">
+    <!-- One shape from the first paint: the status fills in, nothing below moves. -->
+    <section class="card lobby__wide lobby__daily js-daily" aria-labelledby="daily-h" [attr.aria-busy]="status() || loadError() ? null : 'true'">
       <div class="daily__top">
         <h2 class="card__title" id="daily-h">Daily challenge</h2>
-        @if (status(); as s) {<span class="chip js-daily-number">#{{ s.number }}</span>}
+        <span class="chip js-daily-number">#{{ status()?.number ?? '–' }}</span>
       </div>
-      @if (status(); as s) {
-        <p class="card__sub">Same bots, same boards for everyone today. Win in the fewest calls.</p>
-        <div class="daily__facts">
-          <span>Status: <b class="daily__status js-daily-status">{{ statusLabel() }}</b></span>
-          @if (s.streak) {<span class="js-daily-streak">Streak <b>🔥{{ s.streak.current }}</b> · best {{ s.streak.best }}</span>}
-          <span>Next in <b class="num js-daily-countdown">{{ countdown() }}</b></span>
-        </div>
-        <button type="button" class="btn btn--block js-daily-play" [class.btn--primary]="s.canRank" [busy]="busy()"
-                [disabled]="disabled()" (click)="play()">
-          <svg icon="bolt" />{{ s.canRank ? "Play today's daily" : "Practice today's daily" }}
-        </button>
-      } @else if (loadError()) {
-        <p class="field__hint">The daily isn't available right now.</p>
+      @if (loadError() && !status()) {
+        <p class="card__sub field__hint">The daily isn't available right now.</p>
       } @else {
-        <p class="card__sub" aria-busy="true">Loading today's daily…</p>
+        <p class="card__sub">Same bots, same boards for everyone today. Win in the fewest calls.</p>
       }
+      <div class="daily__facts">
+        <span>Status: <b class="daily__status js-daily-status">{{ status() ? statusLabel() : '…' }}</b></span>
+        @if (status()?.streak; as k) {
+          <span class="js-daily-streak">Streak <b>🔥{{ k.current }}</b> · best {{ k.best }}</span>
+        } @else if (!status()) {
+          <span>Streak <b>…</b></span>
+        }
+        <span>Next in <b class="num js-daily-countdown">{{ status() ? countdown() : '…' }}</b></span>
+      </div>
+      <button type="button" class="btn btn--block js-daily-play" [class.btn--primary]="status()?.canRank ?? true" [busy]="busy()"
+              [disabled]="disabled() || !status()" (click)="play()">
+        <svg icon="bolt" />{{ status()?.canRank === false ? "Practice today's daily" : "Play today's daily" }}
+      </button>
       @if (error()) {
         <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() }}</p>
       }
@@ -103,7 +106,7 @@ export class DailyCardComponent implements OnInit {
   }
 
   async play(): Promise<void> {
-    if (this.busy() || this.disabled()) return;
+    if (this.busy() || this.disabled() || !this.status()) return;
     this.busy.set(true);
     this.error.set(null);
     let ack;

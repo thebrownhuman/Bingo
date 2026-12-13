@@ -77,4 +77,26 @@ describe('DailyCardComponent', () => {
     expect(startDaily).toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith(['/room', 'DX7K']);
   });
+
+  it('keeps its size while the status loads, so the lobby does not shift', async () => {
+    let resolve!: (s: DailyStatus) => void;
+    TestBed.overrideProvider(DailyService, { useValue: { status: () => new Promise<DailyStatus>((r) => (resolve = r)) } });
+    const fixture = TestBed.createComponent(DailyCardComponent);
+    const host = document.createElement('div');
+    host.style.width = '360px';
+    document.body.appendChild(host);
+    host.appendChild(fixture.nativeElement);
+    fixture.detectChanges();
+    const card = () => (fixture.nativeElement as HTMLElement).querySelector('.js-daily') as HTMLElement;
+    const before = card().getBoundingClientRect().height;
+    const play = () => (fixture.nativeElement as HTMLElement).querySelector('.js-daily-play') as HTMLButtonElement;
+    expect(play().disabled).toBeTrue();
+
+    resolve(status({ streak: { current: 12, best: 30, lastDay: '2026-12-12' }, you: { outcome: 'won', calls: 17, rank: 3 } }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(card().getBoundingClientRect().height).toBe(before);
+    expect(play().disabled).toBeFalse();
+    host.remove();
+  });
 });
