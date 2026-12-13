@@ -1,0 +1,250 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { GameRecord, PartyState, PlayerState } from '../types';
+import { applyRecord, emptyTotals, normalizeTotals, totalsFromHistory } from './stats';
+import { BADGES, awardBadges, earnedBadges, FEWEST_CALLS_TO_WIN } from './badges';
+import { buildRecord, mostLinesBehind } from './game.result';
+import { AVATAR_COLORS, AVATAR_EMOJIS, parseAvatarChoice, publicAvatar } from './avatar';
+import { sniffPhotoType } from './avatar.photos';
+
+const at = (hour: number) => new Date(2026, 0, 10, hour, 30).toISOString();
+const game = (won: boolean, extra: Partial<GameRecord> = {}): GameRecord => ({ roomCode: 'ABCD', playedAt: at(14), opponents: ['Ava'], won, ...extra });
+
+/** Applies games oldest first, like they were played. */
+function play(...games: GameRecord[]) {
+  const totals = emptyTotals();
+  for (const g of games) applyRecord(totals, g, 'me');
+  return totals;
+}
+
+describe('running totals', () => {
+  it('tracks the current and best win streak', () => {
+    const t = play(game(true), game(true), game(true), game(false), game(true));
+    expect(t.bestStreak).toBe(3);
+    expect(t.currentStreak).toBe(1);
+  });
+
+  it('keeps the fewest calls of any win, ignoring losses and records without calls', () => {
+    const t = play(game(true, { calls: 22 }), game(false, { calls: 16 }), game(true), game(true, { calls: 18 }));
+    expect(t.fastestWin).toBe(18);
+  });
+
+  it('counts co-wins, comebacks (2+ lines behind), big games and time of day', () => {
+    const t = play(
+      game(true, { coWin: true, trailedBy: 1 }),
+      game(true, { trailedBy: 2 }),
+      game(false, { trailedBy: 4 }),
+      game(false, { seats: 6 }),
+      game(false, { playedAt: at(2) }),
+      game(false, { playedAt: at(6) })
+    );
+    expect(t.coWins).toBe(1);
+    expect(t.comebacks).toBe(1);
+    expect(t.bigGames).toBe(1);
+    expect(t.nightGames).toBe(1);
+    expect(t.earlyGames).toBe(1);
+  });
+
+  it('keeps head-to-head by account id; a co-win between the two counts for neither', () => {
+    const t = play(
+      game(true, { opponentIds: ['ava'], winnerIds: ['me'] }),
+      game(false, { opponentIds: ['ava', 'bo'], winnerIds: ['ava'] }),
+      game(true, { opponentIds: ['ava'], winnerIds: ['me', 'ava'], coWin: true }),
+      game(false, { opponentIds: ['bo'], winnerIds: [] })
+    );
+    expect(t.h2h.ava).toEqual([1, 1, 3]);
+    expect(t.h2h.bo).toEqual([0, 0, 2]);
+    expect(t.opponents.sort()).toEqual(['ava', 'bo']);
+  });
+
+  it('counts old records (names only) toward Social by name, and gives them no head-to-head', () => {
+    const t = play(game(true, { opponents: ['Ava', 'Bo'] }), game(false, { opponents: ['Ava'] }));
+    expect(t.opponents.sort()).toEqual(['name:Ava', 'name:Bo']);
+    expect(t.h2h).toEqual({});
+  });
+
+  it('rebuilds totals from history (newest first) for files written before totals', () => {
+    const history = [game(true, { calls: 20 }), game(true), game(false)];
+    const t = totalsFromHistory(history, 'me');
+    expect(t.currentStreak).toBe(2);
+    expect(t.bestStreak).toBe(2);
+    expect(t.fastestWin).toBe(20);
+  });
+
+  it('cleans up malformed stored totals', () => {
+    const t = normalizeTotals({ coWins: -3, bestStreak: 'x', fastestWin: 0, h2h: { a: [1, 2], b: [1, 2, 3] }, opponents: ['a', 7] }, [], 'me');
+    expect(t).toMatchObject({ coWins: 0, bestStreak: 0, fastestWin: null, opponents: ['a'] });
+    expect(t.h2h).toEqual({ b: [1, 2, 3] });
+  });
+});
+
+describe('badges', () => {
+  const facts = (over: Partial<Parameters<typeof earnedBadges>[0]> = {}) => ({ gamesPlayed: 0, gamesWon: 0, totals: emptyTotals(), botRecord: {}, ...over });
+
+  it('has 15-20 badges with unique ids, a name, an icon and how to earn them', () => {
+    expect(BADGES.length).toBeGreaterThanOrEqual(15);
+    expect(BADGES.length).toBeLessThanOrEqual(20);
+    expect(new Set(BADGES.map((b) => b.id)).size).toBe(BADGES.length);
+    for (const b of BADGES) expect(b.name && b.icon && b.how).toBeTruthy();
+  });
+
+  it('never mentions God mode', () => {
+    expect(JSON.stringify(BADGES.map(({ id, name, how }) => ({ id, name, how })))).not.toMatch(/god|swap/i);
+  });
+
+  it('a new account has none', () => {
+    expect(earnedBadges(facts())).toEqual([]);
+  });
+
+  it('Speedster is 17 calls or fewer; Perfect card only the fewest possible, 16', () => {
+    const with17 = { ...emptyTotals(), fastestWin: 17 };
+    const with16 = { ...emptyTotals(), fastestWin: FEWEST_CALLS_TO_WIN };
+    const with18 = { ...emptyTotals(), fastestWin: 18 };
+    expect(earnedBadges(facts({ gamesWon: 1, totals: with18 }))).not.toContain('speedster');
+    expect(earnedBadges(facts({ gamesWon: 1, totals: with17 }))).toContain('speedster');
+    expect(earnedBadges(facts({ gamesWon: 1, totals: with17 }))).not.toContain('perfect-card');
+    expect(earnedBadges(facts({ gamesWon: 1, totals: with16 }))).toEqual(expect.arrayContaining(['speedster', 'perfect-card']));
+  });
+
+  it('streaks, milestones, social and rivals', () => {
+    const totals = { ...emptyTotals(), bestStreak: 5, opponents: ['a', 'b', 'c', 'd', 'e'], h2h: { a: [6, 4, 10] as [number, number, number] } };
+    const ids = earnedBadges(facts({ gamesPlayed: 100, gamesWon: 7, totals }));
+    expect(ids).toEqual(expect.arrayContaining(['first-bingo', 'hat-trick', 'unstoppable', 'social', 'rivals', 'regular', 'veteran', 'century']));
+  });
+
+  it('bot badges come only from the record against bots, per level', () => {
+    expect(earnedBadges(facts({ botRecord: { easy: [3, 0] } }))).toEqual([]);
+    expect(earnedBadges(facts({ botRecord: { easy: [3, 1], lethal: [1, 1] } }))).toEqual(['bot-easy', 'bot-lethal']);
+  });
+
+  it('awards each badge once and reports only new ones', () => {
+    const held: Record<string, number> = {};
+    expect(awardBadges(held, facts({ gamesWon: 1, gamesPlayed: 1 }), 5)).toEqual(['first-bingo']);
+    expect(awardBadges(held, facts({ gamesWon: 2, gamesPlayed: 2 }), 9)).toEqual([]);
+    expect(held).toEqual({ 'first-bingo': 5 });
+  });
+});
+
+/** A 2-seat game: `me` has 1..25 row-major, `ava` has them column-major. */
+function party(calls: number[], winners: string[] = [], extra: Partial<PlayerState>[] = [], avaLayout?: number[]): PartyState {
+  const rowMajor = Array.from({ length: 25 }, (_, i) => i + 1);
+  const colMajor = avaLayout ?? Array.from({ length: 25 }, (_, i) => (i % 5) * 5 + Math.floor(i / 5) + 1);
+  const seat = (userId: string, layout: number[], more: Partial<PlayerState> = {}) =>
+    [userId, { userId, displayName: userId.toUpperCase(), layout, guest: false, bot: null, quit: false, ...more } as PlayerState] as const;
+  const seats = [seat('me', rowMajor), seat('ava', colMajor), ...extra.map((e, i) => seat(e.userId ?? `x${i}`, rowMajor, e))];
+  return {
+    roomCode: 'ROOM',
+    players: new Map(seats),
+    calledNumbers: calls,
+    calls: calls.map((number, i) => ({ number, byUserId: i % 2 === 0 ? 'me' : 'ava', auto: false })),
+    winnerUserIds: winners,
+  } as unknown as PartyState;
+}
+
+describe('game records', () => {
+  it('builds the full record for a win', () => {
+    // 1..5 is my first row; for ava it is her first column.
+    const p = party([1, 2, 3, 4, 5], ['me']);
+    const r = buildRecord(p, p.players.get('me')!, true, false, 'now');
+    expect(r).toMatchObject({ won: true, calls: 5, coWin: false, winners: ['ME'], winnerIds: ['me'], lines: 1, opponentIds: ['ava'], turns: 3, seats: 2, opponents: ['AVA'] });
+    expect(r.quit).toBeUndefined();
+  });
+
+  it('leaves guests and bots out of the ids, and marks a co-win', () => {
+    const p = party([1, 2, 3, 4, 5], ['me', 'ava'], [{ userId: 'guest-1', guest: true }, { userId: 'bot-1', bot: { level: 'hard' } as PlayerState['bot'] }]);
+    const r = buildRecord(p, p.players.get('me')!, true, false, 'now');
+    expect(r.coWin).toBe(true);
+    expect(r.opponentIds).toEqual(['ava']);
+    expect(r.seats).toBe(4);
+  });
+
+  it('finds the most lines a player fell behind during the game', () => {
+    // Ava's first two rows are scattered on my board: two cells per row and
+    // column, nothing on a diagonal, so those ten calls give her 2 lines, me 0.
+    const top = [1, 7, 14, 20, 23, 2, 8, 15, 16, 24];
+    const ava = [...top, ...Array.from({ length: 25 }, (_, i) => i + 1).filter((n) => !top.includes(n))];
+    const p = party(top, [], [], ava);
+    expect(mostLinesBehind(p, p.players.get('me')!)).toBe(2);
+    expect(mostLinesBehind(p, p.players.get('ava')!)).toBe(0);
+  });
+});
+
+describe('avatars', () => {
+  it('only takes listed emojis and colours', () => {
+    expect(parseAvatarChoice({ emoji: AVATAR_EMOJIS[0], color: AVATAR_COLORS[0] })).toEqual({ emoji: AVATAR_EMOJIS[0], color: AVATAR_COLORS[0] });
+    expect(parseAvatarChoice({ emoji: 'x', color: AVATAR_COLORS[0] })).toBeNull();
+    expect(parseAvatarChoice({ emoji: AVATAR_EMOJIS[0], color: 'red; background:url(x)' })).toBeNull();
+    expect(parseAvatarChoice(null)).toBeNull();
+  });
+
+  it('builds the public avatar, with an extensionless photo URL', () => {
+    const token = 'a'.repeat(32);
+    expect(publicAvatar('u1', { emoji: '🦊', color: 'coral', photo: token })).toEqual({ emoji: '🦊', color: 'coral', photoUrl: `/api/avatars/u1/${token}` });
+    expect(publicAvatar('u1', { emoji: '', color: '', photo: token })?.photoUrl).toBe(`/api/avatars/u1/${token}`);
+    expect(publicAvatar('u1', { emoji: '🦊', color: 'coral', photo: '../x' })?.photoUrl).toBeNull();
+    expect(publicAvatar('u1', undefined)).toBeNull();
+  });
+
+  it('sniffs image types by magic bytes only', () => {
+    expect(sniffPhotoType(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg');
+    expect(sniffPhotoType(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe('image/png');
+    expect(sniffPhotoType(Buffer.from('RIFF\0\0\0\0WEBPVP8 '))).toBe('image/webp');
+    expect(sniffPhotoType(Buffer.from('RIFF\0\0\0\0WAVEfmt '))).toBeNull();
+    expect(sniffPhotoType(Buffer.from('<svg/>'))).toBeNull();
+  });
+});
+
+describe('old player files', () => {
+  const previous = process.env.BINGO_PLAYERS_DIR;
+  afterEach(() => {
+    if (previous === undefined) delete process.env.BINGO_PLAYERS_DIR;
+    else process.env.BINGO_PLAYERS_DIR = previous;
+  });
+
+  it('load with totals and badges rebuilt from their history, and keep working', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-old-'));
+    process.env.BINGO_PLAYERS_DIR = dir;
+    const oldGames = [
+      { roomCode: 'C', playedAt: at(14), opponents: ['Ava', 'Bo'], won: true },
+      { roomCode: 'B', playedAt: at(13), opponents: ['Cy'], won: true },
+      { roomCode: 'A', playedAt: at(12), opponents: ['Ava'], won: true },
+    ];
+    // A file from before profiles: no totals, badges, avatar or createdAt.
+    fs.writeFileSync(
+      path.join(dir, 'oldie.json'),
+      JSON.stringify({ id: 'id-old', username: 'oldie', passwordHash: 'h', displayName: 'Oldie', role: 'player', tokenVersion: 0, games: oldGames, gamesPlayed: 12, gamesWon: 3 })
+    );
+    // An even older one: no totals of any kind, and a broken avatar.
+    fs.writeFileSync(
+      path.join(dir, 'ancient.json'),
+      JSON.stringify({ id: 'id-anc', username: 'ancient', passwordHash: 'h', displayName: 'Ancient', role: 'player', tokenVersion: 0, games: [], avatar: { emoji: '<x>', color: 'coral' } })
+    );
+    try {
+      vi.resetModules();
+      const { userStore } = await import('../db/userStore');
+      const old = userStore.byUsername('oldie')!;
+      expect(old.gamesPlayed).toBe(12);
+      expect(old.totals).toMatchObject({ currentStreak: 3, bestStreak: 3, fastestWin: null });
+      expect(old.totals!.opponents.sort()).toEqual(['name:Ava', 'name:Bo', 'name:Cy']);
+      // Earned before badges existed: marked 0.
+      expect(old.badges).toEqual({ 'first-bingo': 0, 'hat-trick': 0, regular: 0 });
+      expect(old.botRecord).toEqual({});
+      expect(old.createdAt).toBeUndefined();
+      expect(userStore.byUsername('ancient')!.avatar).toBeUndefined();
+
+      const fresh = userStore.recordGame('id-old', { roomCode: 'D', playedAt: at(3), opponents: ['Ava'], won: true, calls: 17, opponentIds: ['id-ava'], winnerIds: ['id-old'] });
+      expect(fresh.sort()).toEqual(['night-owl', 'speedster']);
+      expect(userStore.byId('id-old')!.totals!.h2h['id-ava']).toEqual([1, 0, 1]);
+      expect(userStore.recordPractice('id-old', ['lethal', 'lethal', 'easy'], true)).toEqual(['bot-easy', 'bot-lethal']);
+      const after = userStore.byId('id-old')!;
+      expect(after.botRecord).toEqual({ lethal: [1, 1], easy: [1, 1] });
+      // Practice stays out of history.
+      expect(after.gamesPlayed).toBe(13);
+      await userStore.flush();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

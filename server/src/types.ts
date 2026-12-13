@@ -183,8 +183,8 @@ export interface PlayerState {
    * Played by a practice bot added by the host (user id `bot-...`), or null
    * for a person. Like a guest it has no account, is never host and never
    * gets history; it is always connected and exempt from presence rules.
-   * Any game with a bot seat is a practice game: nothing is recorded for
-   * anyone in it.
+   * Any game with a bot seat is a practice game: nothing goes into anyone's
+   * history; accounts only get it on their record against bots.
    */
   bot: BotInfo | null;
   /**

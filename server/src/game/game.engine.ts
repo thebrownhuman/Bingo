@@ -260,7 +260,8 @@ function lateCallError(party: PartyState, userId: string): string | null {
  * recordGame saves in the background and logs its own disk errors; this
  * guard is a backstop so nothing there can ever take a game, or the process,
  * down with it. Guests and bots have no account, so nothing is ever written
- * for them, and a practice game (any bot seated) is written for nobody.
+ * for them, and a practice game (any bot seated) only counts toward each
+ * account's record against bots, never its history.
  */
 function safeRecordGame(party: PartyState, player: PlayerState, won: boolean, quit = false): void {
   if (isGuestSeat(player) || isBotSeat(player)) return;
