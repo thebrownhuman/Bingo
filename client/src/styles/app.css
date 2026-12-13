@@ -173,19 +173,23 @@ button{cursor:pointer}
 .pips i.on{background:var(--red)}
 
 /* ---------- toasts, banner ---------- */
-.toasts{position:absolute;left:12px;right:12px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:40;display:flex;flex-direction:column;gap:8px;pointer-events:none}
-.toast{pointer-events:auto;display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 6px 8px 10px;border-radius:var(--r-lg);background:var(--inverse);color:var(--on-inverse);border:var(--bw-edge) solid var(--edge);box-shadow:var(--lift-3);font-size:15px;font-weight:600;line-height:1.35;animation:t-rise var(--dur-3) var(--ease-out) both}
-.toast__i{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--edge);background:var(--mus);color:var(--on-mus)}
-.toast__i .ic{width:16px;height:16px;stroke-width:2.4}
+/* Toasts sit at the top, just under the top bar (never over its buttons), and close by themselves. */
+.toasts{position:absolute;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 64px);max-width:480px;margin-inline:auto;z-index:40;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.toast{pointer-events:auto;cursor:pointer;display:flex;align-items:center;gap:8px;min-height:44px;padding:5px 4px 5px 8px;border-radius:var(--r-lg);background:var(--inverse);color:var(--on-inverse);border:var(--bw-edge) solid var(--edge);box-shadow:var(--lift-3);font-size:14px;font-weight:600;line-height:1.3;animation:t-drop var(--dur-3) var(--ease-out) both}
+.toast__i{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--edge);background:var(--mus);color:var(--on-mus)}
+.toast__i .ic{width:14px;height:14px;stroke-width:2.4}
 .toast--success .toast__i{background:var(--green);color:var(--on-green)}
 .toast--error .toast__i{background:var(--red);color:var(--on-red)}
-.toast__t{flex:1;padding:4px 0}
-.toast__t small{display:block;font-weight:500;font-size:13px;opacity:.82}
+.toast__t{flex:1;min-width:0;padding:3px 4px 3px 0;overflow-wrap:anywhere}
+.toast__t small{display:block;font-weight:500;font-size:12px;opacity:.82}
 .toast .btn--ghost{--btn-fg:var(--on-inverse);min-height:40px;font-size:15px}
 .toast .btn--ghost:hover{--btn-bg:transparent}
-.toast .icon-btn--plain{color:var(--on-inverse);width:40px;height:40px}
-.toast .icon-btn--plain:hover{background:transparent}
-@keyframes t-rise{from{transform:translateY(12px);opacity:0}}
+/* The × keeps a 44 px square hit area; its negative margin lets a one-line toast stay 44 px tall. */
+.toast__x.icon-btn--plain{color:var(--on-inverse);width:44px;height:44px;margin:-7px -4px -7px -4px}
+.toast__x.icon-btn--plain:hover{background:transparent}
+.toast__x .ic{width:18px;height:18px}
+@keyframes t-drop{from{transform:translateY(-10px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.toast{animation:none}}
 .banner{flex:none;display:flex;align-items:center;gap:10px;padding:10px var(--s-4);background:var(--warn-bg);color:var(--warn-fg);font-weight:700;font-size:15px;line-height:1.3;border-bottom:var(--bw-edge) solid var(--edge);position:relative;z-index:3}
 .banner small{display:block;font-weight:500;font-size:13px}
 .is-frozen{opacity:.5;filter:saturate(.5);pointer-events:none}
@@ -416,7 +420,7 @@ button{cursor:pointer}
 @container app (min-width:880px){
   .topbar{height:calc(68px + env(safe-area-inset-top));padding:env(safe-area-inset-top) var(--s-6) 0;border-bottom:var(--bw-line) solid var(--line)}
   .main{padding:var(--s-8) var(--s-10) calc(var(--s-8) + env(safe-area-inset-bottom))}
-  .toasts{left:auto;right:24px;bottom:24px;width:380px}
+  .toasts{left:auto;right:24px;top:calc(env(safe-area-inset-top) + 76px);width:380px;margin-inline:0}
   .h1{font-size:40px}
   /* auth */
   .auth{display:grid;grid-template-columns:1fr 420px;align-items:center;justify-content:center;gap:72px;width:100%;max-width:1060px;margin:0 auto}

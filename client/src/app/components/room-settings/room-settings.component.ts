@@ -14,7 +14,7 @@ import {
 } from '../../core/models';
 import { SocketService } from '../../core/socket.service';
 import { IconComponent } from '../../ui/icon.component';
-import { SeriesChipComponent, canChangeSeries, seriesSettingLabel, seriesSettingOf } from '../series/series.component';
+import { canChangeSeries, seriesSettingLabel, seriesSettingOf } from '../series/series.component';
 import { ToastService } from '../../ui/toast.service';
 
 const BOT_SPEED_LABELS: Record<BotSpeed, string> = { relaxed: 'Relaxed', normal: 'Normal', fast: 'Fast' };
@@ -49,7 +49,7 @@ let nextId = 0;
  */
 @Component({
   selector: 'app-room-settings',
-  imports: [IconComponent, SeriesChipComponent],
+  imports: [IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="card card--flat rs" [attr.aria-labelledby]="id + '-h'">
@@ -106,9 +106,6 @@ let nextId = 0;
           <div><dt>Series</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
         </dl>
       }
-      @if (series(); as s) {
-        @if (s.games > 0) {<div class="rs__score"><app-series-chip [series]="s" [meId]="meId()" /></div>}
-      }
     </section>
   `,
   styles: `
@@ -121,7 +118,6 @@ let nextId = 0;
     .rs__list{display:flex;flex-direction:column;gap:6px;margin:0}
     .rs__list div{display:flex;justify-content:space-between;gap:12px}
     .rs__list dd{margin:0;font-weight:700}
-    .rs__score{display:flex;min-width:0}
     @container app (min-width:880px){:host(.rs--mobile){display:none}}
   `,
 })
@@ -136,7 +132,6 @@ export class RoomSettingsComponent {
   readonly canEdit = input(false);
   /** The room's series, or null / missing when off. */
   readonly series = input<PublicSeries | null | undefined>(null);
-  readonly meId = input<string | null>(null);
   /** False in a room that never has hints (a daily challenge): the Hints row isn't shown at all. */
   readonly showHints = input(true);
 

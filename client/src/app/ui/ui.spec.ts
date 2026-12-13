@@ -9,7 +9,7 @@ import { FieldComponent, FieldInputDirective } from './field.component';
 import { IconComponent } from './icon.component';
 import { GHOST_CLICK_MS, OverlayCloseGuard } from './overlay-close-guard';
 import { ProgressComponent } from './progress.component';
-import { MAX_VISIBLE_TOASTS, MIN_TOAST_MS, ToastService } from './toast.service';
+import { MAX_VISIBLE_TOASTS, TOAST_MS, ToastService } from './toast.service';
 import { ToastHostComponent } from './toast-host.component';
 
 function render<T>(type: Type<T>): { fixture: ComponentFixture<T>; el: HTMLElement } {
@@ -225,55 +225,85 @@ describe('ToastService', () => {
 
   afterEach(() => toasts.clear());
 
-  it('shows three at a time and moves the queue on as they expire', fakeAsync(() => {
-    for (const n of [1, 2, 3, 4]) toasts.info(`Toast ${n}`);
-    expect(toasts.visible().map((t) => t.title)).toEqual(['Toast 1', 'Toast 2', 'Toast 3']);
-    expect(MAX_VISIBLE_TOASTS).toBe(3);
+  const titles = () => toasts.visible().map((t) => t.title);
 
-    tick(MIN_TOAST_MS - 1);
-    expect(toasts.visible().length).toBe(3);
+  it('closes every toast by itself after about 2 seconds, whatever its kind', fakeAsync(() => {
+    expect(TOAST_MS).toBeGreaterThanOrEqual(1500);
+    expect(TOAST_MS).toBeLessThanOrEqual(2500);
+    toasts.success(`New badge: Lethal weapon`, { detail: 'Added to your profile.' });
+    toasts.error('Could not join');
+    expect(toasts.visible()[1].icon).toBe('alert');
+    tick(TOAST_MS - 1);
+    expect(titles()).toEqual(['New badge: Lethal weapon', 'Could not join']);
     tick(1);
-    expect(toasts.visible().map((t) => t.title)).toEqual(['Toast 4']);
-    tick(MIN_TOAST_MS);
-    expect(toasts.visible()).toEqual([]);
+    expect(titles()).toEqual([]);
   }));
 
-  it('never shortens a toast below the minimum and picks a default icon per kind', fakeAsync(() => {
-    toasts.error('Could not join', { durationMs: 1000 });
-    expect(toasts.visible()[0].icon).toBe('alert');
+  it('shows two at most: a third drops the oldest, and nothing waits in a queue', fakeAsync(() => {
+    expect(MAX_VISIBLE_TOASTS).toBe(2);
+    toasts.info('Toast 1');
+    tick(500);
+    toasts.info('Toast 2');
+    toasts.info('Toast 3');
+    expect(titles()).toEqual(['Toast 2', 'Toast 3']);
+    // Toast 1 is gone for good, not waiting for a free slot.
+    tick(TOAST_MS);
+    expect(titles()).toEqual([]);
+  }));
+
+  it('gives a toast that replaced the oldest its own full time', fakeAsync(() => {
+    toasts.info('Toast 1');
+    toasts.info('Toast 2');
+    tick(TOAST_MS - 100);
+    toasts.info('Toast 3');
+    expect(titles()).toEqual(['Toast 2', 'Toast 3']);
+    tick(100);
+    expect(titles()).toEqual(['Toast 3']);
+    tick(TOAST_MS - 101);
+    expect(titles()).toEqual(['Toast 3']);
+    tick(1);
+    expect(titles()).toEqual([]);
+  }));
+
+  it('shows the same message once: a repeat restarts its time instead of stacking', fakeAsync(() => {
+    toasts.success('Invite link copied');
     tick(1000);
-    expect(toasts.visible().length).toBe(1);
-    tick(MIN_TOAST_MS);
-    expect(toasts.visible().length).toBe(0);
+    toasts.success('Invite link copied');
+    expect(titles()).toEqual(['Invite link copied']);
+    tick(TOAST_MS - 1);
+    expect(titles()).toEqual(['Invite link copied']);
+    tick(1);
+    expect(titles()).toEqual([]);
   }));
 
-  it('keeps toasts with an action until used or dismissed', fakeAsync(() => {
+  it('keeps a toast with an action until used or dismissed, and drops the others around it', fakeAsync(() => {
     const run = jasmine.createSpy('run');
-    toasts.warn('Copied link', { action: { label: 'Undo', run } });
-    tick(MIN_TOAST_MS * 3);
-    expect(toasts.visible().length).toBe(1);
+    toasts.info('New version available', { action: { label: 'Reload', run } });
+    toasts.info('Toast 1');
+    toasts.info('Toast 2');
+    expect(titles()).toEqual(['New version available', 'Toast 2']);
+    tick(TOAST_MS * 5);
+    expect(titles()).toEqual(['New version available']);
 
     toasts.runAction(toasts.visible()[0]);
     expect(run).toHaveBeenCalled();
-    expect(toasts.visible().length).toBe(0);
+    expect(titles()).toEqual([]);
   }));
 
-  it('pauses while hovered or focused, then resumes', fakeAsync(() => {
-    const id = toasts.success('Saved');
-    tick(MIN_TOAST_MS - 100);
-    toasts.pause(id);
-    tick(MIN_TOAST_MS);
-    expect(toasts.visible().length).toBe(1);
-    toasts.resume(id);
-    tick(1499);
-    expect(toasts.visible().length).toBe(1);
-    tick(1);
-    expect(toasts.visible().length).toBe(0);
+  it('dismisses one toast early and forgets its timer', fakeAsync(() => {
+    const id = toasts.info('Toast 1');
+    toasts.info('Toast 2');
+    toasts.dismiss(id);
+    expect(titles()).toEqual(['Toast 2']);
+    tick(TOAST_MS);
+    expect(titles()).toEqual([]);
   }));
 });
 
 describe('ToastHostComponent', () => {
-  it('announces toasts politely, errors as alerts, with a dismiss button', fakeAsync(() => {
+  afterEach(() => TestBed.inject(ToastService).clear());
+
+  it('announces toasts politely, errors as alerts', fakeAsync(() => {
     const { fixture, el } = render(ToastHostComponent);
     const toasts = TestBed.inject(ToastService);
     toasts.info('Auto-called 16 for Theo', { detail: 'Theo is away.' });
@@ -286,11 +316,88 @@ describe('ToastHostComponent', () => {
     expect(items[0].hasAttribute('role')).toBeFalse();
     expect(items[0].querySelector('small')!.textContent).toBe('Theo is away.');
     expect(items[1].getAttribute('role')).toBe('alert');
+    tick(TOAST_MS);
+  }));
+
+  it('closes a toast that is tapped, and guards the tap from landing underneath', fakeAsync(() => {
+    const { fixture, el } = render(ToastHostComponent);
+    const toasts = TestBed.inject(ToastService);
+    const guard = TestBed.inject(OverlayCloseGuard);
+    toasts.warn('Bot 1 has 4 lines!', { detail: 'One more line and they win.' });
+    fixture.detectChanges();
+
+    el.querySelector<HTMLElement>('.toast__t')!.click();
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.toast').length).toBe(0);
+    expect(guard.isGhostClick()).toBeTrue();
+  }));
+
+  it('gives every toast a × Dismiss of at least 44 by 44 px that closes just that toast', fakeAsync(() => {
+    const { fixture, el } = render(ToastHostComponent);
+    const toasts = TestBed.inject(ToastService);
+    const guard = TestBed.inject(OverlayCloseGuard);
+    toasts.warn('Bot 1 has 4 lines!', { detail: 'One more line and they win.' });
+    toasts.error('Could not join');
+    fixture.detectChanges();
+
+    const items = el.querySelectorAll<HTMLElement>('.toast');
+    expect(items.length).toBe(2);
+    for (const item of Array.from(items)) {
+      const x = item.querySelectorAll<HTMLButtonElement>('button[aria-label="Dismiss"]');
+      expect(x.length).withContext(item.textContent!).toBe(1);
+      expect(x[0].type).toBe('button');
+      expect(x[0].querySelector('svg')).not.toBeNull();
+      const box = x[0].getBoundingClientRect();
+      expect(box.width).withContext('× width').toBeGreaterThanOrEqual(44);
+      expect(box.height).withContext('× height').toBeGreaterThanOrEqual(44);
+    }
+    // The × sits inside the toast and does not make it taller than one 44 px row of text.
+    expect(items[1].getBoundingClientRect().height).toBeLessThanOrEqual(46);
 
     items[1].querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click();
     fixture.detectChanges();
+    expect(Array.from(el.querySelectorAll('.toast__t')).map((t) => t.textContent)).toEqual(['Bot 1 has 4 lines!One more line and they win.']);
+    expect(guard.isGhostClick()).toBeTrue();
+    tick(TOAST_MS);
+  }));
+
+  it('does not hold a toast while the pointer or focus rests on it (a phone tap leaves both behind)', fakeAsync(() => {
+    const { fixture, el } = render(ToastHostComponent);
+    const toasts = TestBed.inject(ToastService);
+    toasts.success('New badge: Lethal weapon');
+    fixture.detectChanges();
+    const item = el.querySelector<HTMLElement>('.toast')!;
+    for (const type of ['mouseenter', 'mouseover', 'pointerenter', 'focusin']) item.dispatchEvent(new Event(type, { bubbles: true }));
+
+    tick(TOAST_MS);
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.toast').length).toBe(0);
+  }));
+
+  it('gives a toast with an action its button and the × Dismiss, and keeps it until one is used', fakeAsync(() => {
+    const { fixture, el } = render(ToastHostComponent);
+    const toasts = TestBed.inject(ToastService);
+    const run = jasmine.createSpy('run');
+    toasts.info('New version available', { action: { label: 'Reload', run } });
+    fixture.detectChanges();
+
+    tick(TOAST_MS * 3);
+    fixture.detectChanges();
     expect(el.querySelectorAll('.toast').length).toBe(1);
-    toasts.clear();
+    expect(el.querySelectorAll('.toast [aria-label="Dismiss"]').length).toBe(1);
+    const x = el.querySelector<HTMLButtonElement>('.toast [aria-label="Dismiss"]')!.getBoundingClientRect();
+    expect(Math.min(x.width, x.height)).toBeGreaterThanOrEqual(44);
+    el.querySelector<HTMLButtonElement>('.toast .btn--ghost')!.click();
+    fixture.detectChanges();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(el.querySelectorAll('.toast').length).toBe(0);
+
+    toasts.info('New version available', { action: { label: 'Reload', run } });
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click();
+    fixture.detectChanges();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(el.querySelectorAll('.toast').length).toBe(0);
   }));
 });
 
@@ -396,12 +503,12 @@ describe('OverlayCloseGuard', () => {
     expect(guard.isGhostClick(tap())).toBeTrue();
   });
 
-  it('counts a dismissed toast as a close', fakeAsync(() => {
+  it('counts a tapped-away toast as a close', fakeAsync(() => {
     const fixture = TestBed.createComponent(ToastHostComponent);
     TestBed.inject(ToastService).error('Could not call that number.');
     fixture.detectChanges();
     expect(guard.isGhostClick(tap())).toBeFalse();
-    fixture.nativeElement.querySelector('[aria-label="Dismiss"]').click();
+    fixture.nativeElement.querySelector('.toast').click();
     expect(guard.isGhostClick(tap())).toBeTrue();
     TestBed.inject(ToastService).clear();
     tick(10_000);

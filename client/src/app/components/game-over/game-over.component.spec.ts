@@ -280,33 +280,54 @@ describe('GameOverComponent', () => {
   describe('series', () => {
     const row = (userId: string, displayName: string, points: number, left = false) => ({ userId, displayName, points, left, guest: false, bot: false });
     const running: PublicSeries = { bestOf: 5, target: 3, games: 2, scores: [row('a', 'Ann', 2), row('b', 'Ben', 0), row('c', 'Cara', 0), row('d', 'Dev', 0, true)], championUserIds: [] };
-    const won: PublicSeries = { bestOf: 5, target: 3, games: 4, scores: [row('a', 'Ann', 3), row('b', 'Ben', 1), row('c', 'Cara', 0)], championUserIds: ['a'] };
+    const won: PublicSeries = { bestOf: 5, target: 3, games: 4, scores: [row('c', 'Cara', 0), row('a', 'Ann', 3), row('d', 'Dev', 1, true), row('b', 'Ben', 1)], championUserIds: ['a'] };
 
     it('shows nothing about a series when it is off', () => {
       const { el, text } = render({ winnerUserIds: ['a'], meId: 'b', isHost: true });
       expect(el.querySelector('.js-series-over')).toBeNull();
+      expect(el.querySelector('.js-series-next')).toBeNull();
       expect(text('.js-again')).toBe('Play again');
     });
 
-    it('shows the updated score, people who left greyed out, and Play again', () => {
+    it('between games: the game result and one line saying which game this was, no running score', () => {
       const { el, text } = render({ winnerUserIds: ['a'], meId: 'b', isHost: true, series: running });
-      expect(text('#series-over-h')).toBe('Series · best of 5 · first to 3');
-      const rows = Array.from(el.querySelectorAll('.js-series-row'));
-      const cells = (r: Element) => Array.from(r.children).map((c) => c.textContent!.replace(/\s+/g, ' ').trim()).join(' | ');
-      expect(rows.map(cells)).toEqual(['Ann | 2', 'Ben You | 0', 'Cara | 0', 'Dev left | 0']);
-      expect(rows[3].classList).toContain('is-left');
+      expect(text('h1')).toBe('Ann wins');
+      expect(text('.js-series-next')).toBe('Game 2 of 5 · next game starts soon');
+      expect(el.querySelector('.js-series-over')).toBeNull();
+      expect(el.querySelector('.js-series-row')).toBeNull();
       expect(el.querySelector('.js-champ')).toBeNull();
+      expect(el.textContent).not.toContain('Ann 2');
       expect(text('.js-again')).toBe('Play again');
-      expect(text('[role="status"].vh')).toBe('Best of 5 series, first to 3 wins. Ann 2, You 0, Cara 0, Dev 0 (left).');
     });
 
-    it('crowns the series winner and offers New series to the host', () => {
+    it('counts past the series length when more players keep it going', () => {
+      const long: PublicSeries = { ...running, bestOf: 3, target: 2, games: 4 };
+      expect(render({ winnerUserIds: ['a'], meId: 'b', series: long }).text('.js-series-next')).toBe('Game 4 · best of 3 · next game starts soon');
+    });
+
+    it('promises no next game once the host has left', () => {
+      expect(render({ winnerUserIds: ['a'], meId: 'b', series: running, hostLeft: true }).text('.js-series-next')).toBe('Game 2 of 5');
+    });
+
+    it('when the series ends: the champion and every player with the games they won, most first', () => {
       const { el, text } = render({ winnerUserIds: ['a'], meId: 'b', isHost: true, series: won });
+      expect(el.querySelector('.js-series-next')).toBeNull();
       expect(text('.js-series-win')).toBe('Ann wins the series 3–1');
       expect(el.querySelector('.series-over__crown svg')).not.toBeNull();
+      const rows = Array.from(el.querySelectorAll('.js-series-row'));
+      const cells = (r: Element) => Array.from(r.children).map((c) => c.textContent!.replace(/\s+/g, ' ').trim()).join(' | ');
+      expect(rows.map(cells)).toEqual(['Ann Champion | 3 wins', 'Ben You | 1 win', 'Dev left | 1 win', 'Cara | 0 wins']);
+      expect(rows[2].classList).toContain('is-left');
       expect(text('.js-champ')).toBe('Champion');
       expect(text('.js-again')).toBe('New series');
       expect(text('[role="status"].vh')).toContain('Ann wins the series 3 to 1.');
+    });
+
+    it('crowns co-champions together', () => {
+      const shared: PublicSeries = { bestOf: 3, target: 2, games: 3, scores: [row('a', 'Ann', 2), row('b', 'Ben', 2), row('c', 'Cara', 1)], championUserIds: ['a', 'b'] };
+      const { el, text } = render({ winnerUserIds: ['a', 'b'], meId: 'c', series: shared });
+      expect(text('.js-series-win')).toBe('Ann and Ben share the series 2–1');
+      expect(el.querySelectorAll('.js-series-over .js-champ').length).toBe(2);
     });
 
     it('tells everyone else the host can start a new series', () => {

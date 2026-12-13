@@ -10,8 +10,8 @@ export const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 /**
  * Tells the player when a new version of the app has been downloaded by the
  * service worker: a "New version" toast with a Reload button. It never
- * reloads by itself, and while a game is in progress the toast waits for the
- * game to end, so it never covers the board.
+ * reloads by itself, and while a game is in progress or its results are on
+ * screen the toast waits, so it never covers the board or the results.
  *
  * A home-screen app can stay open for days, so it also looks for a new
  * version whenever the app comes back to the front (at most every 15 minutes).
@@ -26,7 +26,11 @@ export class AppUpdateService {
   private readonly ready = signal(false);
   /** True once a new version is waiting for a reload. */
   readonly updateReady = this.ready.asReadonly();
-  private readonly inGame = computed(() => this.socket.state()?.status === 'in_progress');
+  /** A game is running, or its results are up: the toast (it stays until used) waits. */
+  private readonly inGame = computed(() => {
+    const status = this.socket.state()?.status;
+    return status === 'in_progress' || status === 'finished';
+  });
   private toastId: number | null = null;
   private lastCheck = Date.now();
 
