@@ -228,6 +228,45 @@ describe('the private swap log', () => {
 });
 
 describe('restore from a snapshot', () => {
+  /** `party` saved to disk and restored, the way a server restart does it. */
+  function restarted(party: PartyState): PartyState {
+    const file = JSON.parse(JSON.stringify({ version: ROOM_SNAPSHOT_VERSION, savedAt: Date.now(), room: snapshotBody(party) }));
+    expect(JSON.stringify(file)).not.toMatch(/swap/i);
+    gameEngine.stopAllTimers();
+    partyStore.clear();
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    if (!parsed.ok) throw new Error(parsed.error);
+    gameEngine.restoreParty(parsed.party);
+    return parsed.party;
+  }
+
+  it("another viewer's count for the swapper survives a restart unchanged, and the next call updates it", () => {
+    const saved = gameAt({ ann: IDENTITY, bob: NO_LINES, cat: NO_LINES }, 'bob');
+    const before = { bob: linesOf(saved, 'bob'), cat: linesOf(saved, 'cat') };
+    // Down from 4 lines to 3, privately; then the server restarts.
+    gameEngine.swapOwnCells(saved, HOLDER, 0, 15);
+    const party = restarted(saved);
+
+    expect(party.players.get(HOLDER)!.layout[0]).toBe(16);
+    expect(linesOf(party, 'bob')).toBe(before.bob);
+    expect(linesOf(party, 'cat')).toBe(before.cat);
+    expect(linesOf(party, 'bob')).toBe(4);
+    expect(hintViewOf(party, 'bob').players.find((p) => p.userId === HOLDER)!.linesCompleted).toBe(4);
+    // The holder still sees their own board's count.
+    expect(linesOf(party, HOLDER)).toBe(3);
+
+    gameEngine.callNumber(party.roomCode, 'bob', 23);
+    expect(linesOf(party, 'bob')).toBe(3);
+  });
+
+  it('a winning swap stays hidden across a restart too', () => {
+    const saved = gameAt({ ann: IDENTITY, bob: NO_LINES }, 'bob');
+    gameEngine.swapOwnCells(saved, HOLDER, WIN_SWAP.a, WIN_SWAP.b);
+    const party = restarted(saved);
+    expect(party.status).toBe('in_progress');
+    expect(linesOf(party, 'bob')).toBe(4);
+  });
+
   it('a game saved after a winning swap restores in progress, and the next call ends it', () => {
     const saved = gameAt({ ann: IDENTITY, bob: NO_LINES }, 'bob');
     gameEngine.swapOwnCells(saved, HOLDER, WIN_SWAP.a, WIN_SWAP.b);

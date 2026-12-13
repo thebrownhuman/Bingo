@@ -49,7 +49,7 @@ describe('room snapshot: serialize', () => {
     expect(body.calls).toHaveLength(3);
     expect(body.turnOrder).toEqual(party.turnOrder);
     const json = JSON.stringify(body);
-    for (const key of ['connected', 'lastSeenAt', 'disconnectedAt', 'linesCompleted', 'token', 'socket']) {
+    for (const key of ['connected', 'lastSeenAt', 'disconnectedAt', 'token', 'socket']) {
       expect(json).not.toContain(key);
     }
   });
@@ -104,10 +104,30 @@ describe('room snapshot: parse and validate', () => {
     expect(parsedFinished.ok && parsedFinished.party.winnerUserIds).toEqual(['ann']);
   });
 
-  it('recomputes lines instead of trusting the file', () => {
+  it("keeps each seat's public line count as saved: the one from the last call", () => {
     const party = startedParty();
     const file = fileFor(party) as { room: { players: Record<string, unknown>[] } };
-    file.room.players[0].linesCompleted = 5;
+    expect(file.room.players.map((p) => p.linesCompleted)).toEqual([0, 0, 0]);
+    // A board changed since the last call (a God mode swap): the saved count stands.
+    file.room.players[0].linesCompleted = 2;
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    expect(parsed.ok && parsed.party.players.get('ann')!.linesCompleted).toBe(2);
+  });
+
+  it('recomputes lines from the boards for a file from before they were saved', () => {
+    const party = startedParty();
+    for (const n of [4, 5]) gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+    const file = fileFor(party) as { room: { players: Record<string, unknown>[] } };
+    for (const p of file.room.players) delete p.linesCompleted;
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    // Every board has the line 1-5 (Bob's, REVERSED, at the bottom).
+    expect(parsed.ok && [...parsed.party.players.values()].map((p) => p.linesCompleted)).toEqual([1, 1, 1]);
+  });
+
+  it('a room in setup has no lines, whatever the file says', () => {
+    const party = gameEngine.createParty('ann', 'Ann', 'admin');
+    const file = fileFor(party) as { room: { players: Record<string, unknown>[] } };
+    file.room.players[0].linesCompleted = 3;
     const parsed = parseRoomSnapshot(file, party.roomCode);
     expect(parsed.ok && parsed.party.players.get('ann')!.linesCompleted).toBe(0);
   });
@@ -128,6 +148,9 @@ describe('room snapshot: parse and validate', () => {
     ['a string where a boolean goes', (r) => (r.players[0].ready = 'yes')],
     ['an unknown role', (r) => (r.players[0].role = 'root')],
     ['winners while still playing', (r) => (r.winnerUserIds = ['ann'])],
+    ['a negative line count', (r) => (r.players[0].linesCompleted = -1)],
+    ['more lines than a board has', (r) => (r.players[0].linesCompleted = 13)],
+    ['a line count that is not a whole number', (r) => (r.players[0].linesCompleted = 1.5)],
     ['a missing players list', (r) => delete r.players],
   ];
   it.each(mutations)('rejects %s', (_label, mutate) => {
