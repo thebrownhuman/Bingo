@@ -78,6 +78,7 @@ const CONFETTI = [
         }
         <h1 id="over-heading" class="over__h" tabindex="-1" #heading>{{ headline() }}</h1>
         <p class="over__sub" [innerHTML]="subline()"></p>
+        <ng-content select="[overExtra]" />
         @if (practice()) {
           <p class="sm muted js-practice">Practice game with a bot: not saved to anyone's history or stats.</p>
         }
