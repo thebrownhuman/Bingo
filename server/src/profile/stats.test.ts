@@ -3,13 +3,14 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameRecord, PartyState, PlayerState } from '../types';
-import { applyRecord, emptyTotals, normalizeTotals, totalsFromHistory } from './stats';
+import { applyRecord, DEFAULT_TIME_ZONE, emptyTotals, hourOf, normalizeTotals, totalsFromHistory } from './stats';
 import { BADGES, awardBadges, earnedBadges, FEWEST_CALLS_TO_WIN } from './badges';
 import { buildRecord, mostLinesBehind } from './game.result';
 import { AVATAR_COLORS, AVATAR_EMOJIS, parseAvatarChoice, publicAvatar } from './avatar';
 import { sniffPhotoType } from './avatar.photos';
 
-const at = (hour: number) => new Date(2026, 0, 10, hour, 30).toISOString();
+/** That hour on 10 Jan 2026 in India, the default zone for Night owl and Early bird, whatever this machine's zone. */
+const at = (hour: number) => new Date(`2026-01-10T${String(hour).padStart(2, '0')}:30:00+05:30`).toISOString();
 const game = (won: boolean, extra: Partial<GameRecord> = {}): GameRecord => ({ roomCode: 'ABCD', playedAt: at(14), opponents: ['Ava'], won, ...extra });
 
 /** Applies games oldest first, like they were played. */
@@ -193,6 +194,37 @@ describe('avatars', () => {
     expect(sniffPhotoType(Buffer.from('RIFF\0\0\0\0WEBPVP8 '))).toBe('image/webp');
     expect(sniffPhotoType(Buffer.from('RIFF\0\0\0\0WAVEfmt '))).toBeNull();
     expect(sniffPhotoType(Buffer.from('<svg/>'))).toBeNull();
+  });
+});
+
+describe('the hour a game ended', () => {
+  const previous = process.env.BINGO_TIME_ZONE;
+  afterEach(() => {
+    if (previous === undefined) delete process.env.BINGO_TIME_ZONE;
+    else process.env.BINGO_TIME_ZONE = previous;
+  });
+  // 20:00 UTC: 01:30 next day in India, 15:00 in New York.
+  const t = Date.UTC(2026, 0, 10, 20, 0);
+
+  it('is read in India by default, not in the server clock (the container runs in UTC)', () => {
+    delete process.env.BINGO_TIME_ZONE;
+    expect(DEFAULT_TIME_ZONE).toBe('Asia/Kolkata');
+    expect(hourOf(t)).toBe(1);
+    // So a game ending then counts for Night owl.
+    const totals = emptyTotals();
+    applyRecord(totals, game(false, { playedAt: new Date(t).toISOString() }), 'me');
+    expect(totals.nightGames).toBe(1);
+  });
+
+  it('follows BINGO_TIME_ZONE when set, and ignores an unknown zone', () => {
+    process.env.BINGO_TIME_ZONE = 'America/New_York';
+    expect(hourOf(t)).toBe(15);
+    process.env.BINGO_TIME_ZONE = 'UTC';
+    expect(hourOf(t)).toBe(20);
+    process.env.BINGO_TIME_ZONE = 'Not/AZone';
+    expect(hourOf(t)).toBe(1);
+    process.env.BINGO_TIME_ZONE = '  ';
+    expect(hourOf(t)).toBe(1);
   });
 });
 

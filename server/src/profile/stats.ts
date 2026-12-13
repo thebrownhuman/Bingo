@@ -4,22 +4,25 @@ import { awardBadges } from './badges';
 /** At most this many distinct opponents are kept for the Social badge and profile; far more than any friend group. */
 export const MAX_TRACKED_OPPONENTS = 500;
 
-/**
- * Night owl and Early bird read the hour a game ended in this time zone
- * (an IANA name such as Asia/Kolkata). Unset, the server's own local time.
- */
-function hourOf(at: number): number {
-  const zone = process.env.BINGO_TIME_ZONE;
-  if (zone) {
-    try {
-      const hour = new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: zone }).format(new Date(at));
-      const n = Number(hour);
-      if (Number.isInteger(n)) return n;
-    } catch {
-      // An unknown zone name: fall back to local time.
-    }
+/** The players are in India; the container runs in UTC, so its local clock is no use here. */
+export const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
+
+function hourIn(at: number, zone: string): number | null {
+  try {
+    const n = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: zone }).format(new Date(at)));
+    return Number.isInteger(n) ? n : null;
+  } catch {
+    return null; // An unknown zone name.
   }
-  return new Date(at).getHours();
+}
+
+/**
+ * Night owl and Early bird read the hour a game ended in this time zone:
+ * BINGO_TIME_ZONE (an IANA name) when set and valid, else Asia/Kolkata.
+ */
+export function hourOf(at: number): number {
+  const zone = process.env.BINGO_TIME_ZONE?.trim();
+  return (zone ? hourIn(at, zone) : null) ?? hourIn(at, DEFAULT_TIME_ZONE) ?? new Date(at).getUTCHours();
 }
 
 export function emptyTotals(): PlayerTotals {
