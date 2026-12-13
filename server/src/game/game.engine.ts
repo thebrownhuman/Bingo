@@ -295,6 +295,28 @@ export interface YourReplay {
   fromCalls?: number;
 }
 
+/**
+ * Per-recipient only, never shared: one entry of a God mode holder's own swap
+ * log for the game in progress. Built from their in-memory board history, so
+ * it is never in a snapshot; a game restored after a restart starts a new log.
+ */
+export interface YourSwap {
+  /** The two numbers swapped, in the order they were picked. */
+  numbers: [number, number];
+  /** How many calls had been made then: the swap came after call `afterCalls` (0 = before the first call). */
+  afterCalls: number;
+}
+
+/** The numbers each swap in `history` moved, replayed from the board it started with. */
+function swapLogOf(history: LayoutHistory): YourSwap[] {
+  const board = [...history.initial];
+  return history.swaps.map(({ a, b, afterCalls }) => {
+    const numbers: [number, number] = [board[a] as number, board[b] as number];
+    [board[a], board[b]] = [board[b], board[a]];
+    return { numbers, afterCalls };
+  });
+}
+
 /** A board history taken now, after `callsMade` calls (see LayoutHistory.fromCalls). */
 function startedHistory(layout: readonly (number | null)[], callsMade: number): LayoutHistory {
   return callsMade > 0 ? { initial: [...layout], swaps: [], fromCalls: callsMade } : { initial: [...layout], swaps: [] };
@@ -1310,29 +1332,26 @@ export const gameEngine = {
   /**
    * Swaps two numbers on one player's own board mid-game (the swap power, see
    * godmode/godMode.ts, which checks who may). Marks follow the numbers,
-   * since a cell is marked exactly when its number was called. If the board
-   * now wins, the game ends as on any call: every non-quit player who has
-   * won is a co-winner and history is recorded as usual. Otherwise nothing
-   * public changes: the stored `linesCompleted` (which everyone sees) waits
-   * for the next call to be recomputed, and only the player's own state
-   * (yourLayout, their own line count) shows the swap. Returns whether the
-   * game finished.
+   * since a cell is marked exactly when its number was called. A swap never
+   * ends the game, even one that completes the board: that board wins on the
+   * next call, whoever makes it (auto-calls and bots too), through the usual
+   * check in `resolveCall`, co-winners included. So every game ends on a
+   * call. Nothing public changes either: the stored `linesCompleted` (which
+   * everyone else, bots and hints see) waits for the next call to be
+   * recomputed, and only the player's own state (yourLayout, their own line
+   * count, their swap log) shows the swap.
    */
-  swapOwnCells(party: PartyState, userId: string, a: number, b: number): boolean {
+  swapOwnCells(party: PartyState, userId: string, a: number, b: number): void {
     if (party.status !== 'in_progress') throw new GameError('Game is not in progress.');
     const player = party.players.get(userId);
     if (!player || player.quit) throw new GameError('You are not in this game.');
     const layout = player.layout;
-    // For the player's own replay only (see `yourReplay` in toPublicState).
-    // A game restored from a snapshot started its history at the restore.
+    // For the player's own replay and swap log only (see `yourReplay` and
+    // `yourSwapLog` in toPublicState). A game restored from a snapshot
+    // started its history at the restore.
     player.layoutHistory ??= startedHistory(layout, party.calls.length);
     player.layoutHistory.swaps.push({ a, b, afterCalls: party.calls.length });
     [layout[a], layout[b]] = [layout[b], layout[a]];
-    if (!hasWon(layout, party.calledNumbers)) return false;
-    for (const p of party.players.values()) p.linesCompleted = countCompletedLines(p.layout, party.calledNumbers);
-    const winners = [...party.players.values()].filter((p) => !p.quit && hasWon(p.layout, party.calledNumbers));
-    this.finishGame(party, winners.map((w) => w.userId));
-    return true;
   },
 
   /** Permanently appends this finished game to every remaining participant's player file — anyone who quit early already got their loss recorded at quit time. */
@@ -1384,6 +1403,7 @@ export const gameEngine = {
   ): PublicPartyState & {
     yourLayout: (number | null)[];
     yourGodMode?: YourGodMode;
+    yourSwapLog?: YourSwap[];
     yourSuggestion?: YourSuggestion;
     yourReplay?: YourReplay;
   } {
@@ -1408,6 +1428,9 @@ export const gameEngine = {
     // Only a holder seated in a game in progress ever gets this field.
     const holder = inGame && !!you && !you.quit && !isBotSeat(you) && !isGuestSeat(you) && holdsGodMode(forUserId);
     const godMode = holder ? { yourGodMode: { on: you!.godModeOn === true } } : {};
+    // ...with the swaps they made this game, once there are any.
+    const swaps = holder ? you!.layoutHistory?.swaps : undefined;
+    const swapLog = swaps?.length ? { yourSwapLog: swapLogOf(you!.layoutHistory!) } : {};
     // ...and suggestions only when that holder switched them on.
     const suggestion = holder && you!.godSuggestOn === true && suggestFor ? { yourSuggestion: suggestFor(party, forUserId) } : {};
     // Your own board's history, once the game is over: for "How it ended".
@@ -1443,6 +1466,7 @@ export const gameEngine = {
       ...(party.daily ? { daily: { day: party.daily.day, number: party.daily.number, ranked: party.daily.ranked } } : {}),
       yourLayout: you ? you.layout : emptyLayout(),
       ...godMode,
+      ...swapLog,
       ...suggestion,
       ...replay,
     };

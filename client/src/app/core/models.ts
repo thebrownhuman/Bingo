@@ -108,6 +108,12 @@ export interface PublicDaily {
   ranked: boolean;
 }
 
+/** One of your God mode swaps in the game in progress: the two numbers, after `afterCalls` calls (0 = before the first). */
+export interface YourSwap {
+  numbers: [number, number];
+  afterCalls: number;
+}
+
 /** One swap of two cells (indexes 0-24) on your own board, after `afterCalls` calls. */
 export interface ReplaySwap {
   a: number;
@@ -164,6 +170,8 @@ export interface PublicPartyState {
   yourLayout: (number | null)[];
   /** Sent to you alone, and only while you can use it in this game. */
   yourGodMode?: { on: boolean };
+  /** Sent to you alone, with `yourGodMode`, once you swapped in this game: each swap, oldest first. */
+  yourSwapLog?: YourSwap[];
   /** Sent to you alone, while you hold God mode and switched suggestions on: what to call, and what not to. */
   yourSuggestion?: {
     best: number | null;

@@ -111,7 +111,10 @@ describe('your own board history (yourReplay)', () => {
     }
     expect(party.status).toBe('in_progress');
     // Cells 21 and 24 hold 22 (called) and 25 (not): swapping them wins (see godMode.test.ts).
-    expect(gameEngine.swapOwnCells(party, 'ann', 21, 24)).toBe(true);
+    gameEngine.swapOwnCells(party, 'ann', 21, 24);
+    // The win counts on the next call (16 finishes no other line on either board).
+    gameEngine.callNumber(party.roomCode, currentTurn(party), 16);
+    expect(party.winnerUserIds).toEqual(['ann']);
     const ann = gameEngine.toPublicState(party, 'ann');
     expect(ann.yourReplay!.moves!).toEqual([{ a: 21, b: 24, afterCalls: 19 }]);
     expect(replayed(ann.yourReplay!.initialLayout, ann.yourReplay!.moves!)).toEqual(ann.yourLayout);

@@ -32,6 +32,14 @@ function eventsReceived(page: Page): string[] {
   return events;
 }
 
+/**
+ * Frames about the game: everything but Ben's own badge news, which can come at
+ * a game's end depending on the time of day (the night-owl badge).
+ */
+function gameFrames(frames: string[]): string[] {
+  return frames.filter((f) => !f.startsWith('42["profile:badges",'));
+}
+
 /** Everything another player could notice: their screen's text, board and the room's players strip. */
 async function whatTheySee(page: Page): Promise<string> {
   return page.locator('main').evaluate((main) => main.innerText);
@@ -105,8 +113,12 @@ test('God mode: granted by an admin, used only in a game, unseen by the others',
   // on rows 0 and 4 and columns 0, 2 and 4: five lines, on the last swap.
   const cell = (i: number) => gameBoard(ava.page).locator('.cell').nth(i);
   const swaps: Array<[number, number]> = [[0, 8], [12, 11], [24, 13], [4, 16]];
-  const expectedLines = ['1', '2', '3'];
+  const expectedLines = ['1', '2', '3', '5'];
+  const lastCall = rig.calls[rig.calls.length - 1];
+  const logLines: string[] = [];
   for (const [k, [a, b]] of swaps.entries()) {
+    const [x, y] = [(await cell(a).innerText()).trim(), (await cell(b).innerText()).trim()];
+    logLines.unshift(`${x} ⇄ ${y}, after call ${rig.calls.length} (${lastCall})`);
     // The first tap can come within the menu's ghost-click guard; tap again if it was dropped.
     await expect(async () => {
       if ((await cell(a).getAttribute('aria-pressed')) !== 'true') await cell(a).click();
@@ -114,24 +126,39 @@ test('God mode: granted by an admin, used only in a game, unseen by the others',
     }).toPass({ timeout: 10_000 });
     await expect(cell(a)).toHaveClass(/is-swap-pick/);
     await cell(b).click();
-    if (k < swaps.length - 1) {
-      // Only Ava's own count moves; the numbers changed places on her board.
-      await expect(linesCount(ava.page)).toHaveText(expectedLines[k]);
-      await expect(cell(a)).not.toHaveClass(/is-swap-pick/);
-    }
+    // Only Ava's own count moves; the numbers changed places on her board.
+    await expect(linesCount(ava.page)).toHaveText(expectedLines[k]);
+    await expect(cell(a)).not.toHaveClass(/is-swap-pick/);
   }
+
+  // Five lines, and still no win: a swap never ends the game; the next call does.
+  await expect(overHeading(ava.page)).toHaveCount(0);
+  await expect(overHeading(ben.page)).toHaveCount(0);
+  await ava.page.waitForTimeout(500);
+  await expect(overHeading(ava.page)).toHaveCount(0);
+  // Ben heard nothing at all, and his screen names nothing of it.
+  expect(benHeard.length).toBeGreaterThan(0);
+  expect(benHeard.slice(heardBefore)).toEqual([]);
+  expect(benBefore).not.toMatch(/god|swap/i);
+  await expect(ben.page.locator('main')).not.toContainText(/god mode|swap/i);
+
+  // Ava's menu lists her swaps, newest first, with the call each came after.
+  await gameOptions(ava.page).click();
+  const log = ava.page.getByRole('group', { name: 'Your swaps' });
+  await expect(log.getByRole('listitem')).toHaveText(logLines);
+  // Switch it off so a tap calls again, then the next call ends the game.
+  await ava.page.getByRole('menuitemcheckbox', { name: 'God mode' }).click();
+  await expect(ava.page.locator('.gm-hint')).toHaveCount(0);
+  const caller = await turnHolder([ava, ben]);
+  await callNumber(caller, rig.spare[0], [ava, ben]);
 
   await expect(overHeading(ava.page)).toHaveText('You win!');
   await expect(overHeading(ben.page)).toHaveText('Ava wins');
-
-  // Until that winning swap Ben heard nothing and his screen did not change:
-  // the only event he got is the state with the result.
+  // What Ben heard from that call on: the game's states only, with no trace of the swaps.
   const benHears = benHeard.slice(heardBefore);
-  expect(benHeard.length).toBeGreaterThan(0);
-  expect(benHears.length).toBe(1);
-  expect(benHears[0]).toMatch(/^42\["state",/);
-  expect(benHears[0]).not.toMatch(/god|swap/i);
-  expect(benBefore).not.toMatch(/god|swap/i);
+  expect(gameFrames(benHears).length).toBeGreaterThan(0);
+  for (const frame of gameFrames(benHears)) expect(frame).toMatch(/^42\["state",/);
+  for (const frame of benHears) expect(frame).not.toMatch(/god|swap/i);
   await expect(ben.page.locator('main')).not.toContainText(/god mode|swap/i);
 
   // Nothing on the results screen, for either player.
@@ -210,10 +237,10 @@ test('God mode suggestions: the holder sees what to call, the other player sees 
 
   // Ben heard only the result of Ava's call: the switch and the tip sent him nothing,
   // his screen did not change, and no frame he ever got carries a suggestion.
-  const benHears = benHeard.slice(heardBefore);
+  const benHears = gameFrames(benHeard.slice(heardBefore));
   expect(benHears.length).toBe(1);
   expect(benHears[0]).toMatch(/^42\["state",/);
-  expect(benHears[0]).not.toMatch(/god/i);
+  for (const frame of benHeard.slice(heardBefore)) expect(frame).not.toMatch(/god/i);
   for (const frame of benHeard) expect(frame).not.toMatch(/suggest|"avoid"|"best"/i);
   expect(benBefore).not.toMatch(/suggest|try \d/i);
   await expect(tips(ben.page)).toHaveCount(0);
