@@ -419,5 +419,5 @@ export interface PublicPartyState {
 /** `profile:badges`: badges the game that just ended earned you (ids from profile/badges.ts). */
 export interface BadgesEarnedEvent {
   roomCode: string;
-  badges: string[];
+  badges: { id: string; name: string; icon: string }[];
 }

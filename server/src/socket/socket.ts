@@ -1,4 +1,6 @@
 import { onBadgesEarned } from '../profile/game.result';
+import { badgeById } from '../profile/badges';
+import { userStore } from '../db/userStore';
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
 import { PASSWORD_CHANGE_REQUIRED_CODE, PASSWORD_CHANGE_REQUIRED_MESSAGE } from '../auth/auth.middleware';
@@ -243,7 +245,11 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
 
   // A game just earned someone badges: tell only their own sockets in that room.
   const stopBadges = onBadgesEarned((userId, roomCode, badgeIds) => {
-    const event: BadgesEarnedEvent = { roomCode: roomCode.toUpperCase(), badges: badgeIds };
+    const badges = badgeIds.flatMap((id) => {
+      const badge = badgeById(id);
+      return badge ? [{ id, name: badge.name, icon: badge.icon }] : [];
+    });
+    const event: BadgesEarnedEvent = { roomCode: roomCode.toUpperCase(), badges };
     for (const own of socketsForUserInRoom(io, roomOf(roomCode), userId)) own.emit('profile:badges', event);
   });
 
@@ -559,7 +565,13 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       }
       const fromName = party.players.get(user.userId)?.displayName ?? user.displayName;
       const serverNow = Date.now();
-      const event: InviteReceivedEvent = { roomCode: party.roomCode, fromName, expiresAt: serverNow + INVITE_TTL_MS, serverNow };
+      const event: InviteReceivedEvent = {
+        roomCode: party.roomCode,
+        fromName,
+        fromAvatar: userStore.avatarOf?.(user.userId) ?? null,
+        expiresAt: serverNow + INVITE_TTL_MS,
+        serverNow,
+      };
       let invited = 0;
       for (const userId of pickInviteRecipients(sessionRegistry.activeUserIds(), party, user.userId, partyStore.all())) {
         const target = activeSocketOf(userId);
