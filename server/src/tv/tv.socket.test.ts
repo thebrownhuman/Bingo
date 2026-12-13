@@ -29,17 +29,20 @@ import { guestTokens } from '../guest/guest.token';
 import { partyStore } from '../party/party.store';
 import { DEFAULT_RATE_LIMITS, configureRateLimits, resetJoinBuckets } from '../socket/rateLimiter';
 import {
+  MAX_TV_SOCKETS_PER_IP,
   MAX_TVS_PER_ROOM,
   TV_CODE_ERROR,
   TV_FULL_ERROR,
   TV_GUEST_ERROR,
   TV_HOST_ONLY_ERROR,
   TV_NAMESPACE,
+  TV_BUSY_ERROR,
   TV_RATE_ERROR,
   TvCodeEvent,
   TvScreensEvent,
 } from './tv.hub';
-import { TvPairings } from './tv.pairing';
+import { socketClientIp } from './tv.ip';
+import { MAX_CODES_PER_IP, TvPairings } from './tv.pairing';
 import { TvState } from './tv.state';
 
 /**
@@ -69,6 +72,7 @@ interface Tv {
   reactions: unknown[];
   ended: string[];
   paired: { roomCode: string; resume: string } | null;
+  busy: number;
   code(): string;
   close(): void;
 }
@@ -120,10 +124,12 @@ async function player(name: string, guestOf?: string): Promise<Player> {
   return p;
 }
 
-async function tv(resume?: string): Promise<Tv> {
+/** A TV socket; `ip` arrives as the proxy's X-Forwarded-For entry. */
+async function tv(resume?: string, ip?: string): Promise<Tv> {
   const socket = connectClient(`http://127.0.0.1:${server!.port}${TV_NAMESPACE}`, {
     path: SOCKET_IO_PATH,
     auth: resume ? { resume } : {},
+    extraHeaders: ip ? { 'x-forwarded-for': `6.6.6.6, ${ip}` } : undefined,
     transports: ['websocket'],
     forceNew: true,
     reconnection: false,
@@ -135,6 +141,7 @@ async function tv(resume?: string): Promise<Tv> {
     reactions: [],
     ended: [],
     paired: null,
+    busy: 0,
     code: () => t.codes[t.codes.length - 1].code,
     close: () => socket.disconnect(),
   };
@@ -143,8 +150,9 @@ async function tv(resume?: string): Promise<Tv> {
   socket.on('tv:reaction', (event: unknown) => t.reactions.push(event));
   socket.on('tv:ended', (event: { reason: string }) => t.ended.push(event.reason));
   socket.on('tv:paired', (event: { roomCode: string; resume: string }) => (t.paired = event));
+  socket.on('tv:busy', () => (t.busy += 1));
   closers.push(t.close);
-  await waitUntil(() => t.codes.length > 0 || t.paired !== null, 'tv connected');
+  await waitUntil(() => t.codes.length > 0 || t.paired !== null || t.busy > 0, 'tv connected');
   return t;
 }
 
@@ -369,5 +377,89 @@ describe('ending a TV', () => {
     await paired(host, roomCode);
     expect(await ann.emit('tv:status', { roomCode })).toEqual({ ok: true, screens: 1 });
     expect((await stranger.emit('tv:status', { roomCode })).ok).toBe(false);
+  });
+});
+
+describe('one IP cannot crowd out other TVs', () => {
+  // Codes that outlive the test, so none expires while a few dozen sockets open.
+  beforeEach(async () => {
+    await server?.close();
+    pairings = new TvPairings(60_000);
+    server = await startServer(0, { tv: { pairings, codeBurst: 2, codeRefillMs: 60_000 } });
+  });
+
+  it('reads the IP as Express does behind one proxy: the right-most X-Forwarded-For entry', () => {
+    expect(socketClientIp({ address: '10.0.0.2', headers: { 'x-forwarded-for': '1.1.1.1, 2.2.2.2' } })).toBe('2.2.2.2');
+    expect(socketClientIp({ address: '10.0.0.2', headers: { 'x-forwarded-for': ['1.1.1.1', '3.3.3.3'] } })).toBe('3.3.3.3');
+    expect(socketClientIp({ address: '10.0.0.2', headers: {} })).toBe('10.0.0.2');
+    expect(socketClientIp({ address: '10.0.0.2', headers: { 'x-forwarded-for': ' , ' } })).toBe('10.0.0.2');
+  });
+
+  it('holds at most MAX_CODES_PER_IP waiting codes per IP, freed on drop, pairing and expiry', () => {
+    let now = 1_000;
+    const codes = new TvPairings(300, () => now, 3);
+    expect(MAX_CODES_PER_IP).toBe(10);
+    const a = [codes.issue('a1', 'A')!, codes.issue('a2', 'A')!, codes.issue('a3', 'A')!];
+    expect(codes.issue('a4', 'A')).toBeNull();
+    expect(codes.issue('b1', 'B')).not.toBeNull();
+    // A fresh code for the same socket replaces its old one, so it fits.
+    a[2] = codes.issue('a3', 'A')!;
+    expect(codes.pendingCount('A')).toBe(3);
+
+    codes.dropSocket('a1');
+    expect(codes.issue('a4', 'A')).not.toBeNull();
+    expect(codes.consume(a[1].code)).toBe('a2');
+    expect(codes.pendingCount('A')).toBe(2);
+    now += 301;
+    expect(codes.issue('a5', 'A')).not.toBeNull(); // the sweep freed the expired ones
+    expect(codes.pendingCount('A')).toBe(1);
+    expect(codes.pendingCount('B')).toBe(0);
+  });
+
+  it('refuses the 11th waiting code from one IP while another IP still gets one; a disconnect frees a slot', async () => {
+    const screens: Tv[] = [];
+    for (let i = 0; i < MAX_CODES_PER_IP; i++) screens.push(await tv(undefined, '7.7.7.7'));
+    expect(screens.every((s) => s.codes.length === 1)).toBe(true);
+    expect(pairings.pendingCount('7.7.7.7')).toBe(MAX_CODES_PER_IP);
+
+    const eleventh = await tv(undefined, '7.7.7.7');
+    expect(eleventh.busy).toBe(1);
+    expect(eleventh.codes).toEqual([]);
+    const other = await tv(undefined, '8.8.8.8');
+    expect(other.codes).toHaveLength(1);
+
+    screens[0].close();
+    await waitUntil(() => pairings.pendingCount('7.7.7.7') === MAX_CODES_PER_IP - 1, 'slot freed');
+    const ack = await new Promise<{ ok: boolean }>((resolve) => eleventh.socket.emit('tv:newCode', {}, resolve));
+    expect(ack).toEqual({ ok: true });
+    expect(eleventh.codes).toHaveLength(1);
+  });
+
+  it('refuses more than MAX_TV_SOCKETS_PER_IP open TV sockets from one IP before they connect', async () => {
+    const open: Tv[] = [];
+    for (let i = 0; i < MAX_TV_SOCKETS_PER_IP; i++) open.push(await tv(undefined, '9.9.9.9'));
+    // Past the code cap they connect but wait without a code.
+    expect(open.filter((s) => s.busy > 0)).toHaveLength(MAX_TV_SOCKETS_PER_IP - MAX_CODES_PER_IP);
+    const pendingBefore = pairings.pendingCount();
+
+    const refused = connectClient(`http://127.0.0.1:${server!.port}${TV_NAMESPACE}`, {
+      path: SOCKET_IO_PATH,
+      extraHeaders: { 'x-forwarded-for': '9.9.9.9' },
+      transports: ['websocket'],
+      forceNew: true,
+      reconnection: false,
+    });
+    closers.push(() => refused.disconnect());
+    const error = await new Promise<Error>((resolve) => refused.on('connect_error', resolve));
+    expect(error.message).toBe(TV_BUSY_ERROR);
+    expect(pairings.pendingCount()).toBe(pendingBefore);
+
+    // Another IP is unaffected, and a closed socket frees its place.
+    expect((await tv(undefined, '5.5.5.5')).codes).toHaveLength(1);
+    open[0].close();
+    await sleep(50);
+    const again = await tv(undefined, '9.9.9.9');
+    expect(again.socket.connected).toBe(true);
+    expect(again.codes).toHaveLength(1); // open[0] held a code: its slot is free too
   });
 });

@@ -74,6 +74,17 @@ export class TvSocketService implements OnDestroy {
       // The server ended the pairing (unpaired or room closed): start over with a new code.
       if (reason === 'io server disconnect') this.restartSoon();
     });
+    // Refused before connecting (too many TV screens from this network): the
+    // client won't retry by itself after a middleware error, so try again later.
+    socket.on('connect_error', () => {
+      if (socket.active) return;
+      this.busy.set(true);
+      if (this.destroyed || this.reconnectTimer) return;
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        if (!this.destroyed) socket.connect();
+      }, 30_000);
+    });
     socket.on('tv:code', (event: { code?: unknown; expiresAt?: unknown; serverNow?: unknown }) => {
       if (typeof event?.code !== 'string') return;
       this.busy.set(false);

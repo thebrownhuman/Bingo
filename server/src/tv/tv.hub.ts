@@ -5,6 +5,7 @@ import { partyStore } from '../party/party.store';
 import { AckFn } from '../session/session.guard';
 import { TokenBucket } from '../socket/rateLimiter';
 import { PartyState } from '../types';
+import { socketClientIp } from './tv.ip';
 import { TvPairings } from './tv.pairing';
 import { TvState, toTvState } from './tv.state';
 
@@ -31,6 +32,8 @@ import { TvState, toTvState } from './tv.state';
 export const TV_NAMESPACE = '/tv';
 /** TVs one room may be shown on at once. */
 export const MAX_TVS_PER_ROOM = 4;
+/** Open TV sockets from one IP; more are refused before they connect. */
+export const MAX_TV_SOCKETS_PER_IP = 20;
 
 export const TV_HOST_ONLY_ERROR = 'Only the host can show this room on a TV.';
 export const TV_GUEST_ERROR = 'Sign in to show a room on a TV.';
@@ -68,11 +71,15 @@ export interface TvHubOptions {
   /** Fresh codes a TV may ask for in a row, then one per `codeRefillMs`. */
   codeBurst?: number;
   codeRefillMs?: number;
+  /** Open TV sockets one IP may hold (default {@link MAX_TV_SOCKETS_PER_IP}). */
+  maxSocketsPerIp?: number;
 }
 
 export type TvAck = { ok: true; screens: number } | { ok: false; error: string };
 
 interface TvSocketData {
+  /** The client IP, as Express would read it behind the proxy. */
+  ip: string;
   roomCode?: string;
   resume?: string;
 }
@@ -89,6 +96,8 @@ export class TvHub {
   readonly pairings: TvPairings;
   private readonly ns: Namespace;
   private readonly pairBuckets = new Map<string, TokenBucket>();
+  /** IP → open TV sockets. */
+  private readonly socketsOfIp = new Map<string, number>();
   private readonly stopObserving: () => void;
 
   constructor(
@@ -97,6 +106,16 @@ export class TvHub {
   ) {
     this.pairings = options.pairings ?? new TvPairings();
     this.ns = io.of(TV_NAMESPACE);
+    const maxSockets = options.maxSocketsPerIp ?? MAX_TV_SOCKETS_PER_IP;
+    // A flood of anonymous sockets from one IP stops here, before any code is made.
+    this.ns.use((socket, next) => {
+      const ip = socketClientIp(socket.handshake);
+      const open = this.socketsOfIp.get(ip) ?? 0;
+      if (open >= maxSockets) return next(new Error(TV_BUSY_ERROR));
+      // Counted once connected (onConnection): a socket that drops before that never sees 'disconnect'.
+      (socket.data as TvSocketData).ip = ip;
+      next();
+    });
     this.ns.on('connection', (socket) => this.onConnection(socket));
     this.stopObserving = gameEngine.subscribe({
       stateChange: (party) => this.onStateChange(party),
@@ -156,6 +175,7 @@ export class TvHub {
 
   private onConnection(socket: Socket): void {
     const data = socket.data as TvSocketData;
+    this.socketsOfIp.set(data.ip, (this.socketsOfIp.get(data.ip) ?? 0) + 1);
     const resume = socket.handshake.auth?.resume;
     const ref = this.pairings.resume(resume);
     const party = ref ? partyStore.get(ref.roomCode) : undefined;
@@ -177,13 +197,16 @@ export class TvHub {
       reply({ ok: this.offerCode(socket) });
     });
     socket.on('disconnect', () => {
+      const left = (this.socketsOfIp.get(data.ip) ?? 1) - 1;
+      if (left > 0) this.socketsOfIp.set(data.ip, left);
+      else this.socketsOfIp.delete(data.ip);
       this.pairings.dropSocket(socket.id);
       if (data.roomCode) this.announceScreens(data.roomCode);
     });
   }
 
   private offerCode(socket: Socket): boolean {
-    const issued = this.pairings.issue(socket.id);
+    const issued = this.pairings.issue(socket.id, (socket.data as TvSocketData).ip);
     if (!issued) {
       socket.emit('tv:busy', { error: TV_BUSY_ERROR });
       return false;

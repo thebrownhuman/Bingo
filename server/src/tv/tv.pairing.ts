@@ -19,6 +19,8 @@ export const TV_CODE_LENGTH = 8;
 export const TV_CODE_TTL_MS = 5 * 60_000;
 /** Codes waiting at once, across every TV: a cap on what anonymous sockets can make the server hold. */
 export const MAX_PENDING_CODES = 5_000;
+/** Codes waiting at once from one IP, so one client can't fill {@link MAX_PENDING_CODES} for everyone. */
+export const MAX_CODES_PER_IP = 10;
 
 export interface TvRoomRef {
   roomCode: string;
@@ -27,6 +29,7 @@ export interface TvRoomRef {
 
 interface PendingCode {
   socketId: string;
+  ip: string;
   expiresAt: number;
 }
 
@@ -42,26 +45,34 @@ export class TvPairings {
   private readonly codes = new Map<string, PendingCode>();
   /** socket id → its waiting code, so each TV holds at most one. */
   private readonly codeOfSocket = new Map<string, string>();
+  /** IP → codes it has waiting. */
+  private readonly codesOfIp = new Map<string, number>();
   private readonly resumes = new Map<string, TvRoomRef>();
 
   constructor(
     private readonly ttlMs = TV_CODE_TTL_MS,
     private readonly now: () => number = Date.now,
+    private readonly maxPerIp = MAX_CODES_PER_IP,
   ) {}
 
-  /** A fresh code for this TV socket (its previous one, if any, stops working). Null when too many are waiting. */
-  issue(socketId: string): { code: string; expiresAt: number } | null {
+  /**
+   * A fresh code for this TV socket (its previous one, if any, stops working).
+   * Null when too many are waiting, in all or from this IP.
+   */
+  issue(socketId: string, ip = ''): { code: string; expiresAt: number } | null {
     this.dropSocket(socketId);
     this.sweep();
     if (this.codes.size >= MAX_PENDING_CODES) return null;
+    if ((this.codesOfIp.get(ip) ?? 0) >= this.maxPerIp) return null;
     let code = '';
     do {
       code = '';
       for (let i = 0; i < TV_CODE_LENGTH; i++) code += TV_CODE_ALPHABET[randomInt(TV_CODE_ALPHABET.length)];
     } while (this.codes.has(code));
     const expiresAt = this.now() + this.ttlMs;
-    this.codes.set(code, { socketId, expiresAt });
+    this.codes.set(code, { socketId, ip, expiresAt });
     this.codeOfSocket.set(socketId, code);
+    this.codesOfIp.set(ip, (this.codesOfIp.get(ip) ?? 0) + 1);
     return { code, expiresAt };
   }
 
@@ -71,21 +82,20 @@ export class TvPairings {
     if (!code) return null;
     const pending = this.codes.get(code);
     if (!pending) return null;
-    this.codes.delete(code);
-    this.codeOfSocket.delete(pending.socketId);
+    this.remove(code, pending);
     return pending.expiresAt > this.now() ? pending.socketId : null;
   }
 
   /** The TV socket went away, or was paired: its waiting code stops working. */
   dropSocket(socketId: string): void {
     const code = this.codeOfSocket.get(socketId);
-    if (code === undefined) return;
-    this.codeOfSocket.delete(socketId);
-    this.codes.delete(code);
+    const pending = code === undefined ? undefined : this.codes.get(code);
+    if (code === undefined || !pending) return;
+    this.remove(code, pending);
   }
 
-  pendingCount(): number {
-    return this.codes.size;
+  pendingCount(ip?: string): number {
+    return ip === undefined ? this.codes.size : (this.codesOfIp.get(ip) ?? 0);
   }
 
   /** A token that brings a TV back to this room after a dropped connection. */
@@ -112,10 +122,15 @@ export class TvPairings {
   private sweep(): void {
     const at = this.now();
     for (const [code, pending] of this.codes) {
-      if (pending.expiresAt <= at) {
-        this.codes.delete(code);
-        this.codeOfSocket.delete(pending.socketId);
-      }
+      if (pending.expiresAt <= at) this.remove(code, pending);
     }
+  }
+
+  private remove(code: string, pending: PendingCode): void {
+    this.codes.delete(code);
+    this.codeOfSocket.delete(pending.socketId);
+    const left = (this.codesOfIp.get(pending.ip) ?? 1) - 1;
+    if (left > 0) this.codesOfIp.set(pending.ip, left);
+    else this.codesOfIp.delete(pending.ip);
   }
 }
