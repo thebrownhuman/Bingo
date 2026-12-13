@@ -90,3 +90,37 @@ test('a party that does not come back after a restart sends everyone to the lobb
     expect(await stillTagged(p.page), `${p.name}'s page was not reloaded`).toBe(true);
   }
 });
+
+test('a series score survives a server restart', async ({ players }) => {
+  const all = await players(2);
+  const [ava, ben] = all;
+  await gatherParty(ava, [ben]);
+  const series = ava.page.getByRole('group', { name: 'Series' }).filter({ visible: true });
+  await series.getByRole('button', { name: 'Best of 3' }).click();
+  await expect(series.getByRole('button', { name: 'Best of 3' })).toHaveAttribute('aria-pressed', 'true');
+
+  // Ava wins game 1 of the series, and the host goes back to setup.
+  const rig = rigFrom(await setupBoard(ava.page));
+  await markReady(ava.page);
+  await arrange(ben.page, rig.blocked);
+  await markReady(ben.page);
+  await startGame(ava, all);
+  await playCalls(all, rig.calls);
+  await expect(overHeading(ava.page)).toHaveText('You win!');
+  await ava.page.getByRole('button', { name: 'Play again' }).click();
+  await expect(series.getByRole('button', { name: 'Off' })).toBeDisabled();
+  for (const p of all) await tagPage(p.page);
+
+  await restartServer();
+
+  // The score and the lock come back with the room.
+  const chip = (page: Page) => page.locator('.js-series-chip').filter({ visible: true });
+  for (const p of all) {
+    await expect(chip(p.page)).toHaveAttribute('aria-label', /^Best of 3 series, first to 2 wins\. (Ava|You) 1, (Ben|You) 0\./, {
+      timeout: 20_000,
+    });
+    expect(await stillTagged(p.page), `${p.name}'s page was not reloaded`).toBe(true);
+  }
+  await expect(series.getByRole('button', { name: 'Best of 3' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(series.getByRole('button', { name: 'Off' })).toBeDisabled();
+});

@@ -7,6 +7,7 @@ vi.mock('../db/userStore', () => ({
 import { DEFAULT_TIMING, configureTiming, gameEngine } from '../game/game.engine';
 import { partyStore } from './party.store';
 import { parseRoomSnapshot, ROOM_SNAPSHOT_VERSION, snapshotBody } from './room.snapshot';
+import { MAX_SERIES_SCORES, recordSeriesGame } from './series';
 import { PartyState } from '../types';
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
@@ -425,5 +426,100 @@ describe('room snapshot: room settings', () => {
     const turnEndsAt = gameEngine.toPublicState(restored, 'ann').turnEndsAt;
     expect(turnEndsAt).not.toBeNull();
     expect(turnEndsAt! - Date.now()).toBe(15_000);
+  });
+});
+
+describe('room snapshot: series', () => {
+  const WINS = Array.from({ length: 25 }, (_, i) => i + 1);
+  const LOSES = (() => {
+    const blockers = new Map([[0, 22], [6, 23], [18, 24], [24, 25]]);
+    let next = 1;
+    return Array.from({ length: 25 }, (_, i) => blockers.get(i) ?? next++);
+  })();
+
+  /** Dan hosts Eve in a best of 3; Dan wins the first game. Back in setup. */
+  function seriesRoom(): PartyState {
+    const party = gameEngine.createParty('dan', 'Dan', 'admin');
+    gameEngine.joinParty(party.roomCode, 'eve', 'Eve', 'player');
+    gameEngine.updateSettings(party.roomCode, 'dan', { series: 'bo3' });
+    gameEngine.setLayout(party.roomCode, 'dan', WINS);
+    gameEngine.setLayout(party.roomCode, 'eve', LOSES);
+    for (const id of ['dan', 'eve']) gameEngine.setReady(party.roomCode, id);
+    gameEngine.startGame(party.roomCode, 'dan');
+    for (let n = 1; party.status === 'in_progress'; n++) gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+    gameEngine.restartGame(party.roomCode, 'dan');
+    return party;
+  }
+
+  type File = { room: { series?: Record<string, unknown> } & Record<string, unknown> };
+
+  it('keeps the score across a restart, including people who left', () => {
+    const party = seriesRoom();
+    gameEngine.leaveParty(party.roomCode, 'eve');
+    const parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.series).toEqual(party.series);
+    const table = gameEngine.toPublicState(parsed.party, 'dan').series!;
+    expect(table.scores.map((s) => [s.userId, s.points, s.left])).toEqual([['dan', 1, false], ['eve', 0, true]]);
+  });
+
+  it('keeps a won series and its champions', () => {
+    const party = seriesRoom();
+    party.series!.scores[0].points = 2;
+    party.series!.games = 2;
+    party.series!.championUserIds = ['dan'];
+    const parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
+    expect(parsed.ok && parsed.party.series?.championUserIds).toEqual(['dan']);
+  });
+
+  it('restores a room whose series met more than the table holds', () => {
+    const party = seriesRoom();
+    const seated = [party.players.get('dan')!, party.players.get('eve')!];
+    // 70 drop-ins who each win a game and leave on 1 point, below the target.
+    for (let i = 0; i < 70; i++) {
+      const leaver = { ...seated[1], userId: `drop-${i}`, displayName: `Drop ${i}` };
+      recordSeriesGame(party.series!, [...seated, leaver], [leaver.userId]);
+    }
+    expect(party.series!.scores.length).toBeLessThanOrEqual(MAX_SERIES_SCORES);
+    const parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.series).toEqual(party.series);
+    expect(parsed.party.series!.scores.map((s) => s.userId)).toEqual(expect.arrayContaining(['dan', 'eve']));
+  });
+
+  it('writes nothing when series play is off, and reads a file without it as off', () => {
+    const party = gameEngine.createParty('dan', 'Dan', 'admin');
+    expect('series' in snapshotBody(party)).toBe(false);
+    const parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
+    expect(parsed.ok && (parsed.party.series ?? null)).toBeNull();
+  });
+
+  it('rejects a series that does not add up', () => {
+    const party = seriesRoom();
+    const bad: ((s: Record<string, unknown>) => void)[] = [
+      (s) => (s.bestOf = 4),
+      (s) => (s.games = -1),
+      (s) => (s.scores = 'x'),
+      (s) => ((s.scores as Record<string, unknown>[])[0].points = 5),
+      (s) => ((s.scores as Record<string, unknown>[])[0].guest = true),
+      (s) => ((s.scores as Record<string, unknown>[])[1].userId = 'dan'),
+      (s) => (s.championUserIds = ['eve']),
+      (s) => (s.championUserIds = ['nobody']),
+      (s) => {
+        // Dan at the target but not crowned.
+        (s.scores as Record<string, unknown>[])[0].points = 2;
+        s.games = 2;
+      },
+    ];
+    for (const change of bad) {
+      const file = fileFor(party) as File;
+      change(file.room.series!);
+      expect(parseRoomSnapshot(file, party.roomCode).ok).toBe(false);
+    }
+    const file = fileFor(party) as File;
+    (file.room as Record<string, unknown>).series = null;
+    expect(parseRoomSnapshot(file, party.roomCode).ok).toBe(false);
   });
 });

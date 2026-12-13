@@ -3,12 +3,16 @@ import {
   BOT_SPEEDS,
   BotSpeed,
   DEFAULT_ROOM_SETTINGS,
+  PublicSeries,
   RoomSettings,
+  SERIES_SETTINGS,
+  SeriesSetting,
   TURN_SECONDS_OPTIONS,
   TurnSeconds,
 } from '../../core/models';
 import { SocketService } from '../../core/socket.service';
 import { IconComponent } from '../../ui/icon.component';
+import { SeriesChipComponent, canChangeSeries, seriesSettingLabel, seriesSettingOf } from '../series/series.component';
 import { ToastService } from '../../ui/toast.service';
 
 const BOT_SPEED_LABELS: Record<BotSpeed, string> = { relaxed: 'Relaxed', normal: 'Normal', fast: 'Fast' };
@@ -37,7 +41,7 @@ let nextId = 0;
  */
 @Component({
   selector: 'app-room-settings',
-  imports: [IconComponent],
+  imports: [IconComponent, SeriesChipComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="card card--flat rs" [attr.aria-labelledby]="id + '-h'">
@@ -64,12 +68,26 @@ let nextId = 0;
             }
           </div>
         </div>
+        <div class="rs__field">
+          <span class="rs__label" [id]="id + '-series'">Series</span>
+          <div class="seg" role="group" [attr.aria-labelledby]="id + '-series'" [attr.aria-describedby]="seriesLocked() ? id + '-series-lock' : null">
+            @for (o of seriesOptions; track o) {
+              <button type="button" class="js-series" [attr.data-series]="o" [attr.aria-pressed]="seriesNow() === o"
+                      [attr.aria-label]="seriesLabelOf(o)" [disabled]="pending() || seriesLocked()" (click)="pick({ series: o })">{{ seriesShort(o) }}</button>
+            }
+          </div>
+          @if (seriesLocked()) {<p class="sm muted js-series-locked" [id]="id + '-series-lock'">Locked until this series is won.</p>}
+        </div>
         <p class="sm muted">When time runs out, we call a number for that player.</p>
       } @else {
         <dl class="rs__list">
           <div><dt>Turn time</dt><dd class="js-turn-ro">{{ current().turnSeconds }} seconds</dd></div>
           <div><dt>Bot speed</dt><dd class="js-bots-ro">{{ label(current().botSpeed) }}</dd></div>
+          <div><dt>Series</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
         </dl>
+      }
+      @if (series(); as s) {
+        @if (s.games > 0) {<div class="rs__score"><app-series-chip [series]="s" [meId]="meId()" /></div>}
       }
     </section>
   `,
@@ -83,6 +101,7 @@ let nextId = 0;
     .rs__list{display:flex;flex-direction:column;gap:6px;margin:0}
     .rs__list div{display:flex;justify-content:space-between;gap:12px}
     .rs__list dd{margin:0;font-weight:700}
+    .rs__score{display:flex;min-width:0}
     @container app (min-width:880px){:host(.rs--mobile){display:none}}
   `,
 })
@@ -95,6 +114,9 @@ export class RoomSettingsComponent {
   readonly settings = input<RoomSettings | undefined>(undefined);
   /** The host in setup. Everyone else gets read-only text. */
   readonly canEdit = input(false);
+  /** The room's series, or null / missing when off. */
+  readonly series = input<PublicSeries | null | undefined>(null);
+  readonly meId = input<string | null>(null);
 
   protected readonly id = `rs-${nextId++}`;
   protected readonly turnOptions = TURN_SECONDS_OPTIONS;
@@ -102,10 +124,22 @@ export class RoomSettingsComponent {
   protected readonly label = botSpeedLabel;
   protected readonly current = computed(() => this.settings() ?? DEFAULT_ROOM_SETTINGS);
   protected readonly pending = signal(false);
+  protected readonly seriesOptions = SERIES_SETTINGS;
+  protected readonly seriesNow = computed(() => seriesSettingOf(this.series()));
+  /** Mid-series: the server refuses a change until the series is won. */
+  protected readonly seriesLocked = computed(() => !canChangeSeries(this.series()));
+  protected readonly seriesLabelOf = seriesSettingLabel;
 
-  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed }): Promise<void> {
+  protected seriesShort(setting: SeriesSetting): string {
+    return setting === 'off' ? 'Off' : setting === 'bo3' ? 'Bo3' : 'Bo5';
+  }
+
+  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; series?: SeriesSetting }): Promise<void> {
     const now = this.current();
-    const unchanged = (patch.turnSeconds ?? now.turnSeconds) === now.turnSeconds && (patch.botSpeed ?? now.botSpeed) === now.botSpeed;
+    const unchanged =
+      (patch.turnSeconds ?? now.turnSeconds) === now.turnSeconds &&
+      (patch.botSpeed ?? now.botSpeed) === now.botSpeed &&
+      (patch.series ?? this.seriesNow()) === this.seriesNow();
     if (unchanged || this.pending()) return;
     this.pending.set(true);
     try {

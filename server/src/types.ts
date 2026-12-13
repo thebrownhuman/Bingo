@@ -155,6 +155,38 @@ export interface RoomSettings {
 /** Today's behaviour: a 30 s turn limit and the normal bot pace. */
 export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal' };
 
+/** The host's series choice: one-off games, or a best-of-3 / best-of-5 series across rematches. */
+export type SeriesSetting = 'off' | 'bo3' | 'bo5';
+export const SERIES_SETTINGS: readonly SeriesSetting[] = ['off', 'bo3', 'bo5'];
+
+/** One seat's running series score. Kept when the seat leaves the room (shown greyed out). */
+export interface SeriesScore {
+  userId: string;
+  /** The seat's name when it last played; the live seat name wins while it is still in the room. */
+  displayName: string;
+  /** Games won in this series (a co-win counts 1 for each co-winner). */
+  points: number;
+  guest: boolean;
+  bot: boolean;
+}
+
+/**
+ * A best-of series running across rematches (see party/series.ts). Every
+ * finished game counts: 1 point per winner. The series ends when someone
+ * reaches the majority (2 of 3, 3 of 5); co-winners who reach it on the same
+ * game are co-champions. The finished series (and its crown) stays until the
+ * next game starts, which begins a fresh one of the same length.
+ */
+export interface SeriesState {
+  bestOf: 3 | 5;
+  /** Finished games counted so far. */
+  games: number;
+  /** Everyone who played at least one game of the series, in first-played order. */
+  scores: SeriesScore[];
+  /** Who won the series; empty while it is still under way. */
+  championUserIds: string[];
+}
+
 /** A seat played by a server-side practice bot. */
 export interface BotInfo {
   level: BotLevel;
@@ -276,6 +308,8 @@ export interface PartyState {
   finishedAt: number | null;
   /** The host pressed Wait on the auto-start countdown: no auto-start until the room is next back in setup (Play again, End game). */
   autoStartHeld?: boolean;
+  /** The running best-of series, or missing / null when series play is off. */
+  series?: SeriesState | null;
 }
 
 export interface PublicPlayer {
@@ -295,6 +329,29 @@ export interface PublicPlayer {
   bot: BotInfo | null;
   /** The player's chosen avatar, or null for the default initials disc (always null for bots). */
   avatar: PublicAvatar | null;
+}
+
+/** A row of the series table: a live seat, or someone who left (`left: true`, shown greyed out). */
+export interface PublicSeriesScore {
+  userId: string;
+  displayName: string;
+  points: number;
+  /** No longer playing in this room (left, kicked, or quit the game in progress). Their score stays. */
+  left: boolean;
+  guest: boolean;
+  bot: boolean;
+}
+
+/** The series as every player sees it. See the contract on PublicPartyState. */
+export interface PublicSeries {
+  bestOf: 3 | 5;
+  /** Wins needed to take the series: 2 of 3, 3 of 5. */
+  target: number;
+  games: number;
+  /** Points first, then first-played order. While the series runs, seated players who haven't played yet show at 0. */
+  scores: PublicSeriesScore[];
+  /** Non-empty once the series is won: they wear the crown until the next game starts a new series. */
+  championUserIds: string[];
 }
 
 /**
@@ -374,6 +431,17 @@ export interface PublicPlayer {
  * They stay for Play again and End game. Away players keep the short
  * auto-call delay whatever the limit.
  *
+ * Series (`series`, null when off): the host picks Off, Best of 3 or Best of 5
+ * with the same event, `party:settings` `{ roomCode, series: 'off' | 'bo3' | 'bo5' }`,
+ * only in setup and only between series (before its first game finishes, or
+ * after it is won); mid-series it is refused. Every finished game gives each
+ * winner 1 point (co-winners 1 each); End game counts nothing. The first to
+ * the majority (2 of 3, 3 of 5) wins the series, co-winners who reach it on
+ * the same game are co-champions (`championUserIds`). Players who leave keep
+ * their score (`left: true`); new joiners start at 0; bots count like anyone.
+ * A won series and its crown stay until the next game starts, which begins a
+ * fresh series of the same length. The score survives a server restart.
+ *
  * Calls: `calls` lists every call in order as `{ number, byUserId, auto, at }`.
  * `byUserId` is whose turn it was; `auto: true` means the server picked it (turn timer
  * or away player), so a client can show "auto-called for X". `calledNumbers` is the same
@@ -414,6 +482,8 @@ export interface PublicPartyState {
   autoStartAt: number | null;
   /** The host pressed Wait for this setup round: the host starts by hand. */
   autoStartHeld: boolean;
+  /** The running best-of series, or null when series play is off. See the contract above. */
+  series: PublicSeries | null;
   /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` and `autoStartAt` for clock skew. */
   serverNow: number;
 }
