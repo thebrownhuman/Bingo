@@ -16,6 +16,7 @@ import { PushAlerts } from '../push/push.alerts';
 import { PushAlert, pushService } from '../push/push.service';
 import { startPresenceWatchdog } from './presenceWatchdog';
 import { registerReactionHandlers } from './reactions';
+import { TvHub, TvHubOptions, registerTvHostHandlers } from '../tv/tv.hub';
 import { refreshGodModeGrant, registerGodModeHandlers } from '../godmode/godMode';
 import { onGodModeGranted } from '../godmode/godModeGrants';
 import { pushStore } from '../push/push.store';
@@ -25,6 +26,8 @@ import { INVITE_RATE_ERROR, INVITE_TTL_MS, InviteLimiter, InviteReceivedEvent, i
 const PRESENCE_WATCHDOG_INTERVAL_MS = 1_000;
 
 export interface SocketOptions {
+  /** TV mode: pairing store and rate limits (tests shorten them). */
+  tv?: TvHubOptions;
   /** Defaults to PRESENCE_WATCHDOG_INTERVAL_MS; tests run it faster alongside shortened timeouts. */
   presenceWatchdogIntervalMs?: number;
   /** Where push alerts go; defaults to pushService (a no-op while push is off). Tests pass a spy. */
@@ -171,6 +174,8 @@ function socketsOfUser(io: Server, userId: string, exceptSocketId: string): Auth
 /** Wires every socket event. Returns a function that stops the background presence watchdog. */
 export function registerSocketHandlers(io: Server, options: SocketOptions = {}): () => void {
   const stopWatchdog = startPresenceWatchdog(options.presenceWatchdogIntervalMs ?? PRESENCE_WATCHDOG_INTERVAL_MS);
+  // TV screens: their own read-only namespace (see tv/tv.hub.ts).
+  const tv = new TvHub(io, options.tv);
   // Every change goes out through the engine (publishStateChange), which
   // calls this first and then its observers, the practice bots.
   gameEngine.onStateChange((party) => broadcastState(io, party));
@@ -350,7 +355,15 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         )
       );
 
-    registerReactionHandlers({ io, onActiveSession, userId: user.userId, mayUseRoom: guestMayUse, roomOf });
+    registerReactionHandlers({
+      io,
+      onActiveSession,
+      userId: user.userId,
+      mayUseRoom: guestMayUse,
+      roomOf,
+      onReaction: (event) => tv.reaction(event.roomCode, event),
+    });
+    registerTvHostHandlers({ onActiveSession, userId: user.userId, tv });
     registerGodModeHandlers({
       onActiveSession,
       userId: user.userId,
@@ -879,6 +892,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   });
 
   return () => {
+    tv.stop();
     stopWatchdog();
     stopRevocations();
     stopGodModeGrants();
