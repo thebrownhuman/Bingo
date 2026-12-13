@@ -1,8 +1,8 @@
 import { CallRecord, YourReplay } from './models';
-import { CoachInput, boardAfter, coachTips, fastestFinish, missedLines, replaySteps, shortfall } from './replay';
+import { CoachInput, coachTips, fastestFinish, missedLines, replaySteps, shortfall } from './replay';
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
-const replayOf = (initialLayout: number[], moves: YourReplay['moves'] = []): YourReplay => ({ initialLayout, moves });
+const replayOf = (initialLayout: number[]): YourReplay => ({ initialLayout });
 
 /** Calls of these numbers, taking turns between the ids given (me first by default). */
 function callsOf(numbers: number[], turns: string[] = ['me', 'opp'], auto: number[] = []): CallRecord[] {
@@ -13,24 +13,10 @@ function input(calls: CallRecord[], iWon: boolean, replay = replayOf(IDENTITY)):
   return { replay, calls, meId: 'me', iWon };
 }
 
-describe('replay: boardAfter', () => {
-  it('applies only the swaps made by then', () => {
-    const r = replayOf(IDENTITY, [
-      { a: 0, b: 1, afterCalls: 0 },
-      { a: 2, b: 3, afterCalls: 2 },
-    ]);
-    expect(boardAfter(r, 0).slice(0, 4)).toEqual([2, 1, 3, 4]);
-    expect(boardAfter(r, 1).slice(0, 4)).toEqual([2, 1, 3, 4]);
-    expect(boardAfter(r, 2).slice(0, 4)).toEqual([2, 1, 4, 3]);
-    // The starting board is never changed.
-    expect(r.initialLayout.slice(0, 4)).toEqual([1, 2, 3, 4]);
-  });
-});
-
 describe('replay: replaySteps', () => {
   it('has a starting frame plus one per call, with marks, lines as they form, and the count', () => {
     const calls = callsOf([1, 2, 3, 4, 5, 6]);
-    const steps = replaySteps(replayOf(IDENTITY), calls);
+    const steps = replaySteps(replayOf(IDENTITY), calls, false);
     expect(steps.length).toBe(7);
     expect(steps[0].call).toBeNull();
     expect(steps[0].called).toEqual([]);
@@ -44,15 +30,62 @@ describe('replay: replaySteps', () => {
     expect(steps[6].newLines).toEqual([]);
   });
 
-  it('replays a swapped board exactly: a swap after call 5 shows from frame 5 on', () => {
-    // Cell 4 holds 25 at the start; after call 5 cells 4 and 5 swap, so row 1 becomes 1, 2, 3, 4, 6.
-    const start = [...IDENTITY];
-    [start[4], start[24]] = [start[24], start[4]];
-    const r = replayOf(start, [{ a: 4, b: 5, afterCalls: 5 }]);
-    const steps = replaySteps(r, callsOf([1, 2, 3, 4, 6]));
-    expect(steps[4].lineCount).toBe(0);
-    expect(steps[5].layout[4]).toBe(6);
-    expect(steps[5].lineCount).toBe(1);
+  it('shows the same board on every frame', () => {
+    const final = [...IDENTITY].reverse();
+    const steps = replaySteps(replayOf(final), callsOf([1, 2, 3]), false);
+    expect(steps.every((s) => s.layout.join() === final.join())).toBeTrue();
+  });
+
+  it('a normal win: the fifth line comes on the last call, and every count before it is shown as it was', () => {
+    // Rows 1-3, column 1 on call 17, the anti-diagonal on call 18.
+    const steps = replaySteps(replayOf(IDENTITY), callsOf([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21, 17], ['me']), true);
+    expect(steps[15].lineCount).toBe(3);
+    expect(steps[17].lineCount).toBe(4);
+    expect(steps[18].lineCount).toBe(5);
+    expect(steps[18].lines.length).toBe(5);
+    expect(steps[18].newLines.map((l) => l.cells)).toEqual([[4, 8, 12, 16, 20]]);
+  });
+});
+
+/**
+ * A God mode win: the swap made the board whole after call 20, and the game
+ * ended on call 21, the next call. The replay only has the final board, on
+ * which these calls already make five lines on call 18 (rows 1-3, column 1
+ * on call 17, the anti-diagonal on call 18), then column 2 on call 19. Call
+ * 21 (mine, 19) finishes no line on it, while 18 would finish column 3.
+ */
+const SWAP_WIN = callsOf([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21, 17, 22, 23, 19]);
+
+describe('replay: a board a swap finished (the final board from the first frame)', () => {
+  it('never shows five lines before the call that ended the game', () => {
+    const steps = replaySteps(replayOf(IDENTITY), SWAP_WIN, true);
+    expect(steps.slice(0, -1).every((s) => s.lineCount < 5 && s.lines.length < 5)).toBeTrue();
+    expect(steps[17].lineCount).toBe(4);
+    // Calls 18 to 20 add no line: the board stays at four.
+    for (const k of [18, 19, 20]) {
+      expect(steps[k].lineCount).toBe(4);
+      expect(steps[k].lines.map((l) => l.cells)).toEqual(steps[17].lines.map((l) => l.cells));
+      expect(steps[k].newLines).toEqual([]);
+    }
+    // The last call brings them all: BINGO there and only there.
+    const last = steps[21];
+    expect(last.lineCount).toBe(5);
+    expect(last.lines.length).toBe(6);
+    expect(last.newLines.length).toBe(2);
+  });
+
+  it('without the win, never five lines, even on the last frame', () => {
+    const steps = replaySteps(replayOf(IDENTITY), SWAP_WIN, false);
+    expect(steps.every((s) => s.lineCount < 5)).toBeTrue();
+  });
+
+  it('the coach says nothing the game contradicts: no miss on the winning call, no earlier finish', () => {
+    const won = input(SWAP_WIN, true);
+    // My call 21 finished no line on this board, but the board already had five: no miss there.
+    expect(missedLines(won)).toEqual([]);
+    const tips = coachTips(won);
+    expect(tips).toEqual(['Nice game: none of your calls missed a line you could have finished.']);
+    expect(tips.join(' ')).not.toMatch(/swap|took|fastest/i);
   });
 });
 
@@ -127,8 +160,8 @@ describe('coach: fastestFinish', () => {
   });
 
   it('counts what everyone else called: a game that needed fewer of your own turns', () => {
-    // The opponent called 1..5 and 21..25 (rows 1 and 5) on their turns; I called 7, 8, 9 and so on.
-    const numbers = [7, 1, 8, 2, 9, 3, 12, 4, 13, 5, 14, 21, 17, 22, 18, 23, 19, 24, 6, 25];
+    // The opponent called 1..5 and 21..24 on their turns; I called 7, 8, 9 and so on, to five lines on call 18.
+    const numbers = [7, 1, 8, 2, 9, 3, 12, 4, 13, 5, 14, 21, 17, 22, 18, 23, 19, 24];
     const calls = callsOf(numbers);
     const fastest = fastestFinish(input(calls, false))!;
     expect(fastest).toBeLessThanOrEqual(calls.length);
@@ -167,12 +200,11 @@ describe('coach: coachTips', () => {
     expect(coachTips(input(callsOf(numbers), false)).length).toBeLessThanOrEqual(3);
   });
 
-  it('works from the replayed board after a swap', () => {
-    // Cells 4 and 24 swapped at the start: row 1 is 1,2,3,4,25.
-    const r = replayOf(IDENTITY, [{ a: 4, b: 24, afterCalls: 0 }]);
-    const calls = callsOf([1, 2, 3, 4, 5]);
-    // Call 5 (mine) was 5, now in cell 24: no line; 25 would have finished row 1.
-    expect(missedLines({ replay: r, calls, meId: 'me', iWon: false })).toEqual([{ callNo: 5, called: 5, auto: false, better: 25, lines: 1 }]);
+  it('a win on the last call: "You took" is that call', () => {
+    // My fifth line came on call 18, the last; 16 was the fastest the board allowed.
+    const numbers = [7, 1, 8, 2, 9, 3, 12, 4, 13, 5, 14, 21, 17, 22, 18, 23, 19, 24];
+    const tips = coachTips(input(callsOf(numbers), true));
+    expect(tips).toContain("Fastest you could have finished: 16 calls, with everyone else's calls the same. You took 18.");
   });
 });
 
@@ -181,7 +213,7 @@ describe('replay: a game resumed after a server restart (fromCalls)', () => {
 
   it('starts at the baseline with those calls already marked, and no line counted as new there', () => {
     const calls = callsOf([1, 2, 3, 4, 5, 6, 7]);
-    const steps = replaySteps(resumed(5), calls);
+    const steps = replaySteps(resumed(5), calls, false);
     expect(steps.map((s) => s.callsMade)).toEqual([5, 6, 7]);
     expect(steps[0].call).toBeNull();
     expect(steps[0].called).toEqual([1, 2, 3, 4, 5]);
@@ -191,7 +223,7 @@ describe('replay: a game resumed after a server restart (fromCalls)', () => {
   });
 
   it('a baseline past the calls is clamped to the last call', () => {
-    expect(replaySteps(resumed(99), callsOf([1, 2])).map((s) => s.callsMade)).toEqual([2]);
+    expect(replaySteps(resumed(99), callsOf([1, 2]), false).map((s) => s.callsMade)).toEqual([2]);
   });
 
   it('the coach ignores calls before the baseline', () => {

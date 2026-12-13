@@ -217,13 +217,14 @@ describe('the private swap log', () => {
     expect('yourSwapLog' in gameEngine.toPublicState(party, HOLDER)).toBe(false);
   });
 
-  it('goes with the game: the finished state carries no log (the replay has the moves)', () => {
+  it('goes with the game: the finished state carries no log, and the replay only the final board', () => {
     const party = gameAt({ ann: IDENTITY, bob: NO_LINES }, 'bob');
     gameEngine.swapOwnCells(party, HOLDER, WIN_SWAP.a, WIN_SWAP.b);
     gameEngine.callNumber(party.roomCode, 'bob', 16);
     const own = gameEngine.toPublicState(party, HOLDER);
     expect('yourSwapLog' in own).toBe(false);
-    expect(own.yourReplay?.moves).toEqual([{ ...WIN_SWAP, afterCalls: CALLED.length }]);
+    expect(own.yourReplay).toEqual({ initialLayout: party.players.get(HOLDER)!.layout });
+    expect(JSON.stringify(own)).not.toMatch(/swap|moves|afterCalls/i);
   });
 });
 

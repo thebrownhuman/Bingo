@@ -6,17 +6,13 @@ import { CallRecord, YourReplay } from './models';
  * and a short coach. Pure functions only (unit tested in replay.spec.ts).
  * Everything here comes from your own board (`yourReplay`, sent to you alone
  * once the game is over) and the public call log: never anyone else's board.
+ *
+ * The board is the one you ended with, on every frame. A God mode swap can
+ * finish a board between two calls (the win then counts on the next call), so
+ * that board can show five lines before the call that ended the game. Nothing
+ * here claims five lines before that call: frames show four until then, and
+ * the coach skips what the game's end would contradict.
  */
-
-/** Your board after `callsMade` calls: the starting board with every swap made by then. */
-export function boardAfter(replay: YourReplay, callsMade: number): (number | null)[] {
-  const layout = [...replay.initialLayout];
-  for (const swap of replay.moves ?? []) {
-    if (swap.afterCalls > callsMade) continue;
-    [layout[swap.a], layout[swap.b]] = [layout[swap.b], layout[swap.a]];
-  }
-  return layout;
-}
 
 /** One frame of the replay: the board once `callsMade` calls were made. */
 export interface ReplayStep {
@@ -42,18 +38,20 @@ export function replayStart(replay: YourReplay, calls: readonly unknown[]): numb
 }
 
 /**
- * Every frame of the replay, from the starting board to the last call. The
+ * Every frame of the replay, from before the first call to the last call. The
  * first frame is the board before any call, or after `replayStart` calls
- * (those already marked) for a game resumed after a restart.
+ * (those already marked) for a game resumed after a restart. Five lines show
+ * only on the last frame, and only if you `won`.
  */
-export function replaySteps(replay: YourReplay, calls: readonly CallRecord[]): ReplayStep[] {
+export function replaySteps(replay: YourReplay, calls: readonly CallRecord[], won: boolean): ReplayStep[] {
   const steps: ReplayStep[] = [];
   const start = replayStart(replay, calls);
+  const layout = [...replay.initialLayout];
   let previous: BoardLine[] = [];
   for (let k = start; k <= calls.length; k++) {
-    const layout = boardAfter(replay, k);
     const called = calls.slice(0, k).map((c) => c.number);
-    const lines = completedLines(layout, called);
+    const cap = won && k === calls.length ? Infinity : LINES_TO_WIN - 1;
+    const lines = shownLines(completedLines(layout, called), previous, cap);
     const before = new Set(previous.map(lineKey));
     steps.push({
       callsMade: k,
@@ -67,6 +65,14 @@ export function replaySteps(replay: YourReplay, calls: readonly CallRecord[]): R
     previous = lines;
   }
   return steps;
+}
+
+/** `all` cut to `cap` lines: the ones `shown` already first, then the rest in board order. */
+function shownLines(all: BoardLine[], shown: readonly BoardLine[], cap: number): BoardLine[] {
+  if (all.length <= cap) return all;
+  const keep = new Set(shown.map(lineKey));
+  for (const line of all) if (keep.size < cap) keep.add(lineKey(line));
+  return all.filter((line) => keep.has(lineKey(line)));
 }
 
 function lineKey(line: BoardLine): string {
@@ -99,16 +105,19 @@ export interface MissedLine {
 
 /**
  * Your calls that finished no line while some other number on your board
- * would have, in call order. An auto-call counts too: it was your turn.
+ * would have, in call order. An auto-call counts too: it was your turn. A
+ * call made when the board already shows five lines is never judged: the
+ * game ended on the first call that saw five, so there was nothing to miss.
  */
 export function missedLines(input: CoachInput): MissedLine[] {
   const missed: MissedLine[] = [];
   const start = replayStart(input.replay, input.calls);
+  const layout = input.replay.initialLayout;
   input.calls.forEach((call, i) => {
     if (call.byUserId !== input.meId || i < start) return;
-    const layout = boardAfter(input.replay, i);
     const before = input.calls.slice(0, i).map((c) => c.number);
     const base = lineCount(layout, before);
+    if (base >= LINES_TO_WIN) return;
     if (lineCount(layout, [...before, call.number]) > base) return;
     const calledSet = new Set(before);
     let best: { n: number; gain: number } | null = null;
@@ -141,7 +150,7 @@ export interface Shortfall {
 export function shortfall(input: CoachInput): Shortfall | null {
   if (input.iWon) return null;
   const total = input.calls.length;
-  const layout = boardAfter(input.replay, total);
+  const layout = input.replay.initialLayout;
   if (layout.some((n) => n === null)) return null;
   const called = input.calls.map((c) => c.number);
   const lines = lineCount(layout, called);
@@ -150,7 +159,7 @@ export function shortfall(input: CoachInput): Shortfall | null {
   const start = replayStart(input.replay, input.calls);
   let reachedOnCall = lines > 0 ? start : 0;
   for (let k = total; k > start; k--) {
-    if (lineCount(boardAfter(input.replay, k - 1), called.slice(0, k - 1)) < lines) {
+    if (lineCount(layout, called.slice(0, k - 1)) < lines) {
       reachedOnCall = k;
       break;
     }
@@ -188,15 +197,19 @@ const FIVE_LINE_SETS: number[][] = (() => {
 /**
  * The fewest calls this game could have taken you to five lines, had you
  * picked your own numbers best and everyone else called exactly what they
- * did: the first call k where some five lines of your starting board need
- * no more of your own numbers than the turns you had in the first k calls.
- * Null if even that would not have finished within this game's calls.
+ * did: the first call k where some five lines of your board need no more of
+ * your own numbers than the turns you had in the first k calls. Null if even
+ * that would not have finished within this game's calls, and null for a board
+ * that shows five lines before the last call (the game ended later than that,
+ * so any "fastest" would contradict it).
  */
 export function fastestFinish(input: CoachInput): number | null {
   // A replay that starts mid-game has no starting board to work from.
   if (replayStart(input.replay, input.calls) > 0) return null;
   const layout = input.replay.initialLayout;
   if (layout.length !== 25 || layout.some((n) => n === null)) return null;
+  const beforeLast = input.calls.slice(0, -1).map((c) => c.number);
+  if (input.calls.length && lineCount(layout, beforeLast) >= LINES_TO_WIN) return null;
   const theirs = new Set<number>();
   let myTurns = 0;
   for (let k = 1; k <= input.calls.length; k++) {
@@ -212,13 +225,15 @@ export function fastestFinish(input: CoachInput): number | null {
   return null;
 }
 
-/** The call on which you got your fifth line, or null. */
+/**
+ * The call on which you got your fifth line, or null: the last call, when you
+ * won with five lines (the game ends on the first call that sees five). Never
+ * earlier, even where the board shows five lines sooner.
+ */
 function finishedOnCall(input: CoachInput): number | null {
-  for (let k = Math.max(1, replayStart(input.replay, input.calls)); k <= input.calls.length; k++) {
-    const called = input.calls.slice(0, k).map((c) => c.number);
-    if (lineCount(boardAfter(input.replay, k), called) >= LINES_TO_WIN) return k;
-  }
-  return null;
+  if (!input.iWon || !input.calls.length) return null;
+  const called = input.calls.map((c) => c.number);
+  return lineCount(input.replay.initialLayout, called) >= LINES_TO_WIN ? input.calls.length : null;
 }
 
 const LINE_WORDS = ['no lines', 'a line', 'two lines', 'three lines', 'four lines', 'five lines'];

@@ -14,7 +14,7 @@ export interface HowItEndedData {
   calls: CallRecord[];
   winnerUserIds: string[];
   meId: string | null;
-  /** Your own board's history (`yourReplay`); null from an older server, which replays the final board. */
+  /** Your own board as it ended (`yourReplay`); null when the server sent none, which replays `yourLayout`. */
   replay: YourReplay | null;
   /** The final board, used when there is no history. */
   yourLayout: (number | null)[];
@@ -139,11 +139,12 @@ export class HowItEndedComponent {
   readonly linesToWin = LINES_TO_WIN;
 
   private readonly replay: YourReplay = this.data.replay ?? { initialLayout: [...this.data.yourLayout] };
-  readonly steps: ReplayStep[] = replaySteps(this.replay, this.data.calls);
+  private readonly iWon = this.data.meId !== null && this.data.winnerUserIds.includes(this.data.meId);
+  readonly steps: ReplayStep[] = replaySteps(this.replay, this.data.calls, this.iWon);
   /** Calls made before the replay starts: more than 0 only for a game resumed after a server restart. */
   readonly start = replayStart(this.replay, this.data.calls);
   readonly lastIndex = signal(this.steps.length - 1);
-  /** Starts on the board as the game began; Next or Play moves through the calls. */
+  /** Starts before the first call; Next or Play moves through the calls. */
   readonly index = signal(0);
   readonly playing = signal(false);
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -152,7 +153,7 @@ export class HowItEndedComponent {
   readonly isLast = computed(() => this.index() === this.lastIndex());
   readonly tips = computed(() =>
     this.data.meId
-      ? coachTips({ replay: this.replay, calls: this.data.calls, meId: this.data.meId, iWon: this.data.winnerUserIds.includes(this.data.meId) })
+      ? coachTips({ replay: this.replay, calls: this.data.calls, meId: this.data.meId, iWon: this.iWon })
       : [],
   );
 

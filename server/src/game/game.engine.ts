@@ -1,4 +1,4 @@
-import { BotLevel, LayoutHistory, LayoutSwap, PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
+import { BotLevel, LayoutHistory, PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
 import { partyStore } from '../party/party.store';
 import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import { userStore } from '../db/userStore';
@@ -280,14 +280,14 @@ export interface YourSuggestion {
 
 /**
  * Per-recipient only, never shared: once a game is over, the recipient's own
- * board as it started and each swap they made (cell indexes, and how many
- * calls had been made then), so their replay shows the board exactly. Every
- * other player's board stays private.
+ * board for "How it ended". Every other player's board stays private.
  */
 export interface YourReplay {
+  /**
+   * The board as the game ended, shown from the replay's first frame. God
+   * mode swaps never show: the replay plays as if this was the board all game.
+   */
   initialLayout: (number | null)[];
-  /** Only when there were any, so a board nobody changed looks like any other. */
-  moves?: LayoutSwap[];
   /**
    * Only when above 0: the replay starts after this many calls, where a game
    * restored after a server restart resumed (the board before is unknown).
@@ -1346,9 +1346,9 @@ export const gameEngine = {
     const player = party.players.get(userId);
     if (!player || player.quit) throw new GameError('You are not in this game.');
     const layout = player.layout;
-    // For the player's own replay and swap log only (see `yourReplay` and
-    // `yourSwapLog` in toPublicState). A game restored from a snapshot
-    // started its history at the restore.
+    // For the player's own swap log only (see `yourSwapLog` in
+    // toPublicState; the replay shows the final board). A game restored
+    // from a snapshot started its history at the restore.
     player.layoutHistory ??= startedHistory(layout, party.calls.length);
     player.layoutHistory.swaps.push({ a, b, afterCalls: party.calls.length });
     [layout[a], layout[b]] = [layout[b], layout[a]];
@@ -1433,14 +1433,14 @@ export const gameEngine = {
     const swapLog = swaps?.length ? { yourSwapLog: swapLogOf(you!.layoutHistory!) } : {};
     // ...and suggestions only when that holder switched them on.
     const suggestion = holder && you!.godSuggestOn === true && suggestFor ? { yourSuggestion: suggestFor(party, forUserId) } : {};
-    // Your own board's history, once the game is over: for "How it ended".
-    // Never anyone else's, and never to a bot (it has no use for it).
+    // Your own board as it ended, once the game is over: for "How it ended".
+    // No swaps, even your own. Never anyone else's, and never to a bot (it
+    // has no use for it).
     const history = party.status === 'finished' && you && !isBotSeat(you) ? you.layoutHistory : undefined;
     const replay = history
       ? {
           yourReplay: {
-            initialLayout: [...history.initial],
-            ...(history.swaps.length ? { moves: history.swaps.map((sw) => ({ ...sw })) } : {}),
+            initialLayout: [...you!.layout],
             ...(history.fromCalls ? { fromCalls: history.fromCalls } : {}),
           },
         }
@@ -1563,8 +1563,8 @@ export const gameEngine = {
       player.disconnectedAt = player.away ? null : now;
       if (!player.away && !player.quit) this.startDisconnectGrace(party.roomCode, player.userId, timing.restoreGraceMs, broadcast);
     }
-    // Swaps are never saved (they are secret), so a restored game's replay
-    // starts from the board as it was saved.
+    // Swaps are never saved (they are secret), so a restored game's swap log
+    // starts from the board as it was saved, and its replay at that call.
     if (party.status !== 'setup') {
       for (const player of party.players.values()) player.layoutHistory ??= startedHistory(player.layout, party.calls.length);
     }

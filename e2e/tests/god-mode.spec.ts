@@ -149,6 +149,7 @@ test('God mode: granted by an admin, used only in a game, unseen by the others',
   // Switch it off so a tap calls again, then the next call ends the game.
   await ava.page.getByRole('menuitemcheckbox', { name: 'God mode' }).click();
   await expect(ava.page.locator('.gm-hint')).toHaveCount(0);
+  const finalBoard = (await gameBoard(ava.page).locator('.cell').allInnerTexts()).map((t) => t.trim());
   const caller = await turnHolder([ava, ben]);
   await callNumber(caller, rig.spare[0], [ava, ben]);
 
@@ -164,6 +165,29 @@ test('God mode: granted by an admin, used only in a game, unseen by the others',
   // Nothing on the results screen, for either player.
   await expect(gameOptions(ava.page)).toHaveCount(0);
   await expect(ava.page.locator('main')).not.toContainText(/god mode|swap/i);
+
+  // Ava's "How it ended" plays her final board from the first frame, as if it
+  // never changed, and shows BINGO only on the call that ended the game.
+  await ava.page.getByRole('button', { name: 'How it ended' }).click();
+  const replay = ava.page.getByRole('dialog', { name: 'How it ended' });
+  const total = rig.calls.length + 1;
+  await expect(replay.locator('.js-step')).toHaveText('Your board at the start');
+  await expect(replay.locator('.board .cell')).toHaveText(finalBoard);
+  await replay.getByRole('button', { name: 'Next call' }).click();
+  await ava.page.keyboard.press('End');
+  await expect(replay.locator('.js-step')).toHaveText(`Call ${total} of ${total}`);
+  // (Next is disabled on the last frame, so it lost focus: buttons from here.)
+  await replay.getByRole('button', { name: 'Previous call' }).click();
+  // The swaps made five lines after this call; the replay still shows four here.
+  await expect(replay.locator('.js-step')).toHaveText(`Call ${total - 1} of ${total}`);
+  await expect(replay.locator('.board .cell')).toHaveText(finalBoard);
+  await expect(replay.locator('.js-lines')).toHaveText('4 of 5 lines');
+  await expect(replay.locator('.letter.is-on')).toHaveCount(4);
+  await replay.getByRole('button', { name: 'Next call' }).click();
+  await expect(replay.locator('.js-step')).toHaveText(`Call ${total} of ${total}`);
+  await expect(replay.locator('.js-lines')).toHaveText('5 of 5 lines');
+  await expect(replay.locator('.js-end')).toContainText('You got BINGO.');
+  await expect(replay).not.toContainText(/swap|god mode|you took/i);
 });
 
 test('God mode suggestions: the holder sees what to call, the other player sees no trace', async ({ players, newGuest }, testInfo) => {

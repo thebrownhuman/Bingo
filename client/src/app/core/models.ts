@@ -114,18 +114,10 @@ export interface YourSwap {
   afterCalls: number;
 }
 
-/** One swap of two cells (indexes 0-24) on your own board, after `afterCalls` calls. */
-export interface ReplaySwap {
-  a: number;
-  b: number;
-  afterCalls: number;
-}
-
-/** Your own board through one game: where it started and each swap since. */
+/** Your own board for "How it ended", once the game is over. */
 export interface YourReplay {
+  /** Your board as the game ended; the replay shows it from the first frame. */
   initialLayout: (number | null)[];
-  /** Your own swaps, if you made any (the server leaves it out otherwise). */
-  moves?: ReplaySwap[];
   /**
    * Only for a game resumed after a server restart: calls made before the
    * restart, whose board is unknown. The replay starts after them.

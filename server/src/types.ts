@@ -265,11 +265,12 @@ export interface PlayerState {
   hintCache?: { calls: number; number: number; reason: string };
   /**
    * This game's board as it started, plus every swap the seat's holder made
-   * (see `swapOwnCells`), so "How it ended" can replay the board exactly.
-   * Server-only and secret like `godModeOn`: sent to this player alone
-   * (`yourReplay` once the game is over, `yourSwapLog` while a God mode
-   * holder plays it), never in public state, snapshots or history. Set when a
-   * game starts, dropped when the room goes back to setup.
+   * (see `swapOwnCells`), for the holder's own swap log (`yourSwapLog`,
+   * sent to this player alone while a God mode holder plays it). "How it
+   * ended" never shows swaps: `yourReplay` is the final board, plus
+   * `fromCalls` from here. Server-only and secret like `godModeOn`: never in
+   * public state, snapshots or history. Set when a game starts, dropped when
+   * the room goes back to setup.
    */
   layoutHistory?: LayoutHistory;
 }

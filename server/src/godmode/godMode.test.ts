@@ -732,7 +732,7 @@ describe('suggestions', () => {
 });
 
 describe('"How it ended": your own board history', () => {
-  it('reaches only its owner, only once the game is over, swaps included; nobody else ever hears of them', async () => {
+  it('reaches only its owner, only once the game is over, as the final board: no swaps in it, and nobody else ever hears of them', async () => {
     const host = await connect('host');
     const holder = await connect('p');
     powers.add(holder.userId);
@@ -748,14 +748,12 @@ describe('"How it ended": your own board history', () => {
     await waitUntil(() => [host, holder].every((c) => c.latest()?.status === 'finished'), 'finished');
     expect(holder.latest()!.winnerUserIds).toEqual([holder.userId]);
 
-    const mine = holder.latest()!.yourReplay;
-    expect(mine).toEqual({
-      initialLayout: IDENTITY,
-      moves: [
-        { a: 0, b: 1, afterCalls: CALLED.length },
-        { ...WIN_SWAP, afterCalls: CALLED.length },
-      ],
-    });
+    // The replay shows the board as it ended from the first frame: no swaps, not even for the holder.
+    const final = [...IDENTITY];
+    for (const { a, b } of [{ a: 0, b: 1 }, WIN_SWAP]) [final[a], final[b]] = [final[b], final[a]];
+    expect(holder.latest()!.yourLayout).toEqual(final);
+    expect(holder.latest()!.yourReplay).toEqual({ initialLayout: final });
+    expect(JSON.stringify(holder.latest())).not.toMatch(/swap|moves|afterCalls/i);
     expect(host.latest()!.yourReplay).toEqual({ initialLayout: hostBoard });
     // No state before the end carried it, for anyone.
     for (const c of [host, holder]) expect(c.states.filter((s) => s.status !== 'finished').every((s) => !('yourReplay' in s))).toBe(true);

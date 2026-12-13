@@ -9,9 +9,9 @@ import { partyStore } from '../party/party.store';
 import { ROOM_SNAPSHOT_VERSION, parseRoomSnapshot, snapshotBody } from '../party/room.snapshot';
 import { PartyState } from '../types';
 
-// "How it ended": each player gets their own board's history (the board as
-// the game started, plus their own swaps) once the game is over, and nobody
-// ever gets anyone else's.
+// "How it ended": each player gets their own board once the game is over,
+// as it ended, and nobody ever gets anyone else's. A swap never shows: the
+// replay plays the final board from the first call.
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
 const REVERSED = [...IDENTITY].reverse();
@@ -36,13 +36,6 @@ function playOut(party: PartyState): void {
     if (party.calledNumbers.includes(n)) continue;
     gameEngine.callNumber(party.roomCode, currentTurn(party), n);
   }
-}
-
-/** The board a replay shows after every swap: the initial layout with each swap applied. */
-function replayed(initial: (number | null)[], swaps: { a: number; b: number }[]): (number | null)[] {
-  const layout = [...initial];
-  for (const { a, b } of swaps) [layout[a], layout[b]] = [layout[b], layout[a]];
-  return layout;
 }
 
 beforeEach(() => {
@@ -79,7 +72,7 @@ describe('your own board history (yourReplay)', () => {
     expect(JSON.stringify(bob)).not.toContain(JSON.stringify(IDENTITY));
   });
 
-  it('records each swap with the number of calls made before it, so the board replays exactly', () => {
+  it('after swaps: replays the final board from the first frame, with no swaps in it', () => {
     const party = startedParty({ ann: IDENTITY, bob: REVERSED });
     gameEngine.swapOwnCells(party, 'bob', 0, 24);
     gameEngine.callNumber(party.roomCode, currentTurn(party), 7);
@@ -92,8 +85,10 @@ describe('your own board history (yourReplay)', () => {
 
     playOut(party);
     const bob = gameEngine.toPublicState(party, 'bob');
-    expect(bob.yourReplay!.initialLayout).toEqual(REVERSED);
-    expect(replayed(bob.yourReplay!.initialLayout, bob.yourReplay!.moves!)).toEqual(bob.yourLayout);
+    expect(bob.yourLayout).not.toEqual(REVERSED);
+    expect(bob.yourReplay).toEqual({ initialLayout: bob.yourLayout });
+    // Nothing in Bob's own state says he swapped: no moves, no swap log.
+    expect(JSON.stringify(bob)).not.toMatch(/swap|moves|afterCalls/i);
     // Ann never swapped and never hears of Bob's swaps.
     const ann = gameEngine.toPublicState(party, 'ann');
     expect(ann.yourReplay).toEqual({ initialLayout: IDENTITY });
@@ -102,7 +97,7 @@ describe('your own board history (yourReplay)', () => {
     expect(JSON.stringify(ann)).not.toMatch(/swap|moves/i);
   });
 
-  it('records a winning swap too', () => {
+  it('a winning swap: the replay shows the final board too', () => {
     const party = startedParty({ ann: IDENTITY, bob: REVERSED });
     // Ann (IDENTITY) gets four lines from these, Bob (REVERSED) four too; nobody wins yet.
     for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 22, 24]) {
@@ -116,8 +111,9 @@ describe('your own board history (yourReplay)', () => {
     gameEngine.callNumber(party.roomCode, currentTurn(party), 16);
     expect(party.winnerUserIds).toEqual(['ann']);
     const ann = gameEngine.toPublicState(party, 'ann');
-    expect(ann.yourReplay!.moves!).toEqual([{ a: 21, b: 24, afterCalls: 19 }]);
-    expect(replayed(ann.yourReplay!.initialLayout, ann.yourReplay!.moves!)).toEqual(ann.yourLayout);
+    expect(ann.yourReplay).toEqual({ initialLayout: ann.yourLayout });
+    expect(ann.yourLayout[21]).toBe(25);
+    expect(JSON.stringify(ann)).not.toMatch(/swap|moves|afterCalls/i);
   });
 
   it('copies: changing what was sent never changes the server copy', () => {
@@ -126,7 +122,7 @@ describe('your own board history (yourReplay)', () => {
     playOut(party);
     const sent = gameEngine.toPublicState(party, 'ann').yourReplay!;
     sent.initialLayout[0] = 99;
-    sent.moves![0].a = 9;
+    expect(party.players.get('ann')!.layout[0]).toBe(2);
     expect(party.players.get('ann')!.layoutHistory).toEqual({ initial: IDENTITY, swaps: [{ a: 0, b: 1, afterCalls: 0 }] });
   });
 
@@ -161,7 +157,7 @@ describe('your own board history (yourReplay)', () => {
     expect('yourReplay' in gameEngine.toPublicState(party, 'bob')).toBe(false);
   });
 
-  it('is never written to a snapshot; a restored game replays from the saved board', () => {
+  it('is never written to a snapshot; a restored game replays its final board from the restore', () => {
     const party = startedParty({ ann: IDENTITY, bob: REVERSED });
     gameEngine.swapOwnCells(party, 'bob', 0, 24);
     gameEngine.callNumber(party.roomCode, currentTurn(party), 5);
@@ -186,8 +182,6 @@ describe('your own board history (yourReplay)', () => {
     playOut(restored);
     expect(restored.status).toBe('finished');
     const bob = gameEngine.toPublicState(restored, 'bob').yourReplay!;
-    expect(bob.fromCalls).toBe(1);
-    expect(bob.moves).toEqual([{ a: 1, b: 2, afterCalls: 1 }]);
-    expect(replayed(bob.initialLayout, bob.moves!)).toEqual(restored.players.get('bob')!.layout);
+    expect(bob).toEqual({ initialLayout: restored.players.get('bob')!.layout, fromCalls: 1 });
   });
 });
