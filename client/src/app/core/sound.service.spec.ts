@@ -136,6 +136,7 @@ describe('SoundService', () => {
       svc.lineCompleted();
       svc.win();
       svc.lose();
+      svc.tick();
     };
     svc.setMuted(true);
     all();

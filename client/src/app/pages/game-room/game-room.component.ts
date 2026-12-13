@@ -47,6 +47,9 @@ import { SeriesChipComponent } from '../../components/series/series.component';
 import { InviteOnlineComponent } from '../../components/invite-online/invite-online.component';
 import { GodModeBridge } from '../../components/god-mode/god-mode.bridge';
 import { GodModeComponent } from '../../components/god-mode/god-mode.component';
+import { EdgeEffects } from '../../components/edge-effects/edge-effects';
+import { GameFxComponent } from '../../components/edge-effects/game-fx.component';
+import { BROWSER_WINDOW } from '../../core/browser-window';
 import { joinNames } from '../../components/shared/names';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -120,6 +123,7 @@ function andList(items: string[]): string {
     IconComponent,
     ProgressComponent,
     InviteOnlineComponent,
+    GameFxComponent,
     SeriesChipComponent,
   ],
   host: { style: 'display:contents' },
@@ -357,7 +361,8 @@ function andList(items: string[]): string {
           }
         }
         @case ('in_progress') {
-          <main class="main game">
+          <main class="main game" [attr.data-fx]="fx.level()" [attr.data-clock]="fx.clockWarm() ? 'warm' : null">
+            <app-game-fx [oneAway]="fx.oneAway()?.numbers ?? null" [on]="fx.level() !== 'off'" />
             <div class="game__side">
               <app-turn-banner
                 [isMyTurn]="isMyTurn()"
@@ -393,7 +398,8 @@ function andList(items: string[]): string {
                 @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null"
                   [winPercent]="suggestion()?.winPercent ?? null" [swapTip]="!!suggestion()?.swap && gm.on" />}
               </div>
-              <section class="board-wrap" [class.is-frozen]="frozen()" aria-label="Your board">
+              <section class="board-wrap" [class.is-frozen]="frozen()" [class.fx-one-away]="!!fx.oneAway()"
+                       [attr.data-one-away]="fx.oneAway() ? 'true' : 'false'" aria-label="Your board">
                 <div class="board" role="grid" [attr.aria-label]="boardLabel()">
                   @for (row of gameRows(); track $index) {
                     <div role="row">
@@ -412,6 +418,9 @@ function andList(items: string[]): string {
                             [class.is-tip]="c.tip"
                             [class.is-avoid]="c.avoid"
                             [class.is-swap-tip]="c.swapTip"
+                            [class.is-near]="fx.nearCells().has(c.index)"
+                            [class.is-key]="fx.keyCells().has(c.index)"
+                            [class.is-spark]="fx.sparkCells().has(c.index)"
                             [attr.aria-label]="c.label"
                             [attr.aria-disabled]="c.kind === 'open' || godOn() ? null : 'true'"
                             [attr.aria-pressed]="godOn() ? c.picked : null"
@@ -437,6 +446,7 @@ function andList(items: string[]): string {
               [adminUserId]="s.adminUserId"
               [meId]="meId()"
               [currentTurnUserId]="s.currentTurnUserId"
+              [hot]="fx.hotIds()"
               (open)="openPlayers()"
             />
           </main>
@@ -669,6 +679,15 @@ export class GameRoomComponent implements OnInit {
     return Math.max(0, (deadline - this.now()) / 1000);
   });
 
+  /** One away, rival close, the warm clock and line sparkles (see EdgeEffects). */
+  readonly fx = new EdgeEffects({
+    state: this.state,
+    meId: this.meId,
+    myClock: computed(() => this.isMyTurn() && !this.hasQuit() && this.pendingNumber() === null),
+    secondsLeft: this.secondsLeft,
+  });
+  private readonly browser = inject(BROWSER_WINDOW);
+
   /** Last host seen for this room, so a host hand-off can be announced. */
   private lastHost: { roomCode: string; adminUserId: string; players: PublicPlayer[] } | null = null;
   /** The last "Room update" toast, so a host hand-over can replace it with one fuller toast. */
@@ -815,7 +834,8 @@ export class GameRoomComponent implements OnInit {
       if (this.yourTurnSoundTimer) clearTimeout(this.yourTurnSoundTimer);
       this.yourTurnSoundTimer = setTimeout(() => {
         this.yourTurnSoundTimer = null;
-        this.sound.yourTurn();
+        // Only when the game is on screen: a chime from a background tab is noise (push alerts cover that).
+        if (this.browser.document.visibilityState !== 'hidden') this.sound.yourTurn();
       }, 300);
     }
   }
