@@ -295,27 +295,37 @@ describe('command line (main)', () => {
 });
 
 describe('as a process, with the compiled app code', () => {
-  // A stand-in for /app: dist/auth compiled from the real sources, and the
-  // server's node_modules (bcryptjs), so appPasswordTools loads exactly what
-  // the production image has.
+  // A stand-in for /app: the auth code compiled from the real sources where
+  // the build puts it (dist/server/src/auth, since the build also compiles
+  // ../shared), and the server's node_modules (bcryptjs), so
+  // appPasswordTools loads exactly what the production image has.
   let appDir: string;
+  const apps: string[] = [];
 
-  beforeAll(() => {
-    appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-reset-app-'));
-    const authOut = path.join(appDir, 'dist', 'auth');
+  function makeApp(authDir: string): string {
+    const app = fs.mkdtempSync(path.join(os.tmpdir(), 'bingo-reset-app-'));
+    apps.push(app);
+    const authOut = path.join(app, authDir);
     fs.mkdirSync(authOut, { recursive: true });
     for (const name of ['passwordRules', 'passwordHasher']) {
       const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'auth', `${name}.ts`), 'utf8');
       const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
       fs.writeFileSync(path.join(authOut, `${name}.js`), js);
     }
-    fs.writeFileSync(path.join(appDir, 'package.json'), '{"name":"app","private":true}');
-    fs.symlinkSync(path.join(__dirname, '..', 'node_modules'), path.join(appDir, 'node_modules'), 'junction');
+    fs.writeFileSync(path.join(app, 'package.json'), '{"name":"app","private":true}');
+    fs.symlinkSync(path.join(__dirname, '..', 'node_modules'), path.join(app, 'node_modules'), 'junction');
+    return app;
+  }
+
+  beforeAll(() => {
+    appDir = makeApp(path.join('dist', 'server', 'src', 'auth'));
   });
 
   afterAll(() => {
-    fs.unlinkSync(path.join(appDir, 'node_modules'));
-    fs.rmSync(appDir, { recursive: true, force: true });
+    for (const app of apps) {
+      fs.unlinkSync(path.join(app, 'node_modules'));
+      fs.rmSync(app, { recursive: true, force: true });
+    }
   });
 
   const node = (args: string[], input: string) =>
@@ -337,6 +347,17 @@ describe('as a process, with the compiled app code', () => {
 
   it('refuses a short password with the app wording and exit 1', () => {
     const result = node(['reset', 'alka'], 'too short\n');
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe(PASSWORD_TOO_SHORT_MESSAGE);
+  });
+
+  it('still works against an image built before shared/ (dist/auth), e.g. after a rollback', () => {
+    const oldApp = makeApp(path.join('dist', 'auth'));
+    const result = spawnSync(process.execPath, [SCRIPT, 'reset', 'alka'], {
+      input: 'too short\n',
+      encoding: 'utf8',
+      env: { ...process.env, BINGO_PLAYERS_DIR: dir, BINGO_APP_DIR: oldApp },
+    });
     expect(result.status).toBe(1);
     expect(result.stderr.trim()).toBe(PASSWORD_TOO_SHORT_MESSAGE);
   });

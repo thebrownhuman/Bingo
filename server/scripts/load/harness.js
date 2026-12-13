@@ -25,7 +25,8 @@ const path = require('path');
 const v8 = require('v8');
 const { monitorEventLoopDelay, performance } = require('perf_hooks');
 
-const DIST = path.join(__dirname, '..', '..', 'dist');
+// The compiled server: dist/server/src (the build also compiles ../shared into dist/shared).
+const DIST = path.join(__dirname, '..', '..', 'dist', 'server', 'src');
 const PORT = Number(process.env.PORT) || 3200;
 const METRICS_PORT = Number(process.env.METRICS_PORT) || PORT + 1;
 const TRACK_TIMERS = process.env.LOAD_TRACK_TIMERS !== '0';

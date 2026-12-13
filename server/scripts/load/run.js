@@ -40,7 +40,7 @@ const { io } = require('socket.io-client');
 const { Hist } = require('./hist');
 
 const SERVER_DIR = path.join(__dirname, '..', '..');
-const DIST = path.join(SERVER_DIR, 'dist');
+const DIST = path.join(SERVER_DIR, 'dist', 'server', 'src'); // the build also compiles ../shared
 const SOCKET_PATH = '/bingo/socket.io';
 const RATE_LIMIT_ERROR = 'Too many requests. Slow down.';
 

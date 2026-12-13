@@ -15,9 +15,10 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { DATA_DIR } from '../dataDir';
 import { isDay } from './daily.calendar';
 
-const DEFAULT_FILE = path.join(__dirname, '..', '..', 'data', 'daily.json');
+const DEFAULT_FILE = path.join(DATA_DIR, 'daily.json');
 const FILE_VERSION = 1;
 
 /**

@@ -195,6 +195,31 @@ They can move to `shared/` later, file by file.
 - the client builds with a throwaway import of `@bingo/shared` in a lazy route;
 - the Docker images build from the root context.
 
+### 2.4a What the move PR did beyond the plan
+
+The survey above was taken before series, daily, replay-coach and fair hints
+merged. Those added engine dependencies, so the move (branch
+`feature/shared-engine`) also:
+
+- moved `party/series.ts`, `daily/daily.calendar.ts` and `daily/daily.seed.ts`
+  (pure; the engine, snapshots and bots import them), with their tests;
+- added two more ports beside `setGameRecorder`: `setSeatAvatarSource` (the
+  engine read avatars from `profile/game.result`, which reads the user store) and
+  `setDailySecretSource` in `bot.service.ts` (the daily secret comes from
+  `process.env` through `node:crypto`). The server installs all three in
+  `server/src/game/engine.ports.ts`, imported by the `game.engine`, `bot.service`
+  and `bot.inprocess` re-exports, so no server path runs the engine without them;
+- replaced the data folder `path.join(__dirname, '..', '..', 'data')` in five
+  stores with `server/src/dataDir.ts`, which finds the folder holding
+  `package.json`. The build now lands in `dist/server/src/…`, so counting up from
+  `__dirname` would have pointed production at `dist/server/data` instead of the
+  `/app/data` volume. `scripts/reset-password.js` and the load-test scripts
+  follow the new `dist/` layout (the reset tool still reads older images);
+- read index-signature fields with brackets (`value['role']`) in the snapshot
+  and settings parsers, because the client compiles shared code with
+  `noPropertyAccessFromIndexSignature`. `shared/tsconfig.json` uses the client's
+  strict flags, so `tsc -p shared` catches that.
+
 ### 2.5 Offline bots in the browser, on top of the move
 
 The browser runs the **same singletons** the server runs: `gameEngine`,
