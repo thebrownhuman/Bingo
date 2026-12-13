@@ -202,6 +202,34 @@ export interface BotDriver {
 }
 let botDriver: BotDriver | null = null;
 
+/**
+ * The daily challenge (server/src/daily) hears its rooms' games start and
+ * end. Registered by the daily service, so the engine never imports it.
+ */
+export interface DailyHooks {
+  /** A daily room's game just started (before it is broadcast): may turn `party.daily.ranked` off. */
+  started(party: PartyState): void;
+  /** It ended: 'finished' with winners, or 'left' (the player quit, or the room closed mid-game). */
+  ended(party: PartyState, how: 'finished' | 'left'): void;
+}
+let dailyHooks: DailyHooks | null = null;
+
+export function setDailyHooks(hooks: DailyHooks | null): void {
+  dailyHooks = hooks;
+}
+
+/** Host controls a daily room doesn't have: its seats, settings and single game are fixed. */
+export const DAILY_LOCKED_ERROR = "The daily challenge is the same for everyone, so that can't be changed here.";
+
+function refuseInDaily(party: PartyState): void {
+  if (party.daily) throw new GameError(DAILY_LOCKED_ERROR);
+}
+
+function tellDaily(label: string, fn: (hooks: DailyHooks) => void): void {
+  const hooks = dailyHooks;
+  if (hooks) callSafely(`daily ${label}`, () => fn(hooks));
+}
+
 /** Runs one listener; a listener that throws never stops the others or the engine. */
 function callSafely(label: string, fn: () => void): void {
   try {
@@ -563,6 +591,7 @@ export const gameEngine = {
    */
   addBot(roomCode: string, requesterUserId: string, level: BotLevel): { party: PartyState; botUserId: string } {
     const party = this.requireParty(roomCode);
+    refuseInDaily(party);
     if (!isHost(party, requesterUserId)) throw new GameError(BOT_HOST_ONLY_ERROR);
     if (party.status !== 'setup') throw new GameError(BOT_SETUP_ONLY_ERROR);
     if (!isBotLevel(level)) throw new GameError(BOT_LEVEL_ERROR);
@@ -582,6 +611,31 @@ export const gameEngine = {
   },
 
   /**
+   * The daily service seats one of the day's bots in a daily room it just
+   * made (`party.daily` set, room in setup). Same as `addBot`, without the
+   * host-controls lock: the seat goes on `party.daily.bots` before a bot is
+   * attached, so the bot service can find its seeded board. Returns its id.
+   */
+  seatDailyBot(party: PartyState, seat: number, level: BotLevel, displayName: string): string {
+    const daily = party.daily;
+    if (!daily || party.status !== 'setup') throw new GameError(BOT_SETUP_ONLY_ERROR);
+    if (party.players.size >= party.maxPlayers) throw new GameError(BOT_ROOM_FULL_ERROR);
+    if (!botDriver) throw new GameError(BOT_UNAVAILABLE_ERROR);
+    botDriver.assertCapacity();
+    const botUserId = newBotId();
+    this.joinParty(party.roomCode, botUserId, displayName, 'player', { bot: level });
+    daily.bots.push({ userId: botUserId, seat, level });
+    try {
+      botDriver.attach(party.roomCode, botUserId, level);
+    } catch (err) {
+      party.players.delete(botUserId);
+      daily.bots = daily.bots.filter((b) => b.userId !== botUserId);
+      throw err;
+    }
+    return botUserId;
+  },
+
+  /**
    * The host changes the room settings (turn limit, bot pace, series), in setup only.
    * The series can only change between series (see party/series.ts); a new
    * choice starts a fresh series, or turns series play off.
@@ -591,6 +645,7 @@ export const gameEngine = {
    */
   updateSettings(roomCode: string, requesterUserId: string, patch: unknown): PartyState {
     const party = this.requireParty(roomCode);
+    refuseInDaily(party);
     if (!isHost(party, requesterUserId)) throw new GameError(SETTINGS_HOST_ONLY_ERROR);
     if (party.status !== 'setup') throw new GameError(SETTINGS_SETUP_ONLY_ERROR);
     const input = typeof patch === 'object' && patch !== null && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
@@ -717,7 +772,8 @@ export const gameEngine = {
     this.clearAutoStart(party.roomCode);
     // The first game after a won series starts a fresh one of the same length: the crown comes off here.
     if (party.series && isSeriesOver(party.series)) party.series = newSeries(seriesSettingOf(party.series));
-    party.turnOrder = shuffle([...party.players.keys()]);
+    // A daily plays in the day's turn order, the same for everyone.
+    party.turnOrder = party.daily ? party.daily.order.filter((id) => party.players.has(id)) : shuffle([...party.players.keys()]);
     party.currentTurnIndex = 0;
     party.status = 'in_progress';
     // The swap power and suggestions start off in every game (see godmode/godMode.ts).
@@ -726,6 +782,7 @@ export const gameEngine = {
       delete player.godSuggestOn;
     }
     this.scheduleTurnTimer(party);
+    if (party.daily) tellDaily('start', (h) => h.started(party));
     return party;
   },
 
@@ -804,6 +861,7 @@ export const gameEngine = {
   restartGame(roomCode: string, requesterUserId: string): PartyState {
     const party = this.requireParty(roomCode);
     if (party.status !== 'finished') throw new GameError('Game is not finished yet.');
+    refuseInDaily(party);
     if (!isHost(party, requesterUserId)) throw new GameError('Only the admin can start a new game.');
 
     this.resetToSetup(party, 'restart');
@@ -820,6 +878,7 @@ export const gameEngine = {
   endGame(roomCode: string, requesterUserId: string): PartyState {
     const party = this.requireParty(roomCode);
     if (party.status !== 'in_progress') throw new GameError('There is no game in progress to end.');
+    refuseInDaily(party);
     if (!isHost(party, requesterUserId)) throw new GameError('Only the host can end the game.');
 
     this.resetToSetup(party, 'ended');
@@ -939,6 +998,7 @@ export const gameEngine = {
    */
   kickPlayer(roomCode: string, requesterUserId: string, targetUserId: string): PartyState {
     const party = this.requireParty(roomCode);
+    refuseInDaily(party);
     if (!isHost(party, requesterUserId)) throw new GameError('Only the host can remove players.');
     if (targetUserId === requesterUserId) throw new GameError('You cannot kick yourself.');
     const player = this.requirePlayer(party, targetUserId);
@@ -1064,6 +1124,7 @@ export const gameEngine = {
     this.clearAbandonTimer(party.roomCode);
     this.recordGameHistory(party);
     this.recordSeries(party);
+    if (party.daily) tellDaily('finish', (h) => h.ended(party, 'finished'));
   },
 
   /** Counts a finished game towards the room's series, and tells `onSeriesEnded` listeners when it decides it. */
@@ -1135,6 +1196,7 @@ export const gameEngine = {
   closeParty(party: PartyState, closedBy: ClosedBy | null = null): void {
     // Idempotent: several paths (host hand-off, timers, the TTL sweep) can reach here for the same party.
     if (partyStore.get(party.roomCode) !== party) return;
+    if (party.daily && party.status === 'in_progress') tellDaily('close', (h) => h.ended(party, 'left'));
     this.clearTurnTimer(party.roomCode);
     this.clearAbandonTimer(party.roomCode);
     this.clearAutoStart(party.roomCode);
@@ -1150,6 +1212,8 @@ export const gameEngine = {
    */
   forceQuit(party: PartyState, userId: string): void {
     const player = this.requirePlayer(party, userId);
+    // Leaving a daily mid-game uses up the attempt: told before the room closes.
+    if (party.daily && party.status === 'in_progress' && userId === party.daily.playerId) tellDaily('quit', (h) => h.ended(party, 'left'));
     player.quit = true;
     player.away = false; // away means "still in the game"; a quitter isn't
     const turnUserBefore = party.turnOrder[party.currentTurnIndex];
@@ -1338,6 +1402,7 @@ export const gameEngine = {
       autoStartHeld: party.autoStartHeld === true,
       series: publicSeries(party.series, party.players),
       serverNow: Date.now(),
+      ...(party.daily ? { daily: { day: party.daily.day, number: party.daily.number, ranked: party.daily.ranked } } : {}),
       yourLayout: you ? you.layout : emptyLayout(),
       ...godMode,
       ...suggestion,

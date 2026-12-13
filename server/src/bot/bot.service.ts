@@ -24,7 +24,9 @@ import { partyStore } from '../party/party.store';
 import { BotLevel } from '../types';
 import { PRODUCT_THINK_MS } from './bot.agent';
 import { InProcessHub } from './bot.inprocess';
-import { BotPool, BotPoolMetrics } from './bot.pool';
+import { AcquireOptions, BotPool, BotPoolMetrics } from './bot.pool';
+import { dailyBotCall, dailyPlan } from '../daily/daily.seed';
+import { dailySecret } from '../daily/daily.secret';
 
 /** Most bots playing at once on this server (product decision: 50 on the NUC). */
 export const BOT_POOL_CAP = 50;
@@ -34,6 +36,22 @@ export interface BotServiceOptions {
   thinkMs?: readonly [number, number];
   seed?: number;
   log?: (message: string) => void;
+}
+
+/**
+ * A daily challenge seat plays the day's seeded board and calls from the
+ * day's seeded streams (see daily.seed.ts); any other seat plays as usual.
+ */
+function dailyBot(roomCode: string, userId: string): Partial<AcquireOptions> {
+  const daily = partyStore.get(roomCode)?.daily;
+  const seat = daily?.bots.find((b) => b.userId === userId);
+  if (!daily || !seat) return {};
+  const plan = dailyPlan(daily.day, dailySecret()).bots.find((b) => b.seat === seat.seat);
+  if (!plan) return {};
+  return {
+    layout: plan.layout,
+    chooser: (view, selfId) => dailyBotCall(view, selfId, seat.level, daily.seed, seat.seat),
+  };
 }
 
 export class BotService {
@@ -71,7 +89,7 @@ export class BotService {
     this.removeDriver = gameEngine.setBotDriver({
       assertCapacity: () => this.pool.assertCapacity(),
       attach: (roomCode: string, userId: string, level: BotLevel) => {
-        this.pool.acquire(roomCode, { seat: this.hub.seat(roomCode, userId, level), level });
+        this.pool.acquire(roomCode, { seat: this.hub.seat(roomCode, userId, level), level, ...dailyBot(roomCode, userId) });
       },
       isPlaying: (roomCode: string, userId: string) => this.pool.hasSeat(roomCode, userId),
     });
