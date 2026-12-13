@@ -31,6 +31,7 @@ fs.mkdirSync(path.join(dataDir, 'players'), { recursive: true });
 process.env.BINGO_PLAYERS_DIR = path.join(dataDir, 'players');
 process.env.BINGO_ROOMS_DIR = path.join(dataDir, 'rooms');
 process.env.BINGO_AVATARS_DIR = path.join(dataDir, 'avatars');
+process.env.BINGO_DAILY_FILE = path.join(dataDir, 'daily.json');
 // Every browser signs in from 127.0.0.1, several parties at once across the
 // test workers: lift the per-IP cap on password checks well clear of that.
 process.env.PASSWORD_JOBS_PER_IP ??= '1000';

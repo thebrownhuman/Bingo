@@ -78,6 +78,20 @@ export class AuthService {
     this.store({ token: result.token, user: result.user });
   }
 
+  /**
+   * Today's daily challenge as a guest (never ranked): the server makes the
+   * room and a guest pass for it. Resolves with the room code.
+   */
+  async startDailyAsGuest(displayName: string): Promise<string> {
+    const deviceId = getOrCreateDeviceId(safeLocalStorage());
+    const result = await firstValueFrom(
+      this.http.post<StoredAuth & { roomCode: string }>(`${serverUrl()}/api/daily/guest`, { displayName, deviceId })
+    );
+    if (!result?.token || result.user?.guest !== true || typeof result.roomCode !== 'string') throw new Error('Unexpected guest pass reply.');
+    this.store({ token: result.token, user: result.user });
+    return result.roomCode;
+  }
+
   logout(): void {
     // Best effort, in the background: this device stops getting this account's
     // push alerts. Loaded on demand, so the first bundle stays small.

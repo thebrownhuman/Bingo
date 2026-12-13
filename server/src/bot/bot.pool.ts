@@ -60,6 +60,8 @@ export interface AcquireOptions {
   level: Level;
   displayName?: string;
   chooser?: Chooser;
+  /** A fixed board (see BotAgentOptions.layout). */
+  layout?: readonly number[];
 }
 
 export interface BotPoolMetrics {
@@ -127,6 +129,7 @@ export class BotPool {
       displayName: opts.displayName ?? `Bot (${opts.level})`,
       thinkMs: this.options.thinkMs,
       chooser: opts.chooser,
+      layout: opts.layout,
       log: this.options.log,
       onFinished: (_agent, snapshot) => {
         if (!this.autoRelease) return;

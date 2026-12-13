@@ -54,5 +54,11 @@ export const routes: Routes = [
     path: 'lab/lan',
     loadComponent: () => import('./lab/lan/lan-lab.component').then((m) => m.LanLabComponent),
   },
+  // Today's daily challenge as a guest (signed out): a name, then the room.
+  {
+    path: 'daily',
+    canActivate: [guestGuard],
+    loadComponent: () => import('./pages/daily-guest/daily-guest.component').then((m) => m.DailyGuestComponent),
+  },
   { path: '**', redirectTo: 'login' },
 ];

@@ -23,6 +23,7 @@ import { ChipComponent } from '../../ui/chip.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { IconComponent } from '../../ui/icon.component';
 import { GameListComponent, GameStatsComponent } from './game-stats.component';
+import { DailyCardComponent } from '../../components/daily/daily-card.component';
 import { ProfileDialogComponent, ProfileResult, apiErrorMessage } from './profile-dialog.component';
 
 /** Seats a new party starts with on the stepper. */
@@ -43,6 +44,7 @@ export const DEFAULT_SEATS = 6;
     GameListComponent,
     InstallAppComponent,
     ConnectionBannerComponent,
+    DailyCardComponent,
   ],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -85,6 +87,8 @@ export const DEFAULT_SEATS = 6;
           <button type="button" class="btn btn--primary btn--block js-return" (click)="backToParty()"><svg icon="arrow" />{{ r.action }}</button>
         </section>
       }
+
+      <app-daily-card [disabled]="inParty()" />
 
       <section class="card lobby__create" aria-labelledby="ch">
         <h2 class="card__title" id="ch">Host a party</h2>

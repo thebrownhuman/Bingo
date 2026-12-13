@@ -213,7 +213,9 @@ function andList(items: string[]): string {
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' of ' + s.maxPlayers + ' seats filled'" (click)="openPlayers()">
             <svg icon="users" />{{ s.players.length }}/{{ s.maxPlayers }}
           </button>
-          <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
+          @if (!s.daily) {
+            <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
+          }
         } @else {
           @if (s.series; as series) {<app-series-chip [series]="series" [meId]="meId()" />}
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' players'" (click)="openPlayers()">
@@ -227,6 +229,7 @@ function andList(items: string[]): string {
           [rules]="settingsSummary()"
           [hasQuit]="hasQuit()"
           [canAddBot]="canAddBot()"
+          [canInvite]="!s.daily"
           (invite)="openInvite()"
           (addBot)="addBot()"
           (removePlayer)="openPlayers()"
@@ -244,6 +247,7 @@ function andList(items: string[]): string {
           @if (me()?.ready) {
             <main class="main room">
               <section class="room__head">
+                @if (s.daily; as d) {<p class="eyebrow js-daily-room">Daily #{{ d.number }} · {{ d.ranked ? 'Ranked' : 'Practice' }}</p>}
                 <h1 class="h1">{{ roomHeading() }}</h1>
                 <p class="muted">{{ roomSub() }}</p>
                 @if (s.players.length >= minPlayers) {
@@ -274,6 +278,7 @@ function andList(items: string[]): string {
                 />
               </section>
               <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+              @if (!s.daily) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
                   <div class="grow">
@@ -284,6 +289,7 @@ function andList(items: string[]): string {
                   <button type="button" class="icon-btn" aria-label="Show QR code" (click)="openInvite()"><svg icon="qr" /></button>
                 </div>
               </section>
+              }
               <div class="room__acts">
                 @if (s.autoStartAt) {
                   <app-auto-start [roomCode]="s.roomCode" [at]="s.autoStartAt" [isHost]="isHost()" [busy]="busy()" (startNow)="startGame()" />
@@ -301,7 +307,7 @@ function andList(items: string[]): string {
                 <button type="button" class="btn btn--ghost btn--danger-text js-leave" (click)="confirmLeave()">Leave party</button>
               </div>
               <aside class="room__side">
-                <app-room-invite [code]="s.roomCode" />
+                @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
                 <section class="card card--flat" aria-labelledby="mine-h">
                   <div class="row room__mine">
                     <div class="mini" aria-hidden="true">
@@ -349,7 +355,7 @@ function andList(items: string[]): string {
                   />
                 </section>
                 <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
-                <app-room-invite [code]="s.roomCode" />
+                @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
           }
@@ -459,6 +465,8 @@ function andList(items: string[]): string {
             [yourLayout]="s.yourLayout"
             [calledNumbers]="s.calledNumbers"
             [series]="s.series ?? null"
+            [daily]="s.daily ?? null"
+            (dailyPractice)="practiceDaily()"
             (playAgain)="playAgain()"
             (backToLobby)="backToLobby()"
           >
@@ -516,7 +524,7 @@ export class GameRoomComponent implements OnInit {
   readonly state = this.socket.state;
   readonly meId = computed(() => this.auth.user?.userId ?? null);
   /** Whoever hosts this room right now: starts, ends, restarts and removes. */
-  readonly isHost = computed(() => this.meId() !== null && this.meId() === this.state()?.adminUserId);
+  readonly isHost = computed(() => this.meId() !== null && this.meId() === this.state()?.adminUserId && !this.state()?.daily);
   /** Signed in with a guest pass: no lobby to step back to, so no back button. */
   readonly isGuest = computed(() => this.auth.isGuest);
   /** Host in setup with a free seat (a host is never a guest). */
@@ -1030,7 +1038,23 @@ export class GameRoomComponent implements OnInit {
     });
   }
 
+  /** Starts another (unranked) go at today's daily in a fresh room. */
+  practiceDaily(): Promise<void> {
+    return this.withBusy(async () => {
+      const ack = await this.socket.startDaily();
+      const code = ack['roomCode'];
+      if (!ack.ok || typeof code !== 'string') {
+        this.showError(ack.error ?? "Couldn't start the daily.");
+        return;
+      }
+      // Same route, new room: pass through the lobby so this page loads afresh.
+      await this.router.navigateByUrl('/lobby', { skipLocationChange: true });
+      await this.router.navigate(['/room', code]);
+    });
+  }
+
   openInvite(): void {
+    if (this.state()?.daily) return;
     this.invite.openDialog(this.dialogs, this.roomCode);
   }
 

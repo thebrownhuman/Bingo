@@ -392,6 +392,11 @@ test('setup players rows never overlap, with the longest names, as host and play
   for (const [who, p] of [['host', host], ['arranging', arranging]] as const) {
     await p.page.setViewportSize({ width: 320, height: 568 });
     await p.page.getByRole('button', { name: /^Players:/ }).click();
+    // The dialog renders on the next frame and then fades in: measure its rows once they are there and still.
+    await expect(p.page.getByRole('dialog').locator('.plist > li.prow').first()).toBeVisible();
+    await p.page.evaluate(() =>
+      Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))),
+    );
     await expectRowsClear(p.page, `${who} players dialog at 320x568`);
     await p.page.screenshot({ path: testInfo.outputPath(`rows-dialog-${who}-320x568.png`) });
     await p.page.getByRole('button', { name: 'Done' }).click();

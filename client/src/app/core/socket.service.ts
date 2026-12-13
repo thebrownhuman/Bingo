@@ -423,6 +423,13 @@ export class SocketService {
     return ack;
   }
 
+  /** Today's daily challenge: a new room with the day's three bots, left in setup. Ranked on your first one of the day. */
+  async startDaily() {
+    const ack = await this.emitWithAck('party:daily', {});
+    if (ack.ok && typeof ack['roomCode'] === 'string') this.setActiveRoom(ack['roomCode']);
+    return ack;
+  }
+
   /** Host only, in setup. Remove a bot with `kickPlayer`. */
   addBot(roomCode: string, level: BotLevel) {
     return this.emitWithAck('party:addBot', { roomCode, level });

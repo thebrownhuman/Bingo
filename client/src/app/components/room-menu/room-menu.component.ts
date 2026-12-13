@@ -46,7 +46,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
             <svg icon="users"></svg>Your profile
           </button>
         }
-        @if (phase() === 'setup') {
+        @if (phase() === 'setup' && canInvite()) {
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="invite.emit()">
             <svg icon="qr"></svg>Show QR code
           </button>
@@ -184,6 +184,8 @@ export class RoomMenuComponent implements OnInit {
   /** Host in setup with a free seat: "Add a bot…" (the setup cards' Add bot is off screen while a phone arranges). */
   readonly canAddBot = input(false);
 
+  /** False in a daily challenge room: nobody else can join. */
+  readonly canInvite = input(true);
   readonly invite = output<void>();
   readonly removePlayer = output<void>();
   readonly addBot = output<void>();

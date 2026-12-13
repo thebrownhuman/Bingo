@@ -22,6 +22,7 @@ import { startPresenceWatchdog } from './presenceWatchdog';
 import { registerReactionHandlers } from './reactions';
 import { refreshGodModeGrant, registerGodModeHandlers } from '../godmode/godMode';
 import { closeSearchWorkers, setSuggestionReadyListener } from '../godmode/godSuggest';
+import { startDaily } from '../daily/daily.service';
 import { onGodModeGranted } from '../godmode/godModeGrants';
 import { pushStore } from '../push/push.store';
 import { INVITE_RATE_ERROR, INVITE_TTL_MS, InviteLimiter, InviteReceivedEvent, inviteAlert, inviteBlock, pickInviteRecipients } from '../invite/invite.online';
@@ -537,6 +538,35 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       } catch (err) {
         // No bot free (or anything else): don't leave an empty room behind.
         if (created && partyStore.get(created.roomCode) === created) gameEngine.closeParty(created);
+        reattach();
+        ack({ ok: false, error: errorMessage(err) });
+      }
+    });
+
+    /**
+     * Today's daily challenge: a new room with the day's three bots seated,
+     * left in setup for the player to arrange and ready. Ranked if it's the
+     * account's first daily today, otherwise practice (`state.daily.ranked`).
+     * Guests start theirs over HTTP (POST /api/daily/guest).
+     *   emit `party:daily` `{}`  ack `{ ok: true, roomCode, ranked }` | `{ ok: false, error }`
+     */
+    onActiveSession('party:daily', (_payload: unknown, ack) => {
+      if (guestPass) {
+        ack({ ok: false, error: GUEST_CREATE_ERROR });
+        return;
+      }
+      if (!tryTakeBotAction(user.userId)) {
+        ack({ ok: false, error: RATE_LIMIT_ERROR });
+        return;
+      }
+      const reattach = detachFromFinishedParties();
+      try {
+        const party = startDaily({ userId: user.userId, displayName: user.displayName, role: user.role, guest: false });
+        leaveOtherPartyRooms(party.roomCode);
+        socket.join(roomOf(party.roomCode));
+        ack({ ok: true, roomCode: party.roomCode, ranked: party.daily!.ranked });
+        gameEngine.publishStateChange(party);
+      } catch (err) {
         reattach();
         ack({ ok: false, error: errorMessage(err) });
       }
