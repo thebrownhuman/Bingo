@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { SocketService } from '../../core/socket.service';
-import { RoomSettings } from '../../core/models';
+import { PublicSeries, RoomSettings } from '../../core/models';
 import { ToastService } from '../../ui/toast.service';
 import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from './room-settings.component';
 
@@ -22,11 +22,13 @@ describe('RoomSettingsComponent', () => {
     });
   });
 
-  function render(settings: RoomSettings | undefined, canEdit: boolean): void {
+  function render(settings: RoomSettings | undefined, canEdit: boolean, series: PublicSeries | null = null): void {
     fixture = TestBed.createComponent(RoomSettingsComponent);
     fixture.componentRef.setInput('roomCode', 'ABCD');
     fixture.componentRef.setInput('settings', settings);
     fixture.componentRef.setInput('canEdit', canEdit);
+    fixture.componentRef.setInput('series', series);
+    fixture.componentRef.setInput('meId', 'a');
     fixture.detectChanges();
     el = fixture.nativeElement;
   }
@@ -41,7 +43,7 @@ describe('RoomSettingsComponent', () => {
     expect(pressed('.js-turn')).toEqual(['60 s']);
     expect(pressed('.js-bots')).toEqual(['Relaxed']);
     const groups = Array.from(el.querySelectorAll('[role="group"]'));
-    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed']);
+    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed', 'Series']);
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
   });
 
@@ -91,6 +93,62 @@ describe('RoomSettingsComponent', () => {
     const first = el.querySelector('h2')!.id;
     render(undefined, true);
     expect(el.querySelector('h2')!.id).not.toBe(first);
+  });
+
+  describe('series', () => {
+    const DEFAULTS: RoomSettings = { turnSeconds: 30, botSpeed: 'normal' };
+    const row = (userId: string, points: number) => ({ userId, displayName: userId.toUpperCase(), points, left: false, guest: false, bot: false });
+    const bo3 = (games: number, scores: [string, number][], championUserIds: string[] = []): PublicSeries => ({
+      bestOf: 3,
+      target: 2,
+      games,
+      scores: scores.map(([id, pts]) => row(id, pts)),
+      championUserIds,
+    });
+
+    it('offers Off, Bo3 and Bo5 with Off pressed by default', () => {
+      render(DEFAULTS, true);
+      expect(buttons('.js-series').map((b) => b.textContent!.trim())).toEqual(['Off', 'Bo3', 'Bo5']);
+      expect(buttons('.js-series').map((b) => b.getAttribute('aria-label'))).toEqual(['Off', 'Best of 3', 'Best of 5']);
+      expect(pressed('.js-series')).toEqual(['Off']);
+      expect(el.querySelector('.js-series-chip')).toBeNull();
+    });
+
+    it('sends the series pick', () => {
+      render(DEFAULTS, true);
+      buttons('.js-series')[2].click();
+      expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', series: 'bo5' });
+    });
+
+    it('does not resend the series already set', () => {
+      render(DEFAULTS, true, bo3(0, []));
+      expect(pressed('.js-series')).toEqual(['Bo3']);
+      buttons('.js-series')[1].click();
+      expect(socket.emitWithAck).not.toHaveBeenCalled();
+    });
+
+    it('locks mid-series and says why, but the other settings stay open; the score chip shows', () => {
+      render(DEFAULTS, true, bo3(1, [['a', 1], ['b', 0]]));
+      expect(buttons('.js-series').every((b) => b.disabled)).toBeTrue();
+      expect(buttons('.js-turn').some((b) => b.disabled)).toBeFalse();
+      const note = el.querySelector('.js-series-locked')!;
+      expect(note.textContent).toContain('Locked until this series is won');
+      expect(el.querySelector('[role="group"][aria-describedby="' + note.id + '"]')).not.toBeNull();
+      expect(el.querySelector('.js-series-chip')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Bo3 · A 1 – B 0');
+    });
+
+    it('opens again once the series is won', () => {
+      render(DEFAULTS, true, bo3(2, [['a', 2], ['b', 0]], ['a']));
+      expect(buttons('.js-series').some((b) => b.disabled)).toBeFalse();
+      expect(el.querySelector('.js-series-locked')).toBeNull();
+    });
+
+    it('shows everyone else the series as text', () => {
+      render(DEFAULTS, false, { ...bo3(0, []), bestOf: 5, target: 3 });
+      expect(el.querySelector('.js-series-ro')?.textContent?.trim()).toBe('Best of 5');
+      render(DEFAULTS, false);
+      expect(el.querySelector('.js-series-ro')?.textContent?.trim()).toBe('Off');
+    });
   });
 });
 

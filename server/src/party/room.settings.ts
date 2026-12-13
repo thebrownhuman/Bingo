@@ -17,7 +17,7 @@ export const SETTINGS_HOST_ONLY_ERROR = 'Only the host can change room settings.
 export const SETTINGS_SETUP_ONLY_ERROR = 'Room settings are locked once the game starts.';
 export const TURN_SECONDS_ERROR = 'Turn limit must be 15, 30, 60 or 90 seconds.';
 export const BOT_SPEED_ERROR = 'Bot speed must be relaxed, normal or fast.';
-export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit or a bot speed to change.';
+export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed or series to change.';
 
 /** The turn limit the server's base turn timeout (`timing.turnTimeoutMs`) stands for. */
 export const BASE_TURN_SECONDS = 30;
@@ -63,11 +63,12 @@ export function turnTimeoutFor(settings: RoomSettings, baseTimeoutMs: number): n
   return Math.round((baseTimeoutMs * settings.turnSeconds) / BASE_TURN_SECONDS);
 }
 
-/** "Alex set the turn limit to 15 seconds and bot speed to fast." */
-export function describeSettingsChange(hostName: string, before: RoomSettings, after: RoomSettings): string | null {
+/** "Alex set the turn limit to 15 seconds and bot speed to fast." `extra` adds other changes ("the series to best of 3"). */
+export function describeSettingsChange(hostName: string, before: RoomSettings, after: RoomSettings, extra: string[] = []): string | null {
   const parts: string[] = [];
   if (before.turnSeconds !== after.turnSeconds) parts.push(`the turn limit to ${after.turnSeconds} seconds`);
   if (before.botSpeed !== after.botSpeed) parts.push(`bot speed to ${after.botSpeed}`);
+  parts.push(...extra);
   if (parts.length === 0) return null;
   return `${hostName} set ${parts.join(' and ')}.`;
 }
