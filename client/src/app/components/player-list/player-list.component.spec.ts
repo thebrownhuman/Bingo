@@ -220,6 +220,16 @@ describe('PlayersStripComponent', () => {
     buttons[0].click();
     expect(opened).toBe(1);
   });
+
+  it('marks the rows of rivals one line from winning', () => {
+    const fixture = TestBed.createComponent(PlayersStripComponent);
+    fixture.componentRef.setInput('players', players);
+    fixture.componentRef.setInput('hot', [players[2].userId]);
+    fixture.detectChanges();
+    const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button.pl');
+    expect(Array.from(buttons).map((b) => b.classList.contains('is-hot'))).toEqual([false, false, true, false, false]);
+    expect(buttons[2].dataset['hot']).toBe('true');
+  });
 });
 
 describe('PlayersDialogComponent', () => {

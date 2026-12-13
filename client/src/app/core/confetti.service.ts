@@ -1,6 +1,7 @@
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import type { CreateTypes, GlobalOptions, Options } from 'canvas-confetti';
 import { BROWSER_WINDOW } from './browser-window';
+import { EffectsSettingsService } from './effects-settings.service';
 
 /** `confetti.create` from canvas-confetti. */
 export type ConfettiCreate = (canvas: HTMLCanvasElement, options: GlobalOptions) => CreateTypes;
@@ -27,7 +28,7 @@ const COLOR_TOKENS = ['--red', '--mus', '--green', '--p4', '--p5', '--p6'];
  * - `useWorker: false`: by default canvas-confetti draws in a Web Worker made
  *   from a blob: URL, which our CSP (`worker-src 'self'`) blocks. Drawing on
  *   the main thread needs no CSP change.
- * - Reduced motion: nothing is loaded or drawn (and the library is told to
+ * - Reduced motion (system setting, or Effects not on Full): nothing is loaded or drawn (and the library is told to
  *   skip it too, in case the setting changes later).
  * - The returned stop() cancels pending bursts and clears the canvas; call it
  *   when the screen goes away.
@@ -36,6 +37,7 @@ const COLOR_TOKENS = ['--red', '--mus', '--green', '--p4', '--p5', '--p6'];
 export class ConfettiService {
   private readonly browser = inject(BROWSER_WINDOW);
   private readonly load = inject(CONFETTI_LOADER);
+  private readonly effects = inject(EffectsSettingsService);
 
   /** Whether the player asked for less motion. */
   reducedMotion(): boolean {
@@ -46,9 +48,14 @@ export class ConfettiService {
     }
   }
 
-  /** Fires a burst on `canvas`; returns stop(). Never throws. */
+  /** Whether a burst would be drawn: Effects on Full and the system allows motion. */
+  canBurst(): boolean {
+    return this.effects.motion() && !this.reducedMotion();
+  }
+
+  /** Fires a burst on `canvas`; returns stop(). Never throws. Nothing unless {@link canBurst}. */
   celebrate(canvas: HTMLCanvasElement, size: BurstSize): () => void {
-    if (this.reducedMotion()) return () => undefined;
+    if (!this.canBurst()) return () => undefined;
     let stopped = false;
     let fire: CreateTypes | null = null;
     const timers: ReturnType<typeof setTimeout>[] = [];

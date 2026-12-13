@@ -138,7 +138,7 @@ describe('GameRoomComponent', () => {
           useValue: { muted: signal(false), toggleMute() {}, yourTurn() {}, numberCalled() {}, lineCompleted() {}, win() {}, lose() {} },
         },
         { provide: VoiceService, useValue: voice },
-        { provide: ConfettiService, useValue: { celebrate: () => () => undefined } },
+        { provide: ConfettiService, useValue: { canBurst: () => false, celebrate: () => () => undefined } },
         { provide: TvHostService, useValue: { pendingCode: signal(null), screens: () => 0, refresh: async () => undefined } },
       ],
     }).compileComponents();

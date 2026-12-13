@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { AuthService } from './auth.service';
+import { BROWSER_WINDOW } from './browser-window';
 import { HapticsService } from './haptics.service';
 import { PartyStatus, PublicPartyState } from './models';
 import { SocketService } from './socket.service';
@@ -22,7 +23,7 @@ interface Snapshot {
  *
  * - keeps the screen on while you play a game in progress on its screen,
  *   and lets it sleep when the game ends or you leave;
- * - vibrates when your turn comes up and when you win;
+ * - vibrates when your turn comes up (while the tab is on screen) and when you win;
  * - chimes when a player joins the room you are setting up.
  *
  * The other game sounds (number called, your turn, line, win/lose) and the
@@ -36,6 +37,7 @@ export class GameEffectsService {
   private readonly haptics = inject(HapticsService);
   private readonly sound = inject(SoundService);
   private readonly wakeLock = inject(WakeLockService);
+  private readonly browser = inject(BROWSER_WINDOW);
 
   private readonly url = toSignal(
     this.router.events.pipe(
@@ -82,12 +84,21 @@ export class GameEffectsService {
       if (shown.winnerUserIds.includes(myId)) this.haptics.win();
       return;
     }
-    if (next.status === 'in_progress' && next.turnUserId === myId && prev.turnUserId !== myId) {
+    if (next.status === 'in_progress' && next.turnUserId === myId && prev.turnUserId !== myId && this.visible()) {
       this.haptics.yourTurn();
     }
     if (prev.status === 'setup' && next.status === 'setup') {
       const joined = next.playerIds.some((id) => id !== myId && !prev.playerIds.includes(id));
       if (joined) this.sound.playerJoined();
+    }
+  }
+
+  /** The tab is on screen (a buzz for a hidden tab is left to push alerts). */
+  private visible(): boolean {
+    try {
+      return this.browser.document.visibilityState !== 'hidden';
+    } catch {
+      return true;
     }
   }
 }
