@@ -22,6 +22,7 @@ import { startPresenceWatchdog } from './presenceWatchdog';
 import { registerReactionHandlers } from './reactions';
 import { refreshGodModeGrant, registerGodModeHandlers } from '../godmode/godMode';
 import { closeSearchWorkers, setSuggestionReadyListener } from '../godmode/godSuggest';
+import { registerHintHandlers } from '../hints/hints';
 import { startDaily } from '../daily/daily.service';
 import { onGodModeGranted } from '../godmode/godModeGrants';
 import { pushStore } from '../push/push.store';
@@ -377,6 +378,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       );
 
     registerReactionHandlers({ io, onActiveSession, userId: user.userId, mayUseRoom: guestMayUse, roomOf });
+    registerHintHandlers({ onActiveSession, userId: user.userId });
+
     registerGodModeHandlers({
       onActiveSession,
       userId: user.userId,
@@ -489,15 +492,16 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * Host only, in setup: changes the room settings (turn limit, bot pace,
      * series; the series only between series). Unknown values are refused;
      * everyone else hears `party:notice`.
-     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, series? }`  ack `{ ok: true }` | `{ ok: false, error }`
+     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, hints?, series? }`  ack `{ ok: true }` | `{ ok: false, error }`
      */
-    type SettingsPayload = { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown; series?: unknown };
+    type SettingsPayload = { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown; hints?: unknown; series?: unknown };
     onActiveSession('party:settings', (payload: SettingsPayload, ack) => {
       if (refuseGuestHostAction(ack)) return;
       try {
         const party = gameEngine.updateSettings(payload.roomCode as string, user.userId, {
           turnSeconds: payload.turnSeconds,
           botSpeed: payload.botSpeed,
+          hints: payload.hints,
           series: payload.series,
         });
         ack({ ok: true });
@@ -530,6 +534,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       let created: PartyState | null = null;
       try {
         created = gameEngine.createParty(user.userId, user.displayName, user.role, MAX_PLAYERS);
+        // Practice starts with a few hints on (the host can change it); rooms of people start with none.
+        created.settings.hints = 'three';
         gameEngine.addBot(created.roomCode, user.userId, payload.level);
         leaveOtherPartyRooms(created.roomCode);
         socket.join(roomOf(created.roomCode));

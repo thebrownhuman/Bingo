@@ -21,12 +21,22 @@ export const TURN_SECONDS_OPTIONS: readonly TurnSeconds[] = [15, 30, 60, 90];
 export type BotSpeed = 'relaxed' | 'normal' | 'fast';
 export const BOT_SPEEDS: readonly BotSpeed[] = ['relaxed', 'normal', 'fast'];
 
+/**
+ * Fair hints: any player may ask on their own turn, from their own board and
+ * what everyone can see. Off, 3 per game, or unlimited.
+ */
+export type HintsSetting = 'off' | 'three' | 'unlimited';
+export const HINTS_SETTINGS: readonly HintsSetting[] = ['off', 'three', 'unlimited'];
+export const HINTS_PER_GAME = 3;
+
 /** Picked by the host in setup, locked once the game starts, kept for Play again. */
 export interface RoomSettings {
   turnSeconds: TurnSeconds;
   botSpeed: BotSpeed;
+  /** Missing from older servers: off. */
+  hints?: HintsSetting;
 }
-export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal' };
+export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };
 
 /** The host's series choice, sent with `party:settings` `{ series }`. */
 export type SeriesSetting = 'off' | 'bo3' | 'bo5';
@@ -72,6 +82,8 @@ export interface PublicPlayer {
    * never hosts, has no profile. Null or missing for people.
    */
   bot?: { level: BotLevel } | null;
+  /** Hints this player used this game (public, shown at game over). Missing from older servers. */
+  hintsUsed?: number;
   /** Chosen avatar, or null/missing for the default initials disc. */
   avatar?: PublicAvatar | null;
 }

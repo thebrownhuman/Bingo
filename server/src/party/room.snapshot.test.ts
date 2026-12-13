@@ -374,14 +374,14 @@ describe('room snapshot: room settings', () => {
   it('round-trips the settings of a room in setup and of a game in progress', () => {
     const setup = setupRoom();
     gameEngine.updateSettings(setup.roomCode, 'dan', { turnSeconds: 15, botSpeed: 'fast' });
-    expect(snapshotBody(setup).settings).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
+    expect(snapshotBody(setup).settings).toEqual({ turnSeconds: 15, botSpeed: 'fast', hints: 'off' });
     const parsed = parseRoomSnapshot(fileFor(setup), setup.roomCode);
-    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
+    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 15, botSpeed: 'fast', hints: 'off' });
 
     const started = startedParty();
-    started.settings = { turnSeconds: 90, botSpeed: 'relaxed' };
+    started.settings = { turnSeconds: 90, botSpeed: 'relaxed', hints: 'off' };
     const parsedStarted = parseRoomSnapshot(fileFor(started), started.roomCode);
-    expect(parsedStarted.ok && parsedStarted.party.settings).toEqual({ turnSeconds: 90, botSpeed: 'relaxed' });
+    expect(parsedStarted.ok && parsedStarted.party.settings).toEqual({ turnSeconds: 90, botSpeed: 'relaxed', hints: 'off' });
   });
 
   it('reads a file from before settings existed with the defaults', () => {
@@ -389,7 +389,7 @@ describe('room snapshot: room settings', () => {
     const file = fileFor(party) as { room: Record<string, unknown> };
     delete file.room.settings;
     const parsed = parseRoomSnapshot(file, party.roomCode);
-    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
   });
 
   it('fills a missing field with its default', () => {
@@ -397,7 +397,7 @@ describe('room snapshot: room settings', () => {
     const file = fileFor(party) as { room: Record<string, unknown> };
     file.room.settings = { turnSeconds: 60 };
     const parsed = parseRoomSnapshot(file, party.roomCode);
-    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 60, botSpeed: 'normal' });
+    expect(parsed.ok && parsed.party.settings).toEqual({ turnSeconds: 60, botSpeed: 'normal', hints: 'off' });
   });
 
   it('rejects unknown values', () => {
@@ -411,7 +411,7 @@ describe('room snapshot: room settings', () => {
 
   it('a restored game uses its turn limit', () => {
     const party = startedParty();
-    party.settings = { turnSeconds: 15, botSpeed: 'normal' };
+    party.settings = { turnSeconds: 15, botSpeed: 'normal', hints: 'off' };
     const file = fileFor(party);
     gameEngine.stopAllTimers();
     partyStore.clear();

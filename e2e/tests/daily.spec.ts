@@ -40,7 +40,10 @@ test('the daily from the lobby: played to the end, ranked once, then practice', 
   await expect(ava.page.locator('.js-daily-room')).toHaveText(/^Daily #\d+ · Ranked$/);
   // No host controls in a daily room: it starts by itself.
   await expect(ava.page.locator('.js-start, .js-add-bot')).toHaveCount(0);
+  // Same boards for everyone, ranked on calls: no hints, and no Hints setting shown.
+  await expect(ava.page.locator('.js-hints, .js-hints-ro')).toHaveCount(0);
   await expect(gameBoard(ava.page)).toBeVisible({ timeout: 20_000 });
+  await expect(ava.page.locator('.js-hint')).toHaveCount(0);
 
   await playToTheEnd(ava);
   const results = ava.page.locator('.js-daily-results');

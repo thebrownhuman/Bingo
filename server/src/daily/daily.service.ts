@@ -178,6 +178,9 @@ export function startDaily(player: DailyPlayer, now: number = Date.now()): Party
       bots: [],
       order: [],
     };
+    // Everyone is ranked on the same boards and calls, so nobody gets hints, ranked or practice.
+    party.hintsLocked = true;
+    party.settings = { ...party.settings, hints: 'off' };
     const ids = new Map<number, string>([[0, player.userId]]);
     for (const bot of plan.bots) ids.set(bot.seat, gameEngine.seatDailyBot(party, bot.seat, bot.level, `Bot ${bot.seat}`));
     party.daily.order = plan.order.map((seat) => ids.get(seat)!);

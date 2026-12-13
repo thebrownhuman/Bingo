@@ -24,9 +24,11 @@ import {
   newBotId,
 } from '../bot/bot.identity';
 import {
+  HINTS_LOCKED_ERROR,
   SETTINGS_HOST_ONLY_ERROR,
   SETTINGS_SETUP_ONLY_ERROR,
   describeSettingsChange,
+  hintsSettingOf,
   parseSettingsPatch,
   turnTimeoutFor,
 } from '../party/room.settings';
@@ -675,8 +677,10 @@ export const gameEngine = {
     const seriesChange = rawSeries !== undefined && rawSeries !== seriesBefore;
     // The series is chosen between series only: before its first game is counted, or once it's won.
     if (seriesChange && !canChangeSeries(party.series)) throw new GameError(SERIES_LOCKED_ERROR);
-    const others = rest.turnSeconds !== undefined || rest.botSpeed !== undefined;
+    const others = rest.turnSeconds !== undefined || rest.botSpeed !== undefined || rest.hints !== undefined;
     const changes = others || rawSeries === undefined ? parseSettingsPatch(rest, (message) => new GameError(message)) : {};
+    // A mode that forbids hints (see PartyState.hintsLocked) keeps them off.
+    if (party.hintsLocked === true && changes.hints !== undefined && changes.hints !== 'off') throw new GameError(HINTS_LOCKED_ERROR);
     const before = party.settings;
     party.settings = { ...before, ...changes };
     if (seriesChange) party.series = newSeries(rawSeries);
@@ -796,10 +800,12 @@ export const gameEngine = {
     party.turnOrder = party.daily ? party.daily.order.filter((id) => party.players.has(id)) : shuffle([...party.players.keys()]);
     party.currentTurnIndex = 0;
     party.status = 'in_progress';
-    // The swap power and suggestions start off in every game (see godmode/godMode.ts).
+    // The swap power and suggestions start off in every game (see godmode/godMode.ts), and every player has all their hints.
     for (const player of party.players.values()) {
       delete player.godModeOn;
       delete player.godSuggestOn;
+      delete player.hintsUsed;
+      delete player.hintCache;
       player.layoutHistory = { initial: [...player.layout], swaps: [] };
     }
     this.scheduleTurnTimer(party);
@@ -945,6 +951,8 @@ export const gameEngine = {
       player.away = false;
       delete player.godModeOn;
       delete player.godSuggestOn;
+      delete player.hintsUsed;
+      delete player.hintCache;
       delete player.layoutHistory;
     }
     this.rejoinBots(party, reason);
@@ -1393,6 +1401,7 @@ export const gameEngine = {
       quit: p.quit,
       guest: isGuestSeat(p),
       bot: p.bot ? { level: p.bot.level } : null,
+      hintsUsed: p.hintsUsed ?? 0,
       avatar: seatAvatar(p),
     }));
     const you = party.players.get(forUserId);
@@ -1418,7 +1427,7 @@ export const gameEngine = {
       adminUserId: party.adminUserId,
       status: party.status,
       maxPlayers: party.maxPlayers,
-      settings: { ...party.settings },
+      settings: { ...party.settings, hints: hintsSettingOf(party) },
       players,
       currentTurnUserId: party.status === 'in_progress' ? party.turnOrder[party.currentTurnIndex] : null,
       calledNumbers: party.calledNumbers,

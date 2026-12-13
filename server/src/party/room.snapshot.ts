@@ -1,7 +1,7 @@
-import { countCompletedLines } from '../game/board.util';
+import { NUMBERS_MAX, countCompletedLines } from '../game/board.util';
 import { BotInfo, CallRecord, DailyRoom, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState } from '../types';
 import { MAX_SERIES_SCORES, seriesTarget } from './series';
-import { defaultRoomSettings, isBotSpeed, isTurnSeconds } from './room.settings';
+import { defaultRoomSettings, isBotSpeed, isHintsSetting, isTurnSeconds } from './room.settings';
 import { isRoomCode } from './party.store';
 import { MAX_KICKED_GUESTS, isGuestId } from '../guest/guest.identity';
 import { isBotId, isBotLevel } from '../bot/bot.identity';
@@ -29,6 +29,8 @@ export interface PlayerSnapshot {
   bot?: BotInfo | null;
   /** Guest seats: hashed device id (see PlayerState.deviceKey). Missing means null. */
   deviceKey?: string | null;
+  /** Hints taken this game (see PlayerState.hintsUsed). Written only when above 0; missing means 0. */
+  hintsUsed?: number;
 }
 
 export interface RoomSnapshotBody {
@@ -55,6 +57,8 @@ export interface RoomSnapshotBody {
   settings?: Partial<RoomSettings>;
   /** See PartyState.autoStartHeld. Written only when true; missing means false. The countdown itself is never saved. */
   autoStartHeld?: boolean;
+  /** See PartyState.hintsLocked. Written only when true; missing means false. */
+  hintsLocked?: boolean;
   /** See PartyState.series. Written only when series play is on; missing means off. */
   series?: SeriesState;
   /** See PartyState.daily. Only on a daily challenge room. */
@@ -85,6 +89,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       guest: p.guest,
       bot: p.bot ? { level: p.bot.level } : null,
       deviceKey: p.deviceKey,
+      ...(p.hintsUsed ? { hintsUsed: p.hintsUsed } : {}),
     })),
     turnOrder: [...party.turnOrder],
     currentTurnIndex: party.currentTurnIndex,
@@ -96,8 +101,9 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
     hostLeft: party.hostLeft,
     kickedGuests: { guestIds: [...party.kickedGuests.guestIds], deviceKeys: [...party.kickedGuests.deviceKeys] },
     lastHumanActivityAt: party.lastHumanActivityAt,
-    settings: { turnSeconds: party.settings.turnSeconds, botSpeed: party.settings.botSpeed },
+    settings: { turnSeconds: party.settings.turnSeconds, botSpeed: party.settings.botSpeed, hints: party.settings.hints },
     ...(party.autoStartHeld ? { autoStartHeld: true } : {}),
+    ...(party.hintsLocked ? { hintsLocked: true } : {}),
     ...(party.series
       ? {
           series: {
@@ -190,6 +196,12 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
     if (!guest) fail(`${label}.deviceKey on a seat that is not a guest`);
     deviceKey = value.deviceKey;
   }
+  let hintsUsed = 0;
+  if (value.hintsUsed !== undefined) {
+    if (!Number.isInteger(value.hintsUsed) || (value.hintsUsed as number) < 0 || (value.hintsUsed as number) > NUMBERS_MAX) fail(`${label}.hintsUsed is invalid`);
+    if (bot) fail(`${label}.hintsUsed on a bot seat`);
+    hintsUsed = value.hintsUsed as number;
+  }
   return {
     userId,
     displayName: shortString(value.displayName, MAX_NAME_LENGTH, `${label}.displayName`),
@@ -206,6 +218,7 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
     disconnectedAt: null,
     lastSeenAt: now,
     linesCompleted: 0,
+    ...(hintsUsed > 0 ? { hintsUsed } : {}),
   };
 }
 
@@ -301,7 +314,12 @@ function parseBody(room: unknown, now: number): PartyState {
       if (!isBotSpeed(raw.botSpeed)) fail('settings.botSpeed is unknown');
       settings.botSpeed = raw.botSpeed;
     }
+    if (raw.hints !== undefined) {
+      if (!isHintsSetting(raw.hints)) fail('settings.hints is unknown');
+      settings.hints = raw.hints;
+    }
   }
+  if (room.hintsLocked !== undefined && typeof room.hintsLocked !== 'boolean') fail('hintsLocked must be a boolean');
   const series = room.series === undefined ? null : parseSeries(room.series);
   const lastHumanActivityAt = room.lastHumanActivityAt === undefined ? now : room.lastHumanActivityAt;
   if (!isEpochMs(lastHumanActivityAt)) fail('lastHumanActivityAt is invalid');
@@ -354,6 +372,8 @@ function parseBody(room: unknown, now: number): PartyState {
   // Derived, so recomputed rather than trusted.
   for (const p of players) p.linesCompleted = status === 'setup' ? 0 : countCompletedLines(p.layout, calledNumbers);
   if (status !== 'in_progress') for (const p of players) p.away = false;
+  // Hints belong to a game: a room in setup has none used.
+  if (status === 'setup') for (const p of players) delete p.hintsUsed;
 
   return {
     roomCode: roomCode as string,
@@ -374,6 +394,7 @@ function parseBody(room: unknown, now: number): PartyState {
     finishedAt: finishedAt as number | null,
     ...(autoStartHeld ? { autoStartHeld: true } : {}),
     ...(series ? { series } : {}),
+    ...(room.hintsLocked === true ? { hintsLocked: true } : {}),
     ...(daily ? { daily } : {}),
   };
 }

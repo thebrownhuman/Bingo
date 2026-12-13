@@ -320,6 +320,8 @@ export class GameOverComponent implements AfterViewInit {
       if (!tied) rank = i + 1;
       const lines = `${Math.min(p.linesCompleted, LINES_TO_WIN)} of ${LINES_TO_WIN} lines`;
       const note = p.quit ? ' · quit' : presenceOf(p) === 'away' ? ' · away' : '';
+      const used = p.hintsUsed ?? 0;
+      const hints = used > 0 ? ` · used ${used} ${used === 1 ? 'hint' : 'hints'}` : '';
       return {
         player: p,
         seat: seats.get(p.userId) ?? 0,
@@ -328,7 +330,7 @@ export class GameOverComponent implements AfterViewInit {
         isMe: p.userId === me,
         isGuest: p.guest === true,
         bot: botTag(p),
-        detail: lines + note,
+        detail: lines + note + hints,
       };
     });
   });

@@ -15,7 +15,7 @@ import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
 import { VoiceService } from '../../core/voice.service';
-import { CallRecord, MIN_PLAYERS, PublicPartyState, PublicPlayer } from '../../core/models';
+import { CallRecord, HINTS_PER_GAME, MIN_PLAYERS, PublicPartyState, PublicPlayer } from '../../core/models';
 import { FlashService } from '../../core/flash.service';
 import { turnRemainingMs } from '../../core/socket-utils';
 import { BOARD_SIZE, LETTERS, LINES_TO_WIN, completedLines, isPaused, newCalls, presenceOf } from '../../core/game-rules';
@@ -47,6 +47,7 @@ import { SeriesChipComponent } from '../../components/series/series.component';
 import { InviteOnlineComponent } from '../../components/invite-online/invite-online.component';
 import { GodModeBridge } from '../../components/god-mode/god-mode.bridge';
 import { GodModeComponent } from '../../components/god-mode/god-mode.component';
+import { Hint, HintComponent } from '../../components/hint/hint.component';
 import { EdgeEffects } from '../../components/edge-effects/edge-effects';
 import { GameFxComponent } from '../../components/edge-effects/game-fx.component';
 import { BROWSER_WINDOW } from '../../core/browser-window';
@@ -88,6 +89,8 @@ export interface GameCell {
   avoid: boolean;
   /** God mode suggestions: one of the two cells to swap first. */
   swapTip: boolean;
+  /** The fair hint I asked for this turn. */
+  hint: boolean;
 }
 
 const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c));
@@ -118,6 +121,7 @@ function andList(items: string[]): string {
     RoomMenuComponent,
     ReactionsComponent,
     GodModeComponent,
+    HintComponent,
     ConnectionBannerComponent,
     ButtonComponent,
     IconComponent,
@@ -164,6 +168,7 @@ function andList(items: string[]): string {
     .game .letter{width:var(--ls);height:var(--ls);font-size:calc(var(--ls) * .5)}
     .game .board-head__lines{margin-left:auto;white-space:nowrap}
     .game .gm-hint{flex:1;min-width:0;margin:0;text-align:right;line-height:1.2;color:var(--ink)}
+    .game .hint-note{flex:1;min-width:0;margin:0;text-align:right;font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
     .game .board-wrap{flex:none;width:var(--bs)}
     .game .cell{font-size:clamp(16px,7cqw,40px)}
     /* Phones on their side: board on the left at full height, everything else beside it. */
@@ -277,7 +282,7 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
               @if (!s.daily) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
@@ -331,7 +336,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -354,7 +359,7 @@ function andList(items: string[]): string {
                     (makeHost)="confirmMakeHost($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
                 @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
@@ -393,8 +398,11 @@ function andList(items: string[]): string {
                 <div class="letters" role="img" [attr.aria-label]="lettersLabel()">
                   @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
                 </div>
-                <span class="board-head__lines" [class.vh]="godOn()"><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
+                <span class="board-head__lines" [class.vh]="godOn() || !!activeHint()"><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
                 @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
+                @if (activeHint(); as h) {<p class="hint-note js-hint-note" aria-hidden="true" [title]="h.reason"><strong>Try {{ h.number }}</strong> · {{ h.reason }}</p>}
+                <p class="vh js-hint-sr" role="status">{{ hintSpoken() }}</p>
+                @if (canHint()) {<app-hint [roomCode]="s.roomCode" [left]="hintsLeft()" [disabled]="frozen() || pendingNumber() !== null" (hint)="onHint($event)" />}
                 @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null"
                   [winPercent]="suggestion()?.winPercent ?? null" [swapTip]="!!suggestion()?.swap && gm.on" />}
               </div>
@@ -418,6 +426,7 @@ function andList(items: string[]): string {
                             [class.is-tip]="c.tip"
                             [class.is-avoid]="c.avoid"
                             [class.is-swap-tip]="c.swapTip"
+                            [class.is-hint]="c.hint"
                             [class.is-near]="fx.nearCells().has(c.index)"
                             [class.is-key]="fx.keyCells().has(c.index)"
                             [class.is-spark]="fx.sparkCells().has(c.index)"
@@ -566,6 +575,32 @@ export class GameRoomComponent implements OnInit {
     const s = this.state();
     return s?.yourGodMode && s.yourSuggestion && this.isMyTurn() && !this.hasQuit() ? s.yourSuggestion : null;
   });
+  /** Hints are on in this game and it's my turn: the Hint button shows. Bots never ask. */
+  readonly canHint = computed(() => !this.state()?.daily && (this.state()?.settings?.hints ?? 'off') !== 'off' && this.isMyTurn() && !this.hasQuit());
+  /** Hints left this game, or null when unlimited. */
+  readonly hintsLeft = computed(() =>
+    this.state()?.settings?.hints === 'unlimited' ? null : Math.max(0, HINTS_PER_GAME - (this.me()?.hintsUsed ?? 0)),
+  );
+  /** The last hint I got, and the position it was for (my board and the calls so far). */
+  private readonly hintGot = signal<(Hint & { at: string }) | null>(null);
+  private positionKey(): string {
+    const s = this.state();
+    return s ? `${s.yourLayout.join(',')}|${s.calledNumbers.join(',')}` : '';
+  }
+  /** Marked on my board until I call (or the turn moves on). */
+  readonly activeHint = computed<Hint | null>(() => {
+    const h = this.hintGot();
+    if (!h || !this.isMyTurn() || this.hasQuit() || h.at !== this.positionKey()) return null;
+    return this.state()!.calledNumbers.includes(h.number) ? null : h;
+  });
+  readonly hintSpoken = computed(() => {
+    const h = this.activeHint();
+    return h ? `Hint: call ${h.number}. It ${h.reason}.` : '';
+  });
+
+  onHint(hint: Hint): void {
+    this.hintGot.set({ ...hint, at: this.positionKey() });
+  }
 
   readonly readyCount = computed(() => this.state()?.players.filter((p) => p.ready).length ?? 0);
   readonly allReady = computed(() => {
@@ -613,6 +648,7 @@ export class GameRoomComponent implements OnInit {
     const suggestion = this.suggestion();
     const avoid = new Set(suggestion?.avoid ?? []);
     const swapTip = swapping && suggestion?.swap ? [suggestion.swap.a, suggestion.swap.b] : [];
+    const hinted = this.activeHint()?.number ?? null;
     return s.yourLayout.map((n, index) => {
       const number = n ?? 0;
       let kind: GameCell['kind'];
@@ -637,7 +673,9 @@ export class GameRoomComponent implements OnInit {
       const uncalled = kind !== 'hit';
       const tip = uncalled && suggestion?.best === number;
       const shun = uncalled && !tip && avoid.has(number);
-      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun, swapTip: swapTip.includes(index) };
+      const hint = uncalled && hinted === number;
+      if (hint && !swapping) label += ', the hint';
+      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun, swapTip: swapTip.includes(index), hint };
     });
   });
   readonly gameRows = computed(() => {

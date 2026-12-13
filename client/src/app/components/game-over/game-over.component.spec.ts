@@ -194,6 +194,13 @@ describe('GameOverComponent', () => {
     expect(el.querySelectorAll('.stand li')[3].textContent).toContain('3 of 5 lines · quit');
   });
 
+  it('says how many hints each player used, and nothing for those who used none', () => {
+    const list = [p('c', 'Cara', 3, { hintsUsed: 1 }), p('a', 'Ann', 5, { hintsUsed: 3 }), p('b', 'Ben', 5), p('d', 'Dev', 3, { quit: true, hintsUsed: 2 })];
+    const { el } = render({ winnerUserIds: ['a'], meId: 'c' }, list);
+    const rows = Array.from(el.querySelectorAll('.stand li small')).map((s) => s.textContent!.trim());
+    expect(rows).toEqual(['5 of 5 lines · used 3 hints', '5 of 5 lines', '3 of 5 lines · used 1 hint', '3 of 5 lines · quit · used 2 hints']);
+  });
+
   it('shows Play again only to the host and emits both outputs', () => {
     const guest = render({ winnerUserIds: ['a'], meId: 'b', isHost: false });
     expect(guest.el.querySelector('.js-again')).toBeNull();
