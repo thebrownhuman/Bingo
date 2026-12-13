@@ -52,7 +52,9 @@ function workerSpec(): { file: string; execArgv: string[] } {
   const fromTs = __filename.endsWith('.ts');
   return {
     file: path.join(__dirname, fromTs ? 'godSuggest.worker.ts' : 'godSuggest.worker.js'),
-    execArgv: fromTs ? ['--require', 'ts-node/register/transpile-only'] : [],
+    // Resolved here, from the server's own modules: a bare name would resolve from the
+    // process's working folder (the e2e harness starts the server from e2e/).
+    execArgv: fromTs ? ['--require', require.resolve('ts-node/register/transpile-only')] : [],
   };
 }
 
