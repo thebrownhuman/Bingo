@@ -45,7 +45,8 @@ import {
   suggestToggleLimiter,
   swapLimiter,
 } from './godMode';
-import { computeSuggestion } from './godSuggest';
+import { setSearchRunner, toSuggestion } from './godSuggest';
+import { decisive, searchSuggestion } from './godSearch';
 import { notifyGodModeGranted } from './godModeGrants';
 
 const TEST_TIMING = { disconnectGraceMs: 300, heartbeatTimeoutMs: 2_000, turnTimeoutMs: 60_000, awayTurnDelayMs: 50, abandonedGameMs: 60_000 };
@@ -180,7 +181,11 @@ function stable(state: State | undefined): unknown {
   return JSON.parse(JSON.stringify(rest));
 }
 
+/** The search, in-process and with a fixed effort, so a test can work out what the holder must get. */
+const TEST_SEARCH = { budgetMs: Infinity, maxRollouts: 300 };
+
 beforeAll(async () => {
+  setSearchRunner(async (input) => searchSuggestion(input, TEST_SEARCH));
   configureTiming(TEST_TIMING);
   configureRateLimits(TEST_RATE_LIMITS);
   server = await startServer(0, { presenceWatchdogIntervalMs: 25 });
@@ -199,6 +204,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  setSearchRunner(null);
   await server.close();
   configureTiming(DEFAULT_TIMING);
   configureRateLimits(DEFAULT_RATE_LIMITS);
@@ -511,8 +517,14 @@ describe('suggestions', () => {
     const seats = party.turnOrder
       .map((id) => party.players.get(id)!)
       .filter((p) => !p.quit)
-      .map((p) => ({ userId: p.userId, layout: p.layout, bot: p.bot ? p.bot.level : null }));
-    return computeSuggestion({ holderId: userId, seats, calls: party.calls });
+      .map((p) => ({ userId: p.userId, layout: p.layout, model: p.bot ? p.bot.level : ('human' as const) }));
+    const input = { holderId: userId, seats, calls: party.calls, swaps: party.players.get(userId)!.godModeOn === true };
+    return toSuggestion(decisive(input) ?? searchSuggestion(input, TEST_SEARCH));
+  }
+  /** Waits for the holder's latest state to carry exactly what the server should suggest now. */
+  async function suggested(roomCode: string, client: { latest: () => any }, userId: string, label: string) {
+    const want = JSON.stringify(expected(roomCode, userId));
+    await waitUntil(() => JSON.stringify(client.latest()!.yourSuggestion) === want, label);
   }
 
   it('starts off; switched on, only the holder gets the suggestion, and nobody else hears a thing', async () => {
@@ -531,11 +543,10 @@ describe('suggestions', () => {
 
     expect(await holder.emit('party:godSuggest', { roomCode, on: true })).toEqual({ ok: true, on: true });
     await waitUntil(() => holder.latest()!.yourSuggestion !== undefined, 'holder gets a suggestion');
-    // The identity board wins with 25 (two lines) or 17 (one): the bigger win.
-    // The others' boards each finish a row with 16, 18, 21 or 23: those are to avoid.
+    // The identity board wins with 25 (two lines) or 17 (one): the bigger win,
+    // a sure one. Nothing hands anyone else a win, so nothing to avoid.
     const suggestion = holder.latest()!.yourSuggestion!;
-    expect(suggestion.best).toBe(25);
-    expect([...suggestion.avoid].sort((a, b) => a - b)).toEqual([16, 18, 21, 23]);
+    expect(suggestion).toEqual({ best: 25, avoid: [], winPercent: 100 });
     // Independent of the swap switch.
     expect(holder.latest()!.yourGodMode).toEqual({ on: false });
     await sleep(100);
@@ -555,8 +566,7 @@ describe('suggestions', () => {
     const roomCode = await partyOf(host, holder);
     await startGame(roomCode, host, [host, holder]);
     expect((await holder.emit('party:godSuggest', { roomCode, on: true })).ok).toBe(true);
-    await waitUntil(() => holder.latest()!.yourSuggestion !== undefined, 'suggestion');
-    expect(holder.latest()!.yourSuggestion).toEqual(expected(roomCode, holder.userId));
+    await suggested(roomCode, holder, holder.userId, 'suggestion');
 
     // A few calls, whoever's turn it is: each push to the holder carries a fresh
     // suggestion on their turn, and an empty one (the switch still on) off it.
@@ -573,7 +583,7 @@ describe('suggestions', () => {
       const count = holder.states.length;
       expect((await caller.emit('game:call', { roomCode, number })).ok).toBe(true);
       await waitUntil(() => holder.states.length > count && holder.latest()!.calledNumbers.length === i + 1, 'call seen');
-      expect(holder.latest()!.yourSuggestion).toEqual(expected(roomCode, holder.userId));
+      await suggested(roomCode, holder, holder.userId, 'fresh suggestion');
       expect(holder.latest()!.calledNumbers).not.toContain(holder.latest()!.yourSuggestion!.best);
     }
     expect([...turns].sort()).toEqual([false, true]);
@@ -588,13 +598,14 @@ describe('suggestions', () => {
         await waitUntil(() => holder.states.length > count, 'turn passed');
       }
     }
+    await suggested(roomCode, holder, holder.userId, 'suggestion on the turn');
     expect(holder.latest()!.yourSuggestion!.best).not.toBeNull();
     expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
     const uncalled = partyStore.get(roomCode)!.players.get(holder.userId)!.layout.findIndex((n) => !partyStore.get(roomCode)!.calledNumbers.includes(n!));
     const count = holder.states.length;
     expect((await holder.emit('party:swap', { roomCode, a: uncalled, b: (uncalled + 7) % 25 })).ok).toBe(true);
     await waitUntil(() => holder.states.length > count, 'swap seen');
-    expect(holder.latest()!.yourSuggestion).toEqual(expected(roomCode, holder.userId));
+    await suggested(roomCode, holder, holder.userId, 'suggestion after the swap');
 
     // The other player: never the field, never anything named like it.
     for (const s of host.states) {

@@ -1,8 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chooseCall, seededRng, shuffleWith } from '../bot/bot.strategy';
 import { countCompletedLines } from '../game/board.util';
 import type { BotLevel, PartyState, PlayerState } from '../types';
-import { AVOID_CAP, SuggestSeat, computeSuggestion, suggestionFor } from './godSuggest';
+import {
+  AVOID_CAP,
+  Suggestion,
+  SuggestSeat,
+  computeSuggestion,
+  setSearchRunner,
+  setSuggestionReadyListener,
+  settleSuggestions,
+  suggestionFor,
+  toSuggestion,
+} from './godSuggest';
+import { decisive, searchSuggestion } from './godSearch';
+import type { SearchRunner } from './godSuggestPool';
 
 // The real bot strategy, watched: the time-budget test counts modelled bot calls.
 vi.mock('../bot/bot.strategy', async (importOriginal) => {
@@ -189,7 +201,7 @@ describe('computeSuggestion', () => {
   });
 });
 
-describe('suggestionFor (per-room cache)', () => {
+describe('suggestionFor (per-room cache, searches off the event loop)', () => {
   const player = (userId: string, layout: number[], bot: BotLevel | null = null): PlayerState => ({
     userId,
     displayName: userId,
@@ -216,71 +228,203 @@ describe('suggestionFor (per-room cache)', () => {
       calls: called.map((number, i) => ({ number, byUserId: players[i % players.length].userId, auto: false, at: i })),
       status: 'in_progress',
     }) as unknown as PartyState;
+  /** Deterministic stand-in for the worker pool: the same search, in-process, with a fixed effort. */
+  const OPTS = { budgetMs: Infinity, maxRollouts: 400 };
+  const inProcess = vi.fn<SearchRunner>(async (input) => searchSuggestion(input, OPTS));
+  /** The search's answer for this room, as the holder would get it. */
+  const direct = (room: PartyState, holderId: string): Suggestion => {
+    const seats = room.turnOrder.map((id) => room.players.get(id)!).filter((p) => !p.quit);
+    const input = {
+      holderId,
+      seats: seats.map((p) => ({ userId: p.userId, layout: p.layout, model: p.bot ? p.bot.level : ('human' as const) })),
+      calls: room.calls,
+      swaps: room.players.get(holderId)!.godModeOn === true,
+    };
+    return toSuggestion(decisive(input) ?? searchSuggestion(input, OPTS));
+  };
+  const ready = vi.fn();
+  /** A few calls in: nothing decisive, so it takes a search. */
+  const EARLY = [3, 11, 19, 24];
 
-  it('recomputes when the holder swaps, a number is called, or a player quits; returns copies', () => {
+  beforeEach(() => {
+    inProcess.mockClear();
+    ready.mockClear();
+    setSearchRunner(inProcess);
+    setSuggestionReadyListener(ready);
+  });
+  afterEach(async () => {
+    await settleSuggestions();
+    setSearchRunner(null);
+    setSuggestionReadyListener(null);
+  });
+
+  it('answers a win at once, on this thread', () => {
+    const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...CALLED]);
+    expect(suggestionFor(room, 'h')).toEqual({ best: 25, avoid: [], winPercent: 100 });
+    expect(inProcess).not.toHaveBeenCalled();
+  });
+
+  it('searches anything else on the runner: empty meanwhile, then the holder is told, then cached copies', async () => {
+    const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...EARLY]);
+    expect(suggestionFor(room, 'h')).toEqual({ best: null, avoid: [] });
+    expect(suggestionFor(room, 'h')).toEqual({ best: null, avoid: [] });
+    expect(inProcess).toHaveBeenCalledTimes(1);
+    await settleSuggestions();
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(ready).toHaveBeenCalledWith(room, 'h');
+    const first = suggestionFor(room, 'h');
+    expect(first).toEqual(direct(room, 'h'));
+    expect(first.best).not.toBeNull();
+    first.avoid.push(99);
+    expect(suggestionFor(room, 'h').avoid).not.toContain(99);
+    expect(inProcess).toHaveBeenCalledTimes(1);
+  });
+
+  it('recomputes when the holder swaps, a number is called, or a player quits', async () => {
     const holder = player('h', [...IDENTITY]);
     const opponent = player('o', [...NO_LINES]);
     const room = party([holder, opponent], [...CALLED]);
-    const first = suggestionFor(room, 'h');
-    expect(first.best).toBe(25);
-    first.avoid.push(99);
-    expect(suggestionFor(room, 'h').avoid).not.toContain(99);
+    expect(suggestionFor(room, 'h').best).toBe(25);
 
-    // The holder's board changes (a swap): 25 no longer wins for them, it wins for nobody.
+    // The holder's board changes (a swap): 25 no longer wins for them, it wins for the opponent.
     holder.layout = [...NO_LINES];
     opponent.layout = [...IDENTITY];
-    expect(suggestionFor(room, 'h').avoid[0]).toBe(25);
+    suggestionFor(room, 'h');
+    await settleSuggestions();
+    const handed = suggestionFor(room, 'h');
+    expect(handed.avoid).toEqual(expect.arrayContaining([17, 25]));
+    expect([17, 25]).not.toContain(handed.best);
+
+    // A call: worked out afresh.
+    room.calls = [...room.calls, { number: 16, byUserId: 'h', auto: false }] as PartyState['calls'];
+    suggestionFor(room, 'h');
+    await settleSuggestions();
+    expect(suggestionFor(room, 'h')).toEqual(direct(room, 'h'));
 
     // The opponent quits: nobody left to feed.
     opponent.quit = true;
     room.turnOrder = ['h'];
+    suggestionFor(room, 'h');
+    await settleSuggestions();
     expect(suggestionFor(room, 'h').avoid).toEqual([]);
   });
 
-  it('a new game in the same room never reuses the last game\'s suggestion', () => {
+  it("a new game in the same room never reuses the last game's suggestion", async () => {
     const holder = player('h', [...IDENTITY]);
-    const opponent = player('o', [...NO_LINES]);
-    const room = party([holder, opponent], [...CALLED]);
+    const room = party([holder, player('o', [...NO_LINES])], [...CALLED]);
     expect(suggestionFor(room, 'h').best).toBe(25);
 
-    // Reset and play again with the same boards, the same seats and turn, and as
-    // many calls as before, but other numbers: the suggestion is worked out afresh.
-    const again = IDENTITY.filter((n) => n !== 25 && n !== 17 && n !== 21 && n !== 23 && n !== 16 && n !== 18).reverse();
-    expect(again).toHaveLength(CALLED.length);
-    expect(again).not.toEqual(CALLED);
-    room.calls = again.map((number, i) => ({ number, byUserId: i % 2 ? 'o' : 'h', auto: false, at: i }));
-    room.calledNumbers = [...again];
-    const fresh = computeSuggestion({
-      holderId: 'h',
-      seats: [seat('h', IDENTITY), seat('o', NO_LINES)],
-      calls: room.calls,
-    });
-    expect(suggestionFor(room, 'h')).toEqual(fresh);
-
-    // A different set of the same size: game 1's tip (25) is not what game 2 gets.
+    // Play again with the same boards, seats and turn, and as many calls as before, but other numbers.
     const other = IDENTITY.slice(0, CALLED.length);
     room.calls = other.map((number, i) => ({ number, byUserId: i % 2 ? 'o' : 'h', auto: false, at: i }));
     room.calledNumbers = [...other];
-    const expectedOther = computeSuggestion({ holderId: 'h', seats: [seat('h', IDENTITY), seat('o', NO_LINES)], calls: room.calls });
-    expect(expectedOther.best).not.toBe(25);
-    expect(suggestionFor(room, 'h')).toEqual(expectedOther);
+    const fresh = direct(room, 'h');
+    expect(fresh.best).not.toBe(25);
+    suggestionFor(room, 'h');
+    await settleSuggestions();
+    expect(suggestionFor(room, 'h')).toEqual(fresh);
   });
 
-  it('is empty off the holder\'s turn, and back on their turn', () => {
-    const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...CALLED]);
+  it("is empty off the holder's turn, with nothing worked out", () => {
+    const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...EARLY]);
     room.currentTurnIndex = 1;
     expect(suggestionFor(room, 'h')).toEqual({ best: null, avoid: [] });
-    room.currentTurnIndex = 0;
-    expect(suggestionFor(room, 'h').best).toBe(25);
+    expect(inProcess).not.toHaveBeenCalled();
   });
 
-  it('a quit player is never modelled, and their board never counts', () => {
-    const holder = player('h', [...NO_LINES]);
+  it('a quit player is never modelled, and their board never counts', async () => {
     const quitter = player('q', [...IDENTITY]);
     quitter.quit = true;
-    const other = player('o', [...NO_LINES]);
-    const room = party([holder, quitter, other], [...CALLED]);
+    const room = party([player('h', [...NO_LINES]), quitter, player('o', [...NO_LINES])], [...CALLED]);
     room.turnOrder = ['h', 'o'];
+    suggestionFor(room, 'h');
+    await settleSuggestions();
     expect(suggestionFor(room, 'h').avoid).not.toContain(25);
+    expect(inProcess.mock.calls[0][0].seats.map((s) => s.userId)).toEqual(['h', 'o']);
+  });
+
+  it('drops an answer for a position that moved on, and tells nobody', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    setSearchRunner(async (input, opts, isStale) => {
+      await gate;
+      expect(isStale()).toBe(true);
+      return searchSuggestion(input, OPTS);
+    });
+    const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...EARLY]);
+    suggestionFor(room, 'h');
+    // The holder calls before the answer comes: their turn is over.
+    room.calls = [...room.calls, { number: 7, byUserId: 'h', auto: false }] as PartyState['calls'];
+    room.currentTurnIndex = 1;
+    expect(suggestionFor(room, 'h')).toEqual({ best: null, avoid: [] });
+    release();
+    await settleSuggestions();
+    expect(ready).not.toHaveBeenCalled();
+  });
+
+  it('a failed or timed-out search falls back to the old engine, and the holder is told', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setSearchRunner(() => Promise.reject(new Error('search timed out after 2000 ms')));
+    const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...EARLY]);
+    expect(suggestionFor(room, 'h')).toEqual({ best: null, avoid: [] });
+    await settleSuggestions();
+    expect(ready).toHaveBeenCalledTimes(1);
+    const old = computeSuggestion({ holderId: 'h', seats: [seat('h', IDENTITY), seat('o', NO_LINES)], calls: room.calls });
+    expect(suggestionFor(room, 'h')).toEqual(old);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('a runner that cannot even start falls back to the old engine at once', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setSearchRunner(() => {
+      throw new Error('no workers');
+    });
+    const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...EARLY]);
+    const old = computeSuggestion({ holderId: 'h', seats: [seat('h', IDENTITY), seat('o', NO_LINES)], calls: room.calls });
+    expect(suggestionFor(room, 'h')).toEqual(old);
+    warn.mockRestore();
+  });
+
+  it('offers a swap only with the swap switch on', () => {
+    // Both boards win together on 17 and 25: no call wins alone, but one swap does.
+    const holder = player('h', [...IDENTITY]);
+    const room = party([holder, player('o', [...IDENTITY])], [...CALLED]);
+    const plain = suggestionFor(room, 'h');
+    expect(plain.swap).toBeUndefined();
+    expect([17, 25]).toContain(plain.best);
+
+    holder.godModeOn = true;
+    const tip = suggestionFor(room, 'h');
+    expect(tip.best).toBeNull();
+    expect(tip.swap).toEqual({ a: expect.any(Number), b: expect.any(Number), left: 1 });
+    const { a, b } = tip.swap!;
+    expect(countCompletedLines(holder.layout, CALLED)).toBe(4);
+    expect(countCompletedLines(swap(holder.layout as number[], holder.layout[a]!, holder.layout[b]!), CALLED)).toBeGreaterThanOrEqual(5);
+  });
+
+  it('carries only numbers: no board, model or player detail', async () => {
+    const holder = player('h', [...IDENTITY]);
+    holder.godModeOn = true;
+    const others = [player('o', [...NO_LINES], 'lethal'), player('p', shuffleWith([...IDENTITY], seededRng(5)))];
+    const room = party([holder, ...others], [...EARLY]);
+    const payloads: Suggestion[] = [suggestionFor(room, 'h')];
+    await settleSuggestions();
+    payloads.push(suggestionFor(room, 'h'));
+    room.calls = calls(CALLED, ['h', 'o', 'p']) as PartyState['calls'];
+    payloads.push(suggestionFor(room, 'h'));
+    await settleSuggestions();
+    payloads.push(suggestionFor(room, 'h'));
+    for (const s of payloads) {
+      for (const key of Object.keys(s)) expect(['best', 'avoid', 'winPercent', 'swap']).toContain(key);
+      expect(s.best === null || (Number.isInteger(s.best) && s.best >= 1 && s.best <= 25)).toBe(true);
+      for (const n of s.avoid) expect(Number.isInteger(n) && n >= 1 && n <= 25).toBe(true);
+      if (s.winPercent !== undefined) expect(Number.isInteger(s.winPercent) && s.winPercent >= 0 && s.winPercent <= 100).toBe(true);
+      if (s.swap) {
+        expect(Object.keys(s.swap).sort()).toEqual(['a', 'b', 'left']);
+        for (const c of [s.swap.a, s.swap.b]) expect(Number.isInteger(c) && c >= 0 && c <= 24).toBe(true);
+      }
+      expect(JSON.stringify(s)).not.toMatch(/lethal|human|"o"|"p"|layout|model/);
+    }
   });
 });
