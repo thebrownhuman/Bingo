@@ -119,10 +119,18 @@ describe('ReactionsComponent', () => {
     fixture.detectChanges();
   });
 
-  const buttons = () => Array.from(el.querySelectorAll<HTMLButtonElement>('.rx-btn'));
+  const trigger = () => el.querySelector<HTMLButtonElement>('.rx-open');
+  /** The tray renders in the CDK overlay, outside the component. */
+  const tray = () => document.querySelector<HTMLElement>('.rx-tray');
+  const openTray = () => {
+    if (!tray()) trigger()!.click();
+    fixture.detectChanges();
+  };
+  const buttons = () => Array.from(tray()?.querySelectorAll<HTMLButtonElement>('.rx-btn') ?? []);
   const floats = () => Array.from(el.querySelectorAll('.rx-float')).map((f) => f.textContent!.replace(/\s+/g, ' ').trim());
   const tap = (id: ReactionId) => {
-    el.querySelector<HTMLButtonElement>(`[data-reaction="${id}"]`)!.click();
+    openTray();
+    tray()!.querySelector<HTMLButtonElement>(`[data-reaction="${id}"]`)!.click();
     fixture.detectChanges();
   };
   const incoming = (over: Partial<PartyReaction> = {}) => {
@@ -130,7 +138,12 @@ describe('ReactionsComponent', () => {
     fixture.detectChanges();
   };
 
-  it('renders six labelled buttons in a named group, and the floats are hidden from screen readers', () => {
+  it('opens a named menu of six labelled emoji from one button, and the floats are hidden from screen readers', () => {
+    expect(trigger()!.getAttribute('aria-label')).toBe('Send a reaction');
+    expect(trigger()!.getAttribute('aria-haspopup')).toBe('menu');
+    expect(tray()).toBeNull();
+    openTray();
+    expect(trigger()!.getAttribute('aria-expanded')).toBe('true');
     expect(buttons().map((b) => b.getAttribute('aria-label'))).toEqual([
       'React with Clap',
       'React with Laugh',
@@ -139,7 +152,9 @@ describe('ReactionsComponent', () => {
       'React with Party',
       'React with Cry',
     ]);
-    expect(el.querySelector('.rx-bar')!.getAttribute('role')).toBe('group');
+    expect(tray()!.getAttribute('role')).toBe('menu');
+    expect(tray()!.getAttribute('aria-label')).toBe('Send a reaction');
+    expect(buttons().every((b) => b.getAttribute('role') === 'menuitem')).toBeTrue();
     expect(el.querySelector('.rx-floats')!.getAttribute('aria-hidden')).toBe('true');
     expect(el.querySelector('[aria-live]')).toBeNull();
   });
@@ -147,6 +162,7 @@ describe('ReactionsComponent', () => {
   it('sends the id and shows my own reaction once the server accepts it', fakeAsync(() => {
     tap('fire');
     expect(socket.live!.emit).toHaveBeenCalledOnceWith('party:react', { roomCode: '7K4P', emoji: 'fire' }, jasmine.any(Function));
+    expect(tray()).withContext('picking closes the tray').toBeNull();
     expect(floats()).toEqual(['🔥You']);
     expect(el.querySelector('.rx-float--mine')).not.toBeNull();
     // The server's echo of my own reaction is not shown twice.
@@ -226,19 +242,31 @@ describe('ReactionsComponent', () => {
     expect(socket.live.listening('party:reaction')).toBe(0);
   }));
 
-  it('disables the buttons while offline', () => {
+  it('disables the button while offline', () => {
     socket.connected.set(false);
     fixture.detectChanges();
-    expect(buttons().every((b) => b.disabled)).toBeTrue();
+    expect(trigger()!.disabled).toBeTrue();
   });
 
-  it('has no bar for someone who quit, was kicked, or is not seated; incoming ones still show', fakeAsync(() => {
+  it('disables the emoji in an open tray when the connection drops, and enables them again after', () => {
+    openTray();
+    expect(buttons().some((b) => b.disabled)).toBeFalse();
+    socket.connected.set(false);
+    fixture.detectChanges();
+    expect(buttons().length).toBe(6);
+    expect(buttons().every((b) => b.disabled && b.getAttribute('aria-disabled') === 'true')).toBeTrue();
+    socket.connected.set(true);
+    fixture.detectChanges();
+    expect(buttons().every((b) => !b.disabled)).toBeTrue();
+  });
+
+  it('has no button for someone who quit, was kicked, or is not seated; incoming ones still show', fakeAsync(() => {
     socket.state.set(room([seat({ userId: 'maya' }), seat({ userId: 'me', quit: true })]));
     fixture.detectChanges();
-    expect(el.querySelector('.rx-bar')).toBeNull();
+    expect(trigger()).toBeNull();
     socket.state.set(room([seat({ userId: 'maya' })]));
     fixture.detectChanges();
-    expect(el.querySelector('.rx-bar')).toBeNull();
+    expect(trigger()).toBeNull();
     incoming();
     expect(floats().length).toBe(1);
     tick(REACTION_SHOW_MS);

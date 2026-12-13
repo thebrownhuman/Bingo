@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output, ViewEncapsulation } from '@angular/core';
 import { PartyStatus, PublicPartyState, PublicPlayer } from '../../core/models';
 import { LINES_TO_WIN, Presence, presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
@@ -76,9 +76,8 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
 @Component({
   selector: 'app-player-list',
   imports: [AvatarComponent, IconComponent],
-  host: { style: 'display:contents' },
   template: `
-    <ul class="plist">
+    <ul class="plist" [class.plist--setup]="inSetup()">
       @for (r of rows(); track r.player.userId) {
         <li class="prow">
           <app-avatar [name]="r.player.displayName" [seat]="r.seat" [turn]="r.isTurn" [away]="r.presence === 'away' || r.quit" [badges]="badges(r)" />
@@ -90,7 +89,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
               @if (r.isGuest) {<span class="chip chip--guest">Guest</span>}
               @if (r.bot) {<span class="chip chip--bot">{{ r.bot }}</span>}
             </span>
-            <span class="prow__s">
+            <span class="prow__s" [class.prow__s--ready]="inSetup() && !(r.presence === 'dropped' && !r.quit)">
               @if (r.presence === 'dropped' && !r.quit) {
                 <span class="spin" aria-hidden="true"></span>Reconnecting…
               } @else if (inSetup()) {
@@ -106,9 +105,9 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
           </div>
           @if (inSetup()) {
             @if (r.player.ready) {
-              <span class="chip chip--ready"><svg icon="check" />Ready</span>
+              <span class="chip chip--ready prow__state"><svg icon="check" />Ready</span>
             } @else {
-              <span class="chip">Arranging</span>
+              <span class="chip prow__state">Arranging</span>
             }
           } @else {
             <span class="row pips-wrap" [attr.aria-label]="r.lines + ' of 5 lines'">
@@ -128,7 +127,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
           @if (showKick() && !r.isMe && !r.quit) {
             <button
               type="button"
-              class="icon-btn icon-btn--plain icon-btn--danger"
+              class="icon-btn icon-btn--plain icon-btn--danger js-kick"
               [attr.aria-label]="'Remove ' + r.player.displayName + (inSetup() ? ' from the party' : ' from this game')"
               (click)="kick.emit(r.player.userId)"
             >
@@ -147,6 +146,29 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
         </li>
       }
     </ul>
+  `,
+  styles: `
+    :host{display:block;width:100%;container:plist / inline-size}
+    /* Long names (up to 40 characters, maybe with no space) wrap inside the row. */
+    .prow__n{flex-wrap:wrap;row-gap:2px;overflow-wrap:anywhere}
+    /*
+     * Setup in a narrow list (phones, the desktop side column): the name and its
+     * chips get the whole first line, and the Ready / Arranging chip goes under
+     * it, beside the host's buttons. The chip says what the status line would,
+     * so that line only shows when someone is reconnecting.
+     */
+    @container plist (max-width:399px){
+      .plist--setup .prow:not(.prow--open){display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;
+        grid-template-areas:'av name name name name' 'av state . host kick' 'av status status status status';gap:6px 8px;align-items:center}
+      .plist--setup .prow:not(.prow--open) > app-avatar{grid-area:av;align-self:start}
+      .plist--setup .prow__t{display:contents}
+      .plist--setup .prow__n{grid-area:name}
+      .plist--setup .prow__s{grid-area:status}
+      .plist--setup .prow__s--ready{display:none}
+      .plist--setup .prow__state{grid-area:state;justify-self:start}
+      .plist--setup .js-make-host{grid-area:host}
+      .plist--setup .js-kick{grid-area:kick}
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -221,6 +243,36 @@ export class PlayerListComponent {
         </li>
       }
     </ul>
+  `,
+  // One short strip on phones (sideways scroll for big rooms); a list in the desktop side column.
+  encapsulation: ViewEncapsulation.None,
+  styles: `
+    .game .players{padding:6px 4px 4px;border-radius:14px}
+    .game .pl{position:relative;gap:3px;padding:0}
+    .game .pl .avatar{--size:30px}
+    .game .pl__t{gap:3px}
+    .game .pips i{width:5px;height:5px}
+    .game .pl .chip{position:absolute;top:16px;left:50%;transform:translateX(-50%)}
+    @media (min-height:561px){@container app (min-width:880px){
+      .game .players{display:flex;flex-direction:column;gap:2px;padding:8px}
+      .game .pl{flex-direction:row;align-items:center;gap:12px;padding:8px;text-align:left}
+      .game .pl.is-turn{background:var(--warn-bg)}
+      .game .pl .avatar{--size:40px}
+      .game .pl__t{align-items:flex-start;flex:1}
+      .game .pl__n{font-size:var(--fs-md)}
+      .game .pl__s{display:block;font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
+      .game .pl.is-turn .pl__s{color:var(--warn-fg)}
+      .game .pips i{width:6px;height:6px}
+      .game .pl .chip{display:none}
+      .game .players__title{display:block}
+    }}
+    @media (min-height:561px) and (max-height:800px){@container app (min-width:880px){.game .pl{padding:4px 8px}}}
+    /* Wide but short windows: smaller rows ("N of 5" is still in the text), so 8 players fit. */
+    @media (min-height:561px) and (max-height:650px){@container app (min-width:880px){
+      .game .pl{padding:3px 8px}
+      .game .pl .avatar{--size:32px}
+      .game .pips{display:none}
+    }}
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

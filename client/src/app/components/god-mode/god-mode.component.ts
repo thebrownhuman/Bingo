@@ -56,10 +56,7 @@ interface Ack {
   `,
   styles: `
     .gm{display:inline-flex;align-self:center}
-    .board-head:has(.gm){justify-content:flex-start;align-items:center;gap:var(--s-2)}
-    .board-head:has(.gm)>span:first-child{margin-right:auto}
-    .gm-btn{width:32px;height:32px;margin:-6px -4px -6px 0;border-radius:10px}
-    .gm-hint{margin:0;padding:0 4px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
+    .gm-btn{width:32px;height:32px;margin:0 -4px 0 0;border-radius:10px}
     .board .cell.is-swap{cursor:pointer}
     .board .cell.is-swap-pick{z-index:1;transform:translateY(-3px);box-shadow:0 0 0 4px var(--mus),var(--lift-2)}
     @media (prefers-reduced-motion:reduce){.board .cell.is-swap-pick{transform:none}}

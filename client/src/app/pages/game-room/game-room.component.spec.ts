@@ -10,6 +10,7 @@ import { VoiceService } from '../../core/voice.service';
 import { ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
+import { HowToPlayComponent } from '../../components/how-to-play/how-to-play.component';
 import { GHOST_CLICK_MS, OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { ToastService } from '../../ui/toast.service';
 import { DialogRef } from '@angular/cdk/dialog';
@@ -666,15 +667,16 @@ describe('GameRoomComponent', () => {
     expect(text('#over-heading')).toBe('You win!');
   });
 
-  it('shows the reaction bar in setup, in game and on results, and hides it once I quit', () => {
+  it('shows the reaction button in the top bar in setup, in game and on results, and hides it once I quit', () => {
+    const react = () => el.querySelectorAll('.topbar app-reactions .rx-open');
     render(state());
-    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    expect(react().length).toBe(1);
     update(playing());
-    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    expect(react().length).toBe(1);
     update(state({ status: 'finished', winnerUserIds: ['maya'] }));
-    expect(el.querySelectorAll('app-reactions .rx-btn').length).toBe(6);
+    expect(react().length).toBe(1);
     update(playing({ players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
-    expect(el.querySelector('app-reactions .rx-bar')).toBeNull();
+    expect(react().length).toBe(0);
   });
 
   describe('as a guest', () => {
@@ -741,6 +743,15 @@ describe('GameRoomComponent', () => {
         }),
       );
       expect(text('.js-settings-summary')).toBe('15 s turns · Fast bots');
+    });
+
+    it('shows them at the top of How to play from the room menu (phones hide the line in the game)', () => {
+      render(playing({ settings: { turnSeconds: 15, botSpeed: 'fast' } }));
+      el.querySelector<HTMLButtonElement>('[aria-label="Room menu"]')!.click();
+      fixture.detectChanges();
+      const howTo = Array.from(document.querySelectorAll<HTMLButtonElement>('.menu__item')).find((b) => b.textContent!.includes('How to play'))!;
+      howTo.click();
+      expect(dialogs.open).toHaveBeenCalledWith(HowToPlayComponent, { data: { rules: '15 s turns' } });
     });
 
     it('counts down from the room turn limit', () => {

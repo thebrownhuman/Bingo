@@ -317,7 +317,6 @@ button{cursor:pointer}
 .turn--paused{background:var(--inset);border-style:dashed;box-shadow:none}
 .pausebadge{flex:none;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;border:var(--bw-edge) solid var(--edge);background:var(--paper);color:var(--ink)}
 .pausebadge .ic{width:22px;height:22px}
-.game__quit{font-size:var(--fs-sm)}
 
 /* ---------- invite ---------- */
 .code{display:flex;gap:6px}
@@ -393,10 +392,6 @@ button{cursor:pointer}
 .swapbar{display:flex;align-items:center;gap:10px;min-height:52px;padding:4px 4px 4px 14px;border-radius:14px;background:var(--mus);color:var(--on-mus);border:var(--bw-edge) solid var(--edge);font-weight:700}
 .swapbar .btn--ghost{--btn-fg:var(--on-mus)}
 .setup__tools{display:flex;gap:10px;align-items:center}
-.game{gap:12px;padding-top:4px}
-.game__side{display:contents}
-.game__calls-all{display:none}
-.game__host{display:none}
 .lobby__admin{order:5}
 .install__mark{flex:none;width:44px;height:44px}
 .install__share{vertical-align:-2px}
@@ -426,43 +421,10 @@ button{cursor:pointer}
   .room__side,.setup__side{display:flex;flex-direction:column;gap:20px;grid-column:2;grid-row:2 / span 4}
   .room__acts{flex-direction:row;margin-top:0}
   .room__acts .btn--primary{flex:1}
-  .room__invite-m{display:none}
+  .room__invite-m,.setup__invite-m{display:none}
   .setup .board-wrap{max-width:520px}
   .setup__acts{flex-direction:row;align-items:center;margin-top:0;max-width:520px}
   .setup__acts .btn--primary{flex:none;width:auto;padding:0 40px}
-  /* game */
-  /* .main scrolls vertically, so nothing is ever cut off on a short window; only sideways spill is hidden. */
-  .game{display:grid;grid-template-columns:300px minmax(0,1fr) 290px;grid-template-rows:auto 1fr;gap:20px 32px;max-width:1220px;margin:0 auto;width:100%;padding-top:24px;padding-bottom:24px;overflow-x:hidden}
-  .game__side{display:flex;flex-direction:column;gap:20px;grid-column:1;grid-row:1 / span 2}
-  /* Square board sized to the window height so all five rows fit without scrolling:
-     100dvh minus topbar 68, page padding 2x24, board head 20, letters 48 and two 8px gaps = 200. */
-  .game .board-wrap{grid-column:2;grid-row:1 / span 2;max-width:min(540px,max(320px,calc(100dvh - 200px - env(safe-area-inset-top))));justify-self:center}
-  .game .players{grid-column:3;grid-row:1 / span 2;align-self:start;display:flex;flex-direction:column;gap:2px;padding:8px;overflow:visible}
-  .game .pl{flex-direction:row;align-items:center;gap:12px;padding:8px;text-align:left}
-  .game .pl.is-turn{background:var(--warn-bg)}
-  .game .pl__t{align-items:flex-start;flex:1}
-  .game .pl__n{font-size:var(--fs-md)}
-  .game .pl__s{display:block;font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
-  .game .pl.is-turn .pl__s{color:var(--warn-fg)}
-  .game .pl .chip{display:none}
-  .game .turn{flex-direction:column;align-items:flex-start;padding:16px}
-  .game .turn .timer{width:72px;height:72px}
-  .game .turn .timer span{font-size:26px}
-  .game .turn__h{font-size:30px}
-  .game .called{flex-direction:column;align-items:stretch;padding:16px;background:var(--paper);border:var(--bw-line) solid var(--line);border-radius:18px}
-  .game .called .hist{flex-wrap:wrap;-webkit-mask:none;mask:none}
-  .game .called__n{display:none}
-  .game__calls-all{display:flex}
-  .game__host{display:flex;flex-direction:column;gap:8px;margin-top:auto}
-  .players__title{display:block}
-  /* short laptop windows (1366x768, 1440x900 with browser chrome): tighter side columns */
-  @media (max-height:800px){
-    .game{gap:16px 32px}
-    .game__side{gap:16px}
-    .game__host{flex-direction:row}
-    .game__host .btn{flex:1;padding-inline:8px}
-    .game .pl{padding:4px 8px}
-  }
   /* game over */
   .over{display:grid;grid-template-columns:1fr 440px;align-items:center;gap:24px 56px;max-width:1000px;margin:0 auto;width:100%}
   .over .hero{grid-column:1;grid-row:1}

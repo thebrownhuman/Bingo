@@ -23,8 +23,11 @@ interface Fixtures {
   playerContext: BrowserContextOptions;
   /** A fresh browser context that is not signed in. Closed after the test. */
   newGuest: () => Promise<{ context: BrowserContext; page: Page }>;
-  /** Creates `count` accounts, each signed in on its own context and sitting in the lobby. Closed after the test. */
-  players: (count: number) => Promise<Player[]>;
+  /**
+   * Creates `count` accounts, each signed in on its own context and sitting in the lobby. Closed after the test.
+   * Display names come from a short list unless `names` gives them.
+   */
+  players: (count: number, names?: string[]) => Promise<Player[]>;
 }
 
 export const test = base.extend<Fixtures>({
@@ -45,8 +48,8 @@ export const test = base.extend<Fixtures>({
   players: async ({ browser, playerContext }, use) => {
     const contexts: BrowserContext[] = [];
     let used = 0;
-    await use(async (count) => {
-      const names = NAMES.slice(used, used + count);
+    await use(async (count, given) => {
+      const names = given?.slice(0, count) ?? NAMES.slice(used, used + count);
       used += count;
       return Promise.all(
         names.map(async (name) => {

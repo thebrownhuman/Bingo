@@ -223,14 +223,17 @@ export async function openRoomMenu(page: Page): Promise<void> {
 
 /** Width at which the game shows the host buttons beside the board (`@container app (min-width:880px)` in app.css). */
 const WIDE_LAYOUT_PX = 880;
+/** Landscape phones (this tall or less) keep the phone controls even when wide. */
+const SHORT_LAYOUT_PX = 560;
 
 /**
  * A host control in game. Wide screens show "Remove a player" and "End game"
- * buttons beside the board; phones keep them in the room menu. The layout is
+ * buttons beside the board; phones (and landscape phones) keep them in the room menu. The layout is
  * picked from the viewport, not from whether the button is on screen yet.
  */
 export async function hostAction(page: Page, action: 'end' | 'remove'): Promise<void> {
-  if ((page.viewportSize()?.width ?? 0) >= WIDE_LAYOUT_PX) {
+  const size = page.viewportSize();
+  if (size && size.width >= WIDE_LAYOUT_PX && size.height > SHORT_LAYOUT_PX) {
     const button = action === 'end' ? page.locator('.js-end') : page.getByRole('button', { name: 'Remove a player', exact: true });
     return button.click();
   }

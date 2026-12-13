@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, ViewEncapsulation } from '@angular/core';
 import { PublicPlayer } from '../../core/models';
 import { presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
@@ -46,6 +46,39 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
       }
     </section>
     <p class="vh" role="status" aria-live="polite">{{ announcement() }}</p>
+  `,
+  // Compact on phones so the board keeps the room; full size in the desktop side column.
+  encapsulation: ViewEncapsulation.None,
+  styles: `
+    .game .turn{height:64px;gap:8px;padding:4px 8px 4px 12px;border-radius:16px}
+    .game .turn .avatar{--size:32px}
+    .game .turn__h{font-size:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .game .turn__s{font-size:var(--fs-xs);line-height:1.2;margin-top:1px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+    .game .timer,.game .pausebadge{width:44px;height:44px}
+    .game .timer::before{inset:5px}
+    .game .timer span{font-size:17px}
+    /* Short phones: a smaller heading, but the line under it keeps its two lines ("X lost connection…"). */
+    @media (max-height:600px){.game .turn{height:56px;padding-block:2px}.game .turn__h{font-size:17px}}
+    @media (min-height:561px){@container app (min-width:880px){
+      .game .turn{height:auto;flex-direction:column;align-items:flex-start;padding:16px}
+      .game .turn .avatar{--size:40px}
+      .game .turn__h{font-size:30px;white-space:normal}
+      .game .turn__s{font-size:var(--fs-sm);display:block}
+      .game .timer{width:72px;height:72px}
+      .game .timer::before{inset:6px}
+      .game .timer span{font-size:26px}
+      .game .pausebadge{width:56px;height:56px}
+    }}
+    @media (min-height:561px) and (max-height:800px){@container app (min-width:880px){.game .turn{padding:12px}}}
+    /* Wide but short windows: one row, like on phones, so the side column fits. */
+    @media (min-height:561px) and (max-height:650px){@container app (min-width:880px){
+      .game .turn{flex-direction:row;align-items:center;padding:10px 10px 10px 12px}
+      .game .turn .avatar{--size:32px}
+      .game .turn__h{font-size:22px}
+      .game .turn__s{font-size:var(--fs-xs)}
+      .game .timer,.game .pausebadge{width:52px;height:52px}
+      .game .timer span{font-size:20px}
+    }}
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
