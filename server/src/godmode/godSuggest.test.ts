@@ -264,6 +264,15 @@ describe('suggestionFor (per-room cache, searches off the event loop)', () => {
     expect(inProcess).not.toHaveBeenCalled();
   });
 
+  it('answers a shared win at once too, as a sure win: 100%', () => {
+    const room = party([player('h', [...IDENTITY]), player('o', [...IDENTITY])], [...CALLED]);
+    const s = suggestionFor(room, 'h');
+    expect([17, 25]).toContain(s.best);
+    expect(s.winPercent).toBe(100);
+    expect(s.avoid).not.toContain(s.best);
+    expect(inProcess).not.toHaveBeenCalled();
+  });
+
   it('searches anything else on the runner: empty meanwhile, then the holder is told, then cached copies', async () => {
     const room = party([player('h', [...IDENTITY]), player('o', [...NO_LINES])], [...EARLY]);
     expect(suggestionFor(room, 'h')).toEqual({ best: null, avoid: [] });

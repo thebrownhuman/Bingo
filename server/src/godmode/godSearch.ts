@@ -946,7 +946,8 @@ function decisiveAt(pos: Position, input: SearchInput, opts: SearchOptions): Sea
     }
     if (viaCall) return { best: rem[viaCall.i], avoid: handing(), winChance: 1, swap: viaCall.plan, method: 'swap', work: 0 };
   }
-  if (co >= 0) return { best: rem[co], avoid: handing(), winChance: null, swap: null, method: 'win', work: 0 };
+  // A co-win is a sure win too (together): the holder is among the winners.
+  if (co >= 0) return { best: rem[co], avoid: handing(), winChance: 1, swap: null, method: 'win', work: 0 };
   return null;
 }
 

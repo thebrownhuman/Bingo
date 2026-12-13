@@ -74,6 +74,8 @@ describe('searchSuggestion', () => {
     expect([17, 25]).toContain(r.best);
     expect(r.method).toBe('win');
     expect(r.avoid).not.toContain(r.best);
+    // A sure win together still counts as a win: chance 1, as the exact search would say.
+    expect(r.winChance).toBe(1);
   });
 
   it('avoids every number that hands an opponent the win, and never suggests one', () => {
