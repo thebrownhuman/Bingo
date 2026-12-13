@@ -214,7 +214,8 @@ button{cursor:pointer}
 .dialog.dialog--full{top:calc(8px + env(safe-area-inset-top));max-height:none}
 @keyframes t-sheet{from{transform:translateY(24px);opacity:0}}
 @keyframes t-fade{from{opacity:0}}
-.menu{position:relative;width:268px;max-width:calc(100vw - 16px);padding:6px;background:var(--paper);border:var(--bw-edge) solid var(--edge);border-radius:18px;box-shadow:var(--shadow-pop);animation:t-pop var(--dur-2) var(--ease-out) both;transform-origin:top right}
+/* A long menu on a short phone scrolls inside itself instead of running off screen. */
+.menu{position:relative;width:268px;max-width:calc(100vw - 16px);max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow-y:auto;overscroll-behavior:contain;padding:6px;background:var(--paper);border:var(--bw-edge) solid var(--edge);border-radius:18px;box-shadow:var(--shadow-pop);animation:t-pop var(--dur-2) var(--ease-out) both;transform-origin:top right}
 .menu__item{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:0 12px;border:0;background:none;border-radius:12px;font-weight:600;font-size:var(--fs-md);text-align:left;color:var(--ink)}
 .menu__item:hover{background:var(--inset)}
 .menu__item--danger{color:var(--red-text)}
