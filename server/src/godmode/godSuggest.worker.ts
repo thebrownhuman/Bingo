@@ -2,14 +2,20 @@
  * Worker thread for the God mode search (godSearch.ts), so a search of up to
  * BUDGET_MS never runs on the event loop. Started by godSuggestPool.ts.
  *
- * In: `{ id, input, opts }`. Out: `{ id, result }` or `{ id, error }`.
+ * Also runs fair hints (hints/fairHint.ts) for the same reason.
+ *
+ * In: `{ id, kind, input, opts }`. Out: `{ id, result }` (a hint may be null) or `{ id, error }`.
  */
 import { parentPort } from 'worker_threads';
 import { SearchInput, SearchOptions, searchSuggestion } from './godSearch';
+import { HintOptions, HintView, fairHint } from '../hints/fairHint';
 
-parentPort?.on('message', (job: { id: number; input: SearchInput; opts: SearchOptions }) => {
+type Job = { id: number; kind?: 'search'; input: SearchInput; opts: SearchOptions } | { id: number; kind: 'hint'; input: HintView; opts: HintOptions };
+
+parentPort?.on('message', (job: Job) => {
   try {
-    parentPort!.postMessage({ id: job.id, result: searchSuggestion(job.input, job.opts) });
+    const result = job.kind === 'hint' ? fairHint(job.input, job.opts) : searchSuggestion(job.input, job.opts);
+    parentPort!.postMessage({ id: job.id, result });
   } catch (err) {
     parentPort!.postMessage({ id: job.id, error: err instanceof Error ? err.message : String(err) });
   }

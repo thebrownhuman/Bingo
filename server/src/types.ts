@@ -75,14 +75,21 @@ export const TURN_SECONDS_OPTIONS: readonly TurnSeconds[] = [15, 30, 60, 90];
 export type BotSpeed = 'relaxed' | 'normal' | 'fast';
 export const BOT_SPEEDS: readonly BotSpeed[] = ['relaxed', 'normal', 'fast'];
 
+/** Fair hints on your own turn (see hints/): none, HINTS_PER_GAME per player per game, or no limit. */
+export type HintsSetting = 'off' | 'three' | 'unlimited';
+export const HINTS_SETTINGS: readonly HintsSetting[] = ['off', 'three', 'unlimited'];
+/** What 'three' allows each player per game. */
+export const HINTS_PER_GAME = 3;
+
 /** Per-room choices the host makes in setup. Locked once the game starts, kept on Play again. */
 export interface RoomSettings {
   turnSeconds: TurnSeconds;
   botSpeed: BotSpeed;
+  hints: HintsSetting;
 }
 
-/** Today's behaviour: a 30 s turn limit and the normal bot pace. */
-export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal' };
+/** Today's behaviour: a 30 s turn limit, the normal bot pace and no hints (practice rooms start at 'three'). */
+export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };
 
 /** The host's series choice: one-off games, or a best-of-3 / best-of-5 series across rematches. */
 export type SeriesSetting = 'off' | 'bo3' | 'bo5';
@@ -175,6 +182,14 @@ export interface PlayerState {
    * godmode/godSuggest.ts). Server-only and cleared like `godModeOn`.
    */
   godSuggestOn?: boolean;
+  /** Fair hints this player took in the current game (see hints/). Public; cleared when a game starts or the room goes back to setup. */
+  hintsUsed?: number;
+  /**
+   * The hint given on this player's current turn, keyed by how many calls
+   * had been made: asking again on the same turn gets it again for free.
+   * Server-only, never in snapshots.
+   */
+  hintCache?: { calls: number; number: number; reason: string };
 }
 
 /** One entry per number called, in call order. */
@@ -239,6 +254,12 @@ export interface PartyState {
   autoStartHeld?: boolean;
   /** The running best-of series, or missing / null when series play is off. */
   series?: SeriesState | null;
+  /**
+   * A mode that forbids hints (e.g. a daily challenge) sets this: the room's
+   * hints read as 'off' whatever `settings.hints` holds, and the host can't
+   * turn them on. Written to snapshots only when true.
+   */
+  hintsLocked?: boolean;
 }
 
 export interface PublicPlayer {
@@ -256,6 +277,8 @@ export interface PublicPlayer {
   guest: boolean;
   /** A practice bot and its level, or null for a person: clients show a "Bot" tag. */
   bot: BotInfo | null;
+  /** Fair hints this player took in the current (or just finished) game. See the contract on PublicPartyState. */
+  hintsUsed: number;
 }
 
 /** A row of the series table: a live seat, or someone who left (`left: true`, shown greyed out). */
@@ -368,6 +391,20 @@ export interface PublicSeries {
  * their score (`left: true`); new joiners start at 0; bots count like anyone.
  * A won series and its crown stay until the next game starts, which begins a
  * fresh series of the same length. The score survives a server restart.
+ *
+ * Hints (`settings.hints`): 'off', 'three' (HINTS_PER_GAME per player per
+ * game) or 'unlimited'. The host sets it with `party:settings` `{ roomCode, hints }`
+ * like the other settings. New rooms start 'off'; rooms made by
+ * `party:practice` start 'three'. A room whose mode forbids hints reads
+ * 'off' and refuses any other value. On your own turn:
+ *   emit `party:hint` `{ roomCode }`  ack `{ ok: true, number, reason, left }` | `{ ok: false, error }`
+ * `number` is an uncalled number, `reason` a short phrase about your own
+ * board ("completes your 3rd line"), `left` the hints you have left this
+ * game (null when unlimited). The hint is worked out from what you can see
+ * only: your board, the calls and the public line counts, never another
+ * board. Only you get it. Asking again on the same turn returns the same
+ * hint without using another. Each player's `hintsUsed` is public, so the
+ * results screen can say who used hints. Bots never use them.
  *
  * Calls: `calls` lists every call in order as `{ number, byUserId, auto, at }`.
  * `byUserId` is whose turn it was; `auto: true` means the server picked it (turn timer

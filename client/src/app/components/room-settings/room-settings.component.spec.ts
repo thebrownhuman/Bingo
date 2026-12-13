@@ -43,7 +43,9 @@ describe('RoomSettingsComponent', () => {
     expect(pressed('.js-turn')).toEqual(['60 s']);
     expect(pressed('.js-bots')).toEqual(['Relaxed']);
     const groups = Array.from(el.querySelectorAll('[role="group"]'));
-    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed', 'Series']);
+    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed', 'Hints', 'Series']);
+    expect(buttons('.js-hints').map((b) => b.textContent!.trim())).toEqual(['Off', '3 per game', 'Unlimited']);
+    expect(pressed('.js-hints')).toEqual(['Off']);
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
   });
 
@@ -154,8 +156,8 @@ describe('RoomSettingsComponent', () => {
 
 describe('room settings helpers', () => {
   it('falls back to the defaults', () => {
-    expect(roomSettingsOf(null)).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
-    expect(roomSettingsOf({})).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+    expect(roomSettingsOf(null)).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
+    expect(roomSettingsOf({})).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
     expect(roomSettingsOf({ settings: { turnSeconds: 15, botSpeed: 'fast' } })).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
   });
 

@@ -778,7 +778,7 @@ describe('guests over the socket', () => {
     const guest = await connectGuest(roomCode!);
     expect((await guest.emit('party:join', { roomCode })).ok).toBe(true);
     expect(await guest.emit('party:settings', { roomCode, turnSeconds: 15 })).toEqual({ ok: false, error: GUEST_HOST_ONLY_ERROR });
-    expect(partyStore.get(roomCode!)!.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+    expect(partyStore.get(roomCode!)!.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
   });
 
   it('the host can kick a guest mid-game; the guest cannot party:join back in until the game ends', async () => {
@@ -827,7 +827,7 @@ describe('room settings over the socket', () => {
     p2.socket.on('party:notice', (n: { roomCode: string; message: string }) => notices.push(n));
     host.socket.on('party:notice', (n: unknown) => hostNotices.push(n));
     const roomCode = await partyOf(host, p2);
-    expect((p2.latest() as unknown as { settings: unknown }).settings).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+    expect((p2.latest() as unknown as { settings: unknown }).settings).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
 
     expect(await p2.emit('party:settings', { roomCode, turnSeconds: 15 })).toEqual({ ok: false, error: SETTINGS_HOST_ONLY_ERROR });
     expect(await host.emit('party:settings', { roomCode, turnSeconds: 45 })).toEqual({ ok: false, error: TURN_SECONDS_ERROR });
@@ -835,8 +835,8 @@ describe('room settings over the socket', () => {
     expect(await host.emit('party:settings', { roomCode, turnSeconds: 15, botSpeed: 'fast' })).toEqual({ ok: true });
     const settingsOf = (c: TestClient) => (c.latest() as unknown as { settings: { turnSeconds: number; botSpeed: string } }).settings;
     await waitUntil(() => settingsOf(p2).turnSeconds === 15, 'p2 sees the new turn limit');
-    expect(settingsOf(p2)).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
-    expect(settingsOf(host)).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
+    expect(settingsOf(p2)).toEqual({ turnSeconds: 15, botSpeed: 'fast', hints: 'off' });
+    expect(settingsOf(host)).toEqual({ turnSeconds: 15, botSpeed: 'fast', hints: 'off' });
     await waitUntil(() => notices.length === 1, 'p2 hears the change');
     // No bot seated: the bot speed is saved but only the turn limit is announced.
     expect(notices[0]).toEqual({ roomCode, message: `${host.userId.toUpperCase()} set the turn limit to 15 seconds.` });

@@ -1,5 +1,6 @@
 /**
- * npm run god:bench [-- games=2000 modes=lethal,v1,v2 tables=0,1,.. rollouts=6000 dp=16 workers=N]
+ * npm run god:bench [-- games=2000 modes=lethal,v1,v2 pairs=v2-v1 tables=0,1,.. rollouts=6000 dp=16 workers=N]
+ * npm run hints:bench [-- games=2000 ...]: modes none,greedy,hint, pairs hint-greedy,hint-none
  * God mode suggestion bench: see src/godmode/godSuggest.bench.ts.
  * Plays every table in parallel worker threads and prints win rates per
  * holder mode with 95% CIs, the paired v2 - v1 difference, win-chance
@@ -14,6 +15,7 @@ import type { Task } from './bench.worker';
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.split('=') as [string, string]));
 const games = Number(args.games ?? 2000);
 const modes = (args.modes ?? 'lethal,v1,v2').split(',') as HolderMode[];
+const pairs = (args.pairs ?? 'v2-v1').split(',').map((p) => p.split('-') as [HolderMode, HolderMode]).filter(([a, b]) => modes.includes(a) && modes.includes(b));
 const tables = args.tables ? args.tables.split(',').map(Number) : GOD_TABLES.map((_, i) => i);
 const search = { budgetMs: Infinity, maxRollouts: Number(args.rollouts ?? 6000), dpMaxLeft: Number(args.dp ?? 16), rolloutFeed: args.feed === undefined ? undefined : Number(args.feed) };
 const workerCount = Number(args.workers ?? Math.max(1, os.cpus().length - 4));
@@ -39,10 +41,10 @@ function report(): void {
   const ci = (p: number, n: number) => 1.96 * Math.sqrt((p * (1 - p)) / n);
   const out: string[] = [];
   out.push(`Games per table and mode: ${games}. Same deals (boards, turn order, seeds) in every mode. Search: ${search.maxRollouts} rollouts max, exact endgame at <= ${search.dpMaxLeft} numbers left.`);
-  out.push('Win = alone or co-winner. Share = 1 alone, 1/k for k co-winners. ± = 95% CI. Diff = paired v2 - v1 on win, per deal.');
+  out.push(`Win = alone or co-winner. Share = 1 alone, 1/k for k co-winners. ± = 95% CI. Diffs are paired on win, per deal: ${pairs.map(([a, b]) => `${a} - ${b}`).join(', ') || 'none'}.`);
   out.push('');
-  out.push(`| table | fair % | ${modes.map((m) => `${m} win %`).join(' | ')} | ${modes.map((m) => `${m} share %`).join(' | ')} | v2 - v1 (win pts) |`);
-  out.push(`|---|---:|${modes.map(() => '---:').join('|')}|${modes.map(() => '---:').join('|')}|---:|`);
+  out.push(`| table | fair % | ${modes.map((m) => `${m} win %`).join(' | ')} | ${modes.map((m) => `${m} share %`).join(' | ')} |${pairs.map(([a, b]) => ` ${a} - ${b} (win pts) |`).join('')}`);
+  out.push(`|---|---:|${modes.map(() => '---:').join('|')}|${modes.map(() => '---:').join('|')}|${pairs.map(() => '---:|').join('')}`);
   for (const t of tables) {
     const n = GOD_TABLES[t].opponents.length + 1;
     const cells: string[] = [];
@@ -55,20 +57,19 @@ function report(): void {
       const sv = gs.reduce((a, g) => a + (g.share - s) ** 2, 0) / gs.length;
       shares.push(`${pct(s)} ± ${pct(1.96 * Math.sqrt(sv / gs.length))}`);
     }
-    let diff = '';
-    const a = results.get(`${t}:v1`);
-    const b = results.get(`${t}:v2`);
-    if (a && b) {
+    const diffs = pairs.map(([hi, lo]) => {
+      const a = results.get(`${t}:${lo}`) ?? [];
+      const b = results.get(`${t}:${hi}`) ?? [];
       const bySeed = new Map(a.map((g) => [g.seed, g.won ? 1 : 0]));
       const d = b.map((g) => (g.won ? 1 : 0) - (bySeed.get(g.seed) ?? 0));
       const mean = d.reduce((x, y) => x + y, 0) / d.length;
       const sd = Math.sqrt(d.reduce((x, y) => x + (y - mean) ** 2, 0) / d.length);
-      diff = `${mean >= 0 ? '+' : ''}${pct(mean)} ± ${pct((1.96 * sd) / Math.sqrt(d.length))}`;
-    }
-    out.push(`| ${GOD_TABLES[t].name} | ${pct(1 / n)} | ${cells.join(' | ')} | ${shares.join(' | ')} | ${diff} |`);
+      return ` ${mean >= 0 ? '+' : ''}${pct(mean)} ± ${pct((1.96 * sd) / Math.sqrt(d.length))} |`;
+    });
+    out.push(`| ${GOD_TABLES[t].name} | ${pct(1 / n)} | ${cells.join(' | ')} | ${shares.join(' | ')} |${diffs.join('')}`);
   }
   // Calibration and timing of v2's decisions.
-  for (const m of modes.filter((x) => x.startsWith('v2'))) {
+  for (const m of modes.filter((x) => x.startsWith('v2') || x === 'hint')) {
     const bins = Array.from({ length: 10 }, () => ({ n: 0, p: 0, w: 0 }));
     const byMethod = new Map<string, number[]>();
     let swapsUsed = 0;
@@ -90,8 +91,8 @@ function report(): void {
           b.w += g.won ? 1 : 0;
         }
       }
-    out.push('', `${m}: win-chance calibration (searched decisions, all tables). Predicted vs actual share of games won.`, '', '| predicted | decisions | mean predicted % | actually won % |', '|---|---:|---:|---:|');
-    bins.forEach((b, i) => b.n && out.push(`| ${i * 10}-${i * 10 + 10}% | ${b.n} | ${pct(b.p / b.n)} | ${pct(b.w / b.n)} ± ${pct(ci(b.w / b.n, b.n))} |`));
+    if (m !== 'hint') out.push('', `${m}: win-chance calibration (searched decisions, all tables). Predicted vs actual share of games won.`, '', '| predicted | decisions | mean predicted % | actually won % |', '|---|---:|---:|---:|');
+    if (m !== 'hint') bins.forEach((b, i) => b.n && out.push(`| ${i * 10}-${i * 10 + 10}% | ${b.n} | ${pct(b.p / b.n)} | ${pct(b.w / b.n)} ± ${pct(ci(b.w / b.n, b.n))} |`));
     if (m === 'v2swap') out.push('', `v2swap: swaps made in ${swapGames} games, ${swapsUsed} in all.`);
     out.push('', `${m}: per-decision time in the bench (${workerCount} games at once, so slower than alone):`, '', '| method | decisions | p50 ms | p95 ms | p99 ms |', '|---|---:|---:|---:|---:|');
     for (const [method, ms] of byMethod) {

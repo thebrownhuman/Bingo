@@ -8,6 +8,10 @@ import {
   BOT_SPEEDS,
   BotSpeed,
   DEFAULT_ROOM_SETTINGS,
+  HINTS_PER_GAME,
+  HINTS_SETTINGS,
+  HintsSetting,
+  PartyState,
   RoomSettings,
   TURN_SECONDS_OPTIONS,
   TurnSeconds,
@@ -17,7 +21,9 @@ export const SETTINGS_HOST_ONLY_ERROR = 'Only the host can change room settings.
 export const SETTINGS_SETUP_ONLY_ERROR = 'Room settings are locked once the game starts.';
 export const TURN_SECONDS_ERROR = 'Turn limit must be 15, 30, 60 or 90 seconds.';
 export const BOT_SPEED_ERROR = 'Bot speed must be relaxed, normal or fast.';
-export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed or series to change.';
+export const HINTS_SETTING_ERROR = 'Hints must be off, 3 per game or unlimited.';
+export const HINTS_LOCKED_ERROR = 'Hints are off in this room.';
+export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints or series to change.';
 
 /** The turn limit the server's base turn timeout (`timing.turnTimeoutMs`) stands for. */
 export const BASE_TURN_SECONDS = 30;
@@ -37,6 +43,22 @@ export function isBotSpeed(value: unknown): value is BotSpeed {
   return BOT_SPEEDS.includes(value as BotSpeed);
 }
 
+export function isHintsSetting(value: unknown): value is HintsSetting {
+  return HINTS_SETTINGS.includes(value as HintsSetting);
+}
+
+/** The room's hints as play sees them: 'off' whenever a mode locked them (see PartyState.hintsLocked). */
+export function hintsSettingOf(party: Pick<PartyState, 'settings' | 'hintsLocked'>): HintsSetting {
+  return party.hintsLocked === true ? 'off' : party.settings.hints;
+}
+
+/** Hints a player may still take this game: null when unlimited, 0 when off or used up. */
+export function hintsLeft(setting: HintsSetting, used: number): number | null {
+  if (setting === 'unlimited') return null;
+  if (setting === 'off') return 0;
+  return Math.max(0, HINTS_PER_GAME - used);
+}
+
 export function defaultRoomSettings(): RoomSettings {
   return { ...DEFAULT_ROOM_SETTINGS };
 }
@@ -53,7 +75,11 @@ export function parseSettingsPatch(raw: unknown, makeError: (message: string) =>
     if (!isBotSpeed(input.botSpeed)) throw makeError(BOT_SPEED_ERROR);
     patch.botSpeed = input.botSpeed;
   }
-  if (patch.turnSeconds === undefined && patch.botSpeed === undefined) throw makeError(SETTINGS_EMPTY_ERROR);
+  if (input.hints !== undefined) {
+    if (!isHintsSetting(input.hints)) throw makeError(HINTS_SETTING_ERROR);
+    patch.hints = input.hints;
+  }
+  if (patch.turnSeconds === undefined && patch.botSpeed === undefined && patch.hints === undefined) throw makeError(SETTINGS_EMPTY_ERROR);
   return patch;
 }
 
@@ -63,11 +89,14 @@ export function turnTimeoutFor(settings: RoomSettings, baseTimeoutMs: number): n
   return Math.round((baseTimeoutMs * settings.turnSeconds) / BASE_TURN_SECONDS);
 }
 
+const HINTS_LABEL: Readonly<Record<HintsSetting, string>> = { off: 'off', three: `${HINTS_PER_GAME} per game`, unlimited: 'unlimited' };
+
 /** "Alex set the turn limit to 15 seconds and bot speed to fast." `extra` adds other changes ("the series to best of 3"). */
 export function describeSettingsChange(hostName: string, before: RoomSettings, after: RoomSettings, extra: string[] = []): string | null {
   const parts: string[] = [];
   if (before.turnSeconds !== after.turnSeconds) parts.push(`the turn limit to ${after.turnSeconds} seconds`);
   if (before.botSpeed !== after.botSpeed) parts.push(`bot speed to ${after.botSpeed}`);
+  if (before.hints !== after.hints) parts.push(`hints to ${HINTS_LABEL[after.hints]}`);
   parts.push(...extra);
   if (parts.length === 0) return null;
   return `${hostName} set ${parts.join(' and ')}.`;

@@ -13,6 +13,7 @@
     "bot:bench": "ts-node --transpile-only scripts/bot/bench.ts",
     "bot:demo": "ts-node --transpile-only scripts/bot/demo.ts",
     "god:bench": "ts-node --transpile-only scripts/god/bench.ts",
+    "hints:bench": "ts-node --transpile-only scripts/god/bench.ts modes=none,greedy,hint pairs=hint-greedy,hint-none",
     "god:probe": "ts-node --transpile-only scripts/god/probe.ts",
     "god:timing": "ts-node --transpile-only scripts/god/timing.ts",
     "god:fit": "ts-node --transpile-only scripts/god/fit.ts"

@@ -100,7 +100,7 @@ describe('series setting', () => {
   it('leaves the turn limit and bot speed alone, and they can change in the same call', () => {
     const party = room('bob');
     gameEngine.updateSettings(party.roomCode, 'ann', { series: 'bo3', turnSeconds: 15 });
-    expect(party.settings).toEqual({ turnSeconds: 15, botSpeed: 'normal' });
+    expect(party.settings).toEqual({ turnSeconds: 15, botSpeed: 'normal', hints: 'off' });
     expect(party.series?.bestOf).toBe(3);
   });
 
