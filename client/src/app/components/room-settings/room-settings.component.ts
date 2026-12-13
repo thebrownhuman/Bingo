@@ -76,6 +76,7 @@ let nextId = 0;
             }
           </div>
         </div>
+        @if (showHints()) {
         <div class="rs__field">
           <span class="rs__label" [id]="id + '-hints'">Hints</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-hints'">
@@ -85,6 +86,7 @@ let nextId = 0;
             }
           </div>
         </div>
+        }
         <div class="rs__field">
           <span class="rs__label" [id]="id + '-series'">Series</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-series'" [attr.aria-describedby]="seriesLocked() ? id + '-series-lock' : null">
@@ -100,7 +102,7 @@ let nextId = 0;
         <dl class="rs__list">
           <div><dt>Turn time</dt><dd class="js-turn-ro">{{ current().turnSeconds }} seconds</dd></div>
           <div><dt>Bot speed</dt><dd class="js-bots-ro">{{ label(current().botSpeed) }}</dd></div>
-          <div><dt>Hints</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>
+          @if (showHints()) {<div><dt>Hints</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>}
           <div><dt>Series</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
         </dl>
       }
@@ -135,6 +137,8 @@ export class RoomSettingsComponent {
   /** The room's series, or null / missing when off. */
   readonly series = input<PublicSeries | null | undefined>(null);
   readonly meId = input<string | null>(null);
+  /** False in a room that never has hints (a daily challenge): the Hints row isn't shown at all. */
+  readonly showHints = input(true);
 
   protected readonly id = `rs-${nextId++}`;
   protected readonly turnOptions = TURN_SECONDS_OPTIONS;

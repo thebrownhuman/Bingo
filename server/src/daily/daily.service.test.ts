@@ -4,7 +4,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../db/userStore', () => ({
-  userStore: { recordGame: vi.fn(), byId: vi.fn(), all: vi.fn(() => []) },
+  userStore: { recordGame: vi.fn(), byId: vi.fn(), all: vi.fn(() => []), hasGodMode: () => false },
 }));
 
 import { DAILY_LOCKED_ERROR, DEFAULT_TIMING, configureTiming, gameEngine } from '../game/game.engine';
@@ -17,6 +17,7 @@ import { PartyState, User } from '../types';
 import { dailyStore } from './daily.store';
 import { dailyBoard, dailyStatus, dailyStreak, friendIds, installDailyHooks, startDaily } from './daily.service';
 import { dailyPlan } from './daily.seed';
+import { HINT_OFF_ERROR, requestHint } from '../hints/hints';
 
 const IDENTITY = Array.from({ length: 25 }, (_, i) => i + 1);
 // 12:00 IST on Sunday 13 Dec 2026, Daily #1.
@@ -200,6 +201,45 @@ describe('a daily room', () => {
     }
     expect(party.series ?? null).toBeNull();
     expect(gameEngine.toPublicState(party, 'u1').series).toBeNull();
+  });
+
+  it('never has hints, ranked or practice, and keeps them off through a restart snapshot', async () => {
+    const ranked = startDaily(account());
+    expect(ranked.daily!.ranked).toBe(true);
+    for (const hints of ['three', 'unlimited', 'off']) {
+      expect(() => gameEngine.updateSettings(ranked.roomCode, 'u1', { hints })).toThrow(DAILY_LOCKED_ERROR);
+    }
+    expect(ranked.hintsLocked).toBe(true);
+    expect(gameEngine.toPublicState(ranked, 'u1').settings.hints).toBe('off');
+    gameEngine.setLayout(ranked.roomCode, 'u1', IDENTITY);
+    gameEngine.setReady(ranked.roomCode, 'u1');
+    await tick(200);
+    gameEngine.startGame(ranked.roomCode, 'u1');
+    gameEngine.publishStateChange(ranked);
+    // Even a stored setting that says otherwise reads off in a daily room.
+    ranked.settings = { ...ranked.settings, hints: 'unlimited' };
+    for (let guard = 0; guard < 100 && ranked.turnOrder[ranked.currentTurnIndex] !== 'u1'; guard++) await tick(60);
+    expect(ranked.turnOrder[ranked.currentTurnIndex]).toBe('u1');
+    await expect(requestHint(ranked.roomCode, 'u1')).rejects.toThrow(HINT_OFF_ERROR);
+    expect(ranked.players.get('u1')!.hintsUsed ?? 0).toBe(0);
+
+    // Restored from a snapshot, with the flag and (an older snapshot) without it.
+    const body = snapshotBody(ranked);
+    expect(body.hintsLocked).toBe(true);
+    for (const room of [body, { ...body, hintsLocked: undefined }]) {
+      const parsed = parseRoomSnapshot({ version: ROOM_SNAPSHOT_VERSION, savedAt: Date.now(), room }, ranked.roomCode);
+      if (!parsed.ok) throw new Error(parsed.error);
+      expect(gameEngine.toPublicState(parsed.party, 'u1').settings.hints).toBe('off');
+    }
+    await play2End(ranked);
+
+    // A second go the same day is practice: still no hints.
+    leave(ranked, 'u1');
+    const practice = startDaily(account());
+    expect(practice.daily!.ranked).toBe(false);
+    expect(practice.hintsLocked).toBe(true);
+    expect(gameEngine.toPublicState(practice, 'u1').settings.hints).toBe('off');
+    expect(() => gameEngine.updateSettings(practice.roomCode, 'u1', { hints: 'three' })).toThrow(DAILY_LOCKED_ERROR);
   });
 
   it('has no host controls: bots, kicks, settings, Play again and End game are refused', async () => {

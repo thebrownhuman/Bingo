@@ -47,9 +47,14 @@ export function isHintsSetting(value: unknown): value is HintsSetting {
   return HINTS_SETTINGS.includes(value as HintsSetting);
 }
 
-/** The room's hints as play sees them: 'off' whenever a mode locked them (see PartyState.hintsLocked). */
-export function hintsSettingOf(party: Pick<PartyState, 'settings' | 'hintsLocked'>): HintsSetting {
-  return party.hintsLocked === true ? 'off' : party.settings.hints;
+/**
+ * The room's hints as play sees them: 'off' whenever a mode locked them (see
+ * PartyState.hintsLocked). A daily room counts as locked even without the
+ * flag, so one restored from a snapshot written before the flag existed
+ * still has no hints.
+ */
+export function hintsSettingOf(party: Pick<PartyState, 'settings' | 'hintsLocked' | 'daily'>): HintsSetting {
+  return party.hintsLocked === true || party.daily ? 'off' : party.settings.hints;
 }
 
 /** Hints a player may still take this game: null when unlimited, 0 when off or used up. */

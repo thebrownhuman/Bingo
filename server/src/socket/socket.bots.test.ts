@@ -31,6 +31,8 @@ import { userStore } from '../db/userStore';
 import { DEFAULT_RATE_LIMITS, configureRateLimits } from './rateLimiter';
 import { newGuestId } from '../guest/guest.identity';
 import { guestTokens } from '../guest/guest.token';
+import { dailyStore } from '../daily/daily.store';
+import { HINT_OFF_ERROR } from '../hints/hints';
 
 /**
  * Practice bots over real sockets: party:practice, party:addBot, a full game
@@ -427,6 +429,36 @@ describe('fair hints over sockets', () => {
       const calls = state.calledNumbers.length;
       expect((await asker.emit('game:call', { roomCode, number: hint.number })).ok).toBe(true);
       await waitUntil(() => host.latest()!.calledNumbers.length === calls + 1, 'called');
+    }
+  });
+
+  it('a daily room has no hints: the setting reads off and party:hint is refused on your own turn', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'bingo-daily-hints-'));
+    dailyStore.resetForTests(path.join(dir, 'daily.json'));
+    try {
+      const host = await connect('host');
+      const started = await host.emit('party:daily', {});
+      expect(started.ok).toBe(true);
+      const roomCode = started.roomCode!;
+      await waitUntil(() => host.latest()?.players.length === 4, 'daily bots seated');
+      expect((host.latest() as unknown as { settings: { hints: string } }).settings.hints).toBe('off');
+      expect((await host.emit('party:settings', { roomCode, hints: 'unlimited' })).ok).toBe(false);
+      expect((await host.emit('board:set', { roomCode, layout: IDENTITY })).ok).toBe(true);
+      expect((await host.emit('board:ready', { roomCode })).ok).toBe(true);
+      await waitUntil(() => host.latest()!.players.every((p) => p.ready), 'bots ready');
+      // The room may start itself once everyone is ready; Start is just as good.
+      await host.emit('game:start', { roomCode });
+      await waitUntil(() => host.latest()?.status === 'in_progress', 'game started');
+      await waitUntil(() => host.latest()!.currentTurnUserId === host.userId || host.latest()!.status !== 'in_progress', 'host turn');
+      if (host.latest()!.status === 'in_progress') {
+        expect(await host.emit('party:hint', { roomCode })).toEqual({ ok: false, error: HINT_OFF_ERROR });
+      }
+      await playToTheEnd(host, roomCode);
+      expect(host.latest()!.players.every((p) => ((p as unknown as { hintsUsed?: number }).hintsUsed ?? 0) === 0)).toBe(true);
+    } finally {
+      await dailyStore.flush();
+      dailyStore.resetForTests();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

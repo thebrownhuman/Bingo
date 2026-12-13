@@ -49,6 +49,20 @@ describe('RoomSettingsComponent', () => {
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
   });
 
+  it('leaves Hints out entirely in a room that never has them (a daily)', () => {
+    for (const canEdit of [true, false]) {
+      fixture = TestBed.createComponent(RoomSettingsComponent);
+      fixture.componentRef.setInput('roomCode', 'ABCD');
+      fixture.componentRef.setInput('settings', { turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
+      fixture.componentRef.setInput('canEdit', canEdit);
+      fixture.componentRef.setInput('showHints', false);
+      fixture.detectChanges();
+      el = fixture.nativeElement;
+      expect(el.querySelectorAll('.js-hints, .js-hints-ro').length).withContext(`canEdit ${canEdit}`).toBe(0);
+      expect(el.textContent).not.toContain('Hints');
+    }
+  });
+
   it('shows the defaults when an older server sends no settings', () => {
     render(undefined, true);
     expect(pressed('.js-turn')).toEqual(['30 s']);

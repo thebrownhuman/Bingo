@@ -282,7 +282,7 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
               @if (!s.daily) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
@@ -336,7 +336,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -359,7 +359,7 @@ function andList(items: string[]): string {
                     (makeHost)="confirmMakeHost($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
                 @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
@@ -576,7 +576,7 @@ export class GameRoomComponent implements OnInit {
     return s?.yourGodMode && s.yourSuggestion && this.isMyTurn() && !this.hasQuit() ? s.yourSuggestion : null;
   });
   /** Hints are on in this game and it's my turn: the Hint button shows. Bots never ask. */
-  readonly canHint = computed(() => (this.state()?.settings?.hints ?? 'off') !== 'off' && this.isMyTurn() && !this.hasQuit());
+  readonly canHint = computed(() => !this.state()?.daily && (this.state()?.settings?.hints ?? 'off') !== 'off' && this.isMyTurn() && !this.hasQuit());
   /** Hints left this game, or null when unlimited. */
   readonly hintsLeft = computed(() =>
     this.state()?.settings?.hints === 'unlimited' ? null : Math.max(0, HINTS_PER_GAME - (this.me()?.hintsUsed ?? 0)),
