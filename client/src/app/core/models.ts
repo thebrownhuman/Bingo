@@ -70,6 +70,11 @@ export interface YourReplay {
   initialLayout: (number | null)[];
   /** Your own swaps, if you made any (the server leaves it out otherwise). */
   moves?: ReplaySwap[];
+  /**
+   * Only for a game resumed after a server restart: calls made before the
+   * restart, whose board is unknown. The replay starts after them.
+   */
+  fromCalls?: number;
 }
 
 export interface PublicPartyState {

@@ -1,4 +1,4 @@
-import { BotLevel, LayoutSwap, PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
+import { BotLevel, LayoutHistory, LayoutSwap, PartyState, PlayerState, PublicPartyState, PublicPlayer, Role } from '../types';
 import { partyStore } from '../party/party.store';
 import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import { userStore } from '../db/userStore';
@@ -241,6 +241,16 @@ export interface YourReplay {
   initialLayout: (number | null)[];
   /** Only when there were any, so a board nobody changed looks like any other. */
   moves?: LayoutSwap[];
+  /**
+   * Only when above 0: the replay starts after this many calls, where a game
+   * restored after a server restart resumed (the board before is unknown).
+   */
+  fromCalls?: number;
+}
+
+/** A board history taken now, after `callsMade` calls (see LayoutHistory.fromCalls). */
+function startedHistory(layout: readonly (number | null)[], callsMade: number): LayoutHistory {
+  return callsMade > 0 ? { initial: [...layout], swaps: [], fromCalls: callsMade } : { initial: [...layout], swaps: [] };
 }
 
 function timerKey(roomCode: string, userId: string) {
@@ -1211,7 +1221,7 @@ export const gameEngine = {
     const layout = player.layout;
     // For the player's own replay only (see `yourReplay` in toPublicState).
     // A game restored from a snapshot started its history at the restore.
-    player.layoutHistory ??= { initial: [...layout], swaps: [] };
+    player.layoutHistory ??= startedHistory(layout, party.calls.length);
     player.layoutHistory.swaps.push({ a, b, afterCalls: party.calls.length });
     [layout[a], layout[b]] = [layout[b], layout[a]];
     if (!hasWon(layout, party.calledNumbers)) return false;
@@ -1311,6 +1321,7 @@ export const gameEngine = {
           yourReplay: {
             initialLayout: [...history.initial],
             ...(history.swaps.length ? { moves: history.swaps.map((sw) => ({ ...sw })) } : {}),
+            ...(history.fromCalls ? { fromCalls: history.fromCalls } : {}),
           },
         }
       : {};
@@ -1432,7 +1443,7 @@ export const gameEngine = {
     // Swaps are never saved (they are secret), so a restored game's replay
     // starts from the board as it was saved.
     if (party.status !== 'setup') {
-      for (const player of party.players.values()) player.layoutHistory ??= { initial: [...player.layout], swaps: [] };
+      for (const player of party.players.values()) player.layoutHistory ??= startedHistory(player.layout, party.calls.length);
     }
     this.syncPresence(party);
     // The countdown was never saved: a fresh one starts once someone is back to see it.

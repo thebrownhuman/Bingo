@@ -2,7 +2,7 @@ import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { BOARD_SIZE, LETTERS, LINES_TO_WIN } from '../../core/game-rules';
 import { CallRecord, PublicPlayer, YourReplay } from '../../core/models';
-import { ReplayStep, coachTips, replaySteps } from '../../core/replay';
+import { ReplayStep, coachTips, replayStart, replaySteps } from '../../core/replay';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
@@ -60,6 +60,9 @@ const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: B
   template: `
     <app-dialog-shell class="dialog--full" wide closable heading="How it ended">
       <div class="hie">
+        @if (start > 0) {
+          <p class="notice js-resumed"><svg icon="info" /><span>Replay starts where the game resumed after a server update.</span></p>
+        }
         <p class="hie__step">
           <b class="js-step">{{ stepTitle() }}</b>
           <span class="hie__what js-call" [innerHTML]="callText()"></span>
@@ -137,6 +140,8 @@ export class HowItEndedComponent {
 
   private readonly replay: YourReplay = this.data.replay ?? { initialLayout: [...this.data.yourLayout] };
   readonly steps: ReplayStep[] = replaySteps(this.replay, this.data.calls);
+  /** Calls made before the replay starts: more than 0 only for a game resumed after a server restart. */
+  readonly start = replayStart(this.replay, this.data.calls);
   readonly lastIndex = signal(this.steps.length - 1);
   /** Starts on the board as the game began; Next or Play moves through the calls. */
   readonly index = signal(0);
@@ -164,14 +169,16 @@ export class HowItEndedComponent {
   });
 
   readonly stepTitle = computed(() => {
-    const k = this.index();
-    return k === 0 ? 'Your board at the start' : `Call ${k} of ${this.lastIndex()}`;
+    const k = this.step().callsMade;
+    if (k === 0) return 'Your board at the start';
+    if (k === this.start) return `Resumed after call ${k}`;
+    return `Call ${k} of ${this.data.calls.length}`;
   });
 
   /** "<b>12</b> by Ann" / "<b>12</b>, auto-called for Ben". Trusted markup: names are escaped. */
   readonly callText = computed(() => {
     const call = this.step().call;
-    if (!call) return 'Before the first call';
+    if (!call) return this.start > 0 ? `${this.start} calls already made` : 'Before the first call';
     const who = escapeHtml(nameFor(this.data.players, call.byUserId, this.data.meId));
     return call.auto ? `<b>${call.number}</b>, auto-called for ${who}` : `<b>${call.number}</b> by ${who}`;
   });

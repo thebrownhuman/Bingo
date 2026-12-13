@@ -175,3 +175,43 @@ describe('coach: coachTips', () => {
     expect(missedLines({ replay: r, calls, meId: 'me', iWon: false })).toEqual([{ callNo: 5, called: 5, auto: false, better: 25, lines: 1 }]);
   });
 });
+
+describe('replay: a game resumed after a server restart (fromCalls)', () => {
+  const resumed = (fromCalls: number) => ({ initialLayout: IDENTITY, fromCalls });
+
+  it('starts at the baseline with those calls already marked, and no line counted as new there', () => {
+    const calls = callsOf([1, 2, 3, 4, 5, 6, 7]);
+    const steps = replaySteps(resumed(5), calls);
+    expect(steps.map((s) => s.callsMade)).toEqual([5, 6, 7]);
+    expect(steps[0].call).toBeNull();
+    expect(steps[0].called).toEqual([1, 2, 3, 4, 5]);
+    expect(steps[0].lineCount).toBe(1);
+    expect(steps[0].newLines).toEqual([]);
+    expect(steps[1].call).toEqual(calls[5]);
+  });
+
+  it('a baseline past the calls is clamped to the last call', () => {
+    expect(replaySteps(resumed(99), callsOf([1, 2])).map((s) => s.callsMade)).toEqual([2]);
+  });
+
+  it('the coach ignores calls before the baseline', () => {
+    const calls = callsOf([1, 2, 3, 4, 20, 9]);
+    // The miss on call 5 is before a baseline of 5 calls, so it is not judged.
+    expect(missedLines({ replay: resumed(5), calls, meId: 'me', iWon: false })).toEqual([]);
+    expect(missedLines({ replay: resumed(4), calls, meId: 'me', iWon: false }).map((m) => m.callNo)).toEqual([5]);
+  });
+
+  it('no "fastest" with a baseline', () => {
+    const numbers = [1, 2, 3, 4, 5, 6, 10, 11, 15, 16, 20, 21, 22, 23, 24, 25, 7, 8];
+    expect(fastestFinish({ replay: resumed(3), calls: callsOf(numbers, ['me']), meId: 'me', iWon: true })).toBeNull();
+    const tips = coachTips({ replay: resumed(3), calls: callsOf(numbers, ['me']), meId: 'me', iWon: false });
+    expect(tips.some((t) => t.startsWith('Fastest'))).toBeFalse();
+  });
+
+  it('lines already there at the baseline are dated from it', () => {
+    // Row 1 done by call 5, before a baseline of 7; nothing after it adds a line.
+    const s = shortfall({ replay: resumed(7), calls: callsOf([1, 2, 3, 4, 5, 6, 7, 8], ['opp']), meId: 'me', iWon: false })!;
+    expect(s.lines).toBe(1);
+    expect(s.reachedOnCall).toBe(7);
+  });
+});

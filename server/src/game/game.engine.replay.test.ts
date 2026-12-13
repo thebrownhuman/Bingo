@@ -72,6 +72,8 @@ describe('your own board history (yourReplay)', () => {
     const bob = gameEngine.toPublicState(party, 'bob');
     expect(ann.yourReplay).toEqual({ initialLayout: IDENTITY });
     expect(bob.yourReplay).toEqual({ initialLayout: REVERSED });
+    // A game played from the start has no baseline.
+    expect('fromCalls' in ann.yourReplay!).toBe(false);
     // Nothing of Bob's board in Ann's state, and the other way round.
     expect(JSON.stringify(ann)).not.toContain(JSON.stringify(REVERSED));
     expect(JSON.stringify(bob)).not.toContain(JSON.stringify(IDENTITY));
@@ -175,6 +177,14 @@ describe('your own board history (yourReplay)', () => {
     const restored = partyStore.get(party.roomCode)!;
     const savedBob = [...REVERSED];
     [savedBob[0], savedBob[24]] = [savedBob[24], savedBob[0]];
-    expect(restored.players.get('bob')!.layoutHistory).toEqual({ initial: savedBob, swaps: [] });
+    // It starts after the one call made before the restart: the board before that is unknown.
+    expect(restored.players.get('bob')!.layoutHistory).toEqual({ initial: savedBob, swaps: [], fromCalls: 1 });
+    gameEngine.swapOwnCells(restored, 'bob', 1, 2);
+    playOut(restored);
+    expect(restored.status).toBe('finished');
+    const bob = gameEngine.toPublicState(restored, 'bob').yourReplay!;
+    expect(bob.fromCalls).toBe(1);
+    expect(bob.moves).toEqual([{ a: 1, b: 2, afterCalls: 1 }]);
+    expect(replayed(bob.initialLayout, bob.moves!)).toEqual(restored.players.get('bob')!.layout);
   });
 });

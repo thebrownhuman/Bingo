@@ -166,6 +166,13 @@ export interface LayoutSwap {
 export interface LayoutHistory {
   initial: (number | null)[];
   swaps: LayoutSwap[];
+  /**
+   * How many calls had been made when `initial` was taken: 0 for a history
+   * started with the game, more for one started when a game was restored
+   * after a server restart (swaps are never saved, so the board before that
+   * can't be known). The replay starts there.
+   */
+  fromCalls?: number;
 }
 
 /** One entry per number called, in call order. */

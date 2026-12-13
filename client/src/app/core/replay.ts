@@ -32,22 +32,36 @@ export interface ReplayStep {
   lineCount: number;
 }
 
-/** Every frame of the replay, from the starting board (step 0) to the last call. */
+/**
+ * Where the replay starts: 0, or the number of calls made when a game was
+ * restored after a server restart (`fromCalls`): the board before that is
+ * unknown, so nothing before it is replayed or coached.
+ */
+export function replayStart(replay: YourReplay, calls: readonly unknown[]): number {
+  return Math.min(Math.max(0, Math.floor(replay.fromCalls ?? 0)), calls.length);
+}
+
+/**
+ * Every frame of the replay, from the starting board to the last call. The
+ * first frame is the board before any call, or after `replayStart` calls
+ * (those already marked) for a game resumed after a restart.
+ */
 export function replaySteps(replay: YourReplay, calls: readonly CallRecord[]): ReplayStep[] {
   const steps: ReplayStep[] = [];
+  const start = replayStart(replay, calls);
   let previous: BoardLine[] = [];
-  for (let k = 0; k <= calls.length; k++) {
+  for (let k = start; k <= calls.length; k++) {
     const layout = boardAfter(replay, k);
     const called = calls.slice(0, k).map((c) => c.number);
     const lines = completedLines(layout, called);
     const before = new Set(previous.map(lineKey));
     steps.push({
       callsMade: k,
-      call: k > 0 ? calls[k - 1] : null,
+      call: k > start ? calls[k - 1] : null,
       layout,
       called,
       lines,
-      newLines: k > 0 ? lines.filter((l) => !before.has(lineKey(l))) : [],
+      newLines: k > start ? lines.filter((l) => !before.has(lineKey(l))) : [],
       lineCount: Math.min(lines.length, LINES_TO_WIN),
     });
     previous = lines;
@@ -89,8 +103,9 @@ export interface MissedLine {
  */
 export function missedLines(input: CoachInput): MissedLine[] {
   const missed: MissedLine[] = [];
+  const start = replayStart(input.replay, input.calls);
   input.calls.forEach((call, i) => {
-    if (call.byUserId !== input.meId) return;
+    if (call.byUserId !== input.meId || i < start) return;
     const layout = boardAfter(input.replay, i);
     const before = input.calls.slice(0, i).map((c) => c.number);
     const base = lineCount(layout, before);
@@ -131,8 +146,10 @@ export function shortfall(input: CoachInput): Shortfall | null {
   const called = input.calls.map((c) => c.number);
   const lines = lineCount(layout, called);
   if (lines >= LINES_TO_WIN) return null;
-  let reachedOnCall = 0;
-  for (let k = total; k > 0; k--) {
+  // Before the replay's start the board is unknown: lines already there count from it.
+  const start = replayStart(input.replay, input.calls);
+  let reachedOnCall = lines > 0 ? start : 0;
+  for (let k = total; k > start; k--) {
     if (lineCount(boardAfter(input.replay, k - 1), called.slice(0, k - 1)) < lines) {
       reachedOnCall = k;
       break;
@@ -176,6 +193,8 @@ const FIVE_LINE_SETS: number[][] = (() => {
  * Null if even that would not have finished within this game's calls.
  */
 export function fastestFinish(input: CoachInput): number | null {
+  // A replay that starts mid-game has no starting board to work from.
+  if (replayStart(input.replay, input.calls) > 0) return null;
   const layout = input.replay.initialLayout;
   if (layout.length !== 25 || layout.some((n) => n === null)) return null;
   const theirs = new Set<number>();
@@ -195,7 +214,7 @@ export function fastestFinish(input: CoachInput): number | null {
 
 /** The call on which you got your fifth line, or null. */
 function finishedOnCall(input: CoachInput): number | null {
-  for (let k = 1; k <= input.calls.length; k++) {
+  for (let k = Math.max(1, replayStart(input.replay, input.calls)); k <= input.calls.length; k++) {
     const called = input.calls.slice(0, k).map((c) => c.number);
     if (lineCount(boardAfter(input.replay, k), called) >= LINES_TO_WIN) return k;
   }

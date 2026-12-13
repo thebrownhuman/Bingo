@@ -192,3 +192,38 @@ describe('HowItEndedButtonComponent', () => {
     expect(close).toHaveBeenCalled();
   });
 });
+
+describe('HowItEndedComponent: a game resumed after a server restart', () => {
+  it('starts where the game resumed, with those calls marked, and says so', () => {
+    TestBed.configureTestingModule({
+      imports: [HowItEndedComponent],
+      providers: [
+        { provide: DialogRef, useValue: jasmine.createSpyObj<DialogRef<unknown>>('DialogRef', ['close'], { config: {} }) },
+        {
+          provide: DIALOG_DATA,
+          useValue: {
+            players: [player('me', 'Me'), player('ann', 'Ann')],
+            calls,
+            winnerUserIds: ['ann'],
+            meId: 'me',
+            replay: { initialLayout: IDENTITY, fromCalls: 2 },
+            yourLayout: IDENTITY,
+          } satisfies HowItEndedData,
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(HowItEndedComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const text = (sel: string) => el.querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    expect(text('.js-resumed')).toBe('Replay starts where the game resumed after a server update.');
+    expect(text('.js-step')).toBe('Resumed after call 2');
+    expect(text('.js-call')).toBe('2 calls already made');
+    expect([...el.querySelectorAll('.board .cell.is-hit')].map((c) => Number(c.textContent))).toEqual([1, 2]);
+    expect((el.querySelector('.js-prev') as HTMLButtonElement).disabled).toBeTrue();
+    expect((el.querySelector('.js-scrub') as HTMLInputElement).max).toBe('4');
+    (el.querySelector('.js-next') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(text('.js-step')).toBe('Call 3 of 6');
+  });
+});
