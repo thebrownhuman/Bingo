@@ -213,8 +213,11 @@ merged. Those added engine dependencies, so the move (branch
   stores with `server/src/dataDir.ts`, which finds the folder holding
   `package.json`. The build now lands in `dist/server/src/…`, so counting up from
   `__dirname` would have pointed production at `dist/server/data` instead of the
-  `/app/data` volume. `scripts/reset-password.js` and the load-test scripts
-  follow the new `dist/` layout (the reset tool still reads older images);
+  `/app/data` volume. `scripts/reset-password.js`, the load-test scripts and
+  the Lighthouse CI seed step (`dist/server/src/db/seed.js`) follow the new
+  `dist/` layout (the reset tool still reads older images, which a rollback
+  brings back). `scripts/test-reset-password.sh` builds the server image from
+  the repo root like compose does;
 - read index-signature fields with brackets (`value['role']`) in the snapshot
   and settings parsers, because the client compiles shared code with
   `noPropertyAccessFromIndexSignature`. `shared/tsconfig.json` uses the client's

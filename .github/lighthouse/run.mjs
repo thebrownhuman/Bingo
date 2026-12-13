@@ -79,7 +79,7 @@ if (existing) {
 //    command line), then do player1's forced password change.
 const seedPassword = secret();
 const password = secret();
-compose(['exec', '-T', '-e', 'SEED_ADMIN_PASSWORD', '-e', 'SEED_PLAYER_PASSWORD', 'server', 'node', 'dist/db/seed.js', '--force'], {
+compose(['exec', '-T', '-e', 'SEED_ADMIN_PASSWORD', '-e', 'SEED_PLAYER_PASSWORD', 'server', 'node', 'dist/server/src/db/seed.js', '--force'], {
   SEED_ADMIN_PASSWORD: secret(),
   SEED_PLAYER_PASSWORD: seedPassword,
 });
