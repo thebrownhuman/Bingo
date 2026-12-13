@@ -1,3 +1,4 @@
+import type { PublicAvatar } from '../types';
 import { userStore, HistorySummary } from '../db/userStore';
 
 export const LEADERBOARD_PERIODS = ['all', 'month', 'week'] as const;
@@ -26,6 +27,10 @@ export interface LeaderboardRow {
   streak: number;
   /** This row is the person asking. */
   you: boolean;
+  /** For opening the player's profile. */
+  userId: string;
+  /** The player's avatar, or null for the default look. */
+  avatar: PublicAvatar | null;
 }
 
 export interface LeaderboardResponse {
@@ -41,7 +46,7 @@ export interface LeaderboardResponse {
  * A ranked row plus the account it belongs to; the id never leaves the server.
  * No win rate: it is ranked on exactly (see `rank`) and rounded only in the row sent.
  */
-type Ranked = Omit<LeaderboardRow, 'you' | 'winRate'> & { userId: string };
+type Ranked = Omit<LeaderboardRow, 'you' | 'winRate'>;
 
 interface CacheEntry {
   version: number;
@@ -114,7 +119,7 @@ async function compute(period: LeaderboardPeriod, version: number): Promise<Cach
   for (const summary of userStore.summaries()) {
     const t = tally(summary, since);
     if (t) {
-      entries.push({ userId: summary.userId, displayName: summary.displayName, ...t });
+      entries.push({ userId: summary.userId, displayName: summary.displayName, avatar: summary.avatar, ...t });
     }
     if (Date.now() - sliceStart >= SLICE_MS) {
       await yieldToEventLoop();
@@ -164,6 +169,8 @@ function publicRow(r: Ranked, viewerId: string): LeaderboardRow {
     winRate: Math.round((r.wins / r.games) * 10_000) / 10_000,
     streak: r.streak,
     you: r.userId === viewerId,
+    userId: r.userId,
+    avatar: r.avatar,
   };
 }
 

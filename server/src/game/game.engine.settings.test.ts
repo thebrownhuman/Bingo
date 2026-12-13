@@ -66,18 +66,18 @@ function playToTheEnd(party: PartyState): void {
 describe('room settings: defaults and who can change them', () => {
   it('a new room starts on the defaults, and every player sees them', () => {
     const party = room();
-    expect(party.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+    expect(party.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
     expect(party.settings).toEqual(DEFAULT_ROOM_SETTINGS);
-    expect(gameEngine.toPublicState(party, 'bob').settings).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+    expect(gameEngine.toPublicState(party, 'bob').settings).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
   });
 
   it('the host changes either setting or both, and the public state follows', () => {
     const party = room();
     gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: 15 });
-    expect(party.settings).toEqual({ turnSeconds: 15, botSpeed: 'normal' });
+    expect(party.settings).toEqual({ turnSeconds: 15, botSpeed: 'normal', hints: 'off' });
     gameEngine.updateSettings(party.roomCode, 'ann', { botSpeed: 'fast' });
     gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: 90, botSpeed: 'relaxed' });
-    expect(gameEngine.toPublicState(party, 'bob').settings).toEqual({ turnSeconds: 90, botSpeed: 'relaxed' });
+    expect(gameEngine.toPublicState(party, 'bob').settings).toEqual({ turnSeconds: 90, botSpeed: 'relaxed', hints: 'off' });
   });
 
   it('the public state is a copy: changing it does not change the room', () => {
@@ -130,7 +130,7 @@ describe('room settings: defaults and who can change them', () => {
     playToTheEnd(party);
     expect(party.status).toBe('finished');
     expect(() => gameEngine.updateSettings(party.roomCode, 'ann', { botSpeed: 'fast' })).toThrow(SETTINGS_SETUP_ONLY_ERROR);
-    expect(party.settings).toEqual({ turnSeconds: 60, botSpeed: 'normal' });
+    expect(party.settings).toEqual({ turnSeconds: 60, botSpeed: 'normal', hints: 'off' });
   });
 
   it('a missing room gives the usual error', () => {
@@ -186,13 +186,13 @@ describe('room settings: notices', () => {
 
 describe('room settings: the turn timer', () => {
   it('scales the base timeout, and the default keeps it exactly', () => {
-    expect(turnTimeoutFor({ turnSeconds: 30, botSpeed: 'normal' }, TURN_TIMEOUT_MS)).toBe(30_000);
-    expect(turnTimeoutFor({ turnSeconds: 15, botSpeed: 'normal' }, TURN_TIMEOUT_MS)).toBe(15_000);
-    expect(turnTimeoutFor({ turnSeconds: 60, botSpeed: 'normal' }, TURN_TIMEOUT_MS)).toBe(60_000);
-    expect(turnTimeoutFor({ turnSeconds: 90, botSpeed: 'normal' }, TURN_TIMEOUT_MS)).toBe(90_000);
+    expect(turnTimeoutFor({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' }, TURN_TIMEOUT_MS)).toBe(30_000);
+    expect(turnTimeoutFor({ turnSeconds: 15, botSpeed: 'normal', hints: 'off' }, TURN_TIMEOUT_MS)).toBe(15_000);
+    expect(turnTimeoutFor({ turnSeconds: 60, botSpeed: 'normal', hints: 'off' }, TURN_TIMEOUT_MS)).toBe(60_000);
+    expect(turnTimeoutFor({ turnSeconds: 90, botSpeed: 'normal', hints: 'off' }, TURN_TIMEOUT_MS)).toBe(90_000);
     // Tests that shorten the base keep their exact value at 30 s.
-    expect(turnTimeoutFor({ turnSeconds: 30, botSpeed: 'normal' }, 333)).toBe(333);
-    expect(turnTimeoutFor({ turnSeconds: 15, botSpeed: 'normal' }, 300)).toBe(150);
+    expect(turnTimeoutFor({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' }, 333)).toBe(333);
+    expect(turnTimeoutFor({ turnSeconds: 15, botSpeed: 'normal', hints: 'off' }, 300)).toBe(150);
   });
 
   it('at the default, a silent player is auto-called after 30 s, as before', () => {
@@ -259,7 +259,7 @@ describe('room settings: carried over', () => {
     playToTheEnd(party);
     gameEngine.restartGame(party.roomCode, 'ann');
     expect(party.status).toBe('setup');
-    expect(party.settings).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
+    expect(party.settings).toEqual({ turnSeconds: 15, botSpeed: 'fast', hints: 'off' });
     // Unlocked again for the next round.
     gameEngine.updateSettings(party.roomCode, 'ann', { botSpeed: 'relaxed' });
     start(party);
@@ -271,7 +271,7 @@ describe('room settings: carried over', () => {
     gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: 90 });
     start(party);
     gameEngine.endGame(party.roomCode, 'ann');
-    expect(party.settings).toEqual({ turnSeconds: 90, botSpeed: 'normal' });
+    expect(party.settings).toEqual({ turnSeconds: 90, botSpeed: 'normal', hints: 'off' });
   });
 
   it('each room has its own settings', () => {

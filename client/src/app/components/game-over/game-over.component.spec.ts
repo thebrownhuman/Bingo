@@ -1,6 +1,8 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { BurstSize, ConfettiService } from '../../core/confetti.service';
 import { CallRecord, PublicPlayer, PublicSeries } from '../../core/models';
+import { DailyBoard, DailyService } from '../../core/daily';
 import { GameOverComponent } from './game-over.component';
 import { EffectsSettingsService } from '../../core/effects-settings.service';
 import { BROWSER_WINDOW } from '../../core/browser-window';
@@ -32,6 +34,7 @@ describe('GameOverComponent', () => {
     TestBed.configureTestingModule({
       imports: [GameOverComponent],
       providers: [
+        provideRouter([]),
         { provide: BROWSER_WINDOW, useFactory: () => fakeWindow().win },
         {
           provide: ConfettiService,
@@ -191,6 +194,13 @@ describe('GameOverComponent', () => {
     expect(el.querySelectorAll('.stand li')[3].textContent).toContain('3 of 5 lines · quit');
   });
 
+  it('says how many hints each player used, and nothing for those who used none', () => {
+    const list = [p('c', 'Cara', 3, { hintsUsed: 1 }), p('a', 'Ann', 5, { hintsUsed: 3 }), p('b', 'Ben', 5), p('d', 'Dev', 3, { quit: true, hintsUsed: 2 })];
+    const { el } = render({ winnerUserIds: ['a'], meId: 'c' }, list);
+    const rows = Array.from(el.querySelectorAll('.stand li small')).map((s) => s.textContent!.trim());
+    expect(rows).toEqual(['5 of 5 lines · used 3 hints', '5 of 5 lines', '3 of 5 lines · used 1 hint', '3 of 5 lines · quit · used 2 hints']);
+  });
+
   it('shows Play again only to the host and emits both outputs', () => {
     const guest = render({ winnerUserIds: ['a'], meId: 'b', isHost: false });
     expect(guest.el.querySelector('.js-again')).toBeNull();
@@ -307,6 +317,35 @@ describe('GameOverComponent', () => {
     it('speaks to the champion', () => {
       const { text } = render({ winnerUserIds: ['a'], meId: 'a', series: won });
       expect(text('.js-series-win')).toBe('You win the series 3–1');
+    });
+  });
+
+  describe('in a daily challenge room', () => {
+    const board: DailyBoard = {
+      day: '2026-12-13', number: 1, scope: 'all', players: 1, winners: 1,
+      rows: [{ rank: 1, displayName: 'Ann', outcome: 'won', calls: 21, finishedAt: 1, you: true }],
+      me: { rank: 1, displayName: 'Ann', outcome: 'won', calls: 21, finishedAt: 1, you: true },
+    };
+
+    beforeEach(() => {
+      TestBed.overrideProvider(DailyService, {
+        useValue: { board: () => Promise.resolve(board), status: () => Promise.reject(new Error('offline')) },
+      });
+    });
+
+    it('shows the daily result instead of next-round controls', async () => {
+      const list = [p('a', 'Ann', 5), p('bot-1', 'Bot 1', 3, { bot: { level: 'hard' } })];
+      const { fixture, el, text } = render(
+        { winnerUserIds: ['a'], meId: 'a', isHost: true, practice: true, calledNumbers: calls.map((c) => c.number), daily: { day: '2026-12-13', number: 1, ranked: true } },
+        list
+      );
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(el.querySelector('.js-daily-results')).not.toBeNull();
+      expect(el.querySelector('.js-again')).toBeNull();
+      expect(el.querySelector('.js-practice')).toBeNull();
+      expect(text('.js-daily-you')).toBe('You won in 21 calls');
+      expect(text('.js-daily-rank')).toBe('#1 of 1 winner today');
     });
   });
 });

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { LocationStrategy } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, UrlTree } from '@angular/router';
@@ -14,6 +14,9 @@ import { AppDialog } from '../../ui/app-dialog.service';
 import { ButtonComponent } from '../../ui/button.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { IconComponent } from '../../ui/icon.component';
+import { AvatarComponent } from '../../ui/avatar.component';
+import { EmojiChoice, EmojiPickerComponent } from '../../components/avatar-picker/emoji-picker.component';
+import { PublicAvatar, randomAvatar } from '../../core/avatars';
 
 /**
  * The invite link's screen for a signed-out visitor (`/join/<code>`): sign
@@ -23,7 +26,18 @@ import { IconComponent } from '../../ui/icon.component';
  */
 @Component({
   selector: 'app-guest-join',
-  imports: [FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent],
+  imports: [FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent, AvatarComponent, EmojiPickerComponent],
+  styles: `
+    .gj__look{border:var(--bw-line) solid var(--line);border-radius:var(--r-md);background:var(--inset)}
+    .gj__look[open]{padding-bottom:var(--s-3)}
+    .gj__look[open] > app-emoji-picker{padding:0 var(--s-3)}
+    .gj__sum{display:flex;align-items:center;gap:var(--s-3);padding:var(--s-2) var(--s-3);cursor:pointer;list-style:none;min-height:56px}
+    .gj__sum::-webkit-details-marker{display:none}
+    .gj__sum-t{flex:1;display:flex;flex-direction:column;gap:2px;line-height:1.2}
+    .gj__sum-t small{color:var(--ink-2);font-size:var(--fs-sm)}
+    .gj__chg{font-size:var(--fs-sm);font-weight:700;color:var(--ink-2);text-decoration:underline;text-underline-offset:3px}
+    .gj__look[open] .gj__chg{visibility:hidden}
+  `,
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -65,6 +79,14 @@ import { IconComponent } from '../../ui/icon.component';
                  spellcheck="false" [attr.maxlength]="maxLength" [readonly]="loading()"
                  [attr.aria-disabled]="loading() ? 'true' : null" />
         </app-field>
+        <details class="gj__look js-guest-look">
+          <summary class="gj__sum">
+            <app-avatar size="md" [name]="name || 'Guest'" [avatar]="lookAvatar()" />
+            <span class="gj__sum-t"><b>Your look</b><small>Pick an emoji for this game</small></span>
+            <span class="gj__chg" aria-hidden="true">Change</span>
+          </summary>
+          <app-emoji-picker name="guest" [value]="look()" (changed)="look.set($event)" />
+        </details>
         <button type="submit" class="btn btn--primary btn--block js-guest" [busy]="loading()">
           {{ loading() ? 'Joining…' : 'Join as guest' }}
         </button>
@@ -98,6 +120,9 @@ export class GuestJoinComponent {
   readonly maxLength = GUEST_NAME_MAX;
 
   name = '';
+  /** A guest's avatar for this game only; starts as a random pick. */
+  readonly look = signal<EmojiChoice>(randomAvatar());
+  readonly lookAvatar = computed<PublicAvatar>(() => ({ ...this.look(), photoUrl: null }));
   readonly loading = signal(false);
   readonly nameError = signal<string | null>(null);
   readonly errorMessage = signal<string | null>(null);
@@ -133,7 +158,7 @@ export class GuestJoinComponent {
     if (problem) return;
     this.loading.set(true);
     try {
-      await this.auth.joinAsGuest(this.code, tidyGuestName(this.name));
+      await this.auth.joinAsGuest(this.code, tidyGuestName(this.name), this.look());
       this.router.navigate(['/room', this.code]);
     } catch (err) {
       const unreachable = (err as { status?: number })?.status === 0;

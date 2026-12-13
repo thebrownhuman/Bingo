@@ -15,7 +15,7 @@ import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
 import { VoiceService } from '../../core/voice.service';
-import { CallRecord, MIN_PLAYERS, PublicPartyState, PublicPlayer } from '../../core/models';
+import { CallRecord, HINTS_PER_GAME, MIN_PLAYERS, PublicPartyState, PublicPlayer } from '../../core/models';
 import { FlashService } from '../../core/flash.service';
 import { turnRemainingMs } from '../../core/socket-utils';
 import { BOARD_SIZE, LETTERS, LINES_TO_WIN, completedLines, isPaused, newCalls, presenceOf } from '../../core/game-rules';
@@ -49,6 +49,7 @@ import { SeriesChipComponent } from '../../components/series/series.component';
 import { InviteOnlineComponent } from '../../components/invite-online/invite-online.component';
 import { GodModeBridge } from '../../components/god-mode/god-mode.bridge';
 import { GodModeComponent } from '../../components/god-mode/god-mode.component';
+import { Hint, HintComponent } from '../../components/hint/hint.component';
 import { EdgeEffects } from '../../components/edge-effects/edge-effects';
 import { GameFxComponent } from '../../components/edge-effects/game-fx.component';
 import { BROWSER_WINDOW } from '../../core/browser-window';
@@ -90,6 +91,8 @@ export interface GameCell {
   avoid: boolean;
   /** God mode suggestions: one of the two cells to swap first. */
   swapTip: boolean;
+  /** The fair hint I asked for this turn. */
+  hint: boolean;
 }
 
 const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c));
@@ -120,6 +123,7 @@ function andList(items: string[]): string {
     RoomMenuComponent,
     ReactionsComponent,
     GodModeComponent,
+    HintComponent,
     ConnectionBannerComponent,
     ButtonComponent,
     IconComponent,
@@ -166,6 +170,7 @@ function andList(items: string[]): string {
     .game .letter{width:var(--ls);height:var(--ls);font-size:calc(var(--ls) * .5)}
     .game .board-head__lines{margin-left:auto;white-space:nowrap}
     .game .gm-hint{flex:1;min-width:0;margin:0;text-align:right;line-height:1.2;color:var(--ink)}
+    .game .hint-note{flex:1;min-width:0;margin:0;text-align:right;font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
     .game .board-wrap{flex:none;width:var(--bs)}
     .game .cell{font-size:clamp(16px,7cqw,40px)}
     /* Phones on their side: board on the left at full height, everything else beside it. */
@@ -215,7 +220,9 @@ function andList(items: string[]): string {
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' of ' + s.maxPlayers + ' seats filled'" (click)="openPlayers()">
             <svg icon="users" />{{ s.players.length }}/{{ s.maxPlayers }}
           </button>
-          <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
+          @if (!s.daily) {
+            <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
+          }
         } @else {
           @if (s.series; as series) {<app-series-chip [series]="series" [meId]="meId()" />}
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' players'" (click)="openPlayers()">
@@ -230,6 +237,7 @@ function andList(items: string[]): string {
           [hasQuit]="hasQuit()"
           [canAddBot]="canAddBot()"
           [tvScreens]="isHost() ? tvScreens() : 0"
+          [canInvite]="!s.daily"
           (invite)="openInvite()"
           (showOnTv)="openTv()"
           (addBot)="addBot()"
@@ -248,6 +256,7 @@ function andList(items: string[]): string {
           @if (me()?.ready) {
             <main class="main room">
               <section class="room__head">
+                @if (s.daily; as d) {<p class="eyebrow js-daily-room">Daily #{{ d.number }} · {{ d.ranked ? 'Ranked' : 'Practice' }}</p>}
                 <h1 class="h1">{{ roomHeading() }}</h1>
                 <p class="muted">{{ roomSub() }}</p>
                 @if (s.players.length >= minPlayers) {
@@ -277,7 +286,8 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
+              @if (!s.daily) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
                   <div class="grow">
@@ -288,6 +298,7 @@ function andList(items: string[]): string {
                   <button type="button" class="icon-btn" aria-label="Show QR code" (click)="openInvite()"><svg icon="qr" /></button>
                 </div>
               </section>
+              }
               <div class="room__acts">
                 @if (s.autoStartAt) {
                   <app-auto-start [roomCode]="s.roomCode" [at]="s.autoStartAt" [isHost]="isHost()" [busy]="busy()" (startNow)="startGame()" />
@@ -305,7 +316,7 @@ function andList(items: string[]): string {
                 <button type="button" class="btn btn--ghost btn--danger-text js-leave" (click)="confirmLeave()">Leave party</button>
               </div>
               <aside class="room__side">
-                <app-room-invite [code]="s.roomCode" />
+                @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
                 <section class="card card--flat" aria-labelledby="mine-h">
                   <div class="row room__mine">
                     <div class="mini" aria-hidden="true">
@@ -329,7 +340,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -352,8 +363,8 @@ function andList(items: string[]): string {
                     (makeHost)="confirmMakeHost($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" />
-                <app-room-invite [code]="s.roomCode" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
+                @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
           }
@@ -391,8 +402,11 @@ function andList(items: string[]): string {
                 <div class="letters" role="img" [attr.aria-label]="lettersLabel()">
                   @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
                 </div>
-                <span class="board-head__lines" [class.vh]="godOn()"><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
+                <span class="board-head__lines" [class.vh]="godOn() || !!activeHint()"><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
                 @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
+                @if (activeHint(); as h) {<p class="hint-note js-hint-note" aria-hidden="true" [title]="h.reason"><strong>Try {{ h.number }}</strong> · {{ h.reason }}</p>}
+                <p class="vh js-hint-sr" role="status">{{ hintSpoken() }}</p>
+                @if (canHint()) {<app-hint [roomCode]="s.roomCode" [left]="hintsLeft()" [disabled]="frozen() || pendingNumber() !== null" (hint)="onHint($event)" />}
                 @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null"
                   [winPercent]="suggestion()?.winPercent ?? null" [swapTip]="!!suggestion()?.swap && gm.on" />}
               </div>
@@ -416,6 +430,7 @@ function andList(items: string[]): string {
                             [class.is-tip]="c.tip"
                             [class.is-avoid]="c.avoid"
                             [class.is-swap-tip]="c.swapTip"
+                            [class.is-hint]="c.hint"
                             [class.is-near]="fx.nearCells().has(c.index)"
                             [class.is-key]="fx.keyCells().has(c.index)"
                             [class.is-spark]="fx.sparkCells().has(c.index)"
@@ -463,6 +478,8 @@ function andList(items: string[]): string {
             [yourLayout]="s.yourLayout"
             [calledNumbers]="s.calledNumbers"
             [series]="s.series ?? null"
+            [daily]="s.daily ?? null"
+            (dailyPractice)="practiceDaily()"
             (playAgain)="playAgain()"
             (backToLobby)="backToLobby()"
           >
@@ -523,7 +540,7 @@ export class GameRoomComponent implements OnInit {
   readonly state = this.socket.state;
   readonly meId = computed(() => this.auth.user?.userId ?? null);
   /** Whoever hosts this room right now: starts, ends, restarts and removes. */
-  readonly isHost = computed(() => this.meId() !== null && this.meId() === this.state()?.adminUserId);
+  readonly isHost = computed(() => this.meId() !== null && this.meId() === this.state()?.adminUserId && !this.state()?.daily);
   /** Signed in with a guest pass: no lobby to step back to, so no back button. */
   readonly isGuest = computed(() => this.auth.isGuest);
   /** Host in setup with a free seat (a host is never a guest). */
@@ -565,6 +582,32 @@ export class GameRoomComponent implements OnInit {
     const s = this.state();
     return s?.yourGodMode && s.yourSuggestion && this.isMyTurn() && !this.hasQuit() ? s.yourSuggestion : null;
   });
+  /** Hints are on in this game and it's my turn: the Hint button shows. Bots never ask. */
+  readonly canHint = computed(() => !this.state()?.daily && (this.state()?.settings?.hints ?? 'off') !== 'off' && this.isMyTurn() && !this.hasQuit());
+  /** Hints left this game, or null when unlimited. */
+  readonly hintsLeft = computed(() =>
+    this.state()?.settings?.hints === 'unlimited' ? null : Math.max(0, HINTS_PER_GAME - (this.me()?.hintsUsed ?? 0)),
+  );
+  /** The last hint I got, and the position it was for (my board and the calls so far). */
+  private readonly hintGot = signal<(Hint & { at: string }) | null>(null);
+  private positionKey(): string {
+    const s = this.state();
+    return s ? `${s.yourLayout.join(',')}|${s.calledNumbers.join(',')}` : '';
+  }
+  /** Marked on my board until I call (or the turn moves on). */
+  readonly activeHint = computed<Hint | null>(() => {
+    const h = this.hintGot();
+    if (!h || !this.isMyTurn() || this.hasQuit() || h.at !== this.positionKey()) return null;
+    return this.state()!.calledNumbers.includes(h.number) ? null : h;
+  });
+  readonly hintSpoken = computed(() => {
+    const h = this.activeHint();
+    return h ? `Hint: call ${h.number}. It ${h.reason}.` : '';
+  });
+
+  onHint(hint: Hint): void {
+    this.hintGot.set({ ...hint, at: this.positionKey() });
+  }
 
   readonly readyCount = computed(() => this.state()?.players.filter((p) => p.ready).length ?? 0);
   readonly allReady = computed(() => {
@@ -612,6 +655,7 @@ export class GameRoomComponent implements OnInit {
     const suggestion = this.suggestion();
     const avoid = new Set(suggestion?.avoid ?? []);
     const swapTip = swapping && suggestion?.swap ? [suggestion.swap.a, suggestion.swap.b] : [];
+    const hinted = this.activeHint()?.number ?? null;
     return s.yourLayout.map((n, index) => {
       const number = n ?? 0;
       let kind: GameCell['kind'];
@@ -636,7 +680,9 @@ export class GameRoomComponent implements OnInit {
       const uncalled = kind !== 'hit';
       const tip = uncalled && suggestion?.best === number;
       const shun = uncalled && !tip && avoid.has(number);
-      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun, swapTip: swapTip.includes(index) };
+      const hint = uncalled && hinted === number;
+      if (hint && !swapping) label += ', the hint';
+      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun, swapTip: swapTip.includes(index), hint };
     });
   });
   readonly gameRows = computed(() => {
@@ -741,6 +787,24 @@ export class GameRoomComponent implements OnInit {
         this.socket.acknowledgeNotice();
         if (notice.roomCode === this.roomCode) {
           this.noticeToast = this.toasts.info('Room update', { icon: 'info', detail: notice.message, durationMs: 8_000 });
+        }
+      });
+    });
+
+    // The game that just ended earned you badges: a toast for each, with a way to see them.
+    effect(() => {
+      const earned = this.socket.badgesEarned();
+      if (!earned) return;
+      untracked(() => {
+        this.socket.acknowledgeBadges();
+        if (earned.roomCode !== this.roomCode) return;
+        for (const badge of earned.badges) {
+          this.toasts.success(`${badge.icon} New badge: ${badge.name}`, {
+            icon: 'trophy',
+            // No action button: a toast with one stays until dismissed, over the game-over card.
+            detail: 'Added to your profile.',
+            durationMs: 9_000,
+          });
         }
       });
     });
@@ -1020,7 +1084,23 @@ export class GameRoomComponent implements OnInit {
     });
   }
 
+  /** Starts another (unranked) go at today's daily in a fresh room. */
+  practiceDaily(): Promise<void> {
+    return this.withBusy(async () => {
+      const ack = await this.socket.startDaily();
+      const code = ack['roomCode'];
+      if (!ack.ok || typeof code !== 'string') {
+        this.showError(ack.error ?? "Couldn't start the daily.");
+        return;
+      }
+      // Same route, new room: pass through the lobby so this page loads afresh.
+      await this.router.navigateByUrl('/lobby', { skipLocationChange: true });
+      await this.router.navigate(['/room', code]);
+    });
+  }
+
   openInvite(): void {
+    if (this.state()?.daily) return;
     this.invite.openDialog(this.dialogs, this.roomCode);
   }
 

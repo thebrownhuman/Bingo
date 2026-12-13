@@ -1,3 +1,7 @@
+import { onBadgesEarned } from '../profile/game.result';
+import { badgeById } from '../profile/badges';
+import { wireSeriesWins } from '../profile/series';
+import { userStore } from '../db/userStore';
 import { Server, Socket } from 'socket.io';
 import { authService, TokenPayload } from '../auth/auth.service';
 import { PASSWORD_CHANGE_REQUIRED_CODE, PASSWORD_CHANGE_REQUIRED_MESSAGE } from '../auth/auth.middleware';
@@ -7,7 +11,7 @@ import { PARTY_CLOSED_ERROR } from '../party/host.controls';
 import { partyStore } from '../party/party.store';
 import { sessionRegistry } from '../session/session.registry';
 import { AckFn, safeHandler, whenActiveSession } from '../session/session.guard';
-import { PartyState } from '../types';
+import { BadgesEarnedEvent, PartyState } from '../types';
 import { RATE_LIMIT_ERROR, newEventBucket, tryTakeBotAction, tryTakeHostAction, tryTakeJoin } from './rateLimiter';
 import { guestTokens, GuestPass } from '../guest/guest.token';
 import { deviceKey, GUEST_CREATE_ERROR, GUEST_HOST_ONLY_ERROR, GUEST_OTHER_ROOM_ERROR } from '../guest/guest.identity';
@@ -19,6 +23,8 @@ import { registerReactionHandlers } from './reactions';
 import { TvHub, TvHubOptions, registerTvHostHandlers } from '../tv/tv.hub';
 import { refreshGodModeGrant, registerGodModeHandlers } from '../godmode/godMode';
 import { closeSearchWorkers, setSuggestionReadyListener } from '../godmode/godSuggest';
+import { registerHintHandlers } from '../hints/hints';
+import { startDaily } from '../daily/daily.service';
 import { onGodModeGranted } from '../godmode/godModeGrants';
 import { pushStore } from '../push/push.store';
 import { INVITE_RATE_ERROR, INVITE_TTL_MS, InviteLimiter, InviteReceivedEvent, inviteAlert, inviteBlock, pickInviteRecipients } from '../invite/invite.online';
@@ -245,6 +251,19 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     }
   });
 
+  // A game just earned someone badges: tell only their own sockets in that room.
+  const stopBadges = onBadgesEarned((userId, roomCode, badgeIds) => {
+    const badges = badgeIds.flatMap((id) => {
+      const badge = badgeById(id);
+      return badge ? [{ id, name: badge.name, icon: badge.icon }] : [];
+    });
+    const event: BadgesEarnedEvent = { roomCode: roomCode.toUpperCase(), badges };
+    for (const own of socketsForUserInRoom(io, roomOf(roomCode), userId)) own.emit('profile:badges', event);
+  });
+
+  // Series wins count toward the Series champion badge (see profile/series.ts).
+  const stopSeriesWins = wireSeriesWins(gameEngine);
+
   // An admin granted or revoked God mode: refresh that player's own state in
   // any game they are playing, so the menu shows or goes. Only their sockets.
   const stopGodModeGrants = onGodModeGranted((userId, on) =>
@@ -372,6 +391,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       onReaction: (event) => tv.reaction(event.roomCode, event),
     });
     registerTvHostHandlers({ onActiveSession, userId: user.userId, tv });
+    registerHintHandlers({ onActiveSession, userId: user.userId });
     registerGodModeHandlers({
       onActiveSession,
       userId: user.userId,
@@ -484,15 +504,16 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * Host only, in setup: changes the room settings (turn limit, bot pace,
      * series; the series only between series). Unknown values are refused;
      * everyone else hears `party:notice`.
-     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, series? }`  ack `{ ok: true }` | `{ ok: false, error }`
+     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, hints?, series? }`  ack `{ ok: true }` | `{ ok: false, error }`
      */
-    type SettingsPayload = { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown; series?: unknown };
+    type SettingsPayload = { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown; hints?: unknown; series?: unknown };
     onActiveSession('party:settings', (payload: SettingsPayload, ack) => {
       if (refuseGuestHostAction(ack)) return;
       try {
         const party = gameEngine.updateSettings(payload.roomCode as string, user.userId, {
           turnSeconds: payload.turnSeconds,
           botSpeed: payload.botSpeed,
+          hints: payload.hints,
           series: payload.series,
         });
         ack({ ok: true });
@@ -525,6 +546,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       let created: PartyState | null = null;
       try {
         created = gameEngine.createParty(user.userId, user.displayName, user.role, MAX_PLAYERS);
+        // Practice starts with a few hints on (the host can change it); rooms of people start with none.
+        created.settings.hints = 'three';
         gameEngine.addBot(created.roomCode, user.userId, payload.level);
         leaveOtherPartyRooms(created.roomCode);
         socket.join(roomOf(created.roomCode));
@@ -533,6 +556,35 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       } catch (err) {
         // No bot free (or anything else): don't leave an empty room behind.
         if (created && partyStore.get(created.roomCode) === created) gameEngine.closeParty(created);
+        reattach();
+        ack({ ok: false, error: errorMessage(err) });
+      }
+    });
+
+    /**
+     * Today's daily challenge: a new room with the day's three bots seated,
+     * left in setup for the player to arrange and ready. Ranked if it's the
+     * account's first daily today, otherwise practice (`state.daily.ranked`).
+     * Guests start theirs over HTTP (POST /api/daily/guest).
+     *   emit `party:daily` `{}`  ack `{ ok: true, roomCode, ranked }` | `{ ok: false, error }`
+     */
+    onActiveSession('party:daily', (_payload: unknown, ack) => {
+      if (guestPass) {
+        ack({ ok: false, error: GUEST_CREATE_ERROR });
+        return;
+      }
+      if (!tryTakeBotAction(user.userId)) {
+        ack({ ok: false, error: RATE_LIMIT_ERROR });
+        return;
+      }
+      const reattach = detachFromFinishedParties();
+      try {
+        const party = startDaily({ userId: user.userId, displayName: user.displayName, role: user.role, guest: false });
+        leaveOtherPartyRooms(party.roomCode);
+        socket.join(roomOf(party.roomCode));
+        ack({ ok: true, roomCode: party.roomCode, ranked: party.daily!.ranked });
+        gameEngine.publishStateChange(party);
+      } catch (err) {
         reattach();
         ack({ ok: false, error: errorMessage(err) });
       }
@@ -568,7 +620,13 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       }
       const fromName = party.players.get(user.userId)?.displayName ?? user.displayName;
       const serverNow = Date.now();
-      const event: InviteReceivedEvent = { roomCode: party.roomCode, fromName, expiresAt: serverNow + INVITE_TTL_MS, serverNow };
+      const event: InviteReceivedEvent = {
+        roomCode: party.roomCode,
+        fromName,
+        fromAvatar: userStore.avatarOf?.(user.userId) ?? null,
+        expiresAt: serverNow + INVITE_TTL_MS,
+        serverNow,
+      };
       let invited = 0;
       for (const userId of pickInviteRecipients(sessionRegistry.activeUserIds(), party, user.userId, partyStore.all())) {
         const target = activeSocketOf(userId);
@@ -906,6 +964,8 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     tv.stop();
     stopWatchdog();
     stopRevocations();
+    stopBadges();
+    stopSeriesWins();
     stopGodModeGrants();
     setSuggestionReadyListener(null);
     closeSearchWorkers();

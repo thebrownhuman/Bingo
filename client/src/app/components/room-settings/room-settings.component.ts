@@ -3,6 +3,8 @@ import {
   BOT_SPEEDS,
   BotSpeed,
   DEFAULT_ROOM_SETTINGS,
+  HINTS_SETTINGS,
+  HintsSetting,
   PublicSeries,
   RoomSettings,
   SERIES_SETTINGS,
@@ -21,6 +23,12 @@ export function botSpeedLabel(speed: BotSpeed): string {
   return BOT_SPEED_LABELS[speed] ?? speed;
 }
 
+const HINTS_LABELS: Record<HintsSetting, string> = { off: 'Off', three: '3 per game', unlimited: 'Unlimited' };
+
+export function hintsLabel(setting: HintsSetting | undefined): string {
+  return HINTS_LABELS[setting ?? 'off'] ?? 'Off';
+}
+
 /** The room's settings, or the defaults when an older server sends none. */
 export function roomSettingsOf(state: { settings?: RoomSettings } | null | undefined): RoomSettings {
   return state?.settings ?? DEFAULT_ROOM_SETTINGS;
@@ -35,8 +43,8 @@ export function roomSettingsSummary(settings: RoomSettings, withBots: boolean): 
 let nextId = 0;
 
 /**
- * The "Room settings" card on the setup screen. The host picks the turn limit
- * and bot speed with segmented buttons; everyone else reads them. The server
+ * The "Room settings" card on the setup screen. The host picks the turn limit,
+ * bot speed, hints and series with segmented buttons; everyone else reads them. The server
  * pushes the new state to everyone, so nothing changes here until it does.
  */
 @Component({
@@ -68,6 +76,17 @@ let nextId = 0;
             }
           </div>
         </div>
+        @if (showHints()) {
+        <div class="rs__field">
+          <span class="rs__label" [id]="id + '-hints'">Hints</span>
+          <div class="seg" role="group" [attr.aria-labelledby]="id + '-hints'">
+            @for (h of hintsOptions; track h) {
+              <button type="button" class="js-hints" [attr.data-hints]="h" [attr.aria-pressed]="hintsNow() === h"
+                      [disabled]="pending()" (click)="pick({ hints: h })">{{ hintsLabelOf(h) }}</button>
+            }
+          </div>
+        </div>
+        }
         <div class="rs__field">
           <span class="rs__label" [id]="id + '-series'">Series</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-series'" [attr.aria-describedby]="seriesLocked() ? id + '-series-lock' : null">
@@ -83,6 +102,7 @@ let nextId = 0;
         <dl class="rs__list">
           <div><dt>Turn time</dt><dd class="js-turn-ro">{{ current().turnSeconds }} seconds</dd></div>
           <div><dt>Bot speed</dt><dd class="js-bots-ro">{{ label(current().botSpeed) }}</dd></div>
+          @if (showHints()) {<div><dt>Hints</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>}
           <div><dt>Series</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
         </dl>
       }
@@ -117,6 +137,8 @@ export class RoomSettingsComponent {
   /** The room's series, or null / missing when off. */
   readonly series = input<PublicSeries | null | undefined>(null);
   readonly meId = input<string | null>(null);
+  /** False in a room that never has hints (a daily challenge): the Hints row isn't shown at all. */
+  readonly showHints = input(true);
 
   protected readonly id = `rs-${nextId++}`;
   protected readonly turnOptions = TURN_SECONDS_OPTIONS;
@@ -125,6 +147,9 @@ export class RoomSettingsComponent {
   protected readonly current = computed(() => this.settings() ?? DEFAULT_ROOM_SETTINGS);
   protected readonly pending = signal(false);
   protected readonly seriesOptions = SERIES_SETTINGS;
+  protected readonly hintsOptions = HINTS_SETTINGS;
+  protected readonly hintsNow = computed<HintsSetting>(() => this.current().hints ?? 'off');
+  protected readonly hintsLabelOf = hintsLabel;
   protected readonly seriesNow = computed(() => seriesSettingOf(this.series()));
   /** Mid-series: the server refuses a change until the series is won. */
   protected readonly seriesLocked = computed(() => !canChangeSeries(this.series()));
@@ -134,11 +159,12 @@ export class RoomSettingsComponent {
     return setting === 'off' ? 'Off' : setting === 'bo3' ? 'Bo3' : 'Bo5';
   }
 
-  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; series?: SeriesSetting }): Promise<void> {
+  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; hints?: HintsSetting; series?: SeriesSetting }): Promise<void> {
     const now = this.current();
     const unchanged =
       (patch.turnSeconds ?? now.turnSeconds) === now.turnSeconds &&
       (patch.botSpeed ?? now.botSpeed) === now.botSpeed &&
+      (patch.hints ?? this.hintsNow()) === this.hintsNow() &&
       (patch.series ?? this.seriesNow()) === this.seriesNow();
     if (unchanged || this.pending()) return;
     this.pending.set(true);

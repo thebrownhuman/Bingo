@@ -13,9 +13,72 @@ export function isAdminTier(role: Role | undefined): boolean {
 export interface GameRecord {
   roomCode: string;
   playedAt: string;
+  /** Everyone else seated, by display name at the time (guests and bots included). */
   opponents: string[];
   won: boolean;
+  // Added with profiles; records written before them have none of these.
+  /** Numbers called by the end (or by the time this player quit). */
+  calls?: number;
+  /** Won together with someone else on the same call. */
+  coWin?: boolean;
+  /** Display names of the winners, empty when nobody won (a quit, an abandoned game). */
+  winners?: string[];
+  /** Account ids of the winners (guests and bots are not accounts). */
+  winnerIds?: string[];
+  /** This player's completed lines at the end. */
+  lines?: number;
+  /** Account ids of the other people seated (not guests or bots), for head-to-head records. */
+  opponentIds?: string[];
+  /** Calls made on this player's own turns (their own or auto-called for them). */
+  turns?: number;
+  /** The most lines this player was ever behind the leader during the game. */
+  trailedBy?: number;
+  /** Seats in the game, this player included. */
+  seats?: number;
+  /** This player left early (quit or removed): a loss. */
+  quit?: boolean;
 }
+
+/** The emoji avatar every account and guest can pick; `color` is a key of AVATAR_COLORS (see profile/avatar.ts). */
+export interface AvatarChoice {
+  emoji: string;
+  color: string;
+  /** Uploaded photo, by its random file token; the emoji shows when there is none. */
+  photo?: string;
+}
+
+/** What clients get for a seat or a leaderboard row. `photoUrl` is relative to the API origin (`/api/avatars/...`). */
+export interface PublicAvatar {
+  emoji: string;
+  color: string;
+  photoUrl: string | null;
+}
+
+/** Running totals for profiles and badges. Unlike `games`, they survive the history cap. */
+export interface PlayerTotals {
+  coWins: number;
+  currentStreak: number;
+  bestStreak: number;
+  /** Fewest calls in a win, or null before the first win that recorded it. */
+  fastestWin: number | null;
+  comebacks: number;
+  /** Games that ended between midnight and 5 am, and between 5 and 8 am (see profile/stats.ts for the time zone). */
+  nightGames: number;
+  earlyGames: number;
+  /** Games with 6 or more seats. */
+  bigGames: number;
+  /** Series won (alone or shared), from the engine's series-ended event. */
+  seriesWins: number;
+  /** Distinct people played with: account ids, or `name:<display name>` for records written before ids. */
+  opponents: string[];
+  /** Per opponent account id: [this player's wins, their wins, games together]. A co-win between them counts for neither. */
+  h2h: Record<string, [number, number, number]>;
+  /** Per opponent account id, for best-of series played together: [this player's series wins, theirs, series together]. Co-champions count for neither. */
+  seriesH2h: Record<string, [number, number, number]>;
+}
+
+/** Practice games against bots, per level: [games, wins]. Kept apart from history and the leaderboard. */
+export type BotRecord = Partial<Record<BotLevel, [number, number]>>;
 
 export interface User {
   id: string;
@@ -56,6 +119,16 @@ export interface User {
    * false; only an explicit true is kept on save.
    */
   godMode?: boolean;
+  /** Epoch ms the account was created; missing on accounts made before profiles. */
+  createdAt?: number;
+  /** The player's avatar choice; missing means the default initials disc. */
+  avatar?: AvatarChoice;
+  /** Running totals (see PlayerTotals). Seeded from `games` for files written before them. */
+  totals?: PlayerTotals;
+  /** Practice results against bots (see BotRecord). */
+  botRecord?: BotRecord;
+  /** Badges earned: id -> epoch ms (0 when it was earned before badges were tracked). */
+  badges?: Record<string, number>;
 }
 
 /** One recent game: when it ended (epoch ms) and 1 if this player won it, else 0. A pair keeps the file small. */
@@ -75,14 +148,21 @@ export const TURN_SECONDS_OPTIONS: readonly TurnSeconds[] = [15, 30, 60, 90];
 export type BotSpeed = 'relaxed' | 'normal' | 'fast';
 export const BOT_SPEEDS: readonly BotSpeed[] = ['relaxed', 'normal', 'fast'];
 
+/** Fair hints on your own turn (see hints/): none, HINTS_PER_GAME per player per game, or no limit. */
+export type HintsSetting = 'off' | 'three' | 'unlimited';
+export const HINTS_SETTINGS: readonly HintsSetting[] = ['off', 'three', 'unlimited'];
+/** What 'three' allows each player per game. */
+export const HINTS_PER_GAME = 3;
+
 /** Per-room choices the host makes in setup. Locked once the game starts, kept on Play again. */
 export interface RoomSettings {
   turnSeconds: TurnSeconds;
   botSpeed: BotSpeed;
+  hints: HintsSetting;
 }
 
-/** Today's behaviour: a 30 s turn limit and the normal bot pace. */
-export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal' };
+/** Today's behaviour: a 30 s turn limit, the normal bot pace and no hints (practice rooms start at 'three'). */
+export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };
 
 /** The host's series choice: one-off games, or a best-of-3 / best-of-5 series across rematches. */
 export type SeriesSetting = 'off' | 'bo3' | 'bo5';
@@ -146,8 +226,8 @@ export interface PlayerState {
    * Played by a practice bot added by the host (user id `bot-...`), or null
    * for a person. Like a guest it has no account, is never host and never
    * gets history; it is always connected and exempt from presence rules.
-   * Any game with a bot seat is a practice game: nothing is recorded for
-   * anyone in it.
+   * Any game with a bot seat is a practice game: nothing goes into anyone's
+   * history; accounts only get it on their record against bots.
    */
   bot: BotInfo | null;
   /**
@@ -175,6 +255,14 @@ export interface PlayerState {
    * godmode/godSuggest.ts). Server-only and cleared like `godModeOn`.
    */
   godSuggestOn?: boolean;
+  /** Fair hints this player took in the current game (see hints/). Public; cleared when a game starts or the room goes back to setup. */
+  hintsUsed?: number;
+  /**
+   * The hint given on this player's current turn, keyed by how many calls
+   * had been made: asking again on the same turn gets it again for free.
+   * Server-only, never in snapshots.
+   */
+  hintCache?: { calls: number; number: number; reason: string };
   /**
    * This game's board as it started, plus every swap the seat's holder made
    * (see `swapOwnCells`), so "How it ended" can replay the board exactly.
@@ -269,6 +357,50 @@ export interface PartyState {
   autoStartHeld?: boolean;
   /** The running best-of series, or missing / null when series play is off. */
   series?: SeriesState | null;
+  /**
+   * A mode that forbids hints (e.g. a daily challenge) sets this: the room's
+   * hints read as 'off' whatever `settings.hints` holds, and the host can't
+   * turn them on. Written to snapshots only when true.
+   */
+  hintsLocked?: boolean;
+  /** Set only on a daily challenge room (see server/src/daily). */
+  daily?: DailyRoom;
+}
+
+/** A daily bot seat: which of the day's bots plays it. */
+export interface DailyBotSeat {
+  userId: string;
+  /** 1..3, the bot's place in the day's plan. */
+  seat: number;
+  level: BotLevel;
+}
+
+/**
+ * A daily challenge room: one person against the day's three bots, all
+ * fixed by the day's seed. No host controls (bots, kicks, settings, Play
+ * again); the game is the same for everyone.
+ */
+export interface DailyRoom {
+  /** The IST day, `YYYY-MM-DD`. */
+  day: string;
+  /** Daily #N since launch. */
+  number: number;
+  /** This game counts for the day's board. Decided again when it starts. */
+  ranked: boolean;
+  /** The day's seed (bots' boards and calls). Server-only. */
+  seed: number;
+  /** The person playing. */
+  playerId: string;
+  bots: DailyBotSeat[];
+  /** Every seat's user id in the day's turn order. */
+  order: string[];
+}
+
+/** What a daily room tells its player. */
+export interface PublicDaily {
+  day: string;
+  number: number;
+  ranked: boolean;
 }
 
 export interface PublicPlayer {
@@ -286,6 +418,10 @@ export interface PublicPlayer {
   guest: boolean;
   /** A practice bot and its level, or null for a person: clients show a "Bot" tag. */
   bot: BotInfo | null;
+  /** Fair hints this player took in the current (or just finished) game. See the contract on PublicPartyState. */
+  hintsUsed: number;
+  /** The player's chosen avatar, or null for the default initials disc (always null for bots). */
+  avatar: PublicAvatar | null;
 }
 
 /** A row of the series table: a live seat, or someone who left (`left: true`, shown greyed out). */
@@ -399,6 +535,20 @@ export interface PublicSeries {
  * A won series and its crown stay until the next game starts, which begins a
  * fresh series of the same length. The score survives a server restart.
  *
+ * Hints (`settings.hints`): 'off', 'three' (HINTS_PER_GAME per player per
+ * game) or 'unlimited'. The host sets it with `party:settings` `{ roomCode, hints }`
+ * like the other settings. New rooms start 'off'; rooms made by
+ * `party:practice` start 'three'. A room whose mode forbids hints reads
+ * 'off' and refuses any other value. On your own turn:
+ *   emit `party:hint` `{ roomCode }`  ack `{ ok: true, number, reason, left }` | `{ ok: false, error }`
+ * `number` is an uncalled number, `reason` a short phrase about your own
+ * board ("completes your 3rd line"), `left` the hints you have left this
+ * game (null when unlimited). The hint is worked out from what you can see
+ * only: your board, the calls and the public line counts, never another
+ * board. Only you get it. Asking again on the same turn returns the same
+ * hint without using another. Each player's `hintsUsed` is public, so the
+ * results screen can say who used hints. Bots never use them.
+ *
  * Calls: `calls` lists every call in order as `{ number, byUserId, auto, at }`.
  * `byUserId` is whose turn it was; `auto: true` means the server picked it (turn timer
  * or away player), so a client can show "auto-called for X". `calledNumbers` is the same
@@ -443,4 +593,12 @@ export interface PublicPartyState {
   series: PublicSeries | null;
   /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` and `autoStartAt` for clock skew. */
   serverNow: number;
+  /** Only in a daily challenge room: which daily, and whether this game counts. */
+  daily?: PublicDaily;
+}
+
+/** `profile:badges`: badges the game that just ended earned you (ids from profile/badges.ts). */
+export interface BadgesEarnedEvent {
+  roomCode: string;
+  badges: { id: string; name: string; icon: string }[];
 }

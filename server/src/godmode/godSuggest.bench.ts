@@ -10,6 +10,12 @@
  *   v2      follows the search engine (godSearch.ts)
  *   v2swap  v2 with the swap switch on: follows swap tips too
  *
+ * and, for fair hints (`npm run hints:bench`), one player without God mode:
+ *
+ *   none    no hints: calls like the human-like biased caller below
+ *   greedy  plain greedy: the normal bot's call
+ *   hint    follows a fair hint every turn (hints/fairHint.ts)
+ *
  * The holder's board is a random arrangement in every mode, so only the
  * calls differ.
  */
@@ -17,10 +23,11 @@ import { LINES_TO_WIN } from '../game/board.util';
 import { BotView, CallEntry, Level, PATTERNED_LAYOUTS, Rng, chooseCall, chooseLayout, layoutStyleFor, linesOn, seededRng, shuffleWith, uncalledNumbers } from '../bot/bot.strategy';
 import type { SeatKind } from '../bot/bot.sim';
 import { computeSuggestion } from './godSuggest';
+import { fairHint } from '../hints/fairHint';
 import { SearchInput, SearchOptions, SearchResult, SearchSeat, searchSuggestion } from './godSearch';
 import type { BotLevel } from '../types';
 
-export type HolderMode = 'lethal' | 'v1' | 'v2' | 'v2swap';
+export type HolderMode = 'lethal' | 'v1' | 'v2' | 'v2swap' | 'none' | 'greedy' | 'hint';
 
 export interface Decision {
   /** Calls made before this decision. */
@@ -43,6 +50,12 @@ export interface GodGameResult {
 const BIASED_GREEDY_SHARE = 0.5;
 const BIASED_SPREAD = 1.5;
 const ALL = Array.from({ length: 25 }, (_, i) => i + 1);
+
+/** The biased caller's non-greedy pick: low numbers first, loosely. */
+function biasedPick(called: readonly number[], rng: Rng): number {
+  const left = uncalledNumbers(called);
+  return left[Math.min(left.length - 1, Math.floor(-BIASED_SPREAD * Math.log(1 - rng())))];
+}
 
 function layoutFor(kind: SeatKind, opponentIsBot: boolean[], rng: Rng): number[] {
   if (kind.kind === 'bot') return chooseLayout(rng, kind.layout ?? layoutStyleFor(kind.level, opponentIsBot));
@@ -97,7 +110,15 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
     let n: number;
     if (kind === 'holder') {
       const started = performance.now();
-      if (mode === 'lethal') {
+      if (mode === 'none' || mode === 'greedy') {
+        n = mode === 'greedy' || rng() < BIASED_GREEDY_SHARE ? chooseCall(viewFor(0), ids[0], 'normal', rng) : biasedPick(called, rng);
+        if (opts.log) decisions.push({ called: called.length, method: mode, winChance: null, ms: performance.now() - started });
+      } else if (mode === 'hint') {
+        const view = viewFor(0);
+        const hint = fairHint({ holderId: ids[0], layout: view.yourLayout, calls, players: view.players }, { budgetMs: Infinity });
+        n = hint?.number ?? uncalledNumbers(called)[0];
+        if (opts.log) decisions.push({ called: called.length, method: 'hint', winChance: null, ms: performance.now() - started });
+      } else if (mode === 'lethal') {
         n = chooseCall(viewFor(0), ids[0], 'lethal', rng);
         if (opts.log) decisions.push({ called: called.length, method: 'lethal', winChance: null, ms: performance.now() - started });
       } else if (mode === 'v1') {

@@ -389,9 +389,13 @@ export function computeSuggestion(input: SuggestInput, now: () => number = () =>
 let runner: SearchRunner | null = null;
 let pool: SearchPool | null = null;
 function currentRunner(): SearchRunner {
-  if (runner) return runner;
+  return runner ?? workerPool().run;
+}
+
+/** The shared worker pool (God mode searches and fair hints), started on first use. */
+export function workerPool(): SearchPool {
   pool ??= new SearchPool();
-  return pool.run;
+  return pool;
 }
 
 /** Replaces the search runner (tests); null goes back to the worker pool. */

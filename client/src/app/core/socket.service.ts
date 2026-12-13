@@ -74,6 +74,8 @@ export class SocketService {
    * "acknowledged" away — the lobby uses it to offer a way back in.
    */
   readonly liveRoomCode = signal<string | null>(null);
+  /** Badges the game that just ended earned you (`profile:badges`), until acknowledged. */
+  readonly badgesEarned = signal<BadgesEarned | null>(null);
   /** The latest `invite:received` payload, unchecked; the app shell hands it to the lazy invite pop-up. */
   readonly invite = signal<unknown>(null);
 
@@ -172,6 +174,10 @@ export class SocketService {
       this.notice.set({ roomCode: payload.roomCode.toUpperCase(), message: payload.message });
     });
     socket.on('invite:received', (payload: unknown) => this.invite.set(payload ?? null));
+    socket.on('profile:badges', (payload: unknown) => {
+      const earned = toBadgesEarned(payload);
+      if (earned) this.badgesEarned.set(earned);
+    });
     socket.on('party:resume', (payload: { roomCode: string }) => {
       this.liveRoomCode.set(payload.roomCode);
       // Auto-navigate rule: only the resume that follows the *first* connect
@@ -319,6 +325,10 @@ export class SocketService {
     this.notice.set(null);
   }
 
+  acknowledgeBadges(): void {
+    this.badgesEarned.set(null);
+  }
+
   /** This tab's live socket id, if connected (lets a password change keep this socket). */
   get socketId(): string | undefined {
     return this.socket?.connected ? this.socket.id : undefined;
@@ -413,6 +423,13 @@ export class SocketService {
     return ack;
   }
 
+  /** Today's daily challenge: a new room with the day's three bots, left in setup. Ranked on your first one of the day. */
+  async startDaily() {
+    const ack = await this.emitWithAck('party:daily', {});
+    if (ack.ok && typeof ack['roomCode'] === 'string') this.setActiveRoom(ack['roomCode']);
+    return ack;
+  }
+
   /** Host only, in setup. Remove a bot with `kickPlayer`. */
   addBot(roomCode: string, level: BotLevel) {
     return this.emitWithAck('party:addBot', { roomCode, level });
@@ -499,4 +516,26 @@ export class SocketService {
   private sendHeartbeat(): void {
     this.socket?.emit('presence:ping', { hidden: document.visibilityState === 'hidden' });
   }
+}
+
+/** One badge in a `profile:badges` event. */
+export interface EarnedBadge {
+  id: string;
+  name: string;
+  icon: string;
+}
+
+export interface BadgesEarned {
+  roomCode: string;
+  badges: EarnedBadge[];
+}
+
+/** A checked `profile:badges` payload, or null. Names and icons are shown as text only. */
+export function toBadgesEarned(payload: unknown): BadgesEarned | null {
+  const p = payload as { roomCode?: unknown; badges?: unknown } | null;
+  if (!p || typeof p.roomCode !== 'string' || !Array.isArray(p.badges)) return null;
+  const badges = p.badges.filter(
+    (b): b is EarnedBadge => !!b && typeof b.id === 'string' && typeof b.name === 'string' && typeof b.icon === 'string',
+  );
+  return badges.length ? { roomCode: p.roomCode.toUpperCase(), badges: badges.slice(0, 20) } : null;
 }

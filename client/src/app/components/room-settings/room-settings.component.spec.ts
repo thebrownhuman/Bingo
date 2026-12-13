@@ -43,8 +43,24 @@ describe('RoomSettingsComponent', () => {
     expect(pressed('.js-turn')).toEqual(['60 s']);
     expect(pressed('.js-bots')).toEqual(['Relaxed']);
     const groups = Array.from(el.querySelectorAll('[role="group"]'));
-    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed', 'Series']);
+    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed', 'Hints', 'Series']);
+    expect(buttons('.js-hints').map((b) => b.textContent!.trim())).toEqual(['Off', '3 per game', 'Unlimited']);
+    expect(pressed('.js-hints')).toEqual(['Off']);
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
+  });
+
+  it('leaves Hints out entirely in a room that never has them (a daily)', () => {
+    for (const canEdit of [true, false]) {
+      fixture = TestBed.createComponent(RoomSettingsComponent);
+      fixture.componentRef.setInput('roomCode', 'ABCD');
+      fixture.componentRef.setInput('settings', { turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
+      fixture.componentRef.setInput('canEdit', canEdit);
+      fixture.componentRef.setInput('showHints', false);
+      fixture.detectChanges();
+      el = fixture.nativeElement;
+      expect(el.querySelectorAll('.js-hints, .js-hints-ro').length).withContext(`canEdit ${canEdit}`).toBe(0);
+      expect(el.textContent).not.toContain('Hints');
+    }
   });
 
   it('shows the defaults when an older server sends no settings', () => {
@@ -154,8 +170,8 @@ describe('RoomSettingsComponent', () => {
 
 describe('room settings helpers', () => {
   it('falls back to the defaults', () => {
-    expect(roomSettingsOf(null)).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
-    expect(roomSettingsOf({})).toEqual({ turnSeconds: 30, botSpeed: 'normal' });
+    expect(roomSettingsOf(null)).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
+    expect(roomSettingsOf({})).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off' });
     expect(roomSettingsOf({ settings: { turnSeconds: 15, botSpeed: 'fast' } })).toEqual({ turnSeconds: 15, botSpeed: 'fast' });
   });
 

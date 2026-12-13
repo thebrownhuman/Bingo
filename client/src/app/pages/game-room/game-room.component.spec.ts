@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { GameRoomComponent } from './game-room.component';
 import { AuthService } from '../../core/auth.service';
-import { GameEnded, SocketService } from '../../core/socket.service';
+import { BadgesEarned, GameEnded, SocketService } from '../../core/socket.service';
 import { SoundService } from '../../core/sound.service';
 import { VoiceService } from '../../core/voice.service';
 import { ConfettiService } from '../../core/confetti.service';
@@ -87,6 +87,8 @@ class FakeSocket {
   readonly gameEnded = signal<GameEnded | null>(null);
   readonly notice = signal<{ roomCode: string; message: string } | null>(null);
   readonly acknowledgeNotice = jasmine.createSpy('acknowledgeNotice').and.callFake(() => this.notice.set(null));
+  readonly badgesEarned = signal<BadgesEarned | null>(null);
+  readonly acknowledgeBadges = jasmine.createSpy('acknowledgeBadges').and.callFake(() => this.badgesEarned.set(null));
   readonly connect = jasmine.createSpy('connect');
   readonly enterRoom = jasmine.createSpy('enterRoom');
   readonly joinParty = jasmine.createSpy('joinParty').and.resolveTo({ ok: true });
@@ -699,6 +701,24 @@ describe('GameRoomComponent', () => {
       expect(socket.acknowledgeNotice).toHaveBeenCalled();
     });
 
+    it('toasts each badge the game earned, for this room only, and acknowledges them', () => {
+      render(state());
+      socket.badgesEarned.set({ roomCode: 'ZZZZ', badges: [{ id: 'x', name: 'Other room', icon: '⭐' }] });
+      fixture.detectChanges();
+      expect(toasts.success).not.toHaveBeenCalled();
+      socket.badgesEarned.set({
+        roomCode: '7K4P',
+        badges: [
+          { id: 'first-bingo', name: 'First BINGO', icon: '🎉' },
+          { id: 'speedster', name: 'Speedster', icon: '⚡' },
+        ],
+      });
+      fixture.detectChanges();
+      expect(toasts.success.calls.allArgs().map((a) => a[0])).toEqual(['🎉 New badge: First BINGO', '⚡ New badge: Speedster']);
+      expect(socket.acknowledgeBadges).toHaveBeenCalled();
+      expect(socket.badgesEarned()).toBeNull();
+    });
+
     it('shows a guest who ended the game, then acknowledges it', () => {
       render(state({ players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', ready: false })] }));
       socket.gameEnded.set({ roomCode: '7K4P', byUserId: 'maya' });
@@ -763,6 +783,59 @@ describe('GameRoomComponent', () => {
     });
   });
 
+  describe('fair hints', () => {
+    const cells = () => Array.from(el.querySelectorAll<HTMLButtonElement>('.board .cell'));
+    const hinted = () => cells().filter((c) => c.classList.contains('is-hint')).map((c) => c.textContent!.trim());
+    const withHints = (hints: 'off' | 'three' | 'unlimited', over: Partial<PublicPartyState> = {}) =>
+      playing({ settings: { turnSeconds: 30, botSpeed: 'normal', hints }, ...over });
+
+    it('shows no Hint button when hints are off, or when it is not my turn', () => {
+      render(withHints('off'));
+      expect(el.querySelector('.js-hint')).toBeNull();
+      update(withHints('three', { currentTurnUserId: 'maya' }));
+      expect(el.querySelector('.js-hint')).toBeNull();
+      update(withHints('three'));
+      expect(el.querySelector('.js-hint')).not.toBeNull();
+    });
+
+    it('shows the hints left, asks on my turn, and marks the number until I call it', async () => {
+      render(withHints('three'));
+      const button = el.querySelector<HTMLButtonElement>('.js-hint')!;
+      expect(text('.js-hint-left')).toBe('3');
+      expect(button.getAttribute('aria-label')).toBe('Get a hint, 3 left');
+      socket.emitWithAck.and.resolveTo({ ok: true, number: 14, reason: 'completes your 3rd line', left: 2 });
+      button.click();
+      await settle();
+      expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:hint', { roomCode: '7K4P' });
+      expect(hinted()).toEqual(['14']);
+      expect(cells()[13].getAttribute('aria-label')).toBe('Call 14, the hint');
+      expect(text('.js-hint-note')).toBe('Try 14 · completes your 3rd line');
+      expect(text('.js-hint-sr')).toBe('Hint: call 14. It completes your 3rd line.');
+      // The server's count comes with the state.
+      const used = (n: number) => [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', hintsUsed: n })];
+      update(withHints('three', { players: used(1) }));
+      expect(text('.js-hint-left')).toBe('2');
+      // Calling anything clears it.
+      update(withHints('three', { players: used(1), calledNumbers: [5], calls: calls([5]), currentTurnUserId: 'maya' }));
+      expect(hinted()).toEqual([]);
+      expect(el.querySelector('.js-hint-note')).toBeNull();
+      expect(text('.js-hint-sr')).toBe('');
+      update(withHints('three', { players: used(3), calledNumbers: [5, 6], calls: calls([5, 6]) }));
+      expect(el.querySelector<HTMLButtonElement>('.js-hint')!.disabled).toBeTrue();
+      expect(el.querySelector('.js-hint')!.getAttribute('aria-label')).toBe('No hints left this game');
+    });
+
+    it('has no count when unlimited, and says why when the server refuses', async () => {
+      render(withHints('unlimited'));
+      expect(el.querySelector('.js-hint-left')).toBeNull();
+      socket.emitWithAck.and.resolveTo({ ok: false, error: 'Your turn ended before the hint was ready.' });
+      el.querySelector<HTMLButtonElement>('.js-hint')!.click();
+      await settle();
+      expect(toasts.error).toHaveBeenCalledWith('Your turn ended before the hint was ready.');
+      expect(hinted()).toEqual([]);
+    });
+  });
+
   describe('room settings', () => {
     const pressed = (sel: string) =>
       Array.from(el.querySelectorAll<HTMLButtonElement>(sel)).filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent!.trim());
@@ -781,6 +854,14 @@ describe('GameRoomComponent', () => {
       expect(el.querySelector('.js-turn')).toBeNull();
       expect(text('.js-turn-ro')).toBe('15 seconds');
       expect(text('.js-bots-ro')).toBe('Fast');
+      expect(text('.js-hints-ro')).toBe('Off');
+    });
+
+    it('lets the host turn hints on: off, 3 per game or unlimited', () => {
+      render(state({ adminUserId: 'me', settings: { turnSeconds: 30, botSpeed: 'normal', hints: 'three' } }));
+      expect(pressed('.js-hints')).toEqual(['3 per game']);
+      el.querySelector<HTMLButtonElement>('.js-hints[data-hints="unlimited"]')!.click();
+      expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: '7K4P', hints: 'unlimited' });
     });
 
     it('shows the card beside the board while I arrange it too', () => {

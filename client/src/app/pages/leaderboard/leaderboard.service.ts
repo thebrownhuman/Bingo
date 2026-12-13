@@ -3,12 +3,16 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { serverUrl } from '../../core/server.config';
+import { PublicAvatar } from '../../core/avatars';
 
 export type LeaderboardPeriod = 'all' | 'month' | 'week';
 
 /** One ranked player, as `GET /api/leaderboard` sends it. */
 export interface LeaderboardRow {
   rank: number;
+  /** Opens their profile. Older servers leave it out. */
+  userId?: string;
+  avatar?: PublicAvatar | null;
   displayName: string;
   games: number;
   wins: number;

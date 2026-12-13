@@ -42,7 +42,12 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
             <svg icon="trophy"></svg>Leaderboard
           </button>
         }
-        @if (phase() === 'setup') {
+        @if (phase() === 'finished' && !auth.isGuest) {
+          <button type="button" class="menu__item js-menu-profile" cdkMenuItem (cdkMenuItemTriggered)="openProfile()">
+            <svg icon="users"></svg>Your profile
+          </button>
+        }
+        @if (phase() === 'setup' && canInvite()) {
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="invite.emit()">
             <svg icon="qr"></svg>Show QR code
           </button>
@@ -185,6 +190,8 @@ export class RoomMenuComponent implements OnInit {
   /** Host in setup with a free seat: "Add a bot…" (the setup cards' Add bot is off screen while a phone arranges). */
   readonly canAddBot = input(false);
 
+  /** False in a daily challenge room: nobody else can join. */
+  readonly canInvite = input(true);
   readonly invite = output<void>();
   /** Host: TVs showing this room (a small 📺 on the menu button when any). */
   readonly tvScreens = input(0);
@@ -229,6 +236,11 @@ export class RoomMenuComponent implements OnInit {
   /** After a game: see the friends leaderboard. The finished room stays open to come back to. */
   protected leaderboard(): void {
     void this.router.navigate(['/leaderboard']);
+  }
+
+  /** After a game: your profile page (accounts only). The room stays open to come back to. */
+  protected openProfile(): void {
+    void this.router.navigate(['/profile', 'me']);
   }
 
   protected howTo(): void {

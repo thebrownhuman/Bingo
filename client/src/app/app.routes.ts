@@ -28,6 +28,12 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./pages/leaderboard/leaderboard.component').then((m) => m.LeaderboardComponent),
   },
+  // Player profiles (`me` for your own): signed-in accounts only.
+  {
+    path: 'profile/:userId',
+    canActivate: [authGuard],
+    loadComponent: () => import('./pages/profile/profile.component').then((m) => m.ProfileComponent),
+  },
   {
     path: 'room/:code',
     canActivate: [authGuard],
@@ -60,6 +66,12 @@ export const routes: Routes = [
   {
     path: 'lab/lan',
     loadComponent: () => import('./lab/lan/lan-lab.component').then((m) => m.LanLabComponent),
+  },
+  // Today's daily challenge as a guest (signed out): a name, then the room.
+  {
+    path: 'daily',
+    canActivate: [guestGuard],
+    loadComponent: () => import('./pages/daily-guest/daily-guest.component').then((m) => m.DailyGuestComponent),
   },
   { path: '**', redirectTo: 'login' },
 ];
