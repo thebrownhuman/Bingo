@@ -20,6 +20,14 @@ design export the visual language was pulled from.
   the host starts. Players take turns calling a number; a turn left idle for 30 s is
   auto-called. First to complete 5 lines (rows, columns, diagonals) wins, and if one call
   completes 5 lines for several players they all win together.
+- **6×6 board:** in setup the host can pick a 6×6 board in Room settings instead. Then
+  every board holds 1–36, there are 14 lines (6 rows, 6 columns, 2 diagonals) and **6 lines
+  win**; the letters read B-I-N-G-O-!. Everyone in the room plays the same size. Changing
+  the size clears every board and un-readies everyone (bots arrange again by themselves).
+  5×5 stays the default, and a room that never changes it stores and sends exactly what it
+  did before. The daily challenge is always 5×5. A 6×6 game counts like any other for
+  games, wins, streaks, head-to-head and the leaderboard; it can't take fewer than 24
+  calls, so Speedster (17 or fewer) and Perfect card (16 or fewer) are only earned on 5×5.
 - **Host controls:** the host can kick a player (mid-game that counts as the player
   quitting) and can **End game** at any time: everyone goes back to setup with no winner
   and nothing written to anyone's game history, and the room stays open.
@@ -176,6 +184,8 @@ every game. While it is on, tapping two numbers on their own board swaps them fo
 rest of the game, and a swap that completes the winning lines is a normal win that counts
 in stats and on the leaderboard. Nobody else is told: other players' screens, events and
 the game's results and history stay exactly as they would without it.
+On a 6×6 board, God mode Suggestions name the number to call (and the ones to avoid) at
+once, without a win chance or a swap plan: the deep search behind those is 5×5 only.
 
 ## On a phone
 
