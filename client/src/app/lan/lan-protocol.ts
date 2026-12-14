@@ -44,6 +44,8 @@ export interface RoomSettingsChange {
   boardSize?: unknown;
   /** true or false; the engine checks it. */
   speed?: unknown;
+  /** Blind mode on or off (a boolean); the engine checks it. */
+  blind?: unknown;
 }
 
 /** A seat to take back after a dropped link: the id and the secret the host gave with it. */
@@ -105,6 +107,7 @@ function argOf(op: GuestOp, arg: unknown): unknown {
         teamMove: arg['teamMove'],
         ...(arg['boardSize'] === undefined ? {} : { boardSize: arg['boardSize'] }),
         ...(arg['speed'] === undefined ? {} : { speed: arg['speed'] }),
+        ...(arg['blind'] === undefined ? {} : { blind: arg['blind'] }),
       };
     default:
       return null;

@@ -8,7 +8,7 @@ const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i)
 /** Rows 1 and 2, columns 1 and 2: four lines, and 13 would finish the anti-diagonal (5, 9, 13, 17, 21). */
 const FOUR_LINES = [...range(1, 10), 11, 16, 21, 12, 17, 22];
 
-const player = (userId: string, linesCompleted: number, over: Partial<PublicPlayer> = {}): PublicPlayer => ({
+const player = (userId: string, linesCompleted: number | null, over: Partial<PublicPlayer> = {}): PublicPlayer => ({
   userId,
   displayName: userId.toUpperCase(),
   role: 'player',
@@ -61,6 +61,14 @@ describe('rivals', () => {
   it('counts other players still in on exactly 4 lines', () => {
     const players = [player('me', 4), player('ben', 4), player('cy', 3), player('dee', 4, { quit: true })];
     expect(rivalsClose(players, 'me').map((p) => p.userId)).toEqual(['ben']);
+  });
+
+  it('never names a rival whose count Blind mode hides', () => {
+    const players = [player('me', 4), player('ben', null), player('cy', null)];
+    expect(rivalsClose(players, 'me')).toEqual([]);
+    const watch = new RivalWatch();
+    expect(watch.update('ROOM', players, 'me')).toEqual([]);
+    expect(watch.update('ROOM', [player('me', 4), player('ben', null)], 'me')).toEqual([]);
   });
 
   it('tells each rival once per game, and again in the next game', () => {

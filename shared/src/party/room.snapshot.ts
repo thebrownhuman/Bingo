@@ -134,6 +134,8 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       ...(party.settings.boardSize === 6 ? { boardSize: 6 as const } : {}),
       // Likewise Speed: left out when off, so old files and ordinary rooms are unchanged.
       ...(party.settings.speed === true ? { speed: true as const } : {}),
+      // Only a Blind room writes it: a normal room's file stays exactly as before.
+      ...(party.settings.blind === true ? { blind: true as const } : {}),
     },
     ...(party.autoStartHeld ? { autoStartHeld: true } : {}),
     ...(party.hintsLocked ? { hintsLocked: true } : {}),
@@ -366,6 +368,11 @@ function parseBody(room: unknown, now: number): PartyState {
     if (raw['speed'] !== undefined) {
       if (typeof raw['speed'] !== 'boolean') fail('settings.speed is unknown');
       if (raw['speed']) settings.speed = true;
+    }
+    // Files from before Blind mode have no flag: off. An off room leaves it out.
+    if (raw['blind'] !== undefined) {
+      if (typeof raw['blind'] !== 'boolean') fail('settings.blind is unknown');
+      if (raw['blind'] === true) settings.blind = true;
     }
   }
   // Every board, call and line count is checked against the room's size.

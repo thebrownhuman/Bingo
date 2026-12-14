@@ -260,7 +260,7 @@ export class GameOverComponent implements AfterViewInit {
     const me = this.me();
     if (!this.effects.on() || !me || me.quit || this.iWon() || !this.winners().length) return false;
     const toWin = this.linesToWin();
-    return Math.min(me.linesCompleted, toWin) === toWin - 1;
+    return Math.min(me.linesCompleted ?? 0, toWin) === toWin - 1;
   });
   readonly seriesWon = computed(() => isSeriesOver(this.series()));
   /** "Ann wins the series 3–1" once this game decided it. */
@@ -310,7 +310,7 @@ export class GameOverComponent implements AfterViewInit {
     if (!winners.length) return `Nobody finished ${LINE_COUNT_WORDS[toWin] ?? toWin} lines.`;
     if (this.winTeams().length) return this.teamSubline();
     // Won by default: everyone else quit before anyone finished the last line.
-    if (winners.every((w) => w.linesCompleted < toWin)) {
+    if (winners.every((w) => (w.linesCompleted ?? 0) < toWin)) {
       return this.iWon() ? 'Everyone else left, so the game is yours.' : `${escapeHtml(winners[0].displayName)} was the last player left.`;
     }
     const meId = this.meId();
@@ -363,7 +363,7 @@ export class GameOverComponent implements AfterViewInit {
     const me = this.me();
     if (!me || me.quit || this.iWon()) return '';
     const toWin = this.linesToWin();
-    const lines = Math.min(me.linesCompleted, toWin);
+    const lines = Math.min(me.linesCompleted ?? 0, toWin);
     const had = `You had ${lines} of ${toWin} lines`;
     const layout = this.yourLayout();
     const called = this.calledNumbers();
@@ -384,7 +384,7 @@ export class GameOverComponent implements AfterViewInit {
     const sorted = [...this.players()].sort(
       (a, b) =>
         Number(winnerIds.has(b.userId)) - Number(winnerIds.has(a.userId)) ||
-        b.linesCompleted - a.linesCompleted ||
+        (b.linesCompleted ?? 0) - (a.linesCompleted ?? 0) ||
         Number(a.quit) - Number(b.quit) ||
         a.displayName.localeCompare(b.displayName),
     );
@@ -396,7 +396,7 @@ export class GameOverComponent implements AfterViewInit {
         prev && prev.linesCompleted === p.linesCompleted && winnerIds.has(prev.userId) === winnerIds.has(p.userId);
       if (!tied) rank = i + 1;
       const toWin = this.linesToWin();
-      const lines = `${Math.min(p.linesCompleted, toWin)} of ${toWin} lines`;
+      const lines = `${Math.min(p.linesCompleted ?? 0, toWin)} of ${toWin} lines`;
       const note = p.quit ? ' · quit' : presenceOf(p) === 'away' ? ' · away' : '';
       const used = p.hintsUsed ?? 0;
       const hints = used > 0 ? ` · used ${used} ${used === 1 ? 'hint' : 'hints'}` : '';

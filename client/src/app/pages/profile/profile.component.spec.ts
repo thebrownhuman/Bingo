@@ -104,6 +104,17 @@ describe('ProfileComponent', () => {
     expect(TestBed.inject(ProfileService).myAvatar()).toEqual({ emoji: '🦊', color: 'coral', photoUrl: null });
   });
 
+  it('marks a Blind mode game in recent games', async () => {
+    const fixture = render('ava');
+    const g = { playedAt: new Date().toISOString(), won: false, coWin: false, quit: false, calls: null, lines: 3, opponents: ['Ben'], winners: ['Ben'] };
+    http!.expectOne((r) => r.url.endsWith('/api/profile/ava')).flush(profile({ recent: [{ ...g, blind: true }, g] }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const games = (fixture.nativeElement as HTMLElement).querySelectorAll('.pf__game');
+    expect(games[0].querySelector('small')!.textContent).toBe('vs Ben · Blind');
+    expect(games[1].querySelector('.js-game-blind')).toBeNull();
+  });
+
   it('says so when the player is gone', async () => {
     const fixture = render('ghost');
     http!.expectOne((r) => r.url.endsWith('/api/profile/ghost')).flush({}, { status: 404, statusText: 'Not found' });

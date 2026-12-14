@@ -51,6 +51,11 @@ export interface RoomSettings {
    * `turnSecondsOf` / `botSpeedOf` (core/game-rules).
    */
   speed?: true;
+  /**
+   * Blind mode: while the game runs you see only your own line count (and
+   * your teammates'); everyone's shows at the end. Left out when off.
+   */
+  blind?: true;
 }
 /** The turn limit in a Speed room. Not a picker option. */
 export const SPEED_TURN_SECONDS = 10;
@@ -104,7 +109,8 @@ export interface PublicPlayer {
   connected: boolean;
   /** Grace ran out mid-game: still playing, the server auto-calls their turns. Always implies `connected: false`. */
   away: boolean;
-  linesCompleted: number;
+  /** Null while a Blind game hides this player's count from you (anyone but you and your teammates). */
+  linesCompleted: number | null;
   quit: boolean;
   /** Joined through an invite link without an account. Never host; nothing saved. Missing from older servers. */
   guest?: boolean;

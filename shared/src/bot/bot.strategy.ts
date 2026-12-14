@@ -12,7 +12,8 @@
  * a subset of `gameEngine.toPublicState(party, botUserId)`, i.e. what a
  * player's own socket receives. The bot's own layout, the called numbers,
  * the call log (who called what, in order) and each player's public fields
- * (`linesCompleted` included: humans see it on screen). Never another
+ * (`linesCompleted` included: humans see it on screen; null for the
+ * counts a Blind game hides from this seat, as from a human). Never another
  * player's layout.
  *
  * All randomness goes through an injected `Rng` so tests and the benchmark
@@ -319,8 +320,8 @@ interface Ctx {
   called: readonly number[];
   calls: readonly CallEntry[];
   opponentIds: readonly string[];
-  /** Public linesCompleted per opponent. */
-  opponentLines: Readonly<Record<string, number>>;
+  /** Public linesCompleted per opponent; null when the room hides it (Blind mode). */
+  opponentLines: Readonly<Record<string, number | null>>;
 }
 
 function toCtx(view: BotView, selfId: string): Ctx {
@@ -405,7 +406,7 @@ function argmaxWithTies(candidates: readonly number[], scores: readonly number[]
  *     (beta 2) over "progress of the best line through it" on B, mixed with
  *     20% uniform (humans are sloppy);
  *   - if the room shows their public line count, any B that disagrees with
- *     it is ruled out.
+ *     it is ruled out (a Blind game shows none: nothing is ruled out).
  * Danger of a candidate = expected lines it completes for opponents, plus a
  * big term for the probability it hands one of them the win. Cost: 6 boards
  * x one replay of at most 24 calls x 25 candidates per decision, well under
@@ -487,7 +488,7 @@ export function opponentBeliefs(publicView: BotView, selfId: string): Map<string
     const publicLines = view.opponentLines[o];
     const logPost = ll.map((v, i) => {
       const prior = i === PATTERN_POS.length ? RANDOM_PRIOR : PATTERN_PRIOR;
-      if (i < PATTERN_POS.length && publicLines !== undefined && doneOnPattern[i] !== publicLines) return -Infinity;
+      if (i < PATTERN_POS.length && publicLines != null && doneOnPattern[i] !== publicLines) return -Infinity;
       return v + Math.log(prior);
     });
     const max = Math.max(...logPost);

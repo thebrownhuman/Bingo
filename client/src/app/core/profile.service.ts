@@ -28,6 +28,8 @@ export interface ProfileRecentGame {
   boardSize?: 6;
   /** Only on a Speed game (10 s turns, fast bots). */
   speed?: true;
+  /** Only on a Blind mode game. */
+  blind?: true;
 }
 
 export interface ProfileRival {

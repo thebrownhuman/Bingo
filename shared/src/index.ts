@@ -9,6 +9,7 @@ export * from './game/board.util';
 export * from './game/game.engine';
 export * from './party/party.store';
 export * from './party/room.settings';
+export * from './party/blind';
 export * from './party/host.controls';
 export * from './party/series';
 export * from './party/room.snapshot';

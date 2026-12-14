@@ -43,7 +43,7 @@ import { HowItEndedButtonComponent } from '../../components/how-it-ended/how-it-
 import { InviteActions, RoomInviteComponent } from '../../components/room-invite/room-invite.component';
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
 import { AutoStartComponent } from '../../components/auto-start/auto-start.component';
-import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
+import { BLIND_NOTE, RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
 import { ReactionsComponent } from '../../components/reactions/reactions.component';
 import { TvHostService } from '../../components/tv-pair/tv-host.service';
 import { openTvPairDialog } from '../../components/tv-pair/tv-pair-dialog.component';
@@ -149,7 +149,12 @@ function andList(items: string[]): string {
     /* The narrowest phones: back, code, seats, invite, reactions and the menu share 320 px, so "Room" goes and the rest tightens a little (room bars only: these styles stay loaded after leaving). */
     /* Setup's bar has the most buttons (back, seats, invite, reactions, menu). On phones "Room" goes and the
        code takes the space left, shrinking a little for the widest codes (WWWW). */
+    /* Blind mode badge: fixed size, so the bar never shifts once it shows. Icon only on phones. */
+    .room-blind{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border-radius:var(--r-pill);
+      border:var(--bw-line) solid var(--edge);background:var(--inset);font-size:var(--fs-xs);font-weight:800;letter-spacing:.04em;text-transform:uppercase}
     @container app (max-width:439px){
+      .room-blind{padding:0 6px}
+      .room-blind__t{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       .topbar--setup .room-id .eyebrow,.topbar--setup .spacer{display:none}
       .topbar--setup .room-id{flex:1 1 0;container-type:inline-size}
       .topbar--setup .room-id b{font-size:min(24px,21cqi)}
@@ -223,6 +228,9 @@ function andList(items: string[]): string {
         }
         <div class="room-id"><span class="eyebrow">Room</span><b>{{ s.roomCode }}</b></div>
         @if (speed()) {<span class="speedtag js-speed-badge" role="img" aria-label="Speed room: 10 second turns"><svg icon="bolt" class="ic--sm" /><span class="speedtag__t">Speed</span></span>}
+        @if (s.settings?.blind) {
+          <span class="room-blind js-blind-badge" [title]="blindNote" [attr.aria-label]="'Blind mode. ' + blindNote"><svg icon="eye" class="ic--sm" /><span class="room-blind__t">Blind</span></span>
+        }
         <span class="spacer"></span>
         @if (s.status === 'setup') {
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' of ' + s.maxPlayers + ' seats filled'" (click)="openPlayers()">
@@ -305,7 +313,7 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" />
               @if (!s.daily && !offline) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
@@ -359,7 +367,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -384,7 +392,7 @@ function andList(items: string[]): string {
                     (moveTeam)="moveTeam($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" />
                 @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
@@ -567,6 +575,7 @@ export class GameRoomComponent implements OnInit {
   readonly turnSeconds = computed(() => turnSecondsOf(roomSettingsOf(this.state())));
   /** A Speed room: 10 s turns, fast bots, the last 3 seconds stand out. */
   readonly speed = computed(() => isSpeed(this.state()?.settings));
+  protected readonly blindNote = BLIND_NOTE;
   readonly settingsSummary = computed(() => {
     const s = this.state();
     return roomSettingsSummary(roomSettingsOf(s), !!s?.players.some((p) => p.bot));

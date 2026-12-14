@@ -16,6 +16,7 @@
 import { gameEngine, isBotSeat } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { hintsLeft, hintsSettingOf } from '../party/room.settings';
+import { linesSeenBy } from '../party/blind';
 import { AckFn } from '../session/session.guard';
 import { PartyState, PlayerState } from '../types';
 import { SwapLimiter } from '../godmode/godMode';
@@ -45,7 +46,8 @@ export function setHintRunner(next: HintRunner | null): void {
  * The only way a hint sees a game: the asker's own board, the call log and
  * every seat's public line count. Nothing else is copied. The counts are the
  * stored ones, recomputed only on a call, so a God mode swap since the last
- * call never shows here (see gameEngine.swapOwnCells).
+ * call never shows here (see gameEngine.swapOwnCells). In a Blind game the
+ * counts the asker can't see are null, as on their screen (party/blind.ts).
  */
 export function hintViewOf(party: PartyState, userId: string): HintView {
   const seat = party.players.get(userId);
@@ -53,7 +55,7 @@ export function hintViewOf(party: PartyState, userId: string): HintView {
     holderId: userId,
     layout: seat ? [...seat.layout] : [],
     calls: party.calls.map((c) => ({ number: c.number, byUserId: c.byUserId })),
-    players: [...party.players.values()].map((p) => ({ userId: p.userId, linesCompleted: p.linesCompleted, quit: p.quit })),
+    players: [...party.players.values()].map((p) => ({ userId: p.userId, linesCompleted: linesSeenBy(party, userId, p), quit: p.quit })),
   };
 }
 

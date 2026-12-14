@@ -174,6 +174,9 @@ button{cursor:pointer}
 .pips{display:flex;gap:3px}
 .pips i{width:6px;height:6px;border-radius:50%;background:var(--line)}
 .pips i.on{background:var(--red)}
+/* Blind mode: someone's count is hidden until the end. Same size, so nothing shifts. */
+.pips--hidden{opacity:.35}
+.pips__q{font-size:var(--fs-sm);font-weight:800;color:var(--ink-2);line-height:1}
 
 /* ---------- toasts, banner ---------- */
 /* Toasts sit at the top, just under the top bar (never over its buttons), and close by themselves. */

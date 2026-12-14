@@ -42,7 +42,8 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
     const seat = state.players.findIndex((p) => p.userId === b.userId);
     const p = state.players[seat];
     if (!p || p.userId === meId) return [];
-    const lines = Math.min(p.linesCompleted, toWin);
+    // A teammate's count always reaches you, Blind mode or not.
+    const lines = Math.min(p.linesCompleted ?? 0, toWin);
     const marked = b.layout.filter((n): n is number => n !== null && called.has(n)).sort((x, y) => x - y);
     const label = `${p.displayName}'s board: ${lines} of ${toWin} lines. ${marked.length ? `Marked: ${marked.join(', ')}.` : 'Nothing marked yet.'}`;
     return [

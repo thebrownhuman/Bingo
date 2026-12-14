@@ -441,6 +441,14 @@ adds the key when it is sent; a guest still cannot change settings, the host's
 engine refuses it). The turn timer runs in the host's engine, so the 10 s
 auto-call and the fast bots behave as online.
 
+### 5d Blind mode offline and on a hotspot
+
+**Blind mode** works the same way: the host turns it on in setup, the offline
+transport and a guest's `settings` message pass `blind` along (the protocol's
+allowlist adds the key only when it is sent), and the engine checks it. Each
+phone already gets `toPublicState(party, itsSeat)`, so in a Blind game no phone
+receives another seat's line count (teammates' aside) until the game ends.
+
 ## 6. Platform limits
 
 | Topic | Android Chrome | iOS Safari |

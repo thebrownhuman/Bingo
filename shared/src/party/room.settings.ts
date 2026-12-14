@@ -1,10 +1,11 @@
 /**
  * Per-room settings the host picks in setup: the turn limit, the practice
- * bots' pace, hints and the board size. The engine stores them on the party (`PartyState.settings`),
+ * bots' pace, hints, the board size and Blind mode. The engine stores them on the party (`PartyState.settings`),
  * snapshots keep them, and every player sees them in `PublicPartyState`.
  * Defaults are exactly the behaviour before settings existed.
  */
 import { boardSizeOf, isBoardSize } from '../game/board.util';
+import { isBlind } from './blind';
 import {
   BOT_SPEEDS,
   BotSpeed,
@@ -26,9 +27,10 @@ export const BOT_SPEED_ERROR = 'Bot speed must be relaxed, normal or fast.';
 export const HINTS_SETTING_ERROR = 'Hints must be off, 3 per game or unlimited.';
 export const HINTS_LOCKED_ERROR = 'Hints are off in this room.';
 export const BOARD_SIZE_ERROR = 'Board size must be 5x5 or 6x6.';
+export const BLIND_SETTING_ERROR = 'Blind mode must be on or off.';
 export const SPEED_ERROR = 'Speed must be on or off.';
 export const SPEED_LOCKED_ERROR = 'The turn limit and bot speed are locked while Speed is on.';
-export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints, board size, Speed or series to change.';
+export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints, board size, Speed, Blind mode or series to change.';
 
 /** The turn limit the server's base turn timeout (`timing.turnTimeoutMs`) stands for. */
 export const BASE_TURN_SECONDS = 30;
@@ -88,11 +90,13 @@ export function defaultRoomSettings(): RoomSettings {
   return { ...DEFAULT_ROOM_SETTINGS };
 }
 
+/** The changes a host asked for. Like `Partial<RoomSettings>`, except `blind: false` turns Blind mode off. */
+export type SettingsPatch = Partial<Omit<RoomSettings, 'blind'>> & { blind?: boolean };
+
 /** The changes a host asked for, if every value given is known. Throws `makeError(message)` otherwise. */
-export function parseSettingsPatch(raw: unknown, makeError: (message: string) => Error): Partial<RoomSettings> {
+export function parseSettingsPatch(raw: unknown, makeError: (message: string) => Error): SettingsPatch {
   const input = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const patch: Partial<RoomSettings> = {};
-  let speedGiven = false;
+  const patch: SettingsPatch = {};
   if (input['turnSeconds'] !== undefined) {
     if (!isTurnSeconds(input['turnSeconds'])) throw makeError(TURN_SECONDS_ERROR);
     patch.turnSeconds = input['turnSeconds'];
@@ -111,23 +115,30 @@ export function parseSettingsPatch(raw: unknown, makeError: (message: string) =>
   }
   if (input['speed'] !== undefined) {
     if (typeof input['speed'] !== 'boolean') throw makeError(SPEED_ERROR);
+    // Off stays in the patch as `speed: undefined`, so applying it clears the flag.
     patch.speed = input['speed'] ? true : undefined;
-    speedGiven = true;
   }
-  if (patch.turnSeconds === undefined && patch.botSpeed === undefined && patch.hints === undefined && patch.boardSize === undefined && !speedGiven) {
-    throw makeError(SETTINGS_EMPTY_ERROR);
+  if (input['blind'] !== undefined) {
+    if (typeof input['blind'] !== 'boolean') throw makeError(BLIND_SETTING_ERROR);
+    patch.blind = input['blind'];
   }
+  if (Object.keys(patch).length === 0) throw makeError(SETTINGS_EMPTY_ERROR);
   return patch;
 }
 
 /**
  * Settings with a patch applied, in their stored form: a 5x5 board leaves
- * `boardSize` out and so does a room with Speed off. Speed keeps `turnSeconds`
- * and `botSpeed` as they were, so turning it off brings them back.
+ * `boardSize` out, a room with Speed off leaves `speed` out and Blind mode off leaves `blind` out.
+ * Speed keeps `turnSeconds` and `botSpeed` as they were, so turning it off brings them back.
  */
-export function applySettingsPatch(before: RoomSettings, patch: Partial<RoomSettings>): RoomSettings {
-  const { boardSize, speed, ...rest } = { ...before, ...patch };
-  return { ...rest, ...(boardSizeOf({ boardSize }) === 6 ? { boardSize: 6 as const } : {}), ...(speed === true ? { speed: true as const } : {}) };
+export function applySettingsPatch(before: RoomSettings, patch: SettingsPatch): RoomSettings {
+  const { boardSize, speed, blind, ...rest } = { ...before, ...patch };
+  return {
+    ...rest,
+    ...(boardSizeOf({ boardSize }) === 6 ? { boardSize: 6 as const } : {}),
+    ...(speed === true ? { speed: true as const } : {}),
+    ...(blind === true ? { blind: true as const } : {}),
+  };
 }
 
 /**
@@ -135,7 +146,7 @@ export function applySettingsPatch(before: RoomSettings, patch: Partial<RoomSett
  * the turn limit and bot speed can't change while Speed is on (or is being
  * turned on in the same patch). Throws `makeError(SPEED_LOCKED_ERROR)` if not.
  */
-export function assertSpeedLock(before: RoomSettings, patch: Partial<RoomSettings>, makeError: (message: string) => Error): void {
+export function assertSpeedLock(before: RoomSettings, patch: SettingsPatch, makeError: (message: string) => Error): void {
   const speedAfter = 'speed' in patch ? patch.speed === true : isSpeed(before);
   if (speedAfter && (patch.turnSeconds !== undefined || patch.botSpeed !== undefined)) throw makeError(SPEED_LOCKED_ERROR);
 }
@@ -149,7 +160,11 @@ export function turnTimeoutFor(settings: RoomSettings, baseTimeoutMs: number): n
 
 const HINTS_LABEL: Readonly<Record<HintsSetting, string>> = { off: 'off', three: `${HINTS_PER_GAME} per game`, unlimited: 'unlimited' };
 
-/** "Alex set the turn limit to 15 seconds and bot speed to fast." `extra` adds other changes ("the series to best of 3"). Speed reads "Alex turned Speed on." */
+/**
+ * "Alex set the turn limit to 15 seconds and bot speed to fast." `extra` adds other changes ("the series to best of 3").
+ * Speed and Blind mode are switches: "Alex turned Speed on.", "Ann set the board to 6x6 and turned Blind on.",
+ * "Ava turned Speed on and turned Blind on."
+ */
 export function describeSettingsChange(hostName: string, before: RoomSettings, after: RoomSettings, extra: string[] = []): string | null {
   const parts: string[] = [];
   if (before.turnSeconds !== after.turnSeconds) parts.push(`the turn limit to ${after.turnSeconds} seconds`);
@@ -158,9 +173,10 @@ export function describeSettingsChange(hostName: string, before: RoomSettings, a
   const size = boardSizeOf(after);
   if (boardSizeOf(before) !== size) parts.push(`the board to ${size}x${size}`);
   parts.push(...extra);
-  const speedChanged = isSpeed(before) !== isSpeed(after);
-  if (parts.length === 0 && !speedChanged) return null;
-  // "Ann set the board to 6x6 and turned Speed on."
-  const doing = [...(parts.length > 0 ? [`set ${parts.join(' and ')}`] : []), ...(speedChanged ? [`turned Speed ${isSpeed(after) ? 'on' : 'off'}`] : [])];
+  const switches: string[] = [];
+  if (isSpeed(before) !== isSpeed(after)) switches.push(`turned Speed ${isSpeed(after) ? 'on' : 'off'}`);
+  if (isBlind(before) !== isBlind(after)) switches.push(`turned Blind ${isBlind(after) ? 'on' : 'off'}`);
+  if (parts.length === 0 && switches.length === 0) return null;
+  const doing = [...(parts.length > 0 ? [`set ${parts.join(' and ')}`] : []), ...switches];
   return `${hostName} ${doing.join(' and ')}.`;
 }

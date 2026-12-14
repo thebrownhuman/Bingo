@@ -33,6 +33,8 @@ export interface ProfileRecentGame {
   boardSize?: 6;
   /** Only on a Speed game (10 s turns, fast bots). */
   speed?: true;
+  /** Only on a Blind game (line counts hidden until the end). */
+  blind?: true;
 }
 
 export interface ProfileRival {
@@ -90,6 +92,7 @@ function recentGame(g: GameRecord): ProfileRecentGame {
     winners: g.winners ?? null,
     ...(g.boardSize === 6 ? { boardSize: 6 as const } : {}),
     ...(g.speed === true ? { speed: true as const } : {}),
+    ...(g.blind === true ? { blind: true as const } : {}),
   };
 }
 
