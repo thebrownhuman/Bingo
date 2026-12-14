@@ -406,7 +406,8 @@ function andList(items: string[]): string {
                 <p class="vh js-hint-sr" role="status">{{ hintSpoken() }}</p>
                 @if (canHint()) {<app-hint [roomCode]="s.roomCode" [left]="hintsLeft()" [disabled]="frozen() || pendingNumber() !== null" (hint)="onHint($event)" />}
                 @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null"
-                  [winPercent]="suggestion()?.winPercent ?? null" [swapTip]="!!suggestion()?.swap && gm.on" />}
+                  [winPercent]="suggestion()?.winPercent ?? null" [swapTip]="!!suggestion()?.swap && gm.on"
+                  [swapLog]="s.yourSwapLog ?? []" [calledNumbers]="s.calledNumbers" />}
               </div>
               <section class="board-wrap" [class.is-frozen]="frozen()" [class.fx-one-away]="!!fx.oneAway()"
                        [attr.data-one-away]="fx.oneAway() ? 'true' : 'false'" aria-label="Your board">

@@ -140,16 +140,36 @@ describe('HowItEndedComponent', () => {
     expect(el.querySelector('.js-play')!.getAttribute('aria-pressed')).toBe('false');
   }));
 
-  it('replays a swapped board exactly', () => {
-    // Cells 4 and 24 start swapped (row 1 reads 1 2 3 4 25); the swap back comes after call 5.
-    const start = [...IDENTITY];
-    [start[4], start[24]] = [start[24], start[4]];
-    render({ replay: { initialLayout: start, moves: [{ a: 4, b: 24, afterCalls: 5 }] } });
-    key('ArrowRight');
-    expect(el.querySelectorAll('.board .cell')[4].textContent!.trim()).toBe('25');
+  it('shows the final board from the first frame', () => {
+    const final = [...IDENTITY].reverse();
+    render({ replay: { initialLayout: final }, yourLayout: final });
+    const cells = () => [...el.querySelectorAll('.board .cell')].map((c) => Number(c.textContent));
+    expect(cells()).toEqual(final);
     key('End');
-    expect(el.querySelectorAll('.board .cell')[4].textContent!.trim()).toBe('5');
-    expect(text('.js-lines')).toBe('1 of 5 lines');
+    expect(cells()).toEqual(final);
+  });
+
+  it('a board a swap finished: four lines until the call that ended it, BINGO only then', () => {
+    // On this final board calls 17 and 18 make five lines; the game ended on call 21 (mine, 19).
+    const won = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21, 17, 22, 23, 19].map((number, i) => ({
+      number,
+      byUserId: i % 2 === 0 ? 'me' : 'ann',
+      auto: false,
+      at: i,
+    }));
+    render({ calls: won, winnerUserIds: ['me'] });
+    for (let k = 1; k < won.length; k++) {
+      key('ArrowRight');
+      expect(el.querySelectorAll('.letter.is-on').length).withContext(`call ${k}`).toBeLessThan(5);
+      expect(text('.js-lines')).not.toBe('5 of 5 lines');
+      expect(el.querySelector('.js-end')).toBeNull();
+    }
+    key('ArrowRight');
+    expect(text('.js-step')).toBe('Call 21 of 21');
+    expect(text('.js-lines')).toContain('5 of 5 lines');
+    expect(text('.js-end')).toBe('You got BINGO. Last call: 19.');
+    expect(text('.js-coach')).toBe('Nice game: none of your calls missed a line you could have finished.');
+    expect(el.textContent).not.toMatch(/swap/i);
   });
 
   it('shows coach tips from my own calls', () => {

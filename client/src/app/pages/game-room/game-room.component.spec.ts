@@ -1144,6 +1144,44 @@ describe('GameRoomComponent', () => {
       });
     });
 
+    describe('swap log', () => {
+      const openLog = () => {
+        el.querySelector<HTMLButtonElement>('.js-game-options')!.click();
+        fixture.detectChanges();
+        return document.querySelector<HTMLElement>('.js-swap-log');
+      };
+      const lines = () => Array.from(document.querySelectorAll('.js-swap-log li')).map((li) => li.textContent!.trim());
+
+      it('lists my swaps in the menu, newest first, with the call each came after', () => {
+        render(
+          holder(true, {
+            calledNumbers: [16, 3, 31],
+            yourSwapLog: [
+              { numbers: [4, 9], afterCalls: 0 },
+              { numbers: [14, 22], afterCalls: 2 },
+            ],
+          })
+        );
+        const log = openLog()!;
+        expect(log.getAttribute('role')).toBe('group');
+        expect(document.getElementById(log.getAttribute('aria-labelledby')!)?.textContent).toBe('Your swaps');
+        expect(lines()).toEqual(['14 ⇄ 22, after call 2 (3)', '4 ⇄ 9, before the first call']);
+      });
+
+      it('shows no log before the first swap', () => {
+        render(holder(true));
+        openLog();
+        expect(document.querySelector('.js-swap-log')).toBeNull();
+        expect(document.querySelector('.js-god-mode')).not.toBeNull();
+      });
+
+      it('leaves no trace for a player without God mode, even if a state carried one', () => {
+        render(playing({ yourSwapLog: [{ numbers: [4, 9], afterCalls: 0 }] }));
+        expect(el.querySelector('app-god-mode, .js-swap-log')).toBeNull();
+        expect(el.textContent).not.toMatch(/swap/i);
+      });
+    });
+
     it('is gone once I quit', () => {
       render(holder(true, { players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
       expect(el.querySelector('.gm-hint')).toBeNull();
