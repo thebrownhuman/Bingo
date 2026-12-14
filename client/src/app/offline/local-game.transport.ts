@@ -108,9 +108,13 @@ export class LocalGameTransport implements GameTransport {
     });
     this.win.addEventListener?.('pagehide', this.flush);
     // Screen kept on while you play, your-turn buzz: the same effects as a server game.
-    inject(GameEffectsService).localGame.set({ state: this.state, meId: this.localPlayerId });
+    const effects = inject(GameEffectsService);
+    effects.localGame.set({ state: this.state, meId: this.localPlayerId });
     this.restore();
-    inject(DestroyRef).onDestroy(() => this.shutdown());
+    inject(DestroyRef).onDestroy(() => {
+      effects.localGame.set(null);
+      this.shutdown();
+    });
   }
 
   /** The room in play, if any (the offline page offers to resume it). */
