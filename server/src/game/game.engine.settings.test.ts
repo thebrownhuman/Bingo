@@ -97,7 +97,7 @@ describe('room settings: defaults and who can change them', () => {
     }
     // A good value next to a bad one: nothing changes.
     expect(() => gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: 15, botSpeed: 'warp' })).toThrow(BOT_SPEED_ERROR);
-    for (const patch of [{}, null, undefined, 'fast', [15], { speed: 'fast' }]) {
+    for (const patch of [{}, null, undefined, 'fast', [15], { pace: 'fast' }]) {
       expect(() => gameEngine.updateSettings(party.roomCode, 'ann', patch)).toThrow(SETTINGS_EMPTY_ERROR);
     }
     expect(party.settings).toEqual(DEFAULT_ROOM_SETTINGS);

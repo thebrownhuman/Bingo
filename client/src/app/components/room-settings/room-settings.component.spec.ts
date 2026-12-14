@@ -42,7 +42,7 @@ describe('RoomSettingsComponent', () => {
     expect(pressed('.js-turn')).toEqual(['60 s']);
     expect(pressed('.js-bots')).toEqual(['Relaxed']);
     const groups = Array.from(el.querySelectorAll('[role="group"]'));
-    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Board', 'Turn time', 'Bot speed', 'Hints', 'Series', 'Teams']);
+    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Board', 'Speed', 'Turn time', 'Bot speed', 'Hints', 'Series', 'Teams']);
     expect(buttons('.js-hints').map((b) => b.textContent!.trim())).toEqual(['Off', '3 per game', 'Unlimited']);
     expect(pressed('.js-hints')).toEqual(['Off']);
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
@@ -297,5 +297,103 @@ describe('room settings helpers', () => {
     expect(roomSettingsSummary({ turnSeconds: 90, botSpeed: 'relaxed' }, true)).toBe('90 s turns · Relaxed bots');
     expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'normal', boardSize: 5 }, false)).toBe('30 s turns');
     expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'fast', boardSize: 6 }, true)).toBe('6×6 · 6 lines to win · 30 s turns · Fast bots');
+  });
+});
+
+describe('RoomSettingsComponent: Speed', () => {
+  let socket: { emitWithAck: jasmine.Spy };
+  let fixture: ComponentFixture<RoomSettingsComponent>;
+  let el: HTMLElement;
+
+  beforeEach(() => {
+    socket = { emitWithAck: jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true }) };
+    TestBed.configureTestingModule({
+      imports: [RoomSettingsComponent],
+      providers: [
+        { provide: SocketService, useValue: socket },
+        { provide: ToastService, useValue: jasmine.createSpyObj<ToastService>('ToastService', ['error']) },
+      ],
+    });
+  });
+
+  function render(settings: RoomSettings | undefined, canEdit: boolean, showSpeed = true): void {
+    fixture = TestBed.createComponent(RoomSettingsComponent);
+    fixture.componentRef.setInput('roomCode', 'ABCD');
+    fixture.componentRef.setInput('settings', settings);
+    fixture.componentRef.setInput('canEdit', canEdit);
+    fixture.componentRef.setInput('showSpeed', showSpeed);
+    fixture.detectChanges();
+    el = fixture.nativeElement;
+  }
+
+  const buttons = (sel: string) => Array.from(el.querySelectorAll<HTMLButtonElement>(sel));
+  const pressed = (sel: string) => buttons(sel).filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent!.trim());
+
+  it('offers Off and On, Off pressed in an ordinary room, with the turn and bot pickers open', () => {
+    render({ turnSeconds: 30, botSpeed: 'normal' }, true);
+    expect(buttons('.js-speed').map((b) => b.textContent!.trim())).toEqual(['Off', 'On']);
+    expect(pressed('.js-speed')).toEqual(['Off']);
+    expect(buttons('.js-turn').some((b) => b.disabled)).toBeFalse();
+    expect(buttons('.js-bots').some((b) => b.disabled)).toBeFalse();
+    expect(el.querySelector('.js-speed-locked')).toBeNull();
+    expect(buttons('.js-turn').map((b) => b.textContent!.trim())).toEqual(['15 s', '30 s', '60 s', '90 s']);
+  });
+
+  it('sends speed: true alone, and speed: false to turn it off', async () => {
+    render({ turnSeconds: 30, botSpeed: 'normal' }, true);
+    buttons('.js-speed')[1].click();
+    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', speed: true });
+    await fixture.whenStable();
+    socket.emitWithAck.calls.reset();
+    render({ turnSeconds: 30, botSpeed: 'normal', speed: true }, true);
+    buttons('.js-speed')[0].click();
+    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', speed: false });
+  });
+
+  it('picking the state it is already in sends nothing', () => {
+    render({ turnSeconds: 30, botSpeed: 'normal' }, true);
+    buttons('.js-speed')[0].click();
+    expect(socket.emitWithAck).not.toHaveBeenCalled();
+  });
+
+  it('locks the turn and bot pickers while Speed is on, says why, and shows fast bots', () => {
+    render({ turnSeconds: 60, botSpeed: 'relaxed', speed: true }, true);
+    expect(pressed('.js-speed')).toEqual(['On']);
+    expect(buttons('.js-turn').every((b) => b.disabled)).toBeTrue();
+    expect(buttons('.js-bots').every((b) => b.disabled)).toBeTrue();
+    expect(pressed('.js-turn')).toEqual([]);
+    expect(pressed('.js-bots')).toEqual(['Fast']);
+    const note = el.querySelector('.js-speed-locked')!.textContent!;
+    expect(note).toContain('Locked by Speed: 10 s turns, fast bots');
+    expect(note).toContain('60 s and relaxed bots come back');
+    buttons('.js-turn')[0].click();
+    expect(socket.emitWithAck).not.toHaveBeenCalled();
+  });
+
+  it('the host\'s own picks are back and pressed once Speed is off', () => {
+    render({ turnSeconds: 60, botSpeed: 'relaxed' }, true);
+    expect(pressed('.js-turn')).toEqual(['60 s']);
+    expect(pressed('.js-bots')).toEqual(['Relaxed']);
+    expect(buttons('.js-turn').some((b) => b.disabled)).toBeFalse();
+  });
+
+  it('non-hosts read On, 10 seconds and Fast', () => {
+    render({ turnSeconds: 60, botSpeed: 'relaxed', speed: true }, false);
+    expect(el.querySelector('.js-speed-ro')!.textContent).toBe('On');
+    expect(el.querySelector('.js-turn-ro')!.textContent).toBe('10 seconds');
+    expect(el.querySelector('.js-bots-ro')!.textContent).toBe('Fast');
+  });
+
+  it('is left out entirely in a room that never has Speed (a daily)', () => {
+    for (const canEdit of [true, false]) {
+      render({ turnSeconds: 30, botSpeed: 'normal' }, canEdit, false);
+      expect(el.querySelectorAll('.js-speed, .js-speed-ro').length).withContext(`canEdit ${canEdit}`).toBe(0);
+    }
+  });
+
+  it('summarises a Speed room', () => {
+    expect(roomSettingsSummary({ turnSeconds: 60, botSpeed: 'relaxed', speed: true }, true)).toBe('Speed · 10 s turns · Fast bots');
+    expect(roomSettingsSummary({ turnSeconds: 60, botSpeed: 'relaxed', speed: true }, false)).toBe('Speed · 10 s turns');
+    expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'normal', boardSize: 6, speed: true }, false)).toBe('Speed · 6×6 · 6 lines to win · 10 s turns');
   });
 });

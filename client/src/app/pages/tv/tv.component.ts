@@ -18,7 +18,7 @@ import { buildJoinLink } from '../../core/invite';
 import { REACTIONS } from '../../core/reactions';
 import { SoundService } from '../../core/sound.service';
 import { TvPlayer, TvState, formatTvCode, oneLineAway, tvLinesToWin, tvPairLink } from '../../core/tv';
-import { boardSizeOf, lettersFor } from '../../core/game-rules';
+import { boardSizeOf, isSpeed, lettersFor, turnSecondsOf } from '../../core/game-rules';
 import { TEAM_IDS, TeamId } from '../../core/models';
 import { teamName } from '../../core/teams';
 import { WakeLockService } from '../../core/wake-lock.service';
@@ -129,15 +129,15 @@ const END_MESSAGES: Record<string, string> = {
                 @if (lastBy(); as by) { <p class="tv-call__by">{{ by }}</p> }
                 <p class="tv-call__count">{{ s.calledNumbers.length }} of {{ numbers().length }} called</p>
                 @if (s.status === 'in_progress' && turnRow(); as t) {
-                  <div class="tv-turn js-tv-turn">
+                  <div class="tv-turn js-tv-turn" [class.is-speed]="speed()" [class.is-last]="speed() && turnLeft() > 0 && turnLeft() <= 3">
                     <svg class="tv-ring" viewBox="0 0 100 100" aria-hidden="true">
                       <circle class="tv-ring__track" cx="50" cy="50" r="45" />
-                      <circle class="tv-ring__left" [class.is-low]="turnLeft() <= 5" cx="50" cy="50" r="45"
+                      <circle class="tv-ring__left" [class.is-low]="turnLeft() <= (speed() ? 3 : 5)" cx="50" cy="50" r="45"
                               [attr.stroke-dasharray]="ring" [attr.stroke-dashoffset]="ringOffset()" />
                       <text x="50" y="50" class="tv-ring__secs">{{ turnLeft() }}</text>
                     </svg>
                     <app-avatar size="lg" [name]="t.player.displayName" [seat]="t.seat" [turn]="true" />
-                    <span class="tv-turn__who"><span>Up now</span><b>{{ t.player.displayName }}</b></span>
+                    <span class="tv-turn__who"><span>Up now@if (speed()) { <span class="tv-tag js-tv-speed">⚡ Speed</span> }</span><b>{{ t.player.displayName }}</b></span>
                   </div>
                 }
               </div>
@@ -280,6 +280,10 @@ const END_MESSAGES: Record<string, string> = {
     .tv-call__count{margin:0;color:var(--ink-2);font-size:calc(var(--u)*1.5)}
     .tv-turn{margin-top:calc(var(--u)*1.6);display:flex;align-items:center;gap:calc(var(--u)*1.2);padding:calc(var(--u)*1.2) calc(var(--u)*1.6);
       border-radius:var(--r-xl);background:var(--paper);border:2px solid var(--edge);box-shadow:var(--lift-3)}
+    .tv-turn.is-last{border-color:var(--red);animation:tv-beat .5s ease-in-out infinite}
+    .tv-turn.is-last .tv-ring__secs{fill:var(--red-text)}
+    @keyframes tv-beat{50%{transform:scale(1.04)}}
+    @media (prefers-reduced-motion:reduce){.tv-turn.is-last{animation:none}}
     .tv-ring{width:calc(var(--u)*7);height:calc(var(--u)*7);flex:none;transform:rotate(-90deg)}
     .tv-ring__track{fill:var(--timer-face);stroke:var(--line);stroke-width:8}
     .tv-ring__left{fill:none;stroke:var(--green);stroke-width:8;stroke-linecap:round;transition:stroke-dashoffset .25s linear}
@@ -352,6 +356,8 @@ export class TvComponent implements OnInit, OnDestroy {
 
   /** The room's board: 5x5 (B-I-N-G-O, 1 to 25) or 6x6 (B-I-N-G-O-!, 1 to 36). */
   protected readonly size = computed(() => boardSizeOf(this.tv.state()?.settings));
+  /** A Speed room: 10 s turns, the clock stands out for its last 3 seconds. */
+  protected readonly speed = computed(() => isSpeed(this.tv.state()?.settings));
   protected readonly numbers = computed(() => numbersFor(this.size()));
   protected readonly letters = computed(() => lettersFor(this.size()));
   protected readonly ring = RING;
@@ -458,7 +464,7 @@ export class TvComponent implements OnInit, OnDestroy {
   protected readonly ringOffset = computed(() => {
     const s = this.tv.state();
     if (!s?.turnEndsAt) return 0;
-    const total = s.settings.turnSeconds * 1000;
+    const total = turnSecondsOf(s.settings) * 1000;
     const left = Math.max(0, Math.min(total, s.turnEndsAt - this.serverNow()));
     return RING * (1 - left / total);
   });

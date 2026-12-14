@@ -44,7 +44,16 @@ export interface RoomSettings {
   hints?: HintsSetting;
   /** Left out for 5x5 (the default and every older room); 6 for a 6x6 board. */
   boardSize?: BoardSize;
+  /**
+   * true for a Speed room: 10 s turns and fast bots whatever `turnSeconds` and
+   * `botSpeed` say (they keep the host's earlier picks for when Speed goes off).
+   * Left out when off, and by older servers. Read the values in force with
+   * `turnSecondsOf` / `botSpeedOf` (core/game-rules).
+   */
+  speed?: true;
 }
+/** The turn limit in a Speed room. Not a picker option. */
+export const SPEED_TURN_SECONDS = 10;
 export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };
 
 /** The host's series choice, sent with `party:settings` `{ series }`. */

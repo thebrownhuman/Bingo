@@ -26,7 +26,9 @@ import {
   SETTINGS_HOST_ONLY_ERROR,
   SETTINGS_SETUP_ONLY_ERROR,
   applySettingsPatch,
+  assertSpeedLock,
   describeSettingsChange,
+  isSpeed,
   hintsSettingOf,
   parseSettingsPatch,
   turnTimeoutFor,
@@ -473,7 +475,7 @@ function startBlock(party: PartyState): string | null {
 
 /** What an auto-start countdown was started for: the seats (in order) and the settings. */
 function autoStartKey(party: PartyState): string {
-  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings), teamsKey(party)]);
+  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings), isSpeed(party.settings), teamsKey(party)]);
 }
 
 /** A person (account or guest) still in the room, quit or not (quit players still watch the results). */
@@ -723,7 +725,8 @@ export const gameEngine = {
 
   /**
    * The host changes the room settings (turn limit, bot pace, hints, board
-   * size, series), in setup only. A new board size clears every board in the
+   * size, Speed, series), in setup only. While Speed is on the turn limit and
+   * bot pace are locked (they keep their earlier values for when it goes off). A new board size clears every board in the
    * room and un-readies everyone: their boards no longer fit.
    * The series can only change between series (see party/series.ts); a new
    * choice starts a fresh series, or turns series play off.
@@ -745,11 +748,12 @@ export const gameEngine = {
     const seriesChange = rawSeries !== undefined && rawSeries !== seriesBefore;
     // The series is chosen between series only: before its first game is counted, or once it's won.
     if (seriesChange && !canChangeSeries(party.series)) throw new GameError(SERIES_LOCKED_ERROR);
-    const others = rest['turnSeconds'] !== undefined || rest['botSpeed'] !== undefined || rest['hints'] !== undefined || rest['boardSize'] !== undefined;
+    const others = rest['turnSeconds'] !== undefined || rest['botSpeed'] !== undefined || rest['hints'] !== undefined || rest['boardSize'] !== undefined || rest['speed'] !== undefined;
     const changes = others || rawSeries === undefined ? parseSettingsPatch(rest, (message) => new GameError(message)) : {};
     // A mode that forbids hints (see PartyState.hintsLocked) keeps them off.
     if (party.hintsLocked === true && changes.hints !== undefined && changes.hints !== 'off') throw new GameError(HINTS_LOCKED_ERROR);
     const before = party.settings;
+    assertSpeedLock(before, changes, (message) => new GameError(message));
     party.settings = applySettingsPatch(before, changes);
     if (boardSizeOf(before) !== boardSizeOf(party.settings)) {
       for (const player of party.players.values()) {

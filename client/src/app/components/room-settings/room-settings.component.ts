@@ -20,7 +20,7 @@ import { GameTransport } from '../../core/game-transport';
 import { IconComponent } from '../../ui/icon.component';
 import { canChangeSeries, seriesSettingLabel, seriesSettingOf } from '../series/series.component';
 import { ToastService } from '../../ui/toast.service';
-import { boardSizeOf } from '../../core/game-rules';
+import { boardSizeOf, botSpeedOf, isSpeed, turnSecondsOf } from '../../core/game-rules';
 
 const BOT_SPEED_LABELS: Record<BotSpeed, string> = { relaxed: 'Relaxed', normal: 'Normal', fast: 'Fast' };
 
@@ -51,13 +51,14 @@ export function boardSizeDetail(size: BoardSize): string {
 
 /**
  * One line for the game screen: "30 s turns", plus the bot pace when bots play ("15 s turns · Fast bots").
- * A 6x6 room leads with its board: "6×6 · 6 lines to win · 30 s turns".
+ * A 6x6 room leads with its board: "6×6 · 6 lines to win · 30 s turns". A Speed room: "Speed · 10 s turns · Fast bots".
  */
 export function roomSettingsSummary(settings: RoomSettings, withBots: boolean): string {
   const size = boardSizeOf(settings);
   const board = size === 6 ? `${boardSizeLabel(size)} · ${size} lines to win · ` : '';
-  const turns = `${board}${settings.turnSeconds} s turns`;
-  return withBots ? `${turns} · ${botSpeedLabel(settings.botSpeed)} bots` : turns;
+  const speed = isSpeed(settings) ? 'Speed · ' : '';
+  const turns = `${speed}${board}${turnSecondsOf(settings)} s turns`;
+  return withBots ? `${turns} · ${botSpeedLabel(botSpeedOf(settings))} bots` : turns;
 }
 
 let nextId = 0;
@@ -90,23 +91,38 @@ let nextId = 0;
           <p class="sm muted js-board-note" [id]="id + '-board-note'">{{ boardDetailOf(boardNow()) }} Changing it clears every board.</p>
         </div>
         }
+        @if (showSpeed()) {
+        <div class="rs__field">
+          <span class="rs__label" [id]="id + '-speed'">Speed</span>
+          <div class="seg" role="group" [attr.aria-labelledby]="id + '-speed'" [attr.aria-describedby]="id + '-speed-note'">
+            @for (o of speedOptions; track o) {
+              <button type="button" class="js-speed" [attr.data-speed]="o" [attr.aria-pressed]="speedNow() === o"
+                      [disabled]="pending()" (click)="pick({ speed: o === 'on' })">{{ o === 'on' ? 'On' : 'Off' }}</button>
+            }
+          </div>
+          <p class="sm muted js-speed-note" [id]="id + '-speed-note'">10 seconds a turn, bots play fast.</p>
+        </div>
+        }
         <div class="rs__field">
           <span class="rs__label" [id]="id + '-turn'">Turn time</span>
-          <div class="seg" role="group" [attr.aria-labelledby]="id + '-turn'">
+          <div class="seg" role="group" [attr.aria-labelledby]="id + '-turn'" [attr.aria-describedby]="speedOn() ? id + '-speed-lock' : null">
             @for (t of turnOptions; track t) {
-              <button type="button" class="js-turn" [attr.aria-pressed]="current().turnSeconds === t"
-                      [attr.aria-label]="t + ' seconds'" [disabled]="pending()" (click)="pick({ turnSeconds: t })">{{ t }} s</button>
+              <button type="button" class="js-turn" [attr.aria-pressed]="!speedOn() && current().turnSeconds === t"
+                      [attr.aria-label]="t + ' seconds'" [disabled]="pending() || speedOn()" (click)="pick({ turnSeconds: t })">{{ t }} s</button>
             }
           </div>
         </div>
         <div class="rs__field">
           <span class="rs__label" [id]="id + '-bots'">Bot speed</span>
-          <div class="seg" role="group" [attr.aria-labelledby]="id + '-bots'">
+          <div class="seg" role="group" [attr.aria-labelledby]="id + '-bots'" [attr.aria-describedby]="speedOn() ? id + '-speed-lock' : null">
             @for (b of botSpeeds; track b) {
-              <button type="button" class="js-bots" [attr.aria-pressed]="current().botSpeed === b"
-                      [disabled]="pending()" (click)="pick({ botSpeed: b })">{{ label(b) }}</button>
+              <button type="button" class="js-bots" [attr.aria-pressed]="botNow() === b"
+                      [disabled]="pending() || speedOn()" (click)="pick({ botSpeed: b })">{{ label(b) }}</button>
             }
           </div>
+          @if (speedOn()) {
+            <p class="sm muted js-speed-locked" [id]="id + '-speed-lock'">Locked by Speed: 10 s turns, fast bots. Your {{ current().turnSeconds }} s and {{ label(current().botSpeed).toLowerCase() }} bots come back when Speed is off.</p>
+          }
         </div>
         @if (showHints()) {
         <div class="rs__field">
@@ -150,8 +166,9 @@ let nextId = 0;
       } @else {
         <dl class="rs__list">
           @if (showBoard()) {<div><dt>Board</dt><dd class="js-board-ro" [title]="boardDetailOf(boardNow())">{{ boardLabelOf(boardNow()) }} · {{ boardNow() }} lines to win</dd></div>}
-          <div><dt>Turn time</dt><dd class="js-turn-ro">{{ current().turnSeconds }} seconds</dd></div>
-          <div><dt>Bot speed</dt><dd class="js-bots-ro">{{ label(current().botSpeed) }}</dd></div>
+          @if (showSpeed()) {<div><dt>Speed</dt><dd class="js-speed-ro">{{ speedOn() ? 'On' : 'Off' }}</dd></div>}
+          <div><dt>Turn time</dt><dd class="js-turn-ro">{{ turnNow() }} seconds</dd></div>
+          <div><dt>Bot speed</dt><dd class="js-bots-ro">{{ label(botNow()) }}</dd></div>
           @if (showHints()) {<div><dt>Hints</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>}
           <div><dt>Series</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
           @if (showTeams()) {<div><dt>Teams</dt><dd class="js-teams-ro">{{ teams() ? 'Red v Blue' : 'Off' }}</dd></div>}
@@ -190,6 +207,8 @@ export class RoomSettingsComponent {
   readonly showHints = input(true);
   /** False in a daily challenge, which is always 5x5. */
   readonly showBoard = input(true);
+  /** False in a daily challenge, which never has Speed. */
+  readonly showSpeed = input(true);
   /** Teams mode is on (`state.teams`). */
   readonly teams = input(false);
   /** False in a room that never has teams (a daily challenge): the Teams row isn't shown at all. */
@@ -205,6 +224,12 @@ export class RoomSettingsComponent {
   protected readonly hintsOptions = HINTS_SETTINGS;
   protected readonly hintsNow = computed<HintsSetting>(() => this.current().hints ?? 'off');
   protected readonly hintsLabelOf = hintsLabel;
+  protected readonly speedOptions = ['off', 'on'] as const;
+  protected readonly speedOn = computed(() => isSpeed(this.current()));
+  protected readonly speedNow = computed(() => (this.speedOn() ? 'on' : 'off'));
+  /** The turn limit and bot speed in force (Speed's, or the host's own). */
+  protected readonly turnNow = computed(() => turnSecondsOf(this.current()));
+  protected readonly botNow = computed<BotSpeed>(() => botSpeedOf(this.current()));
   protected readonly boardSizes = BOARD_SIZES;
   protected readonly boardNow = computed<BoardSize>(() => boardSizeOf(this.current()));
   protected readonly boardLabelOf = boardSizeLabel;
@@ -220,10 +245,11 @@ export class RoomSettingsComponent {
     return setting === 'off' ? 'Off' : setting === 'bo3' ? 'Bo3' : 'Bo5';
   }
 
-  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; hints?: HintsSetting; series?: SeriesSetting; boardSize?: BoardSize; teams?: TeamsSetting }): Promise<void> {
+  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; hints?: HintsSetting; series?: SeriesSetting; boardSize?: BoardSize; speed?: boolean; teams?: TeamsSetting }): Promise<void> {
     const now = this.current();
     const unchanged =
       (patch.boardSize ?? this.boardNow()) === this.boardNow() &&
+      (patch.speed ?? this.speedOn()) === this.speedOn() &&
       (patch.turnSeconds ?? now.turnSeconds) === now.turnSeconds &&
       (patch.botSpeed ?? now.botSpeed) === now.botSpeed &&
       (patch.hints ?? this.hintsNow()) === this.hintsNow() &&

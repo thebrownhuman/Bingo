@@ -1,4 +1,4 @@
-import { allLines, boardRows, boardSizeOf, boardSizeOfLayout, completedLines, lettersFor, linesToWinFor } from './game-rules';
+import { allLines, boardRows, boardSizeOf, botSpeedOf, isSpeed, turnSecondsOf, boardSizeOfLayout, completedLines, lettersFor, linesToWinFor } from './game-rules';
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
@@ -44,5 +44,21 @@ describe('board size rules', () => {
 
   it('ignores a board that is neither 25 nor 36 cells', () => {
     expect(completedLines(range(1, 30), range(1, 30))).toEqual([]);
+  });
+});
+
+describe('Speed rules', () => {
+  it('is on only when the room says so (older servers send none)', () => {
+    expect(isSpeed(undefined)).toBe(false);
+    expect(isSpeed({})).toBe(false);
+    expect(isSpeed({ speed: true })).toBe(true);
+  });
+
+  it('locks the turn to 10 s and bots to fast, and gives the host values back when off', () => {
+    const host = { turnSeconds: 60, botSpeed: 'relaxed' } as const;
+    expect(turnSecondsOf({ ...host, speed: true })).toBe(10);
+    expect(botSpeedOf({ ...host, speed: true })).toBe('fast');
+    expect(turnSecondsOf(host)).toBe(60);
+    expect(botSpeedOf(host)).toBe('relaxed');
   });
 });
