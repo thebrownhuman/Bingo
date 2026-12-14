@@ -284,3 +284,48 @@ export function stripEntry(page: Page, name: string): Locator {
 export function toast(page: Page, text: string | RegExp): Locator {
   return page.getByRole('region', { name: 'Notifications' }).locator('.toast__t').filter({ hasText: text });
 }
+
+/** A toast as it came on screen: its text, where its stack sat, and where the top bar ended. */
+export interface SeenToast {
+  text: string;
+  /** Top of the toast stack (not the toast, which slides in), in CSS px from the top of the window. */
+  top: number;
+  /** Bottom of the page's top bar, 0 when there is none. */
+  barBottom: number;
+  innerHeight: number;
+  /** Size of the toast's × (Dismiss) button, 0 by 0 when it has none. */
+  closeWidth: number;
+  closeHeight: number;
+}
+
+/**
+ * Starts writing down every toast that comes on screen from now on. Toasts
+ * close by themselves after 2 s, so a check that comes later (after other
+ * steps) asks this record instead of the screen. Returns a reader.
+ */
+export async function watchToasts(page: Page): Promise<() => Promise<SeenToast[]>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __seenToasts?: unknown[] };
+    if (w.__seenToasts) return;
+    const seen: unknown[] = (w.__seenToasts = []);
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of Array.from(record.addedNodes)) {
+          if (!(node instanceof HTMLElement) || !node.classList.contains('toast')) continue;
+          const stack = node.closest('.toasts')?.getBoundingClientRect();
+          const bar = document.querySelector('header.topbar')?.getBoundingClientRect();
+          const close = node.querySelector('button[aria-label="Dismiss"]')?.getBoundingClientRect();
+          seen.push({
+            text: node.querySelector('.toast__t')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+            top: stack?.top ?? 0,
+            barBottom: bar?.bottom ?? 0,
+            innerHeight: window.innerHeight,
+            closeWidth: close?.width ?? 0,
+            closeHeight: close?.height ?? 0,
+          });
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { __seenToasts: SeenToast[] }).__seenToasts);
+}

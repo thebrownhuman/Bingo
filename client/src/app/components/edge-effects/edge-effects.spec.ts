@@ -58,7 +58,7 @@ describe('EdgeEffects', () => {
     myClock = signal(false);
     secondsLeft = signal(null);
     browser = fakeWindow({ reducedMotion: options.reducedMotion });
-    toasts = jasmine.createSpyObj<ToastService>('ToastService', ['warn']);
+    toasts = jasmine.createSpyObj<ToastService>('ToastService', ['warn', 'dismiss']);
     sound = jasmine.createSpyObj<SoundService>('SoundService', ['tick']);
     haptics = jasmine.createSpyObj<HapticsService>('HapticsService', ['oneAway', 'tick']);
     TestBed.configureTestingModule({
@@ -116,6 +116,32 @@ describe('EdgeEffects', () => {
     show(party([], [player('me', 0), player('ben', 0)]));
     show(party([1], [player('me', 0), player('ben', 4)]));
     expect(toasts.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes its rival toasts away when the game ends, and adds none on the results', () => {
+    setup();
+    toasts.warn.and.returnValues(7, 8);
+    const players = (ben: number, cara: number) => [player('me', 1), player('ben', ben), player('cara', cara)];
+    show(party([1, 2], players(3, 3)));
+    show(party([1, 2, 3], players(4, 3)));
+    expect(toasts.warn).toHaveBeenCalledTimes(1);
+
+    // The game ends on the next call: Ben wins, Cara reaches 4 lines in the same call.
+    show(party([1, 2, 3, 4], players(5, 4), { status: 'finished', winnerUserIds: ['ben'] }));
+    expect(toasts.dismiss).toHaveBeenCalledOnceWith(7);
+    expect(toasts.warn).toHaveBeenCalledTimes(1);
+    show(party([1, 2, 3, 4], players(5, 4), { status: 'finished', winnerUserIds: ['ben'] }));
+    expect(toasts.warn).toHaveBeenCalledTimes(1);
+    expect(toasts.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes its rival toasts away when I leave the room mid-game', () => {
+    setup();
+    toasts.warn.and.returnValue(3);
+    show(party([1], [player('me', 0), player('ben', 3)]));
+    show(party([1, 2], [player('me', 0), player('ben', 4)]));
+    show(null);
+    expect(toasts.dismiss).toHaveBeenCalledOnceWith(3);
   });
 
   it('never toasts my own 4 lines', () => {

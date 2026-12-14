@@ -131,7 +131,7 @@ export function guestRemovalMessage(removal: PartyRemoval): string {
 export function toastRemoval(removal: PartyRemoval, toasts: ToastService): boolean {
   if (removal.reason !== 'hostClosed') return false;
   const copy = removalCopy(removal);
-  toasts.info(`${copy.title}.`, { icon: 'x', detail: copy.body, durationMs: 8_000 });
+  toasts.info(`${copy.title}.`, { icon: 'x', detail: copy.body });
   return true;
 }
 

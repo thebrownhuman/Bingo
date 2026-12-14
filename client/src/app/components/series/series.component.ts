@@ -1,8 +1,5 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, Signal, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { PublicSeries, PublicSeriesScore, SeriesSetting } from '../../core/models';
-import { AppDialog } from '../../ui/app-dialog.service';
-import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { joinNames } from '../shared/names';
 
@@ -31,15 +28,18 @@ function nameOf(row: PublicSeriesScore, meId: string | null): string {
   return row.userId === meId ? 'You' : row.displayName;
 }
 
-/** The two rows the chip shows: the leaders (the server sends points first). */
-export function seriesLeaders(series: PublicSeries): PublicSeriesScore[] {
-  return series.scores.slice(0, 2);
+/**
+ * "Game 2 of 5": which game of the series just ended, with no score (that
+ * waits for the end). More than two players can stretch a series past its
+ * length: "Game 4 · best of 3".
+ */
+export function seriesGameLine(series: PublicSeries): string {
+  return series.games <= series.bestOf ? `Game ${series.games} of ${series.bestOf}` : `Game ${series.games} · best of ${series.bestOf}`;
 }
 
-/** "Bo5 · Ann 2 – Ben 1": the chip's text, top two only. */
-export function seriesChipText(series: PublicSeries): string {
-  const top = seriesLeaders(series).map((r) => `${r.displayName} ${r.points}`);
-  return [`Bo${series.bestOf}`, top.join(' – ')].filter(Boolean).join(' · ');
+/** Most games won first; on a tie, players still in the room before those who left. Otherwise as sent. */
+export function seriesStandings(series: PublicSeries): PublicSeriesScore[] {
+  return [...series.scores].sort((a, b) => b.points - a.points || Number(a.left) - Number(b.left));
 }
 
 /** The champions' score against the best of the rest: "3–1", or "2–2" for co-champions alone. */
@@ -74,8 +74,9 @@ export function seriesLabel(series: PublicSeries, meId: string | null): string {
 }
 
 /**
- * The full series table: points first, the champions crowned, people who
- * left greyed out with their score kept. Used by the dialog and the results screen.
+ * The full series table: most games won first, the champions crowned, people
+ * who left greyed out with their wins kept. Shown on the results once the
+ * series is won.
  */
 @Component({
   selector: 'app-series-table',
@@ -86,7 +87,7 @@ export function seriesLabel(series: PublicSeries, meId: string | null): string {
       <caption class="vh">{{ caption() }}</caption>
       <thead class="vh"><tr><th scope="col">Player</th><th scope="col">Wins</th></tr></thead>
       <tbody>
-        @for (r of series().scores; track r.userId) {
+        @for (r of rows(); track r.userId) {
           <tr class="js-series-row" [class.is-left]="r.left" [class.is-me]="r.userId === meId()" [class.is-champ]="isChamp(r)">
             <th scope="row">
               <span class="sr-table__n">{{ r.displayName }}</span>
@@ -94,7 +95,7 @@ export function seriesLabel(series: PublicSeries, meId: string | null): string {
               @if (r.userId === meId()) {&ngsp;<span class="chip chip--you">You</span>}
               @if (r.left) {&ngsp;<span class="sr-table__left">left</span>}
             </th>
-            <td class="num">{{ r.points }}</td>
+            <td class="num">{{ r.points }}<small class="sr-table__w"> {{ r.points === 1 ? 'win' : 'wins' }}</small></td>
           </tr>
         }
       </tbody>
@@ -109,6 +110,7 @@ export function seriesLabel(series: PublicSeries, meId: string | null): string {
     .sr-table td{text-align:right;font:700 20px/1 var(--font-display);padding:8px 0 8px 12px;width:1%;white-space:nowrap}
     .sr-table tr.is-left{color:var(--ink-2);opacity:.65}
     .sr-table__left{font-size:var(--fs-xs);font-weight:500}
+    .sr-table__w{font:600 var(--fs-xs)/1 var(--font-body);color:var(--ink-2)}
   `,
 })
 export class SeriesTableComponent {
@@ -116,99 +118,9 @@ export class SeriesTableComponent {
   readonly meId = input<string | null>(null);
 
   readonly caption = computed(() => `Best of ${this.series().bestOf} series score, first to ${this.series().target} wins`);
+  readonly rows = computed(() => seriesStandings(this.series()));
 
   isChamp(r: PublicSeriesScore): boolean {
     return this.series().championUserIds.includes(r.userId);
-  }
-}
-
-export interface SeriesDialogData {
-  series: Signal<PublicSeries | null | undefined>;
-  meId: string | null;
-}
-
-/** The full table from the chip; live while open. */
-@Component({
-  selector: 'app-series-dialog',
-  imports: [DialogShellComponent, SeriesTableComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    @if (data.series(); as s) {
-      <app-dialog-shell closable icon="crown" [heading]="'Series · best of ' + s.bestOf">
-        {{ sub() }}
-        <div dialogExtra class="series-dialog">
-          @if (s.scores.length) {
-            <app-series-table [series]="s" [meId]="data.meId" />
-          } @else {
-            <p class="muted">No games yet.</p>
-          }
-        </div>
-        <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Close</button>
-      </app-dialog-shell>
-    } @else {
-      <app-dialog-shell closable heading="Series off">
-        The host turned series play off.
-        <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Close</button>
-      </app-dialog-shell>
-    }
-  `,
-})
-export class SeriesDialogComponent {
-  protected readonly data = inject<SeriesDialogData>(DIALOG_DATA);
-  protected readonly ref = inject(DialogRef);
-
-  readonly sub = computed(() => {
-    const s = this.data.series();
-    if (!s) return '';
-    const won = seriesWinLine(s, this.data.meId);
-    if (won) return `${won}. The next game starts a new series.`;
-    const played = s.games === 1 ? '1 game played' : `${s.games} games played`;
-    return `First to ${s.target} wins takes the series. ${played}.`;
-  });
-}
-
-/**
- * Compact series score for the game room ("Bo5 · Ann 2 – Ben 1"). Names
- * shrink before the numbers do, so it fits a 320 px phone. Tap for the full
- * table. The crown shows once the series is won.
- */
-@Component({
-  selector: 'app-series-chip',
-  imports: [IconComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'series-chip-host' },
-  template: `
-    <button type="button" class="pill series-chip js-series-chip" [class.is-won]="over()" [attr.aria-label]="label()" (click)="open()">
-      @if (over()) {<svg icon="crown" />}
-      <span class="series-chip__bo">Bo{{ series().bestOf }}</span>
-      @for (r of leaders(); track r.userId; let i = $index) {
-        &ngsp;<span aria-hidden="true">{{ i === 0 ? '·' : '–' }}</span>&ngsp;<span class="series-chip__n" [class.is-left]="r.left">{{ r.displayName }}</span>&ngsp;<b>{{ r.points }}</b>
-      }
-    </button>
-  `,
-  styles: `
-    .series-chip-host{display:flex;min-width:0;flex:0 1 auto}
-    .series-chip{min-width:0;max-width:100%;gap:4px;padding:0 10px;white-space:nowrap;font-size:var(--fs-xs)}
-    .series-chip.is-won{background:var(--mus);color:var(--on-mus)}
-    .series-chip__bo{font-weight:800}
-    .series-chip__n{min-width:2ch;max-width:7ch;overflow:hidden;text-overflow:ellipsis;font-weight:600}
-    .series-chip__n.is-left{opacity:.6}
-    .series-chip b{font-variant-numeric:tabular-nums}
-    @container app (max-width:359px){.series-chip{padding:0 8px;gap:3px}.series-chip__n{max-width:4ch}}
-  `,
-})
-export class SeriesChipComponent {
-  private readonly dialogs = inject(AppDialog);
-
-  readonly series = input.required<PublicSeries>();
-  readonly meId = input<string | null>(null);
-
-  readonly over = computed(() => isSeriesOver(this.series()));
-  readonly leaders = computed(() => seriesLeaders(this.series()));
-  readonly label = computed(() => `${seriesLabel(this.series(), this.meId())} Show the series table.`);
-
-  open(): void {
-    const data: SeriesDialogData = { series: this.series, meId: this.meId() };
-    this.dialogs.open(SeriesDialogComponent, { data });
   }
 }

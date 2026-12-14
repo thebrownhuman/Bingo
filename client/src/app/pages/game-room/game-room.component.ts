@@ -45,7 +45,6 @@ import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../.
 import { ReactionsComponent } from '../../components/reactions/reactions.component';
 import { TvHostService } from '../../components/tv-pair/tv-host.service';
 import { openTvPairDialog } from '../../components/tv-pair/tv-pair-dialog.component';
-import { SeriesChipComponent } from '../../components/series/series.component';
 import { InviteOnlineComponent } from '../../components/invite-online/invite-online.component';
 import { GodModeBridge } from '../../components/god-mode/god-mode.bridge';
 import { GodModeComponent } from '../../components/god-mode/god-mode.component';
@@ -130,7 +129,6 @@ function andList(items: string[]): string {
     ProgressComponent,
     InviteOnlineComponent,
     GameFxComponent,
-    SeriesChipComponent,
   ],
   host: { style: 'display:contents' },
   providers: [GodModeBridge],
@@ -224,7 +222,6 @@ function andList(items: string[]): string {
             <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
           }
         } @else {
-          @if (s.series; as series) {<app-series-chip [series]="series" [meId]="meId()" />}
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' players'" (click)="openPlayers()">
             <svg icon="users" />{{ s.players.length }}
           </button>
@@ -286,7 +283,7 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily" />
               @if (!s.daily) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
@@ -340,7 +337,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -363,7 +360,7 @@ function andList(items: string[]): string {
                     (makeHost)="confirmMakeHost($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [meId]="meId()" [showHints]="!s.daily" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily" />
                 @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
@@ -786,24 +783,26 @@ export class GameRoomComponent implements OnInit {
       untracked(() => {
         this.socket.acknowledgeNotice();
         if (notice.roomCode === this.roomCode) {
-          this.noticeToast = this.toasts.info('Room update', { icon: 'info', detail: notice.message, durationMs: 8_000 });
+          this.noticeToast = this.toasts.info('Room update', { icon: 'info', detail: notice.message });
         }
       });
     });
 
-    // The game that just ended earned you badges: a toast for each, with a way to see them.
+    // The game that just ended earned you badges: one short toast names them (the profile lists them all).
     effect(() => {
       const earned = this.socket.badgesEarned();
       if (!earned) return;
       untracked(() => {
         this.socket.acknowledgeBadges();
-        if (earned.roomCode !== this.roomCode) return;
-        for (const badge of earned.badges) {
-          this.toasts.success(`${badge.icon} New badge: ${badge.name}`, {
+        if (earned.roomCode !== this.roomCode || !earned.badges.length) return;
+        const [first] = earned.badges;
+        // No action button: a toast with one stays until dismissed, over the game-over card.
+        if (earned.badges.length === 1) {
+          this.toasts.success(`${first.icon} New badge: ${first.name}`, { icon: 'trophy', detail: 'Added to your profile.' });
+        } else {
+          this.toasts.success(`${earned.badges.length} new badges`, {
             icon: 'trophy',
-            // No action button: a toast with one stays until dismissed, over the game-over card.
-            detail: 'Added to your profile.',
-            durationMs: 9_000,
+            detail: earned.badges.map((b) => `${b.icon} ${b.name}`).join(' · '),
           });
         }
       });
