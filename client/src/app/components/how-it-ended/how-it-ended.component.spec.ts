@@ -218,6 +218,19 @@ describe('HowItEndedComponent', () => {
     key('End');
     expect(text('.js-lines')).toBe('1 of 5 lines');
   });
+
+  it('replays a 6x6 board: six rows of six, six letters, lines out of six', () => {
+    const six = Array.from({ length: 36 }, (_, i) => i + 1);
+    const sixCalls: CallRecord[] = [1, 2, 3, 4, 5, 6].map((number, i) => ({ number, byUserId: i % 2 ? 'ann' : 'me', auto: false, at: i }));
+    render({ replay: { initialLayout: six }, yourLayout: six, calls: sixCalls });
+    expect(el.querySelectorAll('.board .cell').length).toBe(36);
+    expect(el.querySelector('.board')!.classList).toContain('board--6');
+    expect(el.querySelector('.strikes')!.getAttribute('viewBox')).toBe('0 0 6 6');
+    expect([...el.querySelectorAll('.letter')].map((l) => l.textContent).join('')).toBe('BINGO!');
+    key('End');
+    expect(text('.js-lines')).toBe('1 of 6 lines');
+    expect(el.querySelectorAll('.strikes line').length).toBe(1);
+  });
 });
 
 describe('HowItEndedButtonComponent', () => {

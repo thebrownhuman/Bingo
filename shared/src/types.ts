@@ -37,6 +37,8 @@ export interface GameRecord {
   seats?: number;
   /** This player left early (quit or removed): a loss. */
   quit?: boolean;
+  /** Set only for a 6x6 game; absent means 5x5 (every record from before 6x6 existed). */
+  boardSize?: 6;
 }
 
 /** The emoji avatar every account and guest can pick; `color` is a key of AVATAR_COLORS (see profile/avatar.ts). */
@@ -154,11 +156,24 @@ export const HINTS_SETTINGS: readonly HintsSetting[] = ['off', 'three', 'unlimit
 /** What 'three' allows each player per game. */
 export const HINTS_PER_GAME = 3;
 
+/**
+ * The board's side: 5 (1-25, 12 lines, 5 to win) or 6 (1-36, 14 lines, 6 to
+ * win). Everyone in a room plays the same size. See game/board.util.ts.
+ */
+export type BoardSize = 5 | 6;
+export const BOARD_SIZES: readonly BoardSize[] = [5, 6];
+
 /** Per-room choices the host makes in setup. Locked once the game starts, kept on Play again. */
 export interface RoomSettings {
   turnSeconds: TurnSeconds;
   botSpeed: BotSpeed;
   hints: HintsSetting;
+  /**
+   * 6 for a 6x6 room. Left out for the classic 5x5 board (the default), so
+   * a 5x5 room's settings, public state and snapshot look exactly as they
+   * did before board sizes existed. Read it with `boardSizeOf`.
+   */
+  boardSize?: BoardSize;
 }
 
 /** Today's behaviour: a 30 s turn limit, the normal bot pace and no hints (practice rooms start at 'three'). */
@@ -227,7 +242,7 @@ export interface PlayerState {
   userId: string;
   displayName: string;
   role: Role;
-  /** cell index (0-24, row-major) -> number, or null while still being arranged */
+  /** cell index (row-major: 0-24 on a 5x5 board, 0-35 on a 6x6) -> number, or null while still being arranged */
   layout: (number | null)[];
   ready: boolean;
   connected: boolean;
@@ -304,7 +319,7 @@ export interface PlayerState {
 
 /** One swap of two cells on a player's own board, after `afterCalls` calls had been made. */
 export interface LayoutSwap {
-  /** Cell indexes (0-24, row-major). */
+  /** Cell indexes (row-major). */
   a: number;
   b: number;
   /** How many calls had been made when the swap happened (0 = before the first call). */
@@ -378,7 +393,7 @@ export interface PartyState {
   calledNumbers: number[];
   /** Same calls as `calledNumbers`, with who they were for and whether the server made them. */
   calls: CallRecord[];
-  /** Every player who completed 5 lines on the same call is a co-winner. */
+  /** Every player who completed the winning line count (5, or 6 on a 6x6 board) on the same call is a co-winner. */
   winnerUserIds: string[];
   createdAt: number;
   /** Epoch ms when the game last finished (null otherwise); idle finished parties are swept after a TTL. */
@@ -560,10 +575,17 @@ export interface PublicSeries {
  * Room settings (`settings`): the turn limit (15, 30, 60 or 90 s) and the
  * practice bot pace ('relaxed', 'normal', 'fast'). Only the host changes
  * them, only in setup:
- *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed? }`  ack `{ ok: true }` | `{ ok: false, error }`
+ *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, boardSize? }`  ack `{ ok: true }` | `{ ok: false, error }`
  * Unknown values are refused. Everyone else in the room hears `party:notice`.
  * They stay for Play again and End game. Away players keep the short
  * auto-call delay whatever the limit.
+ *
+ * Board size (`settings.boardSize`): 5 (left out, the default) or 6. A 6x6
+ * board holds 1-36 and has 14 lines (6 rows, 6 columns, 2 diagonals); 6
+ * lines win. The host picks it in setup like the other settings; a change
+ * clears every board in the room and un-readies everyone (bots arrange
+ * again by themselves). `yourLayout`, `party:setBoard` and calls follow the
+ * size. A daily challenge is always 5x5.
  *
  * Series (`series`, null when off): the host picks Off, Best of 3 or Best of 5
  * with the same event, `party:settings` `{ roomCode, series: 'off' | 'bo3' | 'bo5' }`,

@@ -511,6 +511,22 @@ That is a bot-only scenario; in the product a person is always seated.
 - A random board for lethal: as good as `edge` against `hard` (58.8%), but
   about 3 points worse against people.
 
+### 6×6 boards
+
+Every level plays a 6×6 room (1 to 36, 14 lines, 6 to win); the geometry
+(lines, cell masks, the exploit/edge boards) is built once per size and
+cached. Lethal's cell sets are two numbers instead of one 32-bit mask: cells
+0-29 in the low word and 30-35 in the high one, which on 5×5 is just the low
+word, so 5×5 play is the same move for move (checked against recorded 5×5
+picks while refactoring) and as fast (about 0.75 ms an opening call, 3.6 ms
+an endgame call, warm). The opening scores the 3003 six-cell combos of 6×6
+(792 five-cell ones on 5×5). The endgame works on bit masks over the numbers
+still uncalled, so it does not care how big the board is. On 6×6 a call
+takes about 1.7 ms in the opening and 8 ms in the endgame. Tests in
+`bot.lethal.test.ts` check Lethal takes the immediate win, the fastest
+finish and stays legal on both sizes; `bot.strategy.test.ts` plays whole
+simulated 6×6 games at each level.
+
 ## 3. Elastic pool: one brain, many games
 
 ```

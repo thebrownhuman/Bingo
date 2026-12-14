@@ -42,6 +42,12 @@ const VIEWPORTS = [
 
 /** Smallest comfortable tap target for a board cell someone still plays on. */
 const MIN_CELL_PX = 44;
+/**
+ * The same for a 6x6 board: six cells share the width five get on 5x5, so the
+ * smallest windows (320 wide, or Safari's short visible areas) give them
+ * about 5/6 of the 5x5 size.
+ */
+const MIN_CELL_PX_6 = 36;
 
 interface Cell {
   left: number;
@@ -97,7 +103,8 @@ function measure(page: Page): Promise<Fit> {
  * Sizes the window to every viewport in turn and checks the screen fits.
  * `plays`: the player can still tap their board, so cells must stay tap-sized.
  */
-async function expectFits(page: Page, who: string, plays: boolean, testInfo: TestInfo, screenshot = false): Promise<void> {
+async function expectFits(page: Page, who: string, plays: boolean, testInfo: TestInfo, screenshot = false, size: 5 | 6 = 5): Promise<void> {
+  const minCell = size === 6 ? MIN_CELL_PX_6 : MIN_CELL_PX;
   for (const [width, height] of VIEWPORTS) {
     const at = `${who} at ${width}x${height}`;
     await page.setViewportSize({ width, height });
@@ -107,12 +114,12 @@ async function expectFits(page: Page, who: string, plays: boolean, testInfo: Tes
       expect(fit.docH, `${at}: page scrolls down`).toBeLessThanOrEqual(fit.innerH);
       expect(fit.docW, `${at}: page scrolls sideways`).toBeLessThanOrEqual(fit.innerW);
       expect(fit.scrollers, `${at}: boxes that scroll`).toEqual([]);
-      expect(fit.cells, `${at}: board cells`).toHaveLength(25);
+      expect(fit.cells, `${at}: board cells`).toHaveLength(size * size);
       for (const [i, c] of fit.cells.entries()) {
         const inside = c.left >= 0 && c.top >= 0 && c.right <= fit.innerW + 0.5 && c.bottom <= fit.innerH + 0.5;
         expect(inside, `${at}: cell ${i} on screen (${JSON.stringify(c)})`).toBe(true);
         expect(c.coveredBy, `${at}: cell ${i} covered`).toBeNull();
-        if (plays) expect(c.width, `${at}: cell ${i} tap size`).toBeGreaterThanOrEqual(MIN_CELL_PX);
+        if (plays) expect(c.width, `${at}: cell ${i} tap size`).toBeGreaterThanOrEqual(minCell);
       }
     }).toPass({ timeout: 5000, intervals: [100, 250, 500] });
     await expect(turnBanner(page), `${at}: turn banner`).toBeInViewport({ ratio: 1 });
@@ -273,6 +280,25 @@ test('the play screen fits every window without scrolling, for every role', asyn
   await expect(suggest).toHaveCount(0);
   await expect(ava.page.locator('.gm-hint')).toBeVisible();
   await expectFits(ava.page, 'god-mode', true, testInfo, true);
+});
+
+test('a 6x6 board fits every window without scrolling too', async ({ players }, testInfo) => {
+  test.setTimeout(240_000);
+  const everyone = await players(4);
+  const [ava, ben] = everyone;
+  await gatherParty(ava, everyone.slice(1));
+  const board = ava.page.getByRole('group', { name: 'Board' }).filter({ visible: true });
+  await board.getByRole('button', { name: '6 by 6' }).click();
+  await expect(board.getByRole('button', { name: '6 by 6' })).toHaveAttribute('aria-pressed', 'true');
+  for (const p of everyone) {
+    await expect(p.page.locator('.board--setup [data-index]')).toHaveCount(36);
+    await markReady(p.page);
+  }
+  await startGame(ava, everyone);
+  await fillHistory(everyone, 9);
+
+  await expectFits(ben.page, 'player-6x6', true, testInfo, true, 6);
+  await expectFits(ava.page, 'host-6x6', true, testInfo, true, 6);
 });
 
 test('the setup screen fits phones for a host with free seats, Invite everyone online included', async ({ players }, testInfo) => {

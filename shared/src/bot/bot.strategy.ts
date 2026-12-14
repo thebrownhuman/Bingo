@@ -4,7 +4,9 @@
  * Game recap: every player arranges 1-25 on a 5x5 board; players take turns
  * calling an uncalled number, which marks that number on every board; first
  * to 5 completed lines (of 12: 5 rows, 5 cols, 2 diagonals) wins, and
- * simultaneous winners are co-winners.
+ * simultaneous winners are co-winners. A 6x6 room plays 1-36, 14 lines, 6 to
+ * win: everything here reads the size from the bot's own board (25 or 36
+ * cells) and works the same way on both.
  *
  * Everything here works from public information only, typed as `BotView`:
  * a subset of `gameEngine.toPublicState(party, botUserId)`, i.e. what a
@@ -16,8 +18,8 @@
  * All randomness goes through an injected `Rng` so tests and the benchmark
  * are reproducible.
  */
-import { LINES_TO_WIN, NUMBERS_MAX, NUMBERS_MIN } from '../game/board.util';
-import type { CallRecord, PublicPlayer } from '../types';
+import { GRID_SIZE, NUMBERS_MIN, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
+import type { BoardSize, CallRecord, PublicPlayer } from '../types';
 import { LethalOptions, chooseLethalCall } from './bot.lethal';
 import { Rng, shuffleWith } from './bot.rng';
 
@@ -31,37 +33,39 @@ export { seededRng, shuffleWith } from './bot.rng';
 // Board geometry
 // ---------------------------------------------------------------------------
 
-const SIZE = 5;
-const CELLS = SIZE * SIZE;
-const ALL_NUMBERS: readonly number[] = Array.from({ length: NUMBERS_MAX - NUMBERS_MIN + 1 }, (_, i) => i + NUMBERS_MIN);
-
-/** The 12 lines as lists of cell indices (row-major, index = row * 5 + col). */
-export const LINES: readonly (readonly number[])[] = (() => {
-  const lines: number[][] = [];
-  for (let r = 0; r < SIZE; r++) lines.push(Array.from({ length: SIZE }, (_, c) => r * SIZE + c));
-  for (let c = 0; c < SIZE; c++) lines.push(Array.from({ length: SIZE }, (_, r) => r * SIZE + c));
-  lines.push(Array.from({ length: SIZE }, (_, i) => i * SIZE + i));
-  lines.push(Array.from({ length: SIZE }, (_, i) => i * SIZE + (SIZE - 1 - i)));
-  return lines;
-})();
-
-/** For each cell, the indices of the lines through it (2 for most cells, 3 on a diagonal, 4 for the centre). */
-const CELL_LINES: readonly (readonly number[])[] = Array.from({ length: CELLS }, (_, cell) =>
-  LINES.map((line, i) => (line.includes(cell) ? i : -1)).filter((i) => i >= 0)
-);
+/** Everything the strategy needs about one board size, built once per size. */
+interface Geometry {
+  size: BoardSize;
+  cells: number;
+  max: number;
+  linesToWin: number;
+  allNumbers: readonly number[];
+  /** The lines as lists of cell indices (row-major, index = row * size + col). */
+  lines: readonly (readonly number[])[];
+  /** For each cell, the indices of the lines through it. */
+  cellLines: readonly (readonly number[])[];
+  /** The smallest sets of cells that hold `linesToWin` complete lines (see `minUnions`). */
+  minUnions: readonly (readonly number[])[];
+  /** The numbers 'exploit' puts on such a set: 1..(its size). */
+  early: readonly number[];
+  /** Boards a human might type in order (see PATTERNED_LAYOUTS). */
+  patterned: readonly (readonly number[])[];
+  patternPos: readonly Int8Array[];
+}
 
 /**
- * The smallest sets of cells that contain 5 complete lines, found by brute
- * force over all C(12,5) = 792 line combinations at load time. The minimum is
- * 16 cells (e.g. two outer rows, one off-centre column and both diagonals).
+ * The smallest sets of cells that contain `linesToWin` complete lines, found
+ * by brute force over every line combination (C(12,5) = 792 on 5x5, C(14,6) =
+ * 3003 on 6x6). The minimum is 16 cells on 5x5 (e.g. two outer rows, one
+ * off-centre column and both diagonals).
  */
-const MIN_FIVE_LINE_UNIONS: readonly (readonly number[])[] = (() => {
+function minUnions(lines: readonly (readonly number[])[], linesToWin: number): number[][] {
   let best: number[][] = [];
   let bestSize = Infinity;
   const pick = (start: number, chosen: number[]) => {
-    if (chosen.length === LINES_TO_WIN) {
+    if (chosen.length === linesToWin) {
       const cells = new Set<number>();
-      for (const l of chosen) for (const c of LINES[l]) cells.add(c);
+      for (const l of chosen) for (const c of lines[l]) cells.add(c);
       if (cells.size < bestSize) {
         bestSize = cells.size;
         best = [];
@@ -69,46 +73,104 @@ const MIN_FIVE_LINE_UNIONS: readonly (readonly number[])[] = (() => {
       if (cells.size === bestSize) best.push([...cells].sort((a, b) => a - b));
       return;
     }
-    for (let l = start; l < LINES.length; l++) pick(l + 1, [...chosen, l]);
+    for (let l = start; l < lines.length; l++) pick(l + 1, [...chosen, l]);
   };
   pick(0, []);
   return best;
-})();
+}
 
-export const MIN_FIVE_LINE_CELLS = MIN_FIVE_LINE_UNIONS[0].length;
+/** 1..max by rows, by columns, snaking both ways, and the first two reversed. */
+function patternedLayouts(size: number, max: number): number[][] {
+  const cells = size * size;
+  const rowMajor = Array.from({ length: cells }, (_, i) => i + 1);
+  const colMajor = Array.from({ length: cells }, (_, cell) => (cell % size) * size + Math.floor(cell / size) + 1);
+  const snakeRows = Array.from({ length: cells }, (_, cell) => {
+    const r = Math.floor(cell / size);
+    const c = cell % size;
+    return r * size + (r % 2 === 0 ? c : size - 1 - c) + 1;
+  });
+  const snakeCols = Array.from({ length: cells }, (_, cell) => {
+    const r = Math.floor(cell / size);
+    const c = cell % size;
+    return c * size + (c % 2 === 0 ? r : size - 1 - r) + 1;
+  });
+  const rev = (l: number[]) => l.map((n) => max + 1 - n);
+  return [rowMajor, colMajor, snakeRows, snakeCols, rev(rowMajor), rev(colMajor)];
+}
+
+const GEOMETRY = new Map<BoardSize, Geometry>();
+
+function geometry(size: BoardSize): Geometry {
+  let g = GEOMETRY.get(size);
+  if (!g) {
+    const spec = boardSpec(size);
+    const lines = boardLines(size);
+    const unions = minUnions(lines, spec.linesToWin);
+    const patterned = patternedLayouts(size, spec.max);
+    g = {
+      size,
+      cells: spec.cells,
+      max: spec.max,
+      linesToWin: spec.linesToWin,
+      allNumbers: Array.from({ length: spec.max - NUMBERS_MIN + 1 }, (_, i) => i + NUMBERS_MIN),
+      lines,
+      cellLines: Array.from({ length: spec.cells }, (_, cell) => lines.map((line, i) => (line.includes(cell) ? i : -1)).filter((i) => i >= 0)),
+      minUnions: unions,
+      early: Array.from({ length: unions[0].length }, (_, i) => i + 1),
+      patterned,
+      patternPos: [],
+    };
+    const built = g;
+    g.patternPos = patterned.map((l) => positions(built, l));
+    GEOMETRY.set(size, g);
+  }
+  return g;
+}
+
+/** The geometry of the board a layout belongs to (25 cells: 5x5, 36: 6x6). */
+function geometryOf(layout: readonly (number | null)[]): Geometry {
+  return geometry(boardSizeOfCells(layout.length) ?? GRID_SIZE);
+}
+
+const G5 = geometry(5);
+
+/** The 12 lines of a 5x5 board as lists of cell indices (row-major, index = row * 5 + col). */
+export const LINES: readonly (readonly number[])[] = G5.lines;
+
+export const MIN_FIVE_LINE_CELLS = G5.minUnions[0].length;
 
 /** number -> cell index for a full layout (index 0 unused). */
-function positions(layout: readonly (number | null)[]): Int8Array {
-  const pos = new Int8Array(NUMBERS_MAX + 1).fill(-1);
+function positions(g: Geometry, layout: readonly (number | null)[]): Int8Array {
+  const pos = new Int8Array(g.max + 1).fill(-1);
   layout.forEach((n, cell) => {
-    if (n !== null && n >= NUMBERS_MIN && n <= NUMBERS_MAX) pos[n] = cell;
+    if (n !== null && n >= NUMBERS_MIN && n <= g.max) pos[n] = cell;
   });
   return pos;
 }
 
 /** Marked cells per line on a board, given the called numbers. */
-function lineMarks(pos: Int8Array, called: Iterable<number>): Int8Array {
-  const marks = new Int8Array(LINES.length);
+function lineMarks(g: Geometry, pos: Int8Array, called: Iterable<number>): Int8Array {
+  const marks = new Int8Array(g.lines.length);
   for (const n of called) {
     const cell = pos[n];
-    if (cell < 0) continue;
-    for (const l of CELL_LINES[cell]) marks[l]++;
+    if (cell === undefined || cell < 0) continue;
+    for (const l of g.cellLines[cell]) marks[l]++;
   }
   return marks;
 }
 
-function completedLines(marks: Int8Array): number {
+function completedLines(g: Geometry, marks: Int8Array): number {
   let done = 0;
-  for (let l = 0; l < marks.length; l++) if (marks[l] === SIZE) done++;
+  for (let l = 0; l < marks.length; l++) if (marks[l] === g.size) done++;
   return done;
 }
 
 /** Lines that calling `n` would complete on this board. */
-function gainOf(pos: Int8Array, marks: Int8Array, n: number): number {
+function gainOf(g: Geometry, pos: Int8Array, marks: Int8Array, n: number): number {
   const cell = pos[n];
   if (cell < 0) return 0;
   let gain = 0;
-  for (const l of CELL_LINES[cell]) if (marks[l] === SIZE - 1) gain++;
+  for (const l of g.cellLines[cell]) if (marks[l] === g.size - 1) gain++;
   return gain;
 }
 
@@ -116,15 +178,16 @@ function gainOf(pos: Int8Array, marks: Int8Array, n: number): number {
  * How much a number advances unfinished lines on this board: a line reaching
  * k marks is worth 3^(k-1), so pushing a line from 3 to 4 marks counts three
  * times as much as pushing one from 2 to 3. Near-complete lines first.
+ * (Index 5 only comes up on a 6x6 board.)
  */
-const SHAPE_WEIGHT = [0, 1, 3, 9, 27, 0];
-function shapeOf(pos: Int8Array, marks: Int8Array, n: number): number {
+const SHAPE_WEIGHT = [0, 1, 3, 9, 27, 81];
+function shapeOf(g: Geometry, pos: Int8Array, marks: Int8Array, n: number): number {
   const cell = pos[n];
   if (cell < 0) return 0;
   let shape = 0;
-  for (const l of CELL_LINES[cell]) {
+  for (const l of g.cellLines[cell]) {
     const m = marks[l];
-    if (m < SIZE - 1) shape += SHAPE_WEIGHT[m + 1];
+    if (m < g.size - 1) shape += SHAPE_WEIGHT[m + 1];
   }
   return shape;
 }
@@ -136,9 +199,10 @@ function shapeOf(pos: Int8Array, marks: Int8Array, n: number): number {
 /**
  * Numbers human callers tend to reach first. Players in a hurry, and kids,
  * call low numbers first and favourites like 7 early. Purely a prior: the
- * layout below is only tuned towards it.
+ * layout below is only tuned towards it. (These are 5x5's; a 6x6 board
+ * uses as many as its smallest six-line set has cells.)
  */
-export const HUMAN_EARLY_NUMBERS: readonly number[] = Array.from({ length: 16 }, (_, i) => i + 1);
+export const HUMAN_EARLY_NUMBERS: readonly number[] = G5.early;
 
 export type LayoutStyle = 'exploit' | 'random' | 'edge';
 
@@ -189,19 +253,23 @@ export function layoutStyleFor(level: Level, opponentIsBot: readonly boolean[]):
  *
  * 'edge' is 'exploit' with EDGE_SWAPS of the early numbers traded for
  * late ones; `lethal` plays it against exactly one other bot (see layoutStyleFor).
+ *
+ * `size` 6 arranges a 6x6 board (1-36) the same way, on its smallest
+ * six-line set.
  */
-export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit'): number[] {
-  if (style === 'random') return shuffleWith(ALL_NUMBERS, rng);
-  const union = MIN_FIVE_LINE_UNIONS[Math.floor(rng() * MIN_FIVE_LINE_UNIONS.length)];
+export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit', size: BoardSize = GRID_SIZE): number[] {
+  const g = geometry(size);
+  if (style === 'random') return shuffleWith(g.allNumbers, rng);
+  const union = g.minUnions[Math.floor(rng() * g.minUnions.length)];
   const inUnion = new Set(union);
-  const others = Array.from({ length: CELLS }, (_, c) => c).filter((c) => !inUnion.has(c));
-  const early = shuffleWith(HUMAN_EARLY_NUMBERS, rng);
-  const earlySet = new Set(HUMAN_EARLY_NUMBERS);
-  const late = shuffleWith(ALL_NUMBERS.filter((n) => !earlySet.has(n)), rng);
+  const others = Array.from({ length: g.cells }, (_, c) => c).filter((c) => !inUnion.has(c));
+  const early = shuffleWith(g.early, rng);
+  const earlySet = new Set(g.early);
+  const late = shuffleWith(g.allNumbers.filter((n) => !earlySet.has(n)), rng);
   if (style === 'edge') {
     for (let i = 0; i < EDGE_SWAPS; i++) [early[i], late[i]] = [late[i], early[i]];
   }
-  const layout = new Array<number>(CELLS);
+  const layout = new Array<number>(g.cells);
   shuffleWith(union, rng).forEach((cell, i) => (layout[cell] = early[i]));
   others.forEach((cell, i) => (layout[cell] = late[i]));
   return layout;
@@ -210,24 +278,15 @@ export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit'): number[]
 /**
  * Boards a human is likely to type when they don't bother to arrange one:
  * 1..25 by rows, by columns, snaking, or reversed. The `hard` bot keeps a
- * small belief that each opponent has one of these.
+ * small belief that each opponent has one of these. (5x5's; a 6x6 room's
+ * are the same patterns over 1..36, see `patternedBoards`.)
  */
-export const PATTERNED_LAYOUTS: readonly (readonly number[])[] = (() => {
-  const rowMajor = ALL_NUMBERS.slice();
-  const colMajor = Array.from({ length: CELLS }, (_, cell) => (cell % SIZE) * SIZE + Math.floor(cell / SIZE) + 1);
-  const snakeRows = Array.from({ length: CELLS }, (_, cell) => {
-    const r = Math.floor(cell / SIZE);
-    const c = cell % SIZE;
-    return r * SIZE + (r % 2 === 0 ? c : SIZE - 1 - c) + 1;
-  });
-  const snakeCols = Array.from({ length: CELLS }, (_, cell) => {
-    const r = Math.floor(cell / SIZE);
-    const c = cell % SIZE;
-    return c * SIZE + (c % 2 === 0 ? r : SIZE - 1 - r) + 1;
-  });
-  const rev = (l: number[]) => l.map((n) => NUMBERS_MAX + 1 - n);
-  return [rowMajor, colMajor, snakeRows, snakeCols, rev(rowMajor), rev(colMajor)];
-})();
+export const PATTERNED_LAYOUTS: readonly (readonly number[])[] = G5.patterned;
+
+/** The patterned boards for a board size. */
+export function patternedBoards(size: BoardSize): readonly (readonly number[])[] {
+  return geometry(size).patterned;
+}
 
 // ---------------------------------------------------------------------------
 // Calling
@@ -253,6 +312,8 @@ export interface BotView {
 
 /** Internal, normalised form of a BotView for one seat. */
 interface Ctx {
+  /** The board size, read from the bot's own board. */
+  g: Geometry;
   selfId: string;
   layout: readonly (number | null)[];
   called: readonly number[];
@@ -265,6 +326,7 @@ interface Ctx {
 function toCtx(view: BotView, selfId: string): Ctx {
   const others = view.players.filter((p) => p.userId !== selfId);
   return {
+    g: geometryOf(view.yourLayout),
     selfId,
     layout: view.yourLayout,
     called: view.calledNumbers,
@@ -274,9 +336,10 @@ function toCtx(view: BotView, selfId: string): Ctx {
   };
 }
 
-export function uncalledNumbers(called: readonly number[]): number[] {
+/** The numbers not called yet, of 1-25 (or 1-36 with `size` 6). */
+export function uncalledNumbers(called: readonly number[], size: BoardSize = GRID_SIZE): number[] {
   const set = new Set(called);
-  return ALL_NUMBERS.filter((n) => !set.has(n));
+  return geometry(size).allNumbers.filter((n) => !set.has(n));
 }
 
 const WIN_BONUS = 1_000_000;
@@ -290,15 +353,16 @@ const FLEX_VALUE = 0.01;
  * cell flexibility. Higher is better.
  */
 function normalScores(view: Ctx, candidates: readonly number[]): number[] {
-  const pos = positions(view.layout);
-  const marks = lineMarks(pos, view.called);
-  const done = completedLines(marks);
+  const g = view.g;
+  const pos = positions(g, view.layout);
+  const marks = lineMarks(g, pos, view.called);
+  const done = completedLines(g, marks);
   return candidates.map((n) => {
-    const gain = gainOf(pos, marks, n);
-    const win = done + gain >= LINES_TO_WIN ? WIN_BONUS : 0;
+    const gain = gainOf(g, pos, marks, n);
+    const win = done + gain >= g.linesToWin ? WIN_BONUS : 0;
     const cell = pos[n];
-    const flex = cell >= 0 ? CELL_LINES[cell].length * FLEX_VALUE : 0;
-    return win + gain * LINE_VALUE + shapeOf(pos, marks, n) + flex;
+    const flex = cell >= 0 ? g.cellLines[cell].length * FLEX_VALUE : 0;
+    return win + gain * LINE_VALUE + shapeOf(g, pos, marks, n) + flex;
   });
 }
 
@@ -355,25 +419,25 @@ const SLOPPINESS = 0.2;
 const DANGER_PER_LINE = 300;
 const DANGER_PER_WIN = 5_000;
 
-const PATTERN_POS = PATTERNED_LAYOUTS.map((l) => positions(l));
-
 /**
  * How a line-chasing human values `n` on board B: the progress of the best
  * line through it (marks after the call, 5 = completes it), plus 3 if it
  * wins. Coarser than normal's score on purpose: a person chasing a row calls
  * any number on it, not the one with the best secondary lines.
  */
-function opponentGreedy(pos: Int8Array, marks: Int8Array, done: number, n: number): number {
+function opponentGreedy(g: Geometry, pos: Int8Array, marks: Int8Array, done: number, n: number): number {
   const cell = pos[n];
   if (cell < 0) return 0;
   let best = 0;
-  for (const l of CELL_LINES[cell]) best = Math.max(best, marks[l] + 1);
-  return best + (done + gainOf(pos, marks, n) >= LINES_TO_WIN ? 3 : 0);
+  for (const l of g.cellLines[cell]) best = Math.max(best, marks[l] + 1);
+  return best + (done + gainOf(g, pos, marks, n) >= g.linesToWin ? 3 : 0);
 }
 
 /** Per opponent: posterior weights for each patterned board (the rest is "random board", which carries no danger signal). */
 export function opponentBeliefs(publicView: BotView, selfId: string): Map<string, number[]> {
   const view = toCtx(publicView, selfId);
+  const g = view.g;
+  const PATTERN_POS = g.patternPos;
   const calls = view.calls;
   // Only players still in the game: a caller who quit or was kicked can no
   // longer win, so their old calls must not make us avoid numbers.
@@ -384,16 +448,16 @@ export function opponentBeliefs(publicView: BotView, selfId: string): Map<string
   for (const o of opponents) logLik.set(o, new Array(PATTERN_POS.length + 1).fill(0));
 
   const calledSoFar: number[] = [];
-  const marksPerPattern = PATTERN_POS.map(() => new Int8Array(LINES.length));
+  const marksPerPattern = PATTERN_POS.map(() => new Int8Array(g.lines.length));
   for (const call of calls) {
     const ll = logLik.get(call.byUserId);
     if (ll && !call.auto) {
-      const remaining = uncalledNumbers(calledSoFar);
+      const remaining = uncalledNumbers(calledSoFar, g.size);
       ll[PATTERN_POS.length] += Math.log(1 / remaining.length);
       PATTERN_POS.forEach((pos, b) => {
         const marks = marksPerPattern[b];
-        const done = completedLines(marks);
-        const scores = remaining.map((n) => opponentGreedy(pos, marks, done, n));
+        const done = completedLines(g, marks);
+        const scores = remaining.map((n) => opponentGreedy(g, pos, marks, done, n));
         const max = Math.max(...scores);
         let z = 0;
         let mine = 0;
@@ -409,14 +473,14 @@ export function opponentBeliefs(publicView: BotView, selfId: string): Map<string
     calledSoFar.push(call.number);
     PATTERN_POS.forEach((pos, b) => {
       const cell = pos[call.number];
-      if (cell >= 0) for (const l of CELL_LINES[cell]) marksPerPattern[b][l]++;
+      if (cell >= 0) for (const l of g.cellLines[cell]) marksPerPattern[b][l]++;
     });
   }
 
   // Marks from numbers called outside the log (if a caller passes `called` without full `calls`).
   const loggedCount = calls.length;
-  const finalMarks = loggedCount === view.called.length ? marksPerPattern : PATTERN_POS.map((pos) => lineMarks(pos, view.called));
-  const doneOnPattern = finalMarks.map(completedLines);
+  const finalMarks = loggedCount === view.called.length ? marksPerPattern : PATTERN_POS.map((pos) => lineMarks(g, pos, view.called));
+  const doneOnPattern = finalMarks.map((marks) => completedLines(g, marks));
 
   const beliefs = new Map<string, number[]>();
   for (const [o, ll] of logLik) {
@@ -437,15 +501,16 @@ export function opponentBeliefs(publicView: BotView, selfId: string): Map<string
 /** Expected harm of calling each candidate: lines and wins it hands to opponents with a guessable board. */
 export function dangerScores(publicView: BotView, selfId: string, candidates: readonly number[]): number[] {
   const view = toCtx(publicView, selfId);
+  const g = view.g;
   const beliefs = opponentBeliefs(publicView, selfId);
   const danger = new Array(candidates.length).fill(0);
   if (beliefs.size === 0) return danger;
-  const perPattern = PATTERN_POS.map((pos) => {
-    const marks = lineMarks(pos, view.called);
-    const done = completedLines(marks);
+  const perPattern = g.patternPos.map((pos) => {
+    const marks = lineMarks(g, pos, view.called);
+    const done = completedLines(g, marks);
     return candidates.map((n) => {
-      const gain = gainOf(pos, marks, n);
-      return gain * DANGER_PER_LINE + (gain > 0 && done + gain >= LINES_TO_WIN ? DANGER_PER_WIN : 0);
+      const gain = gainOf(g, pos, marks, n);
+      return gain * DANGER_PER_LINE + (gain > 0 && done + gain >= g.linesToWin ? DANGER_PER_WIN : 0);
     });
   });
   for (const weights of beliefs.values()) {
@@ -458,17 +523,18 @@ export function dangerScores(publicView: BotView, selfId: string, candidates: re
 }
 
 /**
- * The number the bot calls on its turn. Always a legal (uncalled, 1-25)
- * number while any is left; throws only when none is. `lethal` lives in
+ * The number the bot calls on its turn. Always a legal (uncalled, 1-25, or
+ * 1-36 on a 6x6 board) number while any is left; throws only when none is.
+ * The board size is read from the bot's own board. `lethal` lives in
  * bot.lethal.ts; it gets `hard`'s patterned-board beliefs from here.
  */
 export function chooseCall(publicView: BotView, selfId: string, level: Level, rng: Rng = Math.random, lethal?: LethalOptions): number {
   const view = toCtx(publicView, selfId);
-  const candidates = uncalledNumbers(view.called);
+  const candidates = uncalledNumbers(view.called, view.g.size);
   if (candidates.length === 0) throw new Error('No numbers left to call.');
   if (level === 'easy') return candidates[Math.floor(rng() * candidates.length)];
   if (level === 'lethal') {
-    return chooseLethalCall(publicView, selfId, rng, lethal, { boards: PATTERNED_LAYOUTS, beliefs: opponentBeliefs(publicView, selfId) });
+    return chooseLethalCall(publicView, selfId, rng, lethal, { boards: view.g.patterned, beliefs: opponentBeliefs(publicView, selfId) });
   }
   const scores = normalScores(view, candidates);
   if (level === 'hard') {
@@ -480,5 +546,6 @@ export function chooseCall(publicView: BotView, selfId: string, level: Level, rn
 
 /** How many lines a layout has given the called numbers (re-exported for sims, avoids importing the engine). */
 export function linesOn(layout: readonly number[], called: Iterable<number>): number {
-  return completedLines(lineMarks(positions(layout), called));
+  const g = geometryOf(layout);
+  return completedLines(g, lineMarks(g, positions(g, layout), called));
 }

@@ -122,3 +122,58 @@ describe('BoardSetupComponent tap-to-swap', () => {
     expect([...other.componentInstance.cells()].sort((a, b) => a - b)).toEqual(layout);
   });
 });
+
+describe('BoardSetupComponent on a 6x6 board', () => {
+  const sorted = (cells: readonly number[]) => [...cells].sort((a, b) => a - b);
+  const id36 = Array.from({ length: 36 }, (_, i) => i + 1);
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({ imports: [BoardSetupComponent] }).compileComponents();
+  });
+
+  function render(size: 5 | 6, initialLayout: (number | null)[] | null = null): ComponentFixture<BoardSetupComponent> {
+    const f = TestBed.createComponent(BoardSetupComponent);
+    f.componentRef.setInput('size', size);
+    f.componentRef.setInput('initialLayout', initialLayout);
+    f.detectChanges();
+    return f;
+  }
+
+  it('deals 1 to 36 in six rows of six, and says so', () => {
+    const f = render(6);
+    const el: HTMLElement = f.nativeElement;
+    expect(sorted(f.componentInstance.cells())).toEqual(id36);
+    expect(el.querySelectorAll('[role="row"]').length).toBe(6);
+    expect(el.querySelectorAll('.arrange-cell').length).toBe(36);
+    expect(el.querySelector('.board')!.classList).toContain('board--6');
+    expect(el.querySelector('.js-numbers')!.textContent).toContain('Numbers 1 to 36, each once.');
+  });
+
+  it('keeps a 36-cell board it was given, and shuffles within 1 to 36', () => {
+    const f = render(6, [...id36].reverse());
+    expect(f.componentInstance.cells()).toEqual([...id36].reverse());
+    f.componentInstance.randomize();
+    expect(sorted(f.componentInstance.cells())).toEqual(id36);
+  });
+
+  it('moves focus and names cells on the 6-wide grid', () => {
+    const f = render(6, id36);
+    const c = f.componentInstance;
+    expect(c.cellLabel(36, 35)).toBe('Number 36, row 6, column 6');
+    const cell = (i: number) => f.nativeElement.querySelector(`[data-index="${i}"]`) as HTMLButtonElement;
+    cell(5).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(c.focusIndex()).toBe(11);
+  });
+
+  it('starts over with a fresh board when the host changes the size', () => {
+    const f = render(5, Array.from({ length: 25 }, (_, i) => i + 1));
+    f.componentRef.setInput('size', 6);
+    f.detectChanges();
+    expect(sorted(f.componentInstance.cells())).toEqual(id36);
+    expect(f.nativeElement.querySelectorAll('.arrange-cell').length).toBe(36);
+    expect(f.componentInstance.announcement()).toBe('The board is now 6 by 6');
+    f.componentRef.setInput('size', 5);
+    f.detectChanges();
+    expect(sorted(f.componentInstance.cells())).toEqual(id36.slice(0, 25));
+  });
+});

@@ -18,6 +18,9 @@ import { EffectsSettingsService } from '../../core/effects-settings.service';
 import { CallRecord, PublicDaily, PublicPlayer, PublicSeries } from '../../core/models';
 import { DailyResultsComponent } from '../daily/daily-results.component';
 import { LINES_TO_WIN, completedLines, presenceOf } from '../../core/game-rules';
+
+const LINE_COUNT_WORDS: Record<number, string> = { 5: 'five', 6: 'six' };
+const LINE_ORDINALS: Record<number, string> = { 5: 'fifth', 6: 'sixth' };
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { joinNames } from '../shared/names';
@@ -178,7 +181,7 @@ export class GameOverComponent implements AfterViewInit {
   readonly players = input.required<PublicPlayer[]>();
   readonly winnerUserIds = input<string[]>([]);
   /**
-   * Who completed five lines. Outside teams the same as the winners; in a
+   * Who completed the winning lines (5, or 6 on 6x6). Outside teams the same as the winners; in a
    * teams game the winners are the finishers' whole teams. Empty when a team
    * won because the other one left. Missing: same as the winners.
    */
@@ -202,6 +205,8 @@ export class GameOverComponent implements AfterViewInit {
   readonly calls = input<CallRecord[]>([]);
   /** My own board and the called numbers, to tell a player one short which numbers would have finished it. */
   readonly yourLayout = input<(number | null)[]>([]);
+  /** Lines that win this room's board: 5 on 5x5, 6 on 6x6. */
+  readonly linesToWin = input(LINES_TO_WIN);
   readonly calledNumbers = input<number[]>([]);
   /** The room's best-of series with this game counted, or null when series play is off. */
   readonly series = input<PublicSeries | null>(null);
@@ -254,7 +259,8 @@ export class GameOverComponent implements AfterViewInit {
   readonly nearMiss = computed(() => {
     const me = this.me();
     if (!this.effects.on() || !me || me.quit || this.iWon() || !this.winners().length) return false;
-    return Math.min(me.linesCompleted, LINES_TO_WIN) === LINES_TO_WIN - 1;
+    const toWin = this.linesToWin();
+    return Math.min(me.linesCompleted, toWin) === toWin - 1;
   });
   readonly seriesWon = computed(() => isSeriesOver(this.series()));
   /** "Ann wins the series 3–1" once this game decided it. */
@@ -300,10 +306,11 @@ export class GameOverComponent implements AfterViewInit {
    */
   readonly subline = computed(() => {
     const winners = this.winners();
-    if (!winners.length) return 'Nobody finished five lines.';
+    const toWin = this.linesToWin();
+    if (!winners.length) return `Nobody finished ${LINE_COUNT_WORDS[toWin] ?? toWin} lines.`;
     if (this.winTeams().length) return this.teamSubline();
-    // Won by default: everyone else quit before anyone finished line five.
-    if (winners.every((w) => w.linesCompleted < LINES_TO_WIN)) {
+    // Won by default: everyone else quit before anyone finished the last line.
+    if (winners.every((w) => w.linesCompleted < toWin)) {
       return this.iWon() ? 'Everyone else left, so the game is yours.' : `${escapeHtml(winners[0].displayName)} was the last player left.`;
     }
     const meId = this.meId();
@@ -355,18 +362,19 @@ export class GameOverComponent implements AfterViewInit {
   private myShortfall(): string {
     const me = this.me();
     if (!me || me.quit || this.iWon()) return '';
-    const lines = Math.min(me.linesCompleted, LINES_TO_WIN);
-    const had = `You had ${lines} of ${LINES_TO_WIN} lines`;
+    const toWin = this.linesToWin();
+    const lines = Math.min(me.linesCompleted, toWin);
+    const had = `You had ${lines} of ${toWin} lines`;
     const layout = this.yourLayout();
     const called = this.calledNumbers();
-    if (lines !== LINES_TO_WIN - 1 || !layout.length) return `${had}.`;
+    if (lines !== toWin - 1 || !layout.length) return `${had}.`;
     const calledSet = new Set(called);
     const finishing = layout
       .filter((n): n is number => n !== null && !calledSet.has(n))
-      .filter((n) => completedLines(layout, [...called, n]).length >= LINES_TO_WIN)
+      .filter((n) => completedLines(layout, [...called, n]).length >= toWin)
       .sort((a, b) => a - b);
     if (!finishing.length) return `${had}.`;
-    return `${had}: ${listWith(finishing.map(String), 'or')} would have made your fifth.`;
+    return `${had}: ${listWith(finishing.map(String), 'or')} would have made your ${LINE_ORDINALS[toWin] ?? `${toWin}th`}.`;
   }
 
   readonly standings = computed<Standing[]>(() => {
@@ -387,7 +395,8 @@ export class GameOverComponent implements AfterViewInit {
       const tied =
         prev && prev.linesCompleted === p.linesCompleted && winnerIds.has(prev.userId) === winnerIds.has(p.userId);
       if (!tied) rank = i + 1;
-      const lines = `${Math.min(p.linesCompleted, LINES_TO_WIN)} of ${LINES_TO_WIN} lines`;
+      const toWin = this.linesToWin();
+      const lines = `${Math.min(p.linesCompleted, toWin)} of ${toWin} lines`;
       const note = p.quit ? ' · quit' : presenceOf(p) === 'away' ? ' · away' : '';
       const used = p.hintsUsed ?? 0;
       const hints = used > 0 ? ` · used ${used} ${used === 1 ? 'hint' : 'hints'}` : '';

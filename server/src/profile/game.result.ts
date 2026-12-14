@@ -1,5 +1,5 @@
 import { BotLevel, GameRecord, PartyState, PlayerState, PublicAvatar } from '../types';
-import { countCompletedLines } from '../game/board.util';
+import { boardSizeOf, countCompletedLines } from '../game/board.util';
 import { userStore } from '../db/userStore';
 import { isGuestId } from '../guest/guest.identity';
 import { isBotId } from '../bot/bot.identity';
@@ -41,7 +41,7 @@ export function announce(userId: string, roomCode: string, ids: string[] | undef
 
 /**
  * The most lines `player` was ever behind the leader, replaying the calls in
- * order on everyone's board. Cheap: at most 25 calls x 8 boards x 12 lines.
+ * order on everyone's board. Cheap: at most 36 calls x 8 boards x 14 lines.
  */
 export function mostLinesBehind(party: PartyState, player: PlayerState, upTo = party.calledNumbers.length): number {
   const others = [...party.players.values()].filter((p) => p.userId !== player.userId);
@@ -78,6 +78,7 @@ export function buildRecord(party: PartyState, player: PlayerState, won: boolean
     seats: all.length,
   };
   if (quit) record.quit = true;
+  if (boardSizeOf(party.settings) === 6) record.boardSize = 6;
   return record;
 }
 

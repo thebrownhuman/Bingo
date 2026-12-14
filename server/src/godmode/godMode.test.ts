@@ -400,6 +400,24 @@ describe('swap power: who and when', () => {
     expect(partyStore.get(roomCode)!.players.get(host.userId)!.layout).toEqual(IDENTITY);
   });
 
+  it('on a 6x6 board, swaps any of the 36 cells and refuses past them', async () => {
+    const host = await connect('host');
+    powers.add(host.userId);
+    const p2 = await connect('p');
+    const roomCode = await partyOf(host, p2);
+    expect((await host.emit('party:settings', { roomCode, boardSize: 6 })).ok).toBe(true);
+    const id36 = Array.from({ length: 36 }, (_, i) => i + 1);
+    await startGame(roomCode, host, [host, p2], new Map([[host, id36], [p2, id36]]));
+    expect((await host.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
+
+    for (const [a, b] of [[0, 36], [-1, 35], [35, 35]] as unknown[][]) {
+      expect(await host.emit('party:swap', { roomCode, a, b })).toEqual({ ok: false, error: SWAP_CELLS_ERROR });
+    }
+    expect(await host.emit('party:swap', { roomCode, a: 0, b: 35 })).toEqual({ ok: true });
+    const layout = partyStore.get(roomCode)!.players.get(host.userId)!.layout;
+    expect([layout[0], layout[35]]).toEqual([36, 1]);
+  });
+
   it('rate-limits swaps to about 4 a second', async () => {
     const host = await connect('host');
     powers.add(host.userId);

@@ -4,6 +4,7 @@ vi.mock('../db/userStore', () => ({
   userStore: { recordGame: vi.fn() },
 }));
 
+import { countCompletedLines } from '../game/board.util';
 import { gameEngine } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { BotAgent } from './bot.agent';
@@ -61,6 +62,43 @@ describe('BotAgent on the real engine', () => {
     expect(human.state).toBe('stopped');
     expect(pool.metrics()).toMatchObject({ active: 0, size: 1, released: 1 });
     expect(hub.listenerCount()).toBe(0);
+  });
+
+  it('plays a 6x6 room: re-arranges when the host changes the size, then plays to a finish on 6 lines', async () => {
+    const party = gameEngine.createParty('human', 'Human', 'admin');
+    const room = party.roomCode;
+    const pool = new BotPool({ seed: 11, thinkMs: [300, 600] });
+    const bot = pool.acquire(room, { seat: hub.seat(room, 'bot-1'), level: 'lethal' });
+    await runUntil(() => party.players.get('bot-1')?.ready === true);
+    expect(party.players.get('bot-1')!.layout).toHaveLength(25);
+
+    // The size change clears every board and un-readies everyone; the bot arranges a 36-cell board.
+    gameEngine.updateSettings(room, 'human', { boardSize: 6 });
+    hub.publish(room); // the socket layer broadcasts a settings change
+    await runUntil(() => party.players.get('bot-1')?.ready === true);
+    const botBoard = party.players.get('bot-1')!.layout;
+    expect([...botBoard].sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual(Array.from({ length: 36 }, (_, i) => i + 1));
+
+    const human = new BotAgent({
+      seat: hub.seat(room, 'human'),
+      level: 'easy',
+      rng: seededRng(4),
+      displayName: 'Human',
+      thinkMs: [200, 200],
+      chooser: (view) => uncalledNumbers(view.calledNumbers, 6)[0],
+      startWhenPlayers: 2,
+    });
+    await human.start();
+    await runUntil(() => party.status !== 'setup');
+    const boards = new Map([...party.players.values()].map((p) => [p.userId, [...p.layout] as number[]]));
+    await runUntil(() => party.status === 'finished');
+
+    expect(party.status).toBe('finished');
+    expect(party.calledNumbers.every((n) => n >= 1 && n <= 36)).toBe(true);
+    expect(party.winnerUserIds.length).toBeGreaterThan(0);
+    for (const id of party.winnerUserIds) expect(countCompletedLines(boards.get(id)!, party.calledNumbers)).toBeGreaterThanOrEqual(6);
+    expect(party.calls.every((c) => !c.auto)).toBe(true);
+    expect(bot.calls).toBeGreaterThan(0);
   });
 
   it('closing the party mid-game stops the bot with no timer left behind', async () => {

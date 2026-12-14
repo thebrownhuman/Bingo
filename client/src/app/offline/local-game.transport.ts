@@ -252,6 +252,7 @@ export class LocalGameTransport implements GameTransport {
           turnSeconds: payload['turnSeconds'],
           botSpeed: payload['botSpeed'],
           series: payload['series'],
+          boardSize: payload['boardSize'],
           teams: payload['teams'],
           shuffleTeams: payload['shuffleTeams'],
           teamMove: payload['teamMove'],

@@ -17,7 +17,7 @@
  *
  * The reason is a short phrase about the holder's own board only.
  */
-import { LINES_TO_WIN, NUMBERS_MAX } from '../game/board.util';
+import { boardLines, boardSizeOfCells, boardSpec, isFullBoard } from '../game/board.util';
 import { BotView, CallEntry, chooseCall, uncalledNumbers } from '../bot/bot.strategy';
 import { seededRng } from '../bot/bot.rng';
 import type { PublicPlayer } from '../types';
@@ -51,20 +51,6 @@ export interface HintOptions {
  */
 export const HINT_BUDGET_MS = 250;
 
-const SIZE = 5;
-const CELLS = SIZE * SIZE;
-
-/** The 12 lines as cell lists: 5 rows, 5 columns, 2 diagonals. */
-const LINES: readonly (readonly number[])[] = (() => {
-  const idx = [0, 1, 2, 3, 4];
-  return [
-    ...idx.map((r) => idx.map((c) => r * SIZE + c)),
-    ...idx.map((c) => idx.map((r) => r * SIZE + c)),
-    idx.map((i) => i * SIZE + i),
-    idx.map((i) => i * SIZE + (SIZE - 1 - i)),
-  ];
-})();
-
 /** FNV-1a over the view, so equal public views get equal seeds. */
 export function hintSeed(view: HintView): number {
   let h = 0x811c9dc5;
@@ -83,14 +69,10 @@ export function hintSeed(view: HintView): number {
   return h >>> 0;
 }
 
-function isFullBoard(layout: readonly (number | null)[]): layout is readonly number[] {
-  if (layout.length !== CELLS) return false;
-  const seen = new Set<number>();
-  for (const n of layout) {
-    if (n === null || !Number.isInteger(n) || n < 1 || n > NUMBERS_MAX || seen.has(n)) return false;
-    seen.add(n);
-  }
-  return true;
+/** The board's size when it is a full 5x5 or 6x6 board (each number once), else null. */
+function fullBoardSize(layout: readonly (number | null)[]): 5 | 6 | null {
+  const size = boardSizeOfCells(layout.length);
+  return size !== null && isFullBoard(layout, size) ? size : null;
 }
 
 /**
@@ -98,11 +80,12 @@ function isFullBoard(layout: readonly (number | null)[]): layout is readonly num
  * number left, or the board is not filled in). Never a called number.
  */
 export function fairHint(view: HintView, opts: HintOptions = {}): Hint | null {
-  if (!isFullBoard(view.layout)) return null;
+  const size = fullBoardSize(view.layout);
+  if (size === null) return null;
   const calledNumbers = view.calls.map((c) => c.number);
-  const left = uncalledNumbers(calledNumbers);
+  const left = uncalledNumbers(calledNumbers, size);
   if (left.length === 0) return null;
-  const botView: BotView = { yourLayout: view.layout, calledNumbers, calls: view.calls, players: view.players };
+  const botView: BotView = { yourLayout: view.layout as readonly number[], calledNumbers, calls: view.calls, players: view.players };
   const pick = chooseCall(botView, view.holderId, 'lethal', seededRng(hintSeed(view)), {
     budgetMs: opts.budgetMs ?? HINT_BUDGET_MS,
     maxSamples: opts.maxSamples,
@@ -112,7 +95,7 @@ export function fairHint(view: HintView, opts: HintOptions = {}): Hint | null {
   return { number, reason: hintReason(view.layout, calledNumbers, number) };
 }
 
-const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th'];
+const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th', '6th'];
 
 /**
  * What calling `number` does for the holder's own board, in a few words:
@@ -121,7 +104,10 @@ const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th'];
  */
 export function hintReason(layout: readonly (number | null)[], called: readonly number[], number: number): string {
   const cell = layout.indexOf(number);
-  if (cell < 0) return 'keeps your options open';
+  const size = boardSizeOfCells(layout.length);
+  if (cell < 0 || size === null) return 'keeps your options open';
+  const LINES = boardLines(size);
+  const LINES_TO_WIN = boardSpec(size).linesToWin;
   const calledSet = new Set(called);
   const marked = (c: number) => c === cell || calledSet.has(layout[c] as number);
   const wasMarked = (c: number) => calledSet.has(layout[c] as number);

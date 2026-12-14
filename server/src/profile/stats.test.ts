@@ -153,6 +153,17 @@ describe('game records', () => {
     expect(r.quit).toBeUndefined();
   });
 
+  it('marks a 6x6 game, and only a 6x6 game, with its board size', () => {
+    const five = party([1, 2, 3, 4, 5], ['me']);
+    expect(buildRecord(five, five.players.get('me')!, true, false, 'now').boardSize).toBeUndefined();
+    const id36 = Array.from({ length: 36 }, (_, i) => i + 1);
+    const six = { ...party([1, 2, 3, 4, 5, 6], ['me']), settings: { turnSeconds: 30, botSpeed: 'normal', boardSize: 6 } } as unknown as PartyState;
+    six.players.get('me')!.layout = id36;
+    const r = buildRecord(six, six.players.get('me')!, true, false, 'now');
+    expect(r.boardSize).toBe(6);
+    expect(r.lines).toBe(1);
+  });
+
   it('leaves guests and bots out of the ids, and marks a co-win', () => {
     const p = party([1, 2, 3, 4, 5], ['me', 'ava'], [{ userId: 'guest-1', guest: true }, { userId: 'bot-1', bot: { level: 'hard' } as PlayerState['bot'] }]);
     const r = buildRecord(p, p.players.get('me')!, true, false, 'now');

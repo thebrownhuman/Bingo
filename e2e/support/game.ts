@@ -54,10 +54,10 @@ export function seatsPill(page: Page): Locator {
 
 // ---------------------------------------------------------------- board setup
 
-/** The 25 numbers on the setup board, by cell index (row by row). */
-export async function setupBoard(page: Page): Promise<number[]> {
+/** The 25 numbers on the setup board (36 on a 6x6 board), by cell index (row by row). */
+export async function setupBoard(page: Page, size: 5 | 6 = 5): Promise<number[]> {
   const cells = page.locator('.board--setup [data-index]');
-  await expect(cells).toHaveCount(25);
+  await expect(cells).toHaveCount(size * size);
   return cells.evaluateAll((els) =>
     els
       .map((el) => [Number(el.getAttribute('data-index')), Number(el.textContent!.trim())] as const)
@@ -71,9 +71,9 @@ function setupCell(page: Page, index: number): Locator {
 }
 
 /** Puts `value` on cell `target` with tap-to-swap: tap one cell, then the other. */
-export async function placeNumber(page: Page, target: number, value: number): Promise<void> {
+export async function placeNumber(page: Page, target: number, value: number, size: 5 | 6 = 5): Promise<void> {
   await expect(async () => {
-    const board = await setupBoard(page);
+    const board = await setupBoard(page, size);
     if (board[target] === value) return;
     const from = board.indexOf(value);
     const pressed = page.locator('.board--setup [data-index][aria-pressed="true"]');
@@ -95,9 +95,9 @@ export async function placeNumber(page: Page, target: number, value: number): Pr
 }
 
 /** Moves numbers so that `layout[index] === value` for every entry given. */
-export async function arrange(page: Page, wanted: ReadonlyArray<readonly [index: number, value: number]>): Promise<void> {
-  for (const [index, value] of wanted) await placeNumber(page, index, value);
-  const board = await setupBoard(page);
+export async function arrange(page: Page, wanted: ReadonlyArray<readonly [index: number, value: number]>, size: 5 | 6 = 5): Promise<void> {
+  for (const [index, value] of wanted) await placeNumber(page, index, value, size);
+  const board = await setupBoard(page, size);
   for (const [index, value] of wanted) expect(board[index], `cell ${index}`).toBe(value);
 }
 

@@ -20,7 +20,7 @@ import { emptyTeam, teamName } from '../../core/teams';
 import { TeamBoardsComponent, TeamBoardsData } from '../../components/team-boards/team-boards.component';
 import { FlashService } from '../../core/flash.service';
 import { turnRemainingMs } from '../../core/socket-utils';
-import { BOARD_SIZE, LETTERS, LINES_TO_WIN, completedLines, isPaused, newCalls, presenceOf } from '../../core/game-rules';
+import { boardRows, boardSizeOf, boardSizeOfLayout, completedLines, isPaused, lettersFor, linesToWinFor, newCalls, presenceOf } from '../../core/game-rules';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { BoardSetupComponent } from '../board-setup/board-setup.component';
 import {
@@ -96,7 +96,6 @@ export interface GameCell {
   hint: boolean;
 }
 
-const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c));
 
 /** Deterministic "hand-stamped" tilt between -14 and 14 degrees. */
 function stampTilt(n: number): string {
@@ -170,12 +169,14 @@ function andList(items: string[]): string {
     .game .board-head{flex:none;width:var(--bs);min-height:32px;align-items:center;gap:6px;padding:0 2px;--ls:clamp(22px,var(--bs) * .08,34px)}
     @media (max-height:600px){.main.game{gap:6px}.game__play{gap:4px;--bs:min(100cqw,100cqh - 32px,560px)}.game .board-head{min-height:28px}}
     .game .letters{padding:0;gap:3px;grid-template-columns:repeat(5,var(--ls))}
+    .game .letters.letters--6{grid-template-columns:repeat(6,var(--ls))}
     .game .letter{width:var(--ls);height:var(--ls);font-size:calc(var(--ls) * .5)}
     .game .board-head__lines{margin-left:auto;white-space:nowrap}
     .game .gm-hint{flex:1;min-width:0;margin:0;text-align:right;line-height:1.2;color:var(--ink)}
     .game .hint-note{flex:1;min-width:0;margin:0;text-align:right;font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
     .game .board-wrap{flex:none;width:var(--bs)}
     .game .cell{font-size:clamp(16px,7cqw,40px)}
+    .game .board--6 .cell{font-size:clamp(14px,5.8cqw,34px)}
     /* Phones on their side: board on the left at full height, everything else beside it. */
     @media (orientation:landscape) and (max-height:560px){
       .topbar--game{height:calc(46px + env(safe-area-inset-top))}
@@ -300,7 +301,7 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [teams]="s.teams === true" [showTeams]="!s.daily" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
               @if (!s.daily && !offline) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
@@ -333,7 +334,7 @@ function andList(items: string[]): string {
                 @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
                 <section class="card card--flat" aria-labelledby="mine-h">
                   <div class="row room__mine">
-                    <div class="mini" aria-hidden="true">
+                    <div class="mini" [class.mini--6]="s.yourLayout.length === 36" aria-hidden="true">
                       @for (n of s.yourLayout; track $index) {<i>{{ n }}</i>}
                     </div>
                     <div class="stack room__mine-t">
@@ -347,14 +348,14 @@ function andList(items: string[]): string {
             </main>
           } @else {
             <main class="main setup">
-              <app-board-setup [initialLayout]="s.yourLayout" [busy]="busy()" (ready)="submitReady($event)" />
+              <app-board-setup [initialLayout]="s.yourLayout" [size]="boardSize()" [busy]="busy()" (ready)="submitReady($event)" />
               @if (canInviteOnline()) {
                 <!-- Phones: the side column is hidden while arranging, so the host can call people in from here. -->
                 <section class="card card--flat card--tight setup__invite-m" aria-label="Invite players">
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [teams]="s.teams === true" [showTeams]="!s.daily" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -379,7 +380,7 @@ function andList(items: string[]): string {
                     (moveTeam)="moveTeam($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [teams]="s.teams === true" [showTeams]="!s.daily" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
                 @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
@@ -400,7 +401,7 @@ function andList(items: string[]): string {
                 [offline]="!transport.connected()"
               />
               <p class="sm muted game__rules js-settings-summary">{{ settingsSummary() }}</p>
-              <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" (showAll)="openCalls()" />
+              <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" [total]="boardSize() * boardSize()" (showAll)="openCalls()" />
               @if (hasQuit()) {
                 <p class="notice game__quit" role="status">
                   <svg icon="eye" /><span>You quit this game, so you're watching.<span class="game__quit-more"> It ends with a winner{{ s.hostLeft ? '' : ' or when the host ends it' }}.</span></span>
@@ -415,10 +416,10 @@ function andList(items: string[]): string {
             <div class="game__play">
               <div class="board-head" [class.is-frozen]="frozen()">
                 <span class="board-head__t">Your board</span>
-                <div class="letters" role="img" [attr.aria-label]="lettersLabel()">
-                  @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
+                <div class="letters" [class.letters--6]="boardSize() === 6" role="img" [attr.aria-label]="lettersLabel()">
+                  @for (l of letters(); track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
                 </div>
-                <span class="board-head__lines" [class.vh]="godOn() || !!activeHint()"><b>{{ myLines() }}</b> of {{ linesToWin }} lines</span>
+                <span class="board-head__lines" [class.vh]="godOn() || !!activeHint()"><b>{{ myLines() }}</b> of {{ linesToWin() }} lines</span>
                 @if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
                 @if (activeHint(); as h) {<p class="hint-note js-hint-note" aria-hidden="true" [title]="h.reason"><strong>Try {{ h.number }}</strong> · {{ h.reason }}</p>}
                 <p class="vh js-hint-sr" role="status">{{ hintSpoken() }}</p>
@@ -429,7 +430,7 @@ function andList(items: string[]): string {
               </div>
               <section class="board-wrap" [class.is-frozen]="frozen()" [class.fx-one-away]="!!fx.oneAway()"
                        [attr.data-one-away]="fx.oneAway() ? 'true' : 'false'" aria-label="Your board">
-                <div class="board" role="grid" [attr.aria-label]="boardLabel()">
+                <div class="board" [class.board--6]="gameRows().length === 6" role="grid" [attr.aria-label]="boardLabel()">
                   @for (row of gameRows(); track $index) {
                     <div role="row">
                       @for (c of row; track c.index) {
@@ -463,7 +464,7 @@ function andList(items: string[]): string {
                       }
                     </div>
                   }
-                  <svg class="strikes" viewBox="0 0 5 5" preserveAspectRatio="none" aria-hidden="true">
+                  <svg class="strikes" [attr.viewBox]="'0 0 ' + gameRows().length + ' ' + gameRows().length" preserveAspectRatio="none" aria-hidden="true">
                     @for (line of strikes(); track $index) {
                       <svg:line [attr.x1]="line.from[0]" [attr.y1]="line.from[1]" [attr.x2]="line.to[0]" [attr.y2]="line.to[1]" pathLength="1" />
                     }
@@ -479,6 +480,7 @@ function andList(items: string[]): string {
               [hot]="fx.hotIds()"
               [teamBoards]="s.yourTeammates?.length ?? 0"
               [myTeam]="me()?.team ?? null"
+              [linesToWin]="linesToWin()"
               (open)="openPlayers()"
               (openTeam)="openTeamBoards()"
             />
@@ -500,6 +502,7 @@ function andList(items: string[]): string {
             [calls]="s.calls"
             [yourLayout]="s.yourLayout"
             [calledNumbers]="s.calledNumbers"
+            [linesToWin]="linesToWin()"
             [series]="s.series ?? null"
             [daily]="s.daily ?? null"
             (dailyPractice)="practiceDaily()"
@@ -562,8 +565,10 @@ export class GameRoomComponent implements OnInit {
     return roomSettingsSummary(roomSettingsOf(s), !!s?.players.some((p) => p.bot));
   });
   readonly minPlayers = MIN_PLAYERS;
-  readonly linesToWin = LINES_TO_WIN;
-  readonly letters = LETTERS;
+  /** The room's board: 5x5 (5 lines win) or 6x6 (6 lines win). */
+  readonly boardSize = computed(() => boardSizeOf(this.state()?.settings));
+  readonly linesToWin = computed(() => linesToWinFor(this.boardSize()));
+  readonly letters = computed(() => lettersFor(this.boardSize()));
 
   roomCode = '';
   readonly busy = signal(false);
@@ -728,16 +733,18 @@ export class GameRoomComponent implements OnInit {
   });
   readonly gameRows = computed(() => {
     const cells = this.gameCells();
-    return cells.length === BOARD_SIZE * BOARD_SIZE ? ROWS.map((row) => row.map((i) => cells[i])) : [];
+    const size = boardSizeOfLayout(cells);
+    return cells.length === size * size ? boardRows(size).map((row) => row.map((i) => cells[i])) : [];
   });
   readonly strikes = computed(() => {
     const s = this.state();
     return s ? completedLines(s.yourLayout, s.calledNumbers) : [];
   });
-  readonly myLines = computed(() => Math.min(this.me()?.linesCompleted ?? 0, LINES_TO_WIN));
+  readonly myLines = computed(() => Math.min(this.me()?.linesCompleted ?? 0, this.linesToWin()));
   readonly lettersLabel = computed(() => {
     const n = this.myLines();
-    return n ? `${n} of ${LINES_TO_WIN} lines: ${LETTERS.slice(0, n).join(', ')}` : `0 of ${LINES_TO_WIN} lines`;
+    const of = this.linesToWin();
+    return n ? `${n} of ${of} lines: ${this.letters().slice(0, n).join(', ')}` : `0 of ${of} lines`;
   });
   readonly boardLabel = computed(() => {
     const n = this.myLines();

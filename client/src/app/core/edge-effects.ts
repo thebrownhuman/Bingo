@@ -1,4 +1,4 @@
-import { BoardLine, LINES_TO_WIN, allLines, completedLines } from './game-rules';
+import { BoardLine, LINES_TO_WIN, allLines, boardSizeOfLayout, completedLines, linesToWinFor } from './game-rules';
 import { PublicPlayer } from './models';
 
 /**
@@ -7,7 +7,7 @@ import { PublicPlayer } from './models';
  * player's public line count. Nothing here looks at anyone else's board.
  */
 
-/** Another player's public line count at which the room hears about it. */
+/** Another player's public line count at which the room hears about it (5x5; one line short of `linesToWin` in general). */
 export const RIVAL_LINES = LINES_TO_WIN - 1;
 /** Your own turn's last seconds: the clock turns warm and ticks. */
 export const WARM_SECONDS = 5;
@@ -26,10 +26,11 @@ export interface OneAway {
 /**
  * Whether one more call would give you BINGO, from your own board only.
  * Null when it would not, when the board is not complete, or when you
- * already have five lines (a win is not "one away").
+ * already have the winning lines (a win is not "one away"). The board's
+ * size (5x5 or 6x6) comes from its cell count.
  */
-export function oneAway(layout: readonly (number | null)[], called: readonly number[], linesToWin = LINES_TO_WIN): OneAway | null {
-  if (layout.length !== 25 || layout.some((n) => n === null || n === undefined)) return null;
+export function oneAway(layout: readonly (number | null)[], called: readonly number[], linesToWin = linesToWinFor(boardSizeOfLayout(layout))): OneAway | null {
+  if ((layout.length !== 25 && layout.length !== 36) || layout.some((n) => n === null || n === undefined)) return null;
   if (completedLines(layout, called).length >= linesToWin) return null;
   const calledSet = new Set(called);
   const numbers = (layout as number[])
@@ -44,7 +45,7 @@ export function oneAway(layout: readonly (number | null)[], called: readonly num
   layout.forEach((n, i) => {
     if (n !== null && missing.has(n)) keys.push(i);
   });
-  for (const line of allLines()) {
+  for (const line of allLines(boardSizeOfLayout(layout))) {
     const open = line.cells.filter((i) => !calledSet.has(layout[i] as number));
     if (open.length === 1 && missing.has(layout[open[0]] as number)) line.cells.forEach((i) => cells.add(i));
   }
@@ -62,8 +63,8 @@ function lineKey(line: BoardLine): string {
 }
 
 /** Other players still in the game who are one line short of winning, by their public line count. */
-export function rivalsClose(players: readonly PublicPlayer[], meId: string | null): PublicPlayer[] {
-  return players.filter((p) => p.userId !== meId && !p.quit && p.linesCompleted === RIVAL_LINES);
+export function rivalsClose(players: readonly PublicPlayer[], meId: string | null, linesToWin = LINES_TO_WIN): PublicPlayer[] {
+  return players.filter((p) => p.userId !== meId && !p.quit && p.linesCompleted === linesToWin - 1);
 }
 
 /**
@@ -81,8 +82,8 @@ export class RivalWatch {
    * is recorded, not announced: a new game starts with nobody close, so that
    * only ever skips old news after a reload or resume.
    */
-  update(gameKey: string | null, players: readonly PublicPlayer[], meId: string | null): PublicPlayer[] {
-    const close = gameKey === null ? [] : rivalsClose(players, meId);
+  update(gameKey: string | null, players: readonly PublicPlayer[], meId: string | null, linesToWin = LINES_TO_WIN): PublicPlayer[] {
+    const close = gameKey === null ? [] : rivalsClose(players, meId, linesToWin);
     if (gameKey !== this.gameKey) {
       this.gameKey = gameKey;
       this.told.clear();

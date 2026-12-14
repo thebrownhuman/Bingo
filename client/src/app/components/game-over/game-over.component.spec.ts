@@ -170,6 +170,18 @@ describe('GameOverComponent', () => {
     expect(text('.over__sub')).toContain('You had 4 of 5 lines: 21, 22, 23, 24 or 25 would have made your fifth.');
   });
 
+  it('counts to six lines on a 6x6 board', () => {
+    // 1..36 row-major with rows 0-4 called: any one of 31..36 finishes a column (or a diagonal) for the sixth line.
+    const layout = Array.from({ length: 36 }, (_, i) => i + 1);
+    const called = Array.from({ length: 30 }, (_, i) => i + 1);
+    const list = [p('a', 'Ann', 6), p('c', 'Cara', 5)];
+    TestBed.inject(EffectsSettingsService).setLevel('full');
+    const { text } = render({ winnerUserIds: ['a'], meId: 'c', yourLayout: layout, calledNumbers: called, linesToWin: 6 }, list);
+    expect(text('.over__sub')).toContain('You had 5 of 6 lines: 31, 32, 33, 34, 35 or 36 would have made your sixth.');
+    expect(text('.js-so-close')).toBe('So close!');
+    expect(render({ winnerUserIds: [], meId: 'c', linesToWin: 6 }, list).text('.over__sub')).toBe('Nobody finished six lines.');
+  });
+
   it('explains a win by default when everyone else quit', () => {
     const list = [p('a', 'Ann', 2), p('b', 'Ben', 1, { quit: true })];
     const { text } = render({ winnerUserIds: ['a'], meId: 'b' }, list);

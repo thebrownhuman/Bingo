@@ -2,7 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output, ViewEncapsulation } from '@angular/core';
 import { PartyStatus, PublicPartyState, PublicPlayer, TEAM_IDS, TeamId } from '../../core/models';
 import { otherTeam, teamName } from '../../core/teams';
-import { LINES_TO_WIN, Presence, presenceOf } from '../../core/game-rules';
+import { LINES_TO_WIN, Presence, boardSizeOf, linesToWinFor, presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
@@ -22,6 +22,8 @@ export interface PlayerRow {
   presence: Presence;
   quit: boolean;
   lines: number;
+  /** Lines that win this room's board (5, or 6 on 6x6). */
+  toWin: number;
   /** Teams mode: Red or Blue; null outside teams. */
   team: TeamId | null;
 }
@@ -39,9 +41,10 @@ export function groupByTeam(rows: PlayerRow[]): PlayerGroup[] {
 
 export function playerRows(
   players: readonly PublicPlayer[],
-  opts: { meId: string | null; adminUserId: string | null; currentTurnUserId: string | null; status: PartyStatus },
+  opts: { meId: string | null; adminUserId: string | null; currentTurnUserId: string | null; status: PartyStatus; linesToWin?: number },
 ): PlayerRow[] {
   const inGame = opts.status === 'in_progress';
+  const toWin = opts.linesToWin ?? LINES_TO_WIN;
   return players.map((p, seat) => ({
     player: p,
     seat,
@@ -52,7 +55,8 @@ export function playerRows(
     isTurn: inGame && !p.quit && p.userId === opts.currentTurnUserId,
     presence: presenceOf(p),
     quit: p.quit,
-    lines: Math.min(p.linesCompleted, LINES_TO_WIN),
+    lines: Math.min(p.linesCompleted, toWin),
+    toWin,
     team: p.team ?? null,
   }));
 }
@@ -68,7 +72,7 @@ export function gameStatus(r: PlayerRow): string {
 export function stripLabel(r: PlayerRow): string {
   const who = r.isMe ? `${r.player.displayName} (you)` : r.player.displayName;
   const team = r.team ? `, ${teamName(r.team)} team` : '';
-  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}${team}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
+  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}${team}. ${gameStatus(r)}. ${r.lines} of ${r.toWin} lines.`;
 }
 
 /**
@@ -82,7 +86,16 @@ export function hostBlock(p: PublicPlayer): string | null {
   return presenceOf(p) === 'connected' ? null : 'Away right now';
 }
 
-const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
+const PIPS: Record<number, readonly number[]> = {};
+/** One pip per winning line: [0..4] on 5x5, [0..5] on 6x6. */
+export function pipsFor(toWin: number): readonly number[] {
+  return (PIPS[toWin] ??= Array.from({ length: toWin }, (_, i) => i));
+}
+
+/** Lines that win in this room (absent settings: 5). */
+export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | undefined): number {
+  return linesToWinFor(boardSizeOf(state?.settings));
+}
 
 /**
  * Roster rows (`.plist`): room setup (ready state, open seats, invite) and
@@ -139,8 +152,8 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
               <span class="chip prow__state">Arranging</span>
             }
           } @else {
-            <span class="row pips-wrap" [attr.aria-label]="r.lines + ' of 5 lines'">
-              <span class="pips" aria-hidden="true">@for (i of pips; track i) {<i [class.on]="i < r.lines"></i>}</span>
+            <span class="row pips-wrap" [attr.aria-label]="r.lines + ' of ' + r.toWin + ' lines'">
+              <span class="pips" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < r.lines"></i>}</span>
             </span>
           }
           @if (showTeamMove() && inSetup() && r.team; as t) {
@@ -234,12 +247,14 @@ export class PlayerListComponent {
   readonly showMakeHost = input(false);
   /** Who won the room's last series: crowned until the next game starts a new one. */
   readonly championIds = input<string[]>([]);
+  /** Lines that win this room's board: 5, or 6 on 6x6. */
+  readonly linesToWin = input(LINES_TO_WIN);
   readonly makeHost = output<string>();
   readonly invite = output<void>();
   /** Teams mode, host in setup: a button on each row moves that player to the other team. */
   readonly showTeamMove = input(false);
   readonly moveTeam = output<{ userId: string; team: TeamId }>();
-  readonly pips = PIPS;
+  readonly pips = pipsFor;
   protected readonly hostBlock = hostBlock;
   protected readonly teamLabel = teamName;
   protected readonly other = otherTeam;
@@ -252,6 +267,7 @@ export class PlayerListComponent {
       adminUserId: this.adminUserId(),
       currentTurnUserId: this.currentTurnUserId(),
       status: this.status(),
+      linesToWin: this.linesToWin(),
     }),
   );
   readonly groups = computed(() => groupByTeam(this.rows()));
@@ -303,8 +319,8 @@ export class PlayerListComponent {
             />
             <span class="pl__t">
               <span class="pl__n">@if (r.team) {<i class="pl__dot" [attr.data-team]="r.team" aria-hidden="true"></i>}{{ r.isMe ? 'You' : r.player.displayName }}</span>
-              <span class="pl__s">{{ status(r) }} · {{ r.lines }} of 5</span>
-              <span class="pips" aria-hidden="true">@for (i of pips; track i) {<i [class.on]="i < r.lines"></i>}</span>
+              <span class="pl__s">{{ status(r) }} · {{ r.lines }} of {{ r.toWin }}</span>
+              <span class="pips" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < r.lines"></i>}</span>
               @if (r.quit) {
                 <span class="chip">Quit</span>
               } @else if (r.presence === 'away') {
@@ -362,6 +378,8 @@ export class PlayersStripComponent {
   readonly meId = input<string | null>(null);
   /** Rivals one line from winning (public line counts), marked on their row. */
   readonly hot = input<readonly string[]>([]);
+  /** Lines that win this room's board: 5, or 6 on 6x6. */
+  readonly linesToWin = input(LINES_TO_WIN);
   readonly open = output<void>();
   /** Teams mode: how many teammates' boards the server sent me; more than 0 shows the Team button. */
   readonly teamBoards = input(0);
@@ -373,7 +391,7 @@ export class PlayersStripComponent {
     const n = this.teamBoards();
     return `See your ${team ? teamName(team) + ' ' : ''}team's ${n === 1 ? 'board' : `${n} boards`}`;
   });
-  readonly pips = PIPS;
+  readonly pips = pipsFor;
 
   readonly rows = computed(() =>
     playerRows(this.players(), {
@@ -381,6 +399,7 @@ export class PlayersStripComponent {
       adminUserId: this.adminUserId(),
       currentTurnUserId: this.currentTurnUserId(),
       status: 'in_progress',
+      linesToWin: this.linesToWin(),
     }),
   );
 
@@ -420,6 +439,7 @@ export interface PlayersDialogData {
             [status]="s.status"
             [currentTurnUserId]="s.currentTurnUserId"
             [championIds]="s.series?.championUserIds ?? []"
+            [linesToWin]="toWinOf(s)"
             [showKick]="data.isHost() && s.status !== 'finished'"
             [showMakeHost]="data.isHost()"
             [showTeamMove]="!!data.moveTeam && data.isHost() && s.teams === true"
@@ -442,6 +462,7 @@ export class PlayersDialogComponent {
   protected readonly data = inject<PlayersDialogData>(DIALOG_DATA);
   protected readonly ref = inject(DialogRef);
   readonly state = this.data.state;
+  protected readonly toWinOf = linesToWinOf;
 }
 
 export interface HostPickerData {

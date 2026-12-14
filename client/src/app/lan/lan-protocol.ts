@@ -14,7 +14,7 @@ export const LAN_SEAT_PREFIX = 'lan-';
 export const LAN_NAME_MAX = 20;
 const ID_MAX = 64;
 const TEXT_MAX = 300;
-/** A board is 25 cells; anything much longer is not a board. */
+/** A board is 25 or 36 cells; anything much longer is not a board. */
 const BOARD_MAX = 64;
 
 export const GUEST_OPS = [
@@ -40,6 +40,8 @@ export interface RoomSettingsChange {
   teams: unknown;
   shuffleTeams: unknown;
   teamMove: unknown;
+  /** 5 or 6; the engine checks it. */
+  boardSize?: unknown;
 }
 
 /** A seat to take back after a dropped link: the id and the secret the host gave with it. */
@@ -91,16 +93,16 @@ function argOf(op: GuestOp, arg: unknown): unknown {
     case 'kickPlayer':
       return str(arg, ID_MAX) ?? undefined;
     case 'settings':
-      return isObject(arg)
-        ? {
-            turnSeconds: arg['turnSeconds'],
-            botSpeed: arg['botSpeed'],
-            series: arg['series'],
-            teams: arg['teams'],
-            shuffleTeams: arg['shuffleTeams'],
-            teamMove: arg['teamMove'],
-          }
-        : undefined;
+      if (!isObject(arg)) return undefined;
+      return {
+        turnSeconds: arg['turnSeconds'],
+        botSpeed: arg['botSpeed'],
+        series: arg['series'],
+        teams: arg['teams'],
+        shuffleTeams: arg['shuffleTeams'],
+        teamMove: arg['teamMove'],
+        ...(arg['boardSize'] === undefined ? {} : { boardSize: arg['boardSize'] }),
+      };
     default:
       return null;
   }

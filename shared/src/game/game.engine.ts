@@ -1,6 +1,6 @@
 import { BotLevel, LayoutHistory, PartyState, PlayerState, PublicAvatar, PublicPartyState, PublicPlayer, Role, TeammateBoard } from '../types';
 import { partyStore } from '../party/party.store';
-import { NUMBERS_MAX, NUMBERS_MIN, countCompletedLines, hasWon, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
+import { NUMBERS_MIN, boardSizeOf, boardSpec, countCompletedLines, hasWon, isFullBoard, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import {
   GUEST_BOT_NAME_ERROR,
   GUEST_CREATE_ERROR,
@@ -25,6 +25,7 @@ import {
   HINTS_LOCKED_ERROR,
   SETTINGS_HOST_ONLY_ERROR,
   SETTINGS_SETUP_ONLY_ERROR,
+  applySettingsPatch,
   describeSettingsChange,
   hintsSettingOf,
   parseSettingsPatch,
@@ -288,7 +289,7 @@ export interface YourSuggestion {
   avoid: number[];
   /** The holder's chance to win after calling `best`, 0-100; only when it is known well. */
   winPercent?: number;
-  /** With swaps on: two of the holder's own cells (0-24) to swap now, and the swaps the plan takes in all. */
+  /** With swaps on: two of the holder's own cells (row-major indexes) to swap now, and the swaps the plan takes in all. */
   swap?: { a: number; b: number; left: number };
 }
 
@@ -340,13 +341,14 @@ function timerKey(roomCode: string, userId: string) {
   return `${roomCode}:${userId}`;
 }
 
-/** An integer within the board's 1-25 range (rejects strings, fractions, NaN). */
-function isBoardNumber(n: unknown): n is number {
-  return Number.isInteger(n) && (n as number) >= NUMBERS_MIN && (n as number) <= NUMBERS_MAX;
+/** An integer on this room's board: 1-25, or 1-36 on a 6x6 board (rejects strings, fractions, NaN). */
+function isBoardNumber(party: PartyState, n: unknown): n is number {
+  return Number.isInteger(n) && (n as number) >= NUMBERS_MIN && (n as number) <= boardSpec(boardSizeOf(party.settings)).max;
 }
 
-function emptyLayout(): (number | null)[] {
-  return Array.from({ length: 25 }, () => null);
+/** A board still to arrange, sized for this room. */
+function emptyLayout(party: PartyState): (number | null)[] {
+  return Array.from({ length: boardSpec(boardSizeOf(party.settings)).cells }, () => null);
 }
 
 /**
@@ -471,7 +473,7 @@ function startBlock(party: PartyState): string | null {
 
 /** What an auto-start countdown was started for: the seats (in order) and the settings. */
 function autoStartKey(party: PartyState): string {
-  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), teamsKey(party)]);
+  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings), teamsKey(party)]);
 }
 
 /** A person (account or guest) still in the room, quit or not (quit players still watch the results). */
@@ -635,7 +637,7 @@ export const gameEngine = {
       userId,
       displayName: seatName,
       role,
-      layout: emptyLayout(),
+      layout: emptyLayout(party),
       ready: false,
       connected: true,
       disconnectedAt: null,
@@ -720,7 +722,9 @@ export const gameEngine = {
   },
 
   /**
-   * The host changes the room settings (turn limit, bot pace, series), in setup only.
+   * The host changes the room settings (turn limit, bot pace, hints, board
+   * size, series), in setup only. A new board size clears every board in the
+   * room and un-readies everyone: their boards no longer fit.
    * The series can only change between series (see party/series.ts); a new
    * choice starts a fresh series, or turns series play off.
    * `patch` comes straight from the socket: unknown values are refused with
@@ -741,12 +745,18 @@ export const gameEngine = {
     const seriesChange = rawSeries !== undefined && rawSeries !== seriesBefore;
     // The series is chosen between series only: before its first game is counted, or once it's won.
     if (seriesChange && !canChangeSeries(party.series)) throw new GameError(SERIES_LOCKED_ERROR);
-    const others = rest['turnSeconds'] !== undefined || rest['botSpeed'] !== undefined || rest['hints'] !== undefined;
+    const others = rest['turnSeconds'] !== undefined || rest['botSpeed'] !== undefined || rest['hints'] !== undefined || rest['boardSize'] !== undefined;
     const changes = others || rawSeries === undefined ? parseSettingsPatch(rest, (message) => new GameError(message)) : {};
     // A mode that forbids hints (see PartyState.hintsLocked) keeps them off.
     if (party.hintsLocked === true && changes.hints !== undefined && changes.hints !== 'off') throw new GameError(HINTS_LOCKED_ERROR);
     const before = party.settings;
-    party.settings = { ...before, ...changes };
+    party.settings = applySettingsPatch(before, changes);
+    if (boardSizeOf(before) !== boardSizeOf(party.settings)) {
+      for (const player of party.players.values()) {
+        player.layout = emptyLayout(party);
+        player.ready = false;
+      }
+    }
     if (seriesChange) party.series = newSeries(rawSeries);
     touchActivity(party, requesterUserId);
     const hostName = party.players.get(requesterUserId)?.displayName ?? 'The host';
@@ -833,13 +843,9 @@ export const gameEngine = {
     const player = this.requirePlayer(party, userId);
     if (party.status !== 'setup') throw new GameError('Board is locked once the game has started.');
     if (player.ready) throw new GameError('Un-ready before changing your board.');
-    const valid =
-      Array.isArray(layout) &&
-      layout.length === 25 &&
-      layout.every((n) => isBoardNumber(n)) &&
-      new Set(layout).size === 25;
-    if (!valid) {
-      throw new GameError('Board must contain each number 1-25 exactly once.');
+    const size = boardSizeOf(party.settings);
+    if (!isFullBoard(layout, size)) {
+      throw new GameError(`Board must contain each number 1-${boardSpec(size).max} exactly once.`);
     }
     player.layout = layout;
     touchActivity(party, userId);
@@ -851,7 +857,7 @@ export const gameEngine = {
     const player = this.requirePlayer(party, userId);
     if (party.status !== 'setup') throw new GameError('Board is locked once the game has started.');
     if (player.ready) throw new GameError('Un-ready before reshuffling.');
-    player.layout = randomFullLayout();
+    player.layout = randomFullLayout(boardSizeOf(party.settings));
     touchActivity(party, userId);
     return party;
   },
@@ -861,7 +867,7 @@ export const gameEngine = {
     const player = this.requirePlayer(party, userId);
     if (party.status !== 'setup') throw new GameError('The game has already started.');
     const filled = player.layout.filter((n) => n !== null);
-    if (filled.length !== 25) throw new GameError('Fill every cell before marking ready.');
+    if (filled.length !== boardSpec(boardSizeOf(party.settings)).cells) throw new GameError('Fill every cell before marking ready.');
     player.ready = true;
     touchActivity(party, userId);
     return party;
@@ -1041,7 +1047,7 @@ export const gameEngine = {
       }
     }
     for (const player of party.players.values()) {
-      player.layout = emptyLayout();
+      player.layout = emptyLayout(party);
       player.ready = false;
       player.linesCompleted = 0;
       player.quit = false;
@@ -1092,7 +1098,7 @@ export const gameEngine = {
     const currentTurnUserId = party.turnOrder[party.currentTurnIndex];
     if (!caller || caller.quit) throw new GameError('You are not in this game.');
     if (currentTurnUserId !== callerUserId) throw new GameError(lateCallError(party, callerUserId) ?? 'Not your turn.');
-    if (!isBoardNumber(number)) throw new GameError('Number out of range.');
+    if (!isBoardNumber(party, number)) throw new GameError('Number out of range.');
     if (party.calledNumbers.includes(number)) throw new GameError('That number was already called.');
 
     this.resolveCall(party, number, callerUserId, false);
@@ -1389,7 +1395,8 @@ export const gameEngine = {
   /**
    * Shared by a normal call and every auto-call. `byUserId` is whose turn it
    * was; `auto` marks a number the server picked for them. If the called
-   * number completes 5 lines for more than one player at once, all of them
+   * number completes the winning line count (5, or 6 on a 6x6 board) for
+   * more than one player at once, all of them
    * are recorded as co-winners rather than picking just one. Away players
    * are checked like everyone else.
    */
@@ -1554,7 +1561,7 @@ export const gameEngine = {
       finisherUserIds: [...(party.finisherUserIds ?? party.winnerUserIds)],
       serverNow: Date.now(),
       ...(party.daily ? { daily: { day: party.daily.day, number: party.daily.number, ranked: party.daily.ranked } } : {}),
-      yourLayout: you ? you.layout : emptyLayout(),
+      yourLayout: you ? you.layout : emptyLayout(party),
       ...godMode,
       ...swapLog,
       ...suggestion,
@@ -1891,7 +1898,7 @@ export const gameEngine = {
       const currentTurnUserId = currentParty.turnOrder[currentParty.currentTurnIndex];
       if (currentTurnUserId !== expectedUserId) return; // already resolved some other way
 
-      const autoNumber = pickRandomRemaining(currentParty.calledNumbers);
+      const autoNumber = pickRandomRemaining(currentParty.calledNumbers, boardSpec(boardSizeOf(currentParty.settings)).max);
       if (autoNumber !== null) {
         this.resolveCall(currentParty, autoNumber, expectedUserId, true); // reschedules the next turn's timer itself
       }

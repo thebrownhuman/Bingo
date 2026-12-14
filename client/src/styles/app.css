@@ -264,9 +264,19 @@ button{cursor:pointer}
   .letter{width:48px;height:48px;font-size:24px}
   .board{--pad:12px;--gap:8px}
 }
+/* 6x6 rooms: six columns, tighter gaps, smaller numbers, six letters (BINGO!) */
+.letters--6{grid-template-columns:repeat(6,1fr)}
+.board--6{--pad:8px;--gap:4px;--cell:calc((100% - 2 * var(--pad) - 5 * var(--gap)) / 6);grid-template-columns:repeat(6,minmax(0,1fr))}
+.board--6 .cell{font-size:21px}
+@container board (min-width:440px){
+  .board--6{--pad:10px;--gap:6px}
+  .board--6 .cell{font-size:29px}
+}
 .mini{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;padding:5px;width:120px;background:var(--paper);border:var(--bw-line) solid var(--edge);border-radius:12px}
 .mini i{aspect-ratio:1;border-radius:4px;background:var(--inset);display:grid;place-items:center;font:600 10px/1 var(--font-display);font-style:normal;color:var(--ink-2)}
 .mini i.h{background:var(--red);color:#fff;border-radius:50%}
+.mini--6{grid-template-columns:repeat(6,1fr)}
+.mini--6 i{font-size:9px}
 
 /* ---------- turn banner ---------- */
 .turn{flex:none;display:flex;align-items:center;gap:var(--s-3);padding:10px 10px 10px 14px;border-radius:18px;border:var(--bw-edge) solid var(--edge);box-shadow:var(--lift-3);background:var(--paper)}

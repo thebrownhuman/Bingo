@@ -17,7 +17,8 @@ import { ConfettiService } from '../../core/confetti.service';
 import { buildJoinLink } from '../../core/invite';
 import { REACTIONS } from '../../core/reactions';
 import { SoundService } from '../../core/sound.service';
-import { TV_LINES_TO_WIN, TvPlayer, TvState, formatTvCode, oneLineAway, tvPairLink } from '../../core/tv';
+import { TvPlayer, TvState, formatTvCode, oneLineAway, tvLinesToWin, tvPairLink } from '../../core/tv';
+import { boardSizeOf, lettersFor } from '../../core/game-rules';
 import { TEAM_IDS, TeamId } from '../../core/models';
 import { teamName } from '../../core/teams';
 import { WakeLockService } from '../../core/wake-lock.service';
@@ -25,8 +26,11 @@ import { InviteActions, QrSvg } from '../../components/room-invite/room-invite.c
 import { AvatarComponent } from '../../ui/avatar.component';
 import { TvSocketService } from './tv-socket.service';
 
-const LETTERS = ['B', 'I', 'N', 'G', 'O'];
-const NUMBERS = Array.from({ length: 25 }, (_, i) => i + 1);
+const NUMBERS: Record<number, readonly number[]> = {};
+/** 1 to 25 on a 5x5 board, 1 to 36 on 6x6. */
+function numbersFor(size: number): readonly number[] {
+  return (NUMBERS[size] ??= Array.from({ length: size * size }, (_, i) => i + 1));
+}
 /** Circumference of the timer ring (r = 45). */
 const RING = 2 * Math.PI * 45;
 
@@ -123,7 +127,7 @@ const END_MESSAGES: Record<string, string> = {
                   }
                 </div>
                 @if (lastBy(); as by) { <p class="tv-call__by">{{ by }}</p> }
-                <p class="tv-call__count">{{ s.calledNumbers.length }} of 25 called</p>
+                <p class="tv-call__count">{{ s.calledNumbers.length }} of {{ numbers().length }} called</p>
                 @if (s.status === 'in_progress' && turnRow(); as t) {
                   <div class="tv-turn js-tv-turn">
                     <svg class="tv-ring" viewBox="0 0 100 100" aria-hidden="true">
@@ -138,8 +142,8 @@ const END_MESSAGES: Record<string, string> = {
                 }
               </div>
 
-              <div class="tv-grid js-tv-grid" role="list" aria-label="Called numbers">
-                @for (n of numbers; track n) {
+              <div class="tv-grid js-tv-grid" [class.tv-grid--6]="size() === 6" role="list" aria-label="Called numbers">
+                @for (n of numbers(); track n) {
                   <span role="listitem" class="tv-cell" [class.is-called]="called().has(n)" [class.is-last]="n === last()"
                         [attr.aria-label]="n + (called().has(n) ? ' called' : '')">{{ n }}</span>
                 }
@@ -155,8 +159,8 @@ const END_MESSAGES: Record<string, string> = {
                       @else if (r.player.quit) { <span class="tv-tag">left</span> }
                       @else if (r.team) { <span class="tv-tag tv-tag--team js-tv-team" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span> }
                     </span>
-                    <span class="tv-p__lines" [attr.aria-label]="r.player.linesCompleted + ' of 5 lines'">
-                      @for (l of letters; track $index) { <span class="tv-l" [class.is-lit]="r.lit[$index]">{{ l }}</span> }
+                    <span class="tv-p__lines" [attr.aria-label]="r.player.linesCompleted + ' of ' + letters().length + ' lines'">
+                      @for (l of letters(); track $index) { <span class="tv-l" [class.is-lit]="r.lit[$index]">{{ l }}</span> }
                     </span>
                   </li>
                 }
@@ -283,8 +287,10 @@ const END_MESSAGES: Record<string, string> = {
     .tv-ring__secs{transform:rotate(90deg);transform-origin:50px 50px;dominant-baseline:central;text-anchor:middle;font-family:var(--font-display);font-weight:800;font-size:34px;fill:var(--timer-ink)}
     .tv-turn__who{font-size:calc(var(--u)*2.2);text-align:left;line-height:1.1}.tv-turn__who b{display:block}.tv-turn__who span{color:var(--ink-2);font-size:.8em}
     .tv-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:calc(var(--u)*1);width:calc(var(--u)*41)}
+    .tv-grid--6{grid-template-columns:repeat(6,1fr);gap:calc(var(--u)*.8)}
     .tv-cell{aspect-ratio:1;display:grid;place-items:center;border-radius:var(--r-lg);background:var(--paper);border:2px solid var(--line);
       font-family:var(--font-display);font-weight:800;font-size:calc(var(--u)*3.4);color:var(--ink-2);transition:background var(--dur-3),color var(--dur-3)}
+    .tv-grid--6 .tv-cell{font-size:calc(var(--u)*2.8)}
     .tv-cell.is-called{background:var(--ink);color:var(--bg);border-color:var(--edge)}
     .tv-cell.is-last{background:var(--red);color:var(--on-red);box-shadow:0 0 0 calc(var(--u)*.4) var(--mus)}
     .tv-players{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:calc(var(--u)*.8);min-width:0}
@@ -344,8 +350,10 @@ export class TvComponent implements OnInit, OnDestroy {
   private readonly confetti = inject(ConfettiService);
   private readonly confettiCanvas = viewChild<ElementRef<HTMLCanvasElement>>('confetti');
 
-  protected readonly numbers = NUMBERS;
-  protected readonly letters = LETTERS;
+  /** The room's board: 5x5 (B-I-N-G-O, 1 to 25) or 6x6 (B-I-N-G-O-!, 1 to 36). */
+  protected readonly size = computed(() => boardSizeOf(this.tv.state()?.settings));
+  protected readonly numbers = computed(() => numbersFor(this.size()));
+  protected readonly letters = computed(() => lettersFor(this.size()));
   protected readonly ring = RING;
   protected readonly format = formatTvCode;
   protected readonly soundOn = signal(false);
@@ -392,6 +400,8 @@ export class TvComponent implements OnInit, OnDestroy {
     const s = this.tv.state();
     if (!s) return [];
     const winners = new Set(s.winnerUserIds);
+    const toWin = tvLinesToWin(s);
+    const letters = this.letters();
     return s.players.map((player, seat) => ({
       player,
       seat,
@@ -399,7 +409,7 @@ export class TvComponent implements OnInit, OnDestroy {
       isWinner: winners.has(player.userId),
       oneAway: oneLineAway(s, player),
       isHost: s.adminUserId === player.userId,
-      lit: LETTERS.map((_, i) => i < Math.min(player.linesCompleted, TV_LINES_TO_WIN)),
+      lit: letters.map((_, i) => i < Math.min(player.linesCompleted, toWin)),
       team: player.team ?? null,
     }));
   });
