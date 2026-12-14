@@ -144,6 +144,9 @@ describe('GameEffectsService', () => {
     expect(roomCodeFromUrl('/rooms')).toBeNull();
     expect(roomCodeFromUrl('/offline/room/7k4p')).toBe('7K4P');
     expect(roomCodeFromUrl('/offline')).toBeNull();
+    expect(roomCodeFromUrl('/offline/join/room/7k4p')).toBe('7K4P');
+    expect(roomCodeFromUrl('/offline/join')).toBeNull();
+    expect(roomCodeFromUrl('/offline/host')).toBeNull();
   });
 
   describe('an offline game in this tab', () => {

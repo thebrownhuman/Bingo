@@ -45,6 +45,8 @@ export class LanGuestTransport implements GameTransport {
   private readonly room = signal<string | null>(null);
   private readonly pending = new Map<number, { resolve: (ack: SocketAck) => void; timer: ReturnType<typeof setTimeout> }>();
   private nextId = 1;
+  /** This phone asked to leave: the host's goodbye that follows needs no message or detour. */
+  private leaving = false;
 
   readonly state = signal<PublicPartyState | null>(null);
   readonly clockOffset = signal<number | null>(null);
@@ -96,6 +98,11 @@ export class LanGuestTransport implements GameTransport {
     this.link()?.close();
     this.settleAll(NO_LINK);
     this.farewell.set(null);
+    this.leaving = false;
+    // Seated again only once the host welcomes this link (the saved token asks for the same seat).
+    this.seat.set(null);
+    this.room.set(null);
+    this.state.set(null);
     const link = new LanLink<ToGuest, ToHost>(parseToGuest);
     link.onMessage = (msg) => this.received(link, msg);
     link.onOpen = () => link.send({ t: 'hello', name, rejoin: this.saved() });
@@ -180,8 +187,11 @@ export class LanGuestTransport implements GameTransport {
     return this.ask('quitGame');
   }
 
-  leaveParty(_roomCode: string): Promise<SocketAck> {
-    return this.ask('leaveParty');
+  async leaveParty(_roomCode: string): Promise<SocketAck> {
+    this.leaving = true;
+    const ack = await this.ask('leaveParty');
+    if (!ack.ok) this.leaving = false;
+    return ack;
   }
 
   kickPlayer(_roomCode: string, targetUserId: string): Promise<SocketAck> {
@@ -240,6 +250,11 @@ export class LanGuestTransport implements GameTransport {
     this.seat.set(null);
     this.room.set(null);
     this.state.set(null);
+    // Left on purpose: the room page is already on its way home.
+    if (reason === 'left' && this.leaving) {
+      this.leaving = false;
+      return;
+    }
     this.farewell.set({ reason, message });
     void this.router.navigateByUrl(JOIN_URL).catch(() => false);
   }

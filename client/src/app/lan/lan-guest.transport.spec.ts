@@ -158,6 +158,20 @@ describe('LanGuestTransport', () => {
     expect(navigated).toEqual(['/offline/join']);
   });
 
+  it('leaves quietly when it asked to leave: the room page goes home, not back to pairing', async () => {
+    const guest = openGuest();
+    await join(guest);
+    const room = guest.joined()!;
+    const ack = await guest.leaveParty(room);
+    expect(ack.ok).toBeTrue();
+    await until(() => guest.lan.active() === false);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(guest.farewell()).toBeNull();
+    expect(navigated).toEqual([]);
+    expect(guestStore.getItem(LAN_GUEST_KEY)).toBeNull();
+    expect(host.current()!.players.size).toBe(1);
+  });
+
   it('shows a lost link as a problem and freezes the board', async () => {
     const guest = openGuest();
     await join(guest);
