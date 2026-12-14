@@ -31,6 +31,12 @@ export interface PlayerSnapshot {
   deviceKey?: string | null;
   /** Hints taken this game (see PlayerState.hintsUsed). Written only when above 0; missing means 0. */
   hintsUsed?: number;
+  /**
+   * The public line count, from the last call (see PlayerState.linesCompleted):
+   * kept as is, since a God mode swap since that call must not show after a
+   * restart. Missing in older files: recomputed from the board.
+   */
+  linesCompleted?: number;
 }
 
 export interface RoomSnapshotBody {
@@ -90,6 +96,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       bot: p.bot ? { level: p.bot.level } : null,
       deviceKey: p.deviceKey,
       ...(p.hintsUsed ? { hintsUsed: p.hintsUsed } : {}),
+      linesCompleted: p.linesCompleted,
     })),
     turnOrder: [...party.turnOrder],
     currentTurnIndex: party.currentTurnIndex,
@@ -135,6 +142,8 @@ const ROLES: readonly Role[] = ['super_admin', 'admin', 'player'];
 const MAX_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 200;
 const MAX_PLAYERS_LIMIT = 8;
+/** Rows, columns and the two diagonals. */
+const MAX_LINES = 12;
 /** A stored device key: the first 32 hex characters of a sha256 (see `deviceKey` in guest.identity.ts). */
 const DEVICE_KEY_PATTERN = /^[0-9a-f]{32}$/;
 
@@ -170,6 +179,13 @@ function parseLayout(value: unknown, label: string): (number | null)[] {
   if (!filled.every(isBoardNumber)) fail(`${label} has a cell outside 1-25`);
   if (new Set(filled).size !== filled.length) fail(`${label} repeats a number`);
   return value as (number | null)[];
+}
+
+/** A saved public line count, or null when the file has none. */
+function savedLines(value: unknown, label: string): number | null {
+  if (value === undefined) return null;
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > MAX_LINES) fail(`${label} is invalid`);
+  return value as number;
 }
 
 function parsePlayer(value: unknown, index: number, now: number): PlayerState {
@@ -369,8 +385,12 @@ function parseBody(room: unknown, now: number): PartyState {
     if (winnerUserIds.length === 0) fail('a finished game has no winner');
   }
 
-  // Derived, so recomputed rather than trusted.
-  for (const p of players) p.linesCompleted = status === 'setup' ? 0 : countCompletedLines(p.layout, calledNumbers);
+  // The public count as of the last call: as saved (a swap since must not
+  // show), or from the board in a file from before it was saved.
+  players.forEach((p, i) => {
+    const saved = savedLines((room['players'] as Record<string, unknown>[])[i]['linesCompleted'], `players[${i}].linesCompleted`);
+    p.linesCompleted = status === 'setup' ? 0 : (saved ?? countCompletedLines(p.layout, calledNumbers));
+  });
   if (status !== 'in_progress') for (const p of players) p.away = false;
   // Hints belong to a game: a room in setup has none used.
   if (status === 'setup') for (const p of players) delete p.hintsUsed;

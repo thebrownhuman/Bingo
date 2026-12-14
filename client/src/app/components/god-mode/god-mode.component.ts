@@ -1,6 +1,7 @@
 import { CdkMenu, CdkMenuItemCheckbox, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, DestroyRef, ViewEncapsulation, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { YourSwap } from '../../core/models';
 import { SocketService } from '../../core/socket.service';
 import { IconComponent } from '../../ui/icon.component';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -10,6 +11,8 @@ import { GodModeBridge } from './god-mode.bridge';
 /** How long to wait for the server to answer a toggle or a swap. */
 export const GOD_MODE_ACK_MS = 5_000;
 const FAILED = 'That did not work. Try again.';
+
+let logIds = 0;
 
 interface Ack {
   ok?: boolean;
@@ -24,7 +27,9 @@ interface Ack {
  * server tell this player what to call (`yourSuggestion`); the room marks it
  * on the board and the menu names it ("Try 14 · 63%", the chance only when the
  * server knows it well), or, with God mode on, marks two of your cells to swap
- * ("Swap the marked pair"). It lives in the lazy game-room chunk and
+ * ("Swap the marked pair"). Once you swapped, the menu also lists your swaps
+ * this game, newest first (`yourSwapLog`, sent to you alone). A swap never
+ * wins by itself: a board it completes wins on the next call. It lives in the lazy game-room chunk and
  * its events go out through `SocketService.raw()`, so it adds nothing to the
  * initial bundle.
  */
@@ -53,6 +58,14 @@ interface Ack {
           <span class="switch"><span>Suggestions@if (suggest() && tipText(); as text) {<small class="gm-tip">{{ text }}</small>}</span>
             <input type="checkbox" role="presentation" tabindex="-1" aria-hidden="true" [checked]="suggest()" /></span>
         </button>
+        @if (swapLines().length) {
+          <div class="gm-log js-swap-log" role="group" [attr.aria-labelledby]="logId">
+            <p class="gm-log__h" [id]="logId">Your swaps</p>
+            <ol class="gm-log__list" role="list">
+              @for (line of swapLines(); track $index) {<li>{{ line }}</li>}
+            </ol>
+          </div>
+        }
       </div>
     </ng-template>
   `,
@@ -63,6 +76,10 @@ interface Ack {
     .board .cell.is-swap-pick{z-index:1;transform:translateY(-3px);box-shadow:0 0 0 4px var(--mus),var(--lift-2)}
     @media (prefers-reduced-motion:reduce){.board .cell.is-swap-pick{transform:none}}
     .gm-tip{display:block;font-size:var(--fs-xs);font-weight:500;color:var(--ink-2)}
+    .gm-log{margin-top:4px;padding:8px 12px 4px;border-top:1px solid var(--line)}
+    .gm-log__h{margin:0 0 4px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
+    .gm-log__list{margin:0;padding:0;list-style:none;max-height:9.5em;overflow-y:auto;font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
+    .gm-log__list li{padding:2px 0}
     .board .cell.is-tip{background:color-mix(in srgb,var(--mus) 16%,var(--paper))}
     .board .cell.is-swap-tip{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--mus) 70%,transparent)}
     .board .cell.is-avoid::before{content:"";position:absolute;top:9%;right:9%;width:5px;height:5px;border-radius:50%;background:var(--ink-2);opacity:.4}
@@ -80,6 +97,21 @@ export class GodModeComponent {
   readonly winPercent = input<number | null>(null);
   /** The server suggests a swap first (its two cells are marked on the board). */
   readonly swapTip = input(false);
+  /** Your swaps this game, oldest first, as the server last said. */
+  readonly swapLog = input<readonly YourSwap[]>([]);
+  /** The numbers called so far, in order: names the call each swap came after. */
+  readonly calledNumbers = input<readonly number[]>([]);
+
+  /** The swap log as the menu shows it, newest first: "14 ⇄ 22, after call 7 (31)". */
+  readonly swapLines = computed(() => {
+    const called = this.calledNumbers();
+    return this.swapLog()
+      .map(({ numbers: [x, y], afterCalls }) => {
+        const when = afterCalls === 0 ? 'before the first call' : `after call ${afterCalls}${called[afterCalls - 1] !== undefined ? ` (${called[afterCalls - 1]})` : ''}`;
+        return `${x} ⇄ ${y}, ${when}`;
+      })
+      .reverse();
+  });
 
   /** What the menu says under Suggestions, or null for nothing. */
   readonly tipText = computed(() => {
@@ -97,6 +129,7 @@ export class GodModeComponent {
 
   readonly busy = signal(false);
   private swapping = false;
+  protected readonly logId = `gm-log-${++logIds}`;
 
   protected readonly positions: ConnectedPosition[] = [
     { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 8 },

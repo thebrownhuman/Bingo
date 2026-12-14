@@ -43,7 +43,9 @@ export function setHintRunner(next: HintRunner | null): void {
 
 /**
  * The only way a hint sees a game: the asker's own board, the call log and
- * every seat's public line count. Nothing else is copied.
+ * every seat's public line count. Nothing else is copied. The counts are the
+ * stored ones, recomputed only on a call, so a God mode swap since the last
+ * call never shows here (see gameEngine.swapOwnCells).
  */
 export function hintViewOf(party: PartyState, userId: string): HintView {
   const seat = party.players.get(userId);

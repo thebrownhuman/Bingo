@@ -13,16 +13,19 @@ import { suggestionFor } from './godSuggest';
  *  - who holds it and whether it is on go only to the holder, in their own
  *    `state` (`yourGodMode`, see gameEngine.toPublicState), never in shared
  *    state, snapshots, history or logs;
- *  - a swap that doesn't win sends nothing to anyone but the holder, and the
- *    public `linesCompleted` waits for the next call (see swapOwnCells);
- *  - a swap that wins ends the game like any winning call.
+ *  - a swap sends nothing to anyone but the holder, and the public
+ *    `linesCompleted` (what other players, bots and hints see) waits for the
+ *    next call (see swapOwnCells);
+ *  - a swap never ends the game: a board it completes wins on the next call,
+ *    with that call's co-winners, so every game ends on a call;
+ *  - the holder's own state lists their swaps this game (`yourSwapLog`).
  *
  * Holders: admin-tier accounts, and player accounts an admin granted it to
  * (POST /api/admin/users/god-mode). Read from the store on every event, so a
  * revoke counts mid-game. Never guests or bots.
  *
  *   emit `party:godMode` `{ roomCode, on }`  ack `{ ok: true, on }` | `{ ok: false, error }`
- *   emit `party:swap` `{ roomCode, a, b }`   ack `{ ok: true, won }` | `{ ok: false, error }`
+ *   emit `party:swap` `{ roomCode, a, b }`   ack `{ ok: true }` | `{ ok: false, error }`
  *   emit `party:godSuggest` `{ roomCode, on }` ack `{ ok: true, on }` | `{ ok: false, error }`
  *
  * Suggestions (`party:godSuggest`) are a second switch, independent of the
@@ -177,11 +180,10 @@ export function registerGodModeHandlers({ onActiveSession, userId, isGuest, send
       ack({ ok: false, error: SWAP_RATE_ERROR });
       return;
     }
-    const won = gameEngine.swapOwnCells(seated.party, userId, payload.a, payload.b);
-    ack({ ok: true, won });
-    // A win is public like any winning call; anything else is the holder's alone.
-    if (won) gameEngine.publishStateChange(seated.party);
-    else sendOwnState(seated.party);
+    gameEngine.swapOwnCells(seated.party, userId, payload.a, payload.b);
+    ack({ ok: true });
+    // The holder's alone, win or not: the game is judged on the next call.
+    sendOwnState(seated.party);
   });
 
   onActiveSession('party:godSuggest', (payload: { roomCode?: unknown; on?: unknown }, ack) => {

@@ -73,13 +73,14 @@ const NO_LINES = (() => {
   return layout;
 })();
 
-type Ack = { ok: boolean; error?: string; roomCode?: string; on?: boolean; won?: boolean };
+type Ack = { ok: boolean; error?: string; roomCode?: string; on?: boolean };
 type State = Record<string, any> & {
   status: string;
   players: { userId: string; quit: boolean; linesCompleted: number }[];
   yourLayout: (number | null)[];
   winnerUserIds: string[];
   yourGodMode?: { on: boolean };
+  yourSwapLog?: { numbers: [number, number]; afterCalls: number }[];
   yourSuggestion?: { best: number | null; avoid: number[] };
 };
 
@@ -241,7 +242,7 @@ describe('swap power: who and when', () => {
 
     const lines = p2.latest()!.players.find((p) => p.userId === p2.userId)!.linesCompleted;
     expect(lines).toBe(4);
-    expect(await p2.emit('party:swap', { roomCode, a: 0, b: 15 })).toEqual({ ok: true, won: false });
+    expect(await p2.emit('party:swap', { roomCode, a: 0, b: 15 })).toEqual({ ok: true });
     await waitUntil(() => p2.latest()!.yourLayout[0] === 16, 'holder sees the swap');
     expect(p2.latest()!.yourLayout[15]).toBe(1);
     expect(partyStore.get(roomCode)!.players.get(p2.userId)!.layout.slice(0, 2)).toEqual([16, 2]);
@@ -435,7 +436,7 @@ describe('swap power: secret', () => {
 
     expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
     // Swap two called numbers (no line changes), then two more and back.
-    expect(await holder.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: true, won: false });
+    expect(await holder.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: true });
     expect((await holder.emit('party:swap', { roomCode, a: 5, b: 6 })).ok).toBe(true);
     expect((await holder.emit('party:swap', { roomCode, a: 5, b: 6 })).ok).toBe(true);
     await waitUntil(() => holder.latest()!.yourLayout[0] === 2, 'holder sees it');
@@ -449,17 +450,25 @@ describe('swap power: secret', () => {
     gameEngine.publishStateChange(partyStore.get(roomCode)!);
     await waitUntil(() => [...others, holder].every((c, i) => c.states.length > counts[i]), 'broadcast seen');
     others.forEach((c, i) => expect(stable(c.latest())).toEqual(before[i]));
-    const { yourLayout: layoutAfter, yourGodMode: godAfter, ...holderRest } = stable(holder.latest()) as State;
-    const { yourLayout: layoutBefore, yourGodMode: godBefore, ...holderRestBefore } = stable(holderBefore) as State;
+    const { yourLayout: layoutAfter, yourGodMode: godAfter, yourSwapLog: logAfter, ...holderRest } = stable(holder.latest()) as State;
+    const { yourLayout: layoutBefore, yourGodMode: godBefore, yourSwapLog: logBefore, ...holderRestBefore } = stable(holderBefore) as State;
     expect(holderRest).toEqual(holderRestBefore);
     expect(layoutBefore.slice(0, 2)).toEqual([1, 2]);
     expect(layoutAfter.slice(0, 2)).toEqual([2, 1]);
     expect([godBefore, godAfter]).toEqual([{ on: false }, { on: true }]);
+    // The holder's own log: the numbers and the call each swap came after.
+    expect(logBefore).toBeUndefined();
+    expect(logAfter).toEqual([
+      { numbers: [1, 2], afterCalls: CALLED.length },
+      { numbers: [6, 7], afterCalls: CALLED.length },
+      { numbers: [7, 6], afterCalls: CALLED.length },
+    ]);
 
-    // Nobody else ever saw the field, and the room snapshot carries only the swapped layout.
-    for (const c of others) expect(c.states.every((s) => !('yourGodMode' in s) && !/"\w*god\w*":/i.test(JSON.stringify(s)))).toBe(true);
+    // Nobody else ever saw the fields, and the room snapshot carries only the swapped layout.
+    for (const c of others) expect(c.states.every((s) => !('yourGodMode' in s) && !/"\w*god\w*":|swap/i.test(JSON.stringify(s)))).toBe(true);
+    for (const c of others) expect(JSON.stringify(c.heard)).not.toMatch(/swap/i);
     const snapshot = JSON.stringify(snapshotBody(partyStore.get(roomCode)!));
-    expect(snapshot).not.toMatch(/"\w*god\w*":/i);
+    expect(snapshot).not.toMatch(/"\w*god\w*":|swap/i);
     expect(snapshotBody(partyStore.get(roomCode)!).players.find((p) => p.userId === holder.userId)!.layout.slice(0, 2)).toEqual([2, 1]);
   });
 
@@ -484,23 +493,39 @@ describe('swap power: secret', () => {
 });
 
 describe('swap power: winning', () => {
-  it('a swap that completes the win ends the game normally, for everyone, with stats recorded', async () => {
+  it('a swap that completes the win ends nothing; the next call does, for everyone, with stats recorded', async () => {
     const host = await connect('host');
     const holder = await connect('p');
     powers.add(holder.userId);
     const roomCode = await partyOf(host, holder);
     await startGame(roomCode, host, [host, holder], new Map([[host, NO_LINES]]));
-    await seedCalls(roomCode, [host, holder]);
+    await seedCalls(roomCode, [host, holder], host);
     expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
 
     const hostHeard = host.heard.length;
-    expect(await holder.emit('party:swap', { roomCode, ...WIN_SWAP })).toEqual({ ok: true, won: true });
+    const hostBefore = stable(host.latest());
+    const count = holder.states.length;
+    expect(await holder.emit('party:swap', { roomCode, ...WIN_SWAP })).toEqual({ ok: true });
+    await waitUntil(() => holder.states.length > count, 'holder sees the swap');
+    await sleep(100);
+    // Nothing happened for anyone: no end, no winner, not one event to the host.
+    expect(holder.latest()!.status).toBe('in_progress');
+    expect(holder.latest()!.winnerUserIds).toEqual([]);
+    expect(holder.latest()!.players.find((p) => p.userId === holder.userId)!.linesCompleted).toBe(6);
+    expect(host.heard.slice(hostHeard)).toEqual([]);
+    expect(recordGame).not.toHaveBeenCalled();
+    gameEngine.publishStateChange(partyStore.get(roomCode)!);
+    await sleep(50);
+    expect(stable(host.latest())).toEqual(hostBefore);
+    expect(host.latest()!.players.find((p) => p.userId === holder.userId)!.linesCompleted).toBe(4);
+
+    // The host's next call (one that is no use to the host's own board) ends it.
+    expect((await host.emit('game:call', { roomCode, number: 16 })).ok).toBe(true);
     await waitUntil(() => [host, holder].every((c) => c.latest()?.status === 'finished'), 'everyone sees the end');
     for (const c of [host, holder]) expect(c.latest()!.winnerUserIds).toEqual([holder.userId]);
     expect(host.latest()!.players.find((p) => p.userId === holder.userId)!.linesCompleted).toBe(6);
     expect('yourGodMode' in holder.latest()!).toBe(false);
-    // The room hears the finished state, as after any winning call, and nothing else.
-    expect(host.heard.slice(hostHeard).map((h) => h.event)).toEqual(['state']);
+    expect('yourSwapLog' in holder.latest()!).toBe(false);
 
     expect(recordGame).toHaveBeenCalledTimes(2);
     expect(recordGame).toHaveBeenCalledWith(holder.userId, expect.objectContaining({ roomCode, won: true }));
@@ -707,7 +732,7 @@ describe('suggestions', () => {
 });
 
 describe('"How it ended": your own board history', () => {
-  it('reaches only its owner, only once the game is over, swaps included; nobody else ever hears of them', async () => {
+  it('reaches only its owner, only once the game is over, as the final board: no swaps in it, and nobody else ever hears of them', async () => {
     const host = await connect('host');
     const holder = await connect('p');
     powers.add(holder.userId);
@@ -716,18 +741,19 @@ describe('"How it ended": your own board history', () => {
     await startGame(roomCode, host, [host, holder], new Map([[host, hostBoard]]));
     await seedCalls(roomCode, [host, holder], holder);
     expect((await holder.emit('party:godMode', { roomCode, on: true })).ok).toBe(true);
-    expect(await holder.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: true, won: false });
-    expect(await holder.emit('party:swap', { roomCode, ...WIN_SWAP })).toEqual({ ok: true, won: true });
+    expect(await holder.emit('party:swap', { roomCode, a: 0, b: 1 })).toEqual({ ok: true });
+    expect(await holder.emit('party:swap', { roomCode, ...WIN_SWAP })).toEqual({ ok: true });
+    // The win counts on the next call: the holder's own.
+    expect((await holder.emit('game:call', { roomCode, number: 16 })).ok).toBe(true);
     await waitUntil(() => [host, holder].every((c) => c.latest()?.status === 'finished'), 'finished');
+    expect(holder.latest()!.winnerUserIds).toEqual([holder.userId]);
 
-    const mine = holder.latest()!.yourReplay;
-    expect(mine).toEqual({
-      initialLayout: IDENTITY,
-      moves: [
-        { a: 0, b: 1, afterCalls: CALLED.length },
-        { ...WIN_SWAP, afterCalls: CALLED.length },
-      ],
-    });
+    // The replay shows the board as it ended from the first frame: no swaps, not even for the holder.
+    const final = [...IDENTITY];
+    for (const { a, b } of [{ a: 0, b: 1 }, WIN_SWAP]) [final[a], final[b]] = [final[b], final[a]];
+    expect(holder.latest()!.yourLayout).toEqual(final);
+    expect(holder.latest()!.yourReplay).toEqual({ initialLayout: final });
+    expect(JSON.stringify(holder.latest())).not.toMatch(/swap|moves|afterCalls/i);
     expect(host.latest()!.yourReplay).toEqual({ initialLayout: hostBoard });
     // No state before the end carried it, for anyone.
     for (const c of [host, holder]) expect(c.states.filter((s) => s.status !== 'finished').every((s) => !('yourReplay' in s))).toBe(true);

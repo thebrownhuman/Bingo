@@ -9,8 +9,9 @@
  *
  * 1. Decisive moves first (instant, no search). A number that wins for the
  *    holder alone, then one that wins together with someone (a co-win). With
- *    the swap switch on, a short swap plan that wins on the spot, or swaps
- *    and then a call that wins alone (see `swapPlan`).
+ *    the swap switch on, a short swap plan that completes the board (it
+ *    wins on the next call), or swaps and then a call that wins alone (see
+ *    `swapPlan`).
  *
  * 2. How the others call (`SeatModel`): every seat's next call is a
  *    probability distribution over the numbers left, worked out from its own
