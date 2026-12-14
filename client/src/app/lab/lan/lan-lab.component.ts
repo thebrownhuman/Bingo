@@ -9,8 +9,8 @@ import { AppDialog } from '../../ui/app-dialog.service';
 import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
 import { GuestSlot, LanGuest, LanHost, LinkStatus, MAX_GUESTS, MAX_NAME, MAX_TEXT } from './lan-session';
-import { LanQr, lanQr } from './lan-qr';
-import { looksLikeSignal, measureSignal, SignalCodeError, SignalKind } from './signal-codec';
+import { LanQr, lanQr } from '../../lan/lan-qr';
+import { looksLikeSignal, measureSignal, SignalCodeError, SignalKind } from '../../lan/signal-codec';
 
 const NAME_KEY = 'bingo.lab.name';
 

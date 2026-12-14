@@ -135,6 +135,9 @@ function andList(items: string[]): string {
   // In-game layout. Lazy with this page, so it stays out of the initial bundle.
   encapsulation: ViewEncapsulation.None,
   styles: `
+    /* A hotspot game's lost link: a strip above the page, its button on the right. */
+    .room__lan{flex:none;align-items:center;margin:var(--s-2) max(var(--s-4),env(safe-area-inset-right)) 0 max(var(--s-4),env(safe-area-inset-left))}
+    .room__lan>span{flex:1}
     /* In a game nothing scrolls: the rows take what they need and the board is the
        largest square that fits what is left (container units on .game__play). */
     @media (max-height:700px){.topbar--game{height:calc(52px + env(safe-area-inset-top))}}
@@ -221,6 +224,9 @@ function andList(items: string[]): string {
           @if (!s.daily && !offline) {
             <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
           }
+          @if (lanHost()) {
+            <button type="button" class="icon-btn js-lan-phones" aria-label="Add phones" (click)="openLanPairing()"><svg icon="devices" /></button>
+          }
         } @else {
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' players'" (click)="openPlayers()">
             <svg icon="users" />{{ s.players.length }}
@@ -234,7 +240,7 @@ function andList(items: string[]): string {
           [hasQuit]="hasQuit()"
           [canAddBot]="canAddBot()"
           [tvScreens]="isHost() ? tvScreens() : 0"
-          [canInvite]="!s.daily && !offline"
+          [canInvite]="(!s.daily && !offline) || lanHost()"
           [offline]="offline"
           (invite)="openInvite()"
           (showOnTv)="openTv()"
@@ -248,6 +254,12 @@ function andList(items: string[]): string {
         />
       </header>
       @if (!offline) {<app-connection-banner [inGame]="s.status === 'in_progress' && !hasQuit()" />}
+      @if (lan?.problem(); as problem) {
+        <p class="notice notice--error room__lan js-lan-problem" role="alert">
+          <svg icon="wifi-off" /><span>{{ problem }}</span>
+          <button type="button" class="btn btn--sm js-lan-fix" (click)="openLanPairing()">{{ lan!.role === 'host' ? 'Phones' : 'Scan again' }}</button>
+        </p>
+      }
 
       @switch (s.status) {
         @case ('setup') {
@@ -521,6 +533,10 @@ export class GameRoomComponent implements OnInit {
   readonly transport = inject(GameTransport);
   /** A game played in this tab against bots: no server, so no invites, TV, reactions or hints. */
   readonly offline = this.transport.offline === true;
+  /** A hotspot game's links, on the host's phone or a guest's; null for other games. */
+  readonly lan = this.transport.lan ?? null;
+  /** This phone hosts a hotspot game: it adds phones where others invite. */
+  readonly lanHost = computed(() => this.lan?.role === 'host' && this.lan.active());
   /** Where leaving the room goes: the lobby, or the offline games page. */
   private readonly home = this.transport.homeUrl ?? '/lobby';
   /** TV mode: pair a TV, and how many show this room (see components/tv-pair). */
@@ -835,7 +851,8 @@ export class GameRoomComponent implements OnInit {
         if (!ack.ok) {
           // Shown by the lobby: this page is about to go away.
           this.flash.set(ack.error ?? 'Could not join that room.');
-          this.router.navigate([this.home]);
+          // A hotspot guest with no link (after a reload, say) pairs with the host again; its seat waits.
+          this.router.navigate([this.lan?.role === 'guest' ? this.lan.pairUrl : this.home]);
         }
       });
     }
@@ -1106,7 +1123,13 @@ export class GameRoomComponent implements OnInit {
     });
   }
 
+  /** Hotspot game: the host adds (or re-adds) phones, a guest scans the host again. */
+  openLanPairing(): void {
+    if (this.lan) void this.router.navigateByUrl(this.lan.pairUrl);
+  }
+
   openInvite(): void {
+    if (this.lanHost()) return this.openLanPairing();
     if (this.state()?.daily) return;
     this.invite.openDialog(this.dialogs, this.roomCode);
   }
@@ -1239,7 +1262,9 @@ export class GameRoomComponent implements OnInit {
   async confirmLeave(): Promise<void> {
     const ok = await this.dialogs.confirm({
       title: `Leave room ${this.roomCode}?`,
-      body: this.isHost()
+      body: this.lanHost()
+        ? 'This phone runs the game, so the room closes on every phone.'
+        : this.isHost()
         ? "You'll be removed from this party. Someone else will take over as host."
         : "You'll be removed from this party.",
       confirmLabel: 'Leave party',

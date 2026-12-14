@@ -29,13 +29,14 @@ interface Snapshot {
  * The other game sounds (number called, your turn, line, win/lose) and the
  * spoken calls are played by the game room. Created at app start (see app.config).
  *
- * An offline game (`/offline/room/:code`) has no socket: its transport hands
- * its state and your seat to `localGame`, read instead of the socket there.
+ * An offline game (`/offline/room/:code`, or a hotspot guest's
+ * `/offline/join/room/:code`) has no socket: its transport hands its state
+ * and your seat to `localGame`, read instead of the socket there.
  */
 @Injectable({ providedIn: 'root' })
 export class GameEffectsService {
   private readonly socket = inject(SocketService);
-  /** The game run in this tab, set by LocalGameTransport; read on `/offline/room/:code` only. */
+  /** The game on this tab's offline screens, set by the offline transports; read under `/offline/` only. */
   readonly localGame = signal<{ state: Signal<PublicPartyState | null>; meId: string } | null>(null);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
@@ -110,8 +111,8 @@ export class GameEffectsService {
   }
 }
 
-/** `/room/7k4p?x=1` (or `/offline/room/7k4p`) → `7K4P`; null for any other route. */
+/** `/room/7k4p?x=1` (or `/offline/room/7k4p`, `/offline/join/room/7k4p`) → `7K4P`; null for any other route. */
 export function roomCodeFromUrl(url: string): string | null {
-  const match = /^\/(?:offline\/)?room\/([^/?#]+)/.exec(url);
+  const match = /^\/(?:offline\/(?:join\/)?)?room\/([^/?#]+)/.exec(url);
   return match ? decodeURIComponent(match[1]).toUpperCase() : null;
 }

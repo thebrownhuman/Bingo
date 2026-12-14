@@ -14,8 +14,9 @@ import { LocalGameTransport, OFFLINE_STORAGE } from './local-game.transport';
 import { loadHistory, loadOfflinePlayer, OfflineGameRecord, saveOfflineName } from './offline-store';
 
 /**
- * `/offline`: start or resume a game against bots on this device, and the
- * games played here. Nothing on this page needs the network or an account.
+ * `/offline`: start or resume a game against bots on this device, host or
+ * join a game with phones nearby, and the games played here. Nothing on this
+ * page needs the network or an account.
  */
 @Component({
   selector: 'app-offline-home',
@@ -37,12 +38,12 @@ import { loadHistory, loadOfflinePlayer, OfflineGameRecord, saveOfflineName } fr
     <main class="main auth js-offline-home">
       <section class="auth__hero">
         <div class="logo" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span><span>G</span><span>O</span></div>
-        <h1 class="logo__word">Play with bots</h1>
-        <p class="logo__tag">On this device, no connection needed.</p>
+        <h1 class="logo__word">Play offline</h1>
+        <p class="logo__tag">Bots on this device, or friends on one Wi-Fi. No internet needed.</p>
       </section>
 
       @if (!online()) {
-        <p class="notice js-offline-hint" role="status"><svg icon="wifi-off" /><span>You're offline. Games with bots still work.</span></p>
+        <p class="notice js-offline-hint" role="status"><svg icon="wifi-off" /><span>You're offline. Games with bots and with phones nearby still work.</span></p>
       }
       @if (errorMessage(); as err) {
         <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
@@ -57,7 +58,7 @@ import { loadHistory, loadOfflinePlayer, OfflineGameRecord, saveOfflineName } fr
       }
 
       <form class="card auth__form" aria-labelledby="offline-h" (ngSubmit)="start()" novalidate>
-        <h2 class="card__title" id="offline-h">New game</h2>
+        <h2 class="card__title" id="offline-h">Play with bots</h2>
         <app-field label="Your name" [hint]="hint" [error]="nameError()">
           <input fieldInput name="displayName" [(ngModel)]="name" autocomplete="nickname" autocapitalize="words"
                  spellcheck="false" [attr.maxlength]="maxLength" />
@@ -67,6 +68,13 @@ import { loadHistory, loadOfflinePlayer, OfflineGameRecord, saveOfflineName } fr
         </button>
         <p class="auth__foot">Offline games stay on this device. They don't count toward your stats or the leaderboard.</p>
       </form>
+
+      <section class="card js-lan-entry" aria-labelledby="lan-h">
+        <h2 class="card__title" id="lan-h">Play with friends nearby</h2>
+        <p class="muted">Up to 8 phones on one Wi-Fi or one phone's hotspot. Nothing goes over the internet.</p>
+        <button type="button" class="btn btn--block js-lan-host" (click)="go('/offline/host')"><svg icon="devices" />Host on this phone</button>
+        <button type="button" class="btn btn--block js-lan-join" (click)="go('/offline/join')"><svg icon="qr" />Join a phone</button>
+      </section>
 
       <section class="card js-offline-history" aria-labelledby="history-h">
         <h2 class="card__title" id="history-h">Offline games</h2>
@@ -133,6 +141,10 @@ export class OfflineHomeComponent implements OnInit {
 
   back(): void {
     void this.router.navigate([this.signedIn ? '/lobby' : '/login']);
+  }
+
+  go(url: string): void {
+    void this.router.navigateByUrl(url);
   }
 
   resume(code: string): void {
