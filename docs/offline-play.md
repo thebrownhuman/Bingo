@@ -282,8 +282,9 @@ Branch `feature/offline-bots`:
   bundle does not grow.
 - **Offline in the room.** With `offline` set, the room hides what needs the
   server: invites and the QR code, reactions, the connection banner, hints
-  (the room is created with `hintsLocked`), TV, handing over host, and the
-  leaderboard and profile links. Leaving goes back to `/offline`, and the
+  (the room is created with `hintsLocked`), TV, handing over host, the
+  leaderboard and profile links, and turn alerts (the room menu never asks
+  the server for push keys). Leaving goes back to `/offline`, and the
   game-over screen says the game stays on this device.
 - **Storage** (`client/src/app/offline/offline-store.ts`). There are three
   localStorage keys:
