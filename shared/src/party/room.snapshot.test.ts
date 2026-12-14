@@ -546,3 +546,107 @@ describe('room snapshot: series', () => {
     expect(parseRoomSnapshot(file, party.roomCode).ok).toBe(false);
   });
 });
+
+describe('room snapshot: teams', () => {
+  const WINS = Array.from({ length: 25 }, (_, i) => i + 1);
+  const LOSES = (() => {
+    const blockers = new Map([[0, 22], [6, 23], [18, 24], [24, 25]]);
+    let next = 1;
+    return Array.from({ length: 25 }, (_, i) => blockers.get(i) ?? next++);
+  })();
+
+  /** Dan hosts Eve, Fay and Gus with teams on: Dan and Fay Red, Eve and Gus Blue. */
+  function teamsRoom(): PartyState {
+    const party = gameEngine.createParty('dan', 'Dan', 'admin');
+    for (const [id, name] of [['eve', 'Eve'], ['fay', 'Fay'], ['gus', 'Gus']]) gameEngine.joinParty(party.roomCode, id, name, 'player');
+    gameEngine.updateSettings(party.roomCode, 'dan', { teams: 'on' });
+    return party;
+  }
+
+  function play(party: PartyState, winner: string): void {
+    for (const p of party.players.values()) {
+      gameEngine.setLayout(party.roomCode, p.userId, p.userId === winner ? WINS : LOSES);
+      gameEngine.setReady(party.roomCode, p.userId);
+    }
+    gameEngine.startGame(party.roomCode, 'dan');
+    for (let n = 1; party.status === 'in_progress'; n++) gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+  }
+
+  type File = { room: Record<string, unknown> & { players: Record<string, unknown>[] } };
+
+  it('round-trips teams in setup, in a game and on the results screen', () => {
+    const party = teamsRoom();
+    let parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
+    expect(parsed.ok && parsed.party.teams).toBe(true);
+    expect(parsed.ok && [...parsed.party.players.values()].map((p) => p.team)).toEqual(['red', 'blue', 'red', 'blue']);
+
+    for (const p of party.players.values()) {
+      gameEngine.setLayout(party.roomCode, p.userId, p.userId === 'fay' ? WINS : LOSES);
+      gameEngine.setReady(party.roomCode, p.userId);
+    }
+    gameEngine.startGame(party.roomCode, 'dan');
+    parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.turnOrder).toEqual(party.turnOrder);
+    expect(gameEngine.toPublicState(parsed.party, 'dan').yourTeammates?.map((t) => t.userId)).toEqual(['fay']);
+
+    for (let n = 1; party.status === 'in_progress'; n++) gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+    parsed = parseRoomSnapshot(fileFor(party), party.roomCode);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.winnerUserIds).toEqual(['dan', 'fay']);
+    expect(parsed.party.finisherUserIds).toEqual(['fay']);
+    expect(gameEngine.toPublicState(parsed.party, 'eve').finisherUserIds).toEqual(['fay']);
+  });
+
+  it('writes nothing for teams when they are off, and reads an older file (no teams, no finishers) as off', () => {
+    const party = gameEngine.createParty('dan', 'Dan', 'admin');
+    gameEngine.joinParty(party.roomCode, 'eve', 'Eve', 'player');
+    const body = snapshotBody(party);
+    expect('teams' in body).toBe(false);
+    expect(body.players.some((p) => 'team' in p)).toBe(false);
+    play(party, 'dan');
+    const file = fileFor(party) as File;
+    delete file.room['finisherUserIds'];
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.party.teams).toBeUndefined();
+    const state = gameEngine.toPublicState(parsed.party, 'dan');
+    expect(state.teams).toBe(false);
+    expect(state.players.map((p) => p.team)).toEqual([null, null]);
+    // A finished game from before finishers were saved: the winners finished.
+    expect(state.finisherUserIds).toEqual(['dan']);
+  });
+
+  it('rejects teams that do not add up', () => {
+    const party = teamsRoom();
+    play(party, 'eve');
+    const bad: ((f: File) => void)[] = [
+      (f) => (f.room['teams'] = 'yes'),
+      (f) => (f.room['teams'] = false),
+      (f) => delete f.room.players[1]['team'],
+      (f) => (f.room.players[0]['team'] = 'green'),
+      (f) => {
+        delete f.room['teams'];
+      },
+      (f) => (f.room['finisherUserIds'] = ['nobody']),
+      (f) => (f.room['finisherUserIds'] = ['dan']),
+      (f) => (f.room['finisherUserIds'] = 'eve'),
+    ];
+    for (const change of bad) {
+      const file = fileFor(party) as File;
+      change(file);
+      expect(parseRoomSnapshot(file, party.roomCode).ok).toBe(false);
+    }
+    expect(parseRoomSnapshot(fileFor(party), party.roomCode).ok).toBe(true);
+  });
+
+  it('rejects finishers in a game that has not finished', () => {
+    const party = teamsRoom();
+    const file = fileFor(party) as File;
+    file.room['finisherUserIds'] = [];
+    expect(parseRoomSnapshot(file, party.roomCode).ok).toBe(false);
+  });
+});

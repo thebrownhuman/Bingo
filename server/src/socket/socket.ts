@@ -502,11 +502,22 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
 
     /**
      * Host only, in setup: changes the room settings (turn limit, bot pace,
-     * series; the series only between series). Unknown values are refused;
+     * series; the series only between series) or the teams (on/off, a
+     * shuffle, one seat moved; each on its own). Unknown values are refused;
      * everyone else hears `party:notice`.
      *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, hints?, series? }`  ack `{ ok: true }` | `{ ok: false, error }`
+     *   emit `party:settings` `{ roomCode, teams: 'on' | 'off' }` | `{ roomCode, shuffleTeams: true }` | `{ roomCode, teamMove: { userId, team } }`
      */
-    type SettingsPayload = { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown; hints?: unknown; series?: unknown };
+    type SettingsPayload = {
+      roomCode?: unknown;
+      turnSeconds?: unknown;
+      botSpeed?: unknown;
+      hints?: unknown;
+      series?: unknown;
+      teams?: unknown;
+      shuffleTeams?: unknown;
+      teamMove?: unknown;
+    };
     onActiveSession('party:settings', (payload: SettingsPayload, ack) => {
       if (refuseGuestHostAction(ack)) return;
       try {
@@ -515,6 +526,9 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
           botSpeed: payload.botSpeed,
           hints: payload.hints,
           series: payload.series,
+          teams: payload.teams,
+          shuffleTeams: payload.shuffleTeams,
+          teamMove: payload.teamMove,
         });
         ack({ ok: true });
         gameEngine.publishStateChange(party);

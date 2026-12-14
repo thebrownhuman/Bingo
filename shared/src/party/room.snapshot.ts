@@ -1,8 +1,9 @@
 import { NUMBERS_MAX, countCompletedLines } from '../game/board.util';
-import { BotInfo, CallRecord, DailyRoom, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState } from '../types';
+import { BotInfo, CallRecord, DailyRoom, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState, TeamId } from '../types';
 import { MAX_SERIES_SCORES, seriesTarget } from './series';
 import { defaultRoomSettings, isBotSpeed, isHintsSetting, isTurnSeconds } from './room.settings';
 import { isRoomCode } from './party.store';
+import { isTeamId } from './teams';
 import { MAX_KICKED_GUESTS, isGuestId } from '../guest/guest.rules';
 import { isBotId, isBotLevel } from '../bot/bot.identity';
 import { isDay } from '../daily/daily.calendar';
@@ -37,6 +38,8 @@ export interface PlayerSnapshot {
    * restart. Missing in older files: recomputed from the board.
    */
   linesCompleted?: number;
+  /** The seat's team (see PlayerState.team). Written only in a teams room; every seat has one there. */
+  team?: TeamId;
 }
 
 export interface RoomSnapshotBody {
@@ -69,6 +72,10 @@ export interface RoomSnapshotBody {
   series?: SeriesState;
   /** See PartyState.daily. Only on a daily challenge room. */
   daily?: DailyRoom;
+  /** See PartyState.teams. Written only when true; missing means off (and no seat has a team). */
+  teams?: boolean;
+  /** See PartyState.finisherUserIds. Written once a game finishes; missing means the winners. */
+  finisherUserIds?: string[];
 }
 
 export interface RoomSnapshotFile {
@@ -97,6 +104,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       deviceKey: p.deviceKey,
       ...(p.hintsUsed ? { hintsUsed: p.hintsUsed } : {}),
       linesCompleted: p.linesCompleted,
+      ...(party.teams && p.team ? { team: p.team } : {}),
     })),
     turnOrder: [...party.turnOrder],
     currentTurnIndex: party.currentTurnIndex,
@@ -122,6 +130,8 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
         }
       : {}),
     ...(party.daily ? { daily: structuredClone(party.daily) } : {}),
+    ...(party.teams ? { teams: true } : {}),
+    ...(party.finisherUserIds ? { finisherUserIds: [...party.finisherUserIds] } : {}),
   };
 }
 
@@ -337,6 +347,15 @@ function parseBody(room: unknown, now: number): PartyState {
   }
   if (room['hintsLocked'] !== undefined && typeof room['hintsLocked'] !== 'boolean') fail('hintsLocked must be a boolean');
   const series = room['series'] === undefined ? null : parseSeries(room['series']);
+  // Teams: on only when the file says so, and then every seat names its team; off, no seat may.
+  if (room['teams'] !== undefined && room['teams'] !== true) fail('teams must be true when present');
+  const teams = room['teams'] === true;
+  (room['players'] as unknown[]).forEach((raw, i) => {
+    const team = (raw as Record<string, unknown>)['team'];
+    if (!teams && team !== undefined) fail(`players[${i}].team in a room without teams`);
+    if (teams && !isTeamId(team)) fail(`players[${i}].team is missing or unknown`);
+    if (teams) players[i].team = team as TeamId;
+  });
   const lastHumanActivityAt = room['lastHumanActivityAt'] === undefined ? now : room['lastHumanActivityAt'];
   if (!isEpochMs(lastHumanActivityAt)) fail('lastHumanActivityAt is invalid');
 
@@ -362,6 +381,9 @@ function parseBody(room: unknown, now: number): PartyState {
   });
 
   const winnerUserIds = uniqueIds(room['winnerUserIds'], known, 'winnerUserIds');
+  const finisherUserIds = room['finisherUserIds'] === undefined ? undefined : uniqueIds(room['finisherUserIds'], known, 'finisherUserIds');
+  if (finisherUserIds && status !== 'finished') fail('finisherUserIds in a game that has not finished');
+  if (finisherUserIds?.some((id) => !winnerUserIds.includes(id))) fail('finisherUserIds names someone who did not win');
   if (!isEpochMs(room['createdAt'])) fail('createdAt is invalid');
   const finishedAt = room['finishedAt'];
   if (finishedAt !== null && !isEpochMs(finishedAt)) fail('finishedAt is invalid');
@@ -416,6 +438,8 @@ function parseBody(room: unknown, now: number): PartyState {
     ...(series ? { series } : {}),
     ...(room['hintsLocked'] === true ? { hintsLocked: true } : {}),
     ...(daily ? { daily } : {}),
+    ...(teams ? { teams: true } : {}),
+    ...(finisherUserIds ? { finisherUserIds } : {}),
   };
 }
 
