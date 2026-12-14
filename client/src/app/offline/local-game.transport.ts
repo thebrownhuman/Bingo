@@ -7,6 +7,7 @@ import {
   partyStore,
   PartyState,
   setGameRecorder,
+  setGodModeCheck,
   setGodSuggestProvider,
 } from '@bingo/shared';
 import { BROWSER_WINDOW } from '../core/browser-window';
@@ -89,7 +90,9 @@ export class LocalGameTransport implements GameTransport {
 
   constructor() {
     this.localPlayerId = loadOfflinePlayer(this.store).id;
-    // God mode suggestions need the server's worker and admin check: never offline.
+    // God mode is granted by the server's admin, and its suggestions need the
+    // server's worker: never offline.
+    setGodModeCheck(() => false);
     setGodSuggestProvider(null);
     // Bot games are practice, so the engine never records them. A game with
     // no bots (phase 3, LAN) records here, on this device only.

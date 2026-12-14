@@ -1,6 +1,6 @@
 import { EnvironmentInjector, createEnvironmentInjector } from '@angular/core';
 import { fakeAsync, TestBed, tick } from '@angular/core/testing';
-import { gameEngine, partyStore } from '@bingo/shared';
+import { gameEngine, partyStore, setGodModeCheck } from '@bingo/shared';
 import { BROWSER_WINDOW } from '../core/browser-window';
 import { GameEffectsService } from '../core/game-effects.service';
 import { LocalGameTransport, OFFLINE_SAVE_DEBOUNCE_MS, OFFLINE_STORAGE } from './local-game.transport';
@@ -46,6 +46,7 @@ describe('LocalGameTransport', () => {
   });
 
   afterEach(() => {
+    setGodModeCheck(() => false);
     injector?.destroy();
     for (const party of partyStore.all()) gameEngine.closeParty(party);
     gameEngine.stopAllTimers();
@@ -73,6 +74,19 @@ describe('LocalGameTransport', () => {
     expect(s.players[1].bot?.level).toBe('easy');
     expect(s.practice).toBeTrue();
     expect(partyStore.get(code)?.hintsLocked).toBeTrue();
+  });
+
+  it('never deals God mode, even if a check was left on', async () => {
+    setGodModeCheck(() => true);
+    const t = open();
+    const code = t.newGame('Ava', 'easy')['roomCode'] as string;
+    await t.setBoard(code, BOARD);
+    await t.setReady(code);
+    expect((await t.startGame(code)).ok).toBeTrue();
+    expect(t.state()!.status).toBe('in_progress');
+    expect(t.state()!.yourGodMode).toBeUndefined();
+    expect(t.state()!.yourSwapLog).toBeUndefined();
+    expect(t.state()!.yourSuggestion).toBeUndefined();
   });
 
   it('refuses an unknown bot level', () => {
