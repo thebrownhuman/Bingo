@@ -432,6 +432,12 @@ the engine to check (the protocol only adds the key when it is sent); a 6×6
 board's 36 cells are well inside the message cap of 64. Bots in the browser
 arrange and play 6×6 boards like the server's bots do.
 
+**Blind mode** works the same way: the host turns it on in setup, the offline
+transport and a guest's `settings` message pass `blind` along (the protocol's
+allowlist adds the key only when it is sent), and the engine checks it. Each
+phone already gets `toPublicState(party, itsSeat)`, so in a Blind game no phone
+receives another seat's line count (teammates' aside) until the game ends.
+
 ## 6. Platform limits
 
 | Topic | Android Chrome | iOS Safari |

@@ -90,6 +90,11 @@ not by convention.
 - **Fair inputs used.** Opponents' public `linesCompleted` (shown in the UI)
   and the call log (who called what, and whether it was an auto-call). The
   hard level's opponent model reasons only from these.
+- **Blind mode.** In a Blind game the engine sends a bot `null` for every
+  opponent's count (teammates' stay visible in Teams), exactly as it does a
+  person's browser. Hard rules nothing out on a `null` count; Lethal's board
+  sampling accepts any board short of the winning lines. Tested in
+  `shared/src/bot/bot.blind.test.ts`.
 - **Simulator.** `bot.sim.ts` follows the same rule: for each turn it builds a
   fresh `BotView` holding only that seat's board, the call log and every
   player's public line count.
@@ -127,7 +132,8 @@ Then positions are guessable and their calls show which lines they chase. So
 - likelihood of each non-auto call: "random" gives exactly 1/|uncalled|
   (by the symmetry above); patterned board B gives a softmax (beta 2) over
   "progress of the best line through it" on B, mixed with 20% uniform;
-- if the room shows their public line count, a B that disagrees is ruled out;
+- if the room shows their public line count, a B that disagrees is ruled out
+  (in Blind mode the count is `null` and rules nothing out);
 - danger(n) = sum over opponents and boards of weight x (300 per line n
   completes + 5,000 if it gives them the win). Own immediate wins still come first.
 

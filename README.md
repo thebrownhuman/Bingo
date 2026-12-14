@@ -28,6 +28,17 @@ design export the visual language was pulled from.
   did before. The daily challenge is always 5×5. A 6×6 game counts like any other for
   games, wins, streaks, head-to-head and the leaderboard; it can't take fewer than 24
   calls, so Speedster (17 or fewer) and Perfect card (16 or fewer) are only earned on 5×5.
+- **Blind mode:** in setup the host can turn Blind on in Room settings. While the game runs
+  you see your own line count but not anyone else's: other players show **?** instead of a
+  count, and nothing that would give a count away is shown or sent (rival "one line away"
+  toasts, edge effects, the TV's BINGO letters). The server enforces it: each socket's
+  `state` carries only its own seat's `linesCompleted` and every other count is `null`, and
+  bots, fair hints and the TV get the same filtered view. Called numbers stay public. In
+  Teams, teammates still see each other's boards and counts; only the other team's are
+  hidden. When the game ends everything is revealed (results, How it ended, coach). It works
+  on 5×5 and 6×6, with Teams, in a series, against offline bots and in the hotspot game, but
+  not in the daily challenge. God mode is unchanged. A Blind game counts like any other in
+  stats; its record carries `blind: true`, and recent games on the profile mark it.
 - **Host controls:** the host can kick a player (mid-game that counts as the player
   quitting) and can **End game** at any time: everyone goes back to setup with no winner
   and nothing written to anyone's game history, and the room stays open.
@@ -163,7 +174,7 @@ with the usual remove-player button). Each bot has a level:
 - **Hard** is Normal, plus an edge against predictable boards.
 
 Bots play like anyone else: they see only what any player sees (their own board, the
-calls and everyone's line counts), take 0.8–2.5 s to call, never go away and never host.
+calls and everyone's line counts, or in Blind mode only their own and their teammates'), take 0.8–2.5 s to call, never go away and never host.
 A room left with only bots closes. **Any game with a bot is practice:** nobody's history
 or stats record it. Bots stop playing when the game ends but keep their seats: **Play
 again** and **End game** bring them back to setup at the same level (one that can't get a
