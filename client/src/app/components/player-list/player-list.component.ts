@@ -401,6 +401,8 @@ export interface PlayersDialogData {
   isHost: Signal<boolean>;
   kick: (userId: string) => void;
   makeHost: (userId: string) => void;
+  /** Teams mode: the host moves someone to the other team (setup only). */
+  moveTeam?: (move: { userId: string; team: TeamId }) => void;
 }
 
 /** "Players · N" dialog from the strip (and the host's "Remove a player…"). */
@@ -420,8 +422,10 @@ export interface PlayersDialogData {
             [championIds]="s.series?.championUserIds ?? []"
             [showKick]="data.isHost() && s.status !== 'finished'"
             [showMakeHost]="data.isHost()"
+            [showTeamMove]="!!data.moveTeam && data.isHost() && s.teams === true"
             (kick)="data.kick($event)"
             (makeHost)="data.makeHost($event)"
+            (moveTeam)="data.moveTeam?.($event)"
           />
         }
         <p class="notice sm">

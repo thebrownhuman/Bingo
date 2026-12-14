@@ -376,6 +376,48 @@ describe('PlayersDialogComponent', () => {
     expect(makeHostLabels(open('in_progress', 'me').el)).toEqual([]);
   });
 
+  function openTeams(status: PartyStatus, meId: string, teams: boolean): { el: HTMLElement; moves: Array<{ userId: string; team: string }> } {
+    const moves: Array<{ userId: string; team: string }> = [];
+    const teamed = players.slice(0, 3).map((x, i) => ({ ...x, team: teams ? (i % 2 ? ('blue' as const) : ('red' as const)) : null }));
+    const data: PlayersDialogData = {
+      state: signal({ ...party(status), teams, players: teamed }),
+      meId,
+      isHost: signal(meId === 'host'),
+      kick: () => undefined,
+      makeHost: () => undefined,
+      moveTeam: (move) => moves.push(move),
+    };
+    TestBed.configureTestingModule({
+      imports: [PlayersDialogComponent],
+      providers: [
+        { provide: DIALOG_DATA, useValue: data },
+        { provide: DialogRef, useValue: { config: {}, close: () => undefined } },
+      ],
+    });
+    const fixture = TestBed.createComponent(PlayersDialogComponent);
+    fixture.detectChanges();
+    return { el: fixture.nativeElement, moves };
+  }
+
+  it('lets the host move players between teams in setup (a phone host arranging its board reaches them from the pill)', () => {
+    const { el, moves } = openTeams('setup', 'host', true);
+    const move = el.querySelector<HTMLButtonElement>('.js-team-move[aria-label="Move Maya to the Red team"]')!;
+    expect(move).not.toBeNull();
+    move.click();
+    expect(moves).toEqual([{ userId: 'me', team: 'red' }]);
+  });
+
+  it('shows no team moves with teams off, to other players, or once the game is on', () => {
+    const moveCount = (status: PartyStatus, meId: string, teams: boolean) => {
+      const n = openTeams(status, meId, teams).el.querySelectorAll('.js-team-move').length;
+      TestBed.resetTestingModule();
+      return n;
+    };
+    expect(moveCount('setup', 'host', false)).toBe(0);
+    expect(moveCount('setup', 'me', true)).toBe(0);
+    expect(moveCount('in_progress', 'host', true)).toBe(0);
+  });
+
   it('offers no removal to other players or once the game is over', () => {
     expect(removeLabels(open('setup', 'me').el)).toEqual([]);
     TestBed.resetTestingModule();

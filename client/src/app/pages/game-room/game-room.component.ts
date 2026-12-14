@@ -1204,6 +1204,7 @@ export class GameRoomComponent implements OnInit {
         this.dialogs.closeAll();
         void this.confirmMakeHost(userId);
       },
+      moveTeam: (move) => void this.moveTeam(move),
     };
     this.dialogs.open(PlayersDialogComponent, { data });
   }
