@@ -12,12 +12,13 @@ import { partyStore } from '../party/party.store';
 import { ROOM_SNAPSHOT_VERSION, parseRoomSnapshot, snapshotBody } from '../party/room.snapshot';
 import { hintViewOf } from '../hints/hints';
 import { InProcessHub } from '../bot/bot.inprocess';
+import { toTvState } from '../tv/tv.state';
 import { BOT_LEVELS, BotLevel, PartyState } from '../types';
 
 /**
  * A God mode swap never ends the game: a board it completes wins on the next
  * call, whoever makes it. Until that call, everything anyone else can see
- * (their state, a bot's view, a hint's view) still has the swapper's line
+ * (their state, a bot's view, a hint's view, a TV) still has the swapper's line
  * count from the last call. The swapper alone sees their swaps, in a log.
  */
 
@@ -187,6 +188,31 @@ describe('public line counts wait for the next call', () => {
     expect(hintViewOf(party, 'bob')).toEqual(before.bob);
     expect(hintViewOf(party, 'cat')).toEqual(before.cat);
     expect(hintViewOf(party, 'bob').players.find((p) => p.userId === HOLDER)!.linesCompleted).toBe(4);
+  });
+
+  it('a TV shows the count from the last call and nothing of the swaps, during the game and after it', () => {
+    const party = gameAt({ ann: IDENTITY, bob: NO_LINES }, 'bob');
+    const tv = () => JSON.parse(JSON.stringify({ ...toTvState(party), serverNow: 0 }));
+    const tvLines = () => toTvState(party).players.find((p) => p.userId === HOLDER)!.linesCompleted;
+    const secret = /swap|moves|afterCalls|yourLayout|replay|godMode|suggestion/i;
+    const before = tv();
+    // TVs hear of a room through the engine's state changes: a swap makes none.
+    const changed = vi.fn();
+    const stop = gameEngine.subscribe({ stateChange: changed });
+    gameEngine.swapOwnCells(party, HOLDER, 0, 1);
+    gameEngine.swapOwnCells(party, HOLDER, WIN_SWAP.a, WIN_SWAP.b);
+    stop();
+    expect(changed).not.toHaveBeenCalled();
+    expect(tv()).toEqual(before);
+    expect(tvLines()).toBe(4);
+    expect(JSON.stringify(toTvState(party))).not.toMatch(secret);
+
+    // The next call ends the game: the TV gets the count from it, and still no swaps or replay.
+    gameEngine.callNumber(party.roomCode, 'bob', 16);
+    expect(party.status).toBe('finished');
+    expect(tvLines()).toBe(countCompletedLines(party.players.get(HOLDER)!.layout, party.calledNumbers));
+    expect(tvLines()).toBe(6);
+    expect(JSON.stringify(toTvState(party))).not.toMatch(secret);
   });
 });
 

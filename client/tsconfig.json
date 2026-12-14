@@ -18,7 +18,13 @@
     "moduleResolution": "bundler",
     "importHelpers": true,
     "target": "ES2022",
-    "module": "ES2022"
+    "module": "ES2022",
+    // The game core shared with the server (../shared). Import it only from
+    // lazy chunks (offline play), so it stays out of the initial bundle.
+    "paths": {
+      "@bingo/shared": ["../shared/src/index.ts"],
+      "@bingo/shared/*": ["../shared/src/*"]
+    }
   },
   "angularCompilerOptions": {
     "enableI18nLegacyMessageIdFormat": false,

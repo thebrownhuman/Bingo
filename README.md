@@ -3,6 +3,11 @@
 Real-time multiplayer Bingo for a room full of phones — played on the LAN or over the
 internet at `https://<your-domain>/bingo/`. Angular 21 client (`client/`),
 Node/Express/Socket.IO server (`server/`), one JSON file per user in a Docker volume.
+The game core (engine, rooms, snapshots, practice bots) lives in `shared/`, so the
+browser can run it too (offline play; see `docs/offline-play.md`). It has no package
+of its own: the server and the client compile it, the server's vitest runs its tests,
+and `npx tsc -p shared` checks it imports nothing from Node or the DOM. Both Docker
+images build from the repo root so they can see it.
 See `.planning/specs/` for the design. `stitch_bingo_party_mobile_app/` holds the Stitch
 design export the visual language was pulled from.
 

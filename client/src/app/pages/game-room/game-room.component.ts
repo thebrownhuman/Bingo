@@ -43,6 +43,8 @@ import { RoomMenuComponent } from '../../components/room-menu/room-menu.componen
 import { AutoStartComponent } from '../../components/auto-start/auto-start.component';
 import { RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
 import { ReactionsComponent } from '../../components/reactions/reactions.component';
+import { TvHostService } from '../../components/tv-pair/tv-host.service';
+import { openTvPairDialog } from '../../components/tv-pair/tv-pair-dialog.component';
 import { SeriesChipComponent } from '../../components/series/series.component';
 import { InviteOnlineComponent } from '../../components/invite-online/invite-online.component';
 import { GodModeBridge } from '../../components/god-mode/god-mode.bridge';
@@ -234,8 +236,10 @@ function andList(items: string[]): string {
           [rules]="settingsSummary()"
           [hasQuit]="hasQuit()"
           [canAddBot]="canAddBot()"
+          [tvScreens]="isHost() ? tvScreens() : 0"
           [canInvite]="!s.daily"
           (invite)="openInvite()"
+          (showOnTv)="openTv()"
           (addBot)="addBot()"
           (removePlayer)="openPlayers()"
           (endGame)="confirmEndGame()"
@@ -515,6 +519,9 @@ export class GameRoomComponent implements OnInit {
   protected readonly invite = inject(InviteActions);
   readonly auth = inject(AuthService);
   readonly socket = inject(SocketService);
+  /** TV mode: pair a TV, and how many show this room (see components/tv-pair). */
+  private readonly tvHost = inject(TvHostService);
+  readonly tvScreens = computed(() => (this.state()?.roomCode ? this.tvHost.screens(this.state()!.roomCode) : 0));
 
   /** This room's turn limit (the default when an older server sends no settings). */
   readonly turnSeconds = computed(() => roomSettingsOf(this.state()).turnSeconds);
@@ -738,6 +745,7 @@ export class GameRoomComponent implements OnInit {
   private yourTurnSoundTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
+    this.watchTv();
     inject(DestroyRef).onDestroy(() => {
       this.stopTick();
       if (this.yourTurnSoundTimer) clearTimeout(this.yourTurnSoundTimer);
@@ -1095,6 +1103,37 @@ export class GameRoomComponent implements OnInit {
   openInvite(): void {
     if (this.state()?.daily) return;
     this.invite.openDialog(this.dialogs, this.roomCode);
+  }
+
+  openTv(): void {
+    openTvPairDialog(this.dialogs, this.roomCode);
+  }
+
+  /** TV count for the host's chip, and a TV code from a scanned pair link (`/tv/pair/CODE`). */
+  private watchTv(): void {
+    let asked: string | null = null;
+    effect(() => {
+      const s = this.state();
+      const host = this.isHost();
+      const code = this.tvHost.pendingCode();
+      if (!s || s.roomCode !== this.roomCode) return;
+      untracked(() => {
+        if (host && asked !== s.roomCode) {
+          asked = s.roomCode;
+          void this.tvHost.refresh(s.roomCode);
+        }
+        if (!code) return;
+        this.tvHost.pendingCode.set(null);
+        if (!host) {
+          this.toasts.warn('Only the host can show the room on a TV', { icon: 'devices' });
+          return;
+        }
+        void this.tvHost.pair(s.roomCode, code).then((ack) => {
+          if (ack.ok) this.toasts.success('Showing on TV', { icon: 'devices' });
+          else this.toasts.warn("Couldn't show the room on the TV", { icon: 'devices', detail: ack.error });
+        });
+      });
+    });
   }
 
   openCalls(): void {

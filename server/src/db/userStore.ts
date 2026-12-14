@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { DATA_DIR } from '../dataDir';
 import { AvatarChoice, BotLevel, GameRecord, PublicAvatar, RecentResult, User, isAdminTier } from '../types';
 import { isValidUsername } from './username';
 import { PHOTO_TOKEN, isAvatarColor, isAvatarEmoji, publicAvatar } from '../profile/avatar';
@@ -10,7 +11,7 @@ import { applyRecord, applySeries, emptyTotals, normalizeBotRecord, normalizeTot
 // process mid-request (that restart race was silently corrupting the old
 // single shared users.json file — accounts were vanishing).
 // BINGO_PLAYERS_DIR overrides it (tests point it at a temp dir).
-const PLAYERS_DIR = process.env.BINGO_PLAYERS_DIR || path.join(__dirname, '..', '..', 'data', 'players');
+const PLAYERS_DIR = process.env.BINGO_PLAYERS_DIR || path.join(DATA_DIR, 'players');
 
 /**
  * Newest games kept in each player's `games` list. Without a cap every game

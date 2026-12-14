@@ -2,7 +2,7 @@
 # End-to-end test of scripts/reset-password.sh on a throwaway local Docker stack
 # (DEPLOY_HOST=local). Never touches the live host.
 #
-# The stack: the real server image, built from server/; the real client nginx config
+# The stack: the real server image, built from server/Dockerfile; the real client nginx config
 # (client/nginx) on nginx:1.27-alpine instead of the full Angular build; a fresh volume
 # with three seeded players. The script drives reset-password.sh the way the owner
 # would, typed input coming on stdin, and checks the result through the real API.
@@ -51,7 +51,8 @@ trap cleanup EXIT
 # ------------------------------------------------------------------ stack ----
 
 echo "== building the server image ($PROJECT-server)"
-docker build -q -t "$PROJECT-server" "$(native "$ROOT/server")" >/dev/null
+# From the repo root, like docker-compose.yml: the image also needs shared/.
+docker build -q -t "$PROJECT-server" -f "$(native "$ROOT/server/Dockerfile")" "$(native "$ROOT")" >/dev/null
 
 mkdir -p "$WORK/app/nginx/snippets" "$WORK/tmp" "$WORK/backups"
 cp "$ROOT/client/nginx/default.conf" "$WORK/app/nginx/default.conf"

@@ -27,6 +27,9 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
+      # The shared game core (../shared) on its own: no Node or DOM types, so
+      # anything that wouldn't run in both the server and the browser fails here.
+      - run: npx tsc -p ../shared
       - run: npm test
 
   client:

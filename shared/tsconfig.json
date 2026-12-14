@@ -1,0 +1,25 @@
+{
+  // Checks the shared engine (`npx tsc -p shared`). No DOM and no Node types:
+  // the only runtime globals it may use are declared in env.d.ts, so any new
+  // Node or browser call fails here. The flags match the strictest consumer
+  // (the client), and lib matches the oldest one (the server, ES2020).
+  // The server and the client compile these files with their own tsconfig.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2020"],
+    "types": [],
+    "noEmit": true,
+    "strict": true,
+    "isolatedModules": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["env.d.ts", "src"],
+  // Tests import vitest and run under the server's vitest (server/vitest.config.ts).
+  "exclude": ["src/**/*.test.ts"]
+}

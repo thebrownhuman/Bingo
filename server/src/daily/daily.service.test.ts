@@ -330,3 +330,22 @@ describe('the board and streaks', () => {
     expect(dailyStatus(null).nextAt).toBe(Date.parse('2026-12-13T18:30:00Z'));
   });
 });
+
+describe('a daily room on a server with a daily secret', () => {
+  afterEach(() => {
+    delete process.env.BINGO_DAILY_SECRET;
+  });
+
+  // The bots run in the shared engine, which can't read the environment: the
+  // server plugs its secret in (game/engine.ports.ts).
+  it("gives the bots the boards of the secret's plan", async () => {
+    process.env.BINGO_DAILY_SECRET = 'test-daily-secret';
+    const party = startDaily(account());
+    await tick(200);
+    const plan = dailyPlan(DAY, 'test-daily-secret');
+    expect(plan.bots.map((b) => b.layout)).not.toEqual(dailyPlan(DAY).bots.map((b) => b.layout));
+    for (const seat of party.daily!.bots) {
+      expect(party.players.get(seat.userId)!.layout).toEqual(plan.bots.find((b) => b.seat === seat.seat)!.layout);
+    }
+  });
+});

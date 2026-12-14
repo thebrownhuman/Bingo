@@ -1,5 +1,6 @@
 import { promises as fsp } from 'fs';
 import path from 'path';
+import { DATA_DIR } from '../dataDir';
 import { PartyState } from '../types';
 import { isRoomCode } from './party.store';
 import { parseRoomSnapshot, ROOM_SNAPSHOT_VERSION, snapshotBody } from './room.snapshot';
@@ -24,7 +25,7 @@ export const ROOM_KEEPALIVE_REWRITE_MS = 10 * 60_000;
 
 /** Where room snapshots go: BINGO_ROOMS_DIR, or `data/rooms` next to `data/players` (the `bingo-data` volume in Docker). */
 export function roomsDirFromEnv(env: NodeJS.ProcessEnv = process.env): string {
-  return env.BINGO_ROOMS_DIR || path.join(__dirname, '..', '..', 'data', 'rooms');
+  return env.BINGO_ROOMS_DIR || path.join(DATA_DIR, 'rooms');
 }
 
 export interface RoomPersistenceOptions {
