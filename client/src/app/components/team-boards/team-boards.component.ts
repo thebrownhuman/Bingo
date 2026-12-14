@@ -1,6 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, Signal, computed, inject } from '@angular/core';
-import { LINES_TO_WIN } from '../../core/game-rules';
+import { boardSizeOf, linesToWinFor } from '../../core/game-rules';
 import { PublicPartyState, TeamId } from '../../core/models';
 import { teamName, teamOf } from '../../core/teams';
 import { AvatarComponent } from '../../ui/avatar.component';
@@ -19,11 +19,13 @@ export interface TeamBoardView {
   seat: number;
   avatar: PublicPartyState['players'][number]['avatar'];
   lines: number;
+  /** Lines that win this room's board (5, or 6 on 6x6). */
+  toWin: number;
   quit: boolean;
-  /** Board width in cells (5 today). */
+  /** Board width in cells: 5, or 6 on a 6x6 board. */
   size: number;
   cells: { n: number | null; hit: boolean }[];
-  /** "Ann's board: 3 of 5 lines. Marked: 4, 9 and 17." */
+  /** "Ann's board: 3 of 5 lines. Marked: 4, 9, 17." */
   label: string;
 }
 
@@ -35,13 +37,14 @@ export interface TeamBoardView {
 export function teamBoardViews(state: PublicPartyState | null, meId: string | null): TeamBoardView[] {
   if (!state?.yourTeammates?.length) return [];
   const called = new Set(state.calledNumbers);
+  const toWin = linesToWinFor(boardSizeOf(state.settings));
   return state.yourTeammates.flatMap((b) => {
     const seat = state.players.findIndex((p) => p.userId === b.userId);
     const p = state.players[seat];
     if (!p || p.userId === meId) return [];
-    const lines = Math.min(p.linesCompleted, LINES_TO_WIN);
+    const lines = Math.min(p.linesCompleted, toWin);
     const marked = b.layout.filter((n): n is number => n !== null && called.has(n)).sort((x, y) => x - y);
-    const label = `${p.displayName}'s board: ${lines} of ${LINES_TO_WIN} lines. ${marked.length ? `Marked: ${marked.join(', ')}.` : 'Nothing marked yet.'}`;
+    const label = `${p.displayName}'s board: ${lines} of ${toWin} lines. ${marked.length ? `Marked: ${marked.join(', ')}.` : 'Nothing marked yet.'}`;
     return [
       {
         userId: p.userId,
@@ -49,6 +52,7 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
         seat,
         avatar: p.avatar,
         lines,
+        toWin,
         quit: p.quit,
         size: Math.max(1, Math.round(Math.sqrt(b.layout.length))),
         cells: b.layout.map((n) => ({ n, hit: n !== null && called.has(n) })),
@@ -72,7 +76,7 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
                 <div class="tb__who">
                   <app-avatar size="sm" [name]="b.name" [seat]="b.seat" [avatar]="b.avatar" [away]="b.quit" />
                   <b class="tb__name">{{ b.name }}</b>
-                  <span class="tb__lines js-team-lines">{{ b.quit ? 'Quit · ' : '' }}{{ b.lines }} of {{ linesToWin }} lines</span>
+                  <span class="tb__lines js-team-lines">{{ b.quit ? 'Quit · ' : '' }}{{ b.lines }} of {{ b.toWin }} lines</span>
                 </div>
                 <div class="tb__board" role="img" [attr.aria-label]="b.label" [style.--n]="b.size">
                   @for (c of b.cells; track $index) {<i [class.h]="c.hit">{{ c.n }}</i>}
@@ -106,7 +110,7 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
 export class TeamBoardsComponent {
   protected readonly data = inject<TeamBoardsData>(DIALOG_DATA);
   protected readonly ref = inject(DialogRef);
-  protected readonly linesToWin = LINES_TO_WIN;
+
 
   readonly boards = computed(() => teamBoardViews(this.data.state(), this.data.meId));
   readonly heading = computed(() => {

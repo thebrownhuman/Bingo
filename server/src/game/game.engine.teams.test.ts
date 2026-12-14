@@ -483,3 +483,64 @@ describe('teams: who sees which boards', () => {
     expect(boardAtLastCall(ann, 0)).toEqual(start0);
   });
 });
+
+describe('teams on a 6x6 board', () => {
+  const ID36 = Array.from({ length: 36 }, (_, i) => i + 1);
+  /** 31..36 down the main diagonal, 1..30 everywhere else in order: calling 1..30 completes no row or column. */
+  const DIAG36 = (() => {
+    const out: number[] = [];
+    let next = 1;
+    for (let cell = 0; cell < 36; cell++) out.push(cell % 7 === 0 ? 31 + cell / 7 : next++);
+    return out;
+  })();
+
+  /** A 2 v 2 on 6x6 (Ann and Cat Red, Bob and Dan Blue); Ann's board wins on call 31, the rest never by then. */
+  function sixGame(): PartyState {
+    const party = twoVsTwo();
+    gameEngine.updateSettings(party.roomCode, 'ann', { boardSize: 6 });
+    for (const p of party.players.values()) {
+      gameEngine.setLayout(party.roomCode, p.userId, p.userId === 'ann' ? [...ID36] : p.userId === 'bob' ? [...DIAG36].reverse() : [...DIAG36]);
+      gameEngine.setReady(party.roomCode, p.userId);
+    }
+    gameEngine.startGame(party.roomCode, 'ann');
+    return party;
+  }
+
+  it('the board size and teams are set apart: changing one keeps the other', () => {
+    const party = twoVsTwo();
+    gameEngine.updateSettings(party.roomCode, 'ann', { boardSize: 6 });
+    expect([teamOf(party, 'ann'), teamOf(party, 'bob'), teamOf(party, 'cat'), teamOf(party, 'dan')]).toEqual(['red', 'blue', 'red', 'blue']);
+    gameEngine.updateSettings(party.roomCode, 'ann', { teams: 'off' });
+    gameEngine.updateSettings(party.roomCode, 'ann', { teams: 'on' });
+    expect(party.settings.boardSize).toBe(6);
+    expect(() => gameEngine.updateSettings(party.roomCode, 'ann', { teams: 'off', boardSize: 5 })).toThrow(TEAMS_MIXED_ERROR);
+  });
+
+  it('teammates see the 36-cell board; opponents never get it', () => {
+    const party = sixGame();
+    call(party, 1);
+    const ann = gameEngine.toPublicState(party, 'cat').yourTeammates!;
+    expect(ann).toEqual([{ userId: 'ann', layout: ID36 }]);
+    expect(JSON.stringify(gameEngine.toPublicState(party, 'bob'))).not.toContain(JSON.stringify(ID36));
+  });
+
+  it('five lines are not enough; the sixth wins for the whole team', () => {
+    const party = sixGame();
+    for (let n = 1; n <= 30; n++) call(party, n);
+    expect(party.players.get('ann')!.linesCompleted).toBe(5);
+    expect(party.status).toBe('in_progress');
+    call(party, 31);
+    expect(party.status).toBe('finished');
+    expect([...party.winnerUserIds].sort()).toEqual(['ann', 'cat']);
+    expect(party.finisherUserIds).toEqual(['ann']);
+  });
+
+  it('a God mode swap on a 6x6 board stays hidden from the teammate until the next call', () => {
+    const party = sixGame();
+    call(party, 1);
+    gameEngine.swapOwnCells(party, 'ann', 0, 35);
+    expect(gameEngine.toPublicState(party, 'cat').yourTeammates).toEqual([{ userId: 'ann', layout: ID36 }]);
+    call(party, 2);
+    expect(gameEngine.toPublicState(party, 'cat').yourTeammates).toEqual([{ userId: 'ann', layout: party.players.get('ann')!.layout }]);
+  });
+});

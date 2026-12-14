@@ -708,6 +708,28 @@ describe('room snapshot: teams', () => {
     expect(party.players.get('dan')!.layout).toEqual(saved.players.get('dan')!.layout);
   });
 
+  it('a 6x6 teams game: a swap since the last call stays hidden across a restart', () => {
+    const party0 = teamsRoom();
+    gameEngine.updateSettings(party0.roomCode, 'dan', { boardSize: 6 });
+    const six = Array.from({ length: 36 }, (_, i) => i + 1);
+    for (const p of party0.players.values()) {
+      gameEngine.setLayout(party0.roomCode, p.userId, p.userId === 'eve' ? [...six].reverse() : [...six]);
+      gameEngine.setReady(party0.roomCode, p.userId);
+    }
+    gameEngine.startGame(party0.roomCode, 'dan');
+    for (let n = 1; n <= 2; n++) gameEngine.callNumber(party0.roomCode, party0.turnOrder[party0.currentTurnIndex], n);
+    gameEngine.swapOwnCells(party0, 'dan', 0, 35);
+    gameEngine.swapOwnCells(party0, 'dan', 30, 5);
+    expect(snapshotBody(party0).players[0].pendingSwaps).toEqual([
+      { a: 0, b: 35, afterCalls: 2 },
+      { a: 5, b: 30, afterCalls: 2 },
+    ]);
+    const swapped = [...party0.players.get('dan')!.layout];
+    const party = restarted(party0);
+    expect(teammateBoard(party, 'fay')).toEqual([{ userId: 'dan', layout: six }]);
+    expect(party.players.get('dan')!.layout).toEqual(swapped);
+  });
+
   it('a swap made before the first call stays hidden across a restart too', () => {
     const saved = teamsGame(0);
     const atStart = [...saved.players.get('fay')!.layout];

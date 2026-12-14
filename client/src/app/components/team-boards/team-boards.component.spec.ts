@@ -54,6 +54,15 @@ describe('teamBoardViews', () => {
     expect(cat.seat).toBe(2);
   });
 
+  it('a 6x6 room: six cells a row and six lines to win', () => {
+    const six = (start: number) => Array.from({ length: 36 }, (_, i) => start + i);
+    const s = state({ settings: { turnSeconds: 30, botSpeed: 'normal', hints: 'off', boardSize: 6 }, yourLayout: six(1), yourTeammates: [{ userId: 'cat', layout: six(1) }] });
+    const [cat] = teamBoardViews(s, 'ann');
+    expect(cat.size).toBe(6);
+    expect(cat.cells.length).toBe(36);
+    expect(cat.label).toBe("CAT's board: 2 of 6 lines. Marked: 1, 3, 7.");
+  });
+
   it('shows nothing without boards from the server', () => {
     expect(teamBoardViews(null, 'ann')).toEqual([]);
     expect(teamBoardViews(state({ yourTeammates: undefined }), 'ann')).toEqual([]);
@@ -92,6 +101,14 @@ describe('TeamBoardsComponent', () => {
     expect(slides[0].querySelector('.js-team-lines')!.textContent!.trim()).toBe('2 of 5 lines');
     expect(slides[1].querySelector('.js-team-lines')!.textContent!.trim()).toBe('Quit · 0 of 5 lines');
     expect(el.querySelector('.tb__swipe')).not.toBeNull();
+  });
+
+  it('a 6x6 room shows 36 cells and "of 6 lines"', () => {
+    const six = Array.from({ length: 36 }, (_, i) => i + 1);
+    const { el } = open(state({ settings: { turnSeconds: 30, botSpeed: 'normal', hints: 'off', boardSize: 6 }, yourLayout: six, yourTeammates: [{ userId: 'cat', layout: six }] }));
+    const slide = el.querySelector('.js-team-board')!;
+    expect(slide.querySelectorAll('.tb__board i').length).toBe(36);
+    expect(slide.querySelector('.js-team-lines')!.textContent!.trim()).toBe('2 of 6 lines');
   });
 
   it('follows each new call while open', () => {

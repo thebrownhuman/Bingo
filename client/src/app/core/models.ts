@@ -217,7 +217,7 @@ export interface PublicPartyState {
    */
   teams?: boolean;
   /**
-   * Who completed five lines. Outside teams it equals `winnerUserIds`; in a
+   * Who completed the winning lines (5, or 6 on 6x6). Outside teams it equals `winnerUserIds`; in a
    * teams game the winners are the finishers' whole teams. Empty when a team
    * won because the other one left. Missing from older servers.
    */

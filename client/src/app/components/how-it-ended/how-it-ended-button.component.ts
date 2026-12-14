@@ -25,7 +25,7 @@ export class HowItEndedButtonComponent {
   readonly players = input.required<PublicPlayer[]>();
   readonly calls = input<CallRecord[]>([]);
   readonly winnerUserIds = input<string[]>([]);
-  /** Who completed five lines (teams: the finishing teammates); null means the winners. */
+  /** Who completed the winning lines (5, or 6 on 6x6) (teams: the finishing teammates); null means the winners. */
   readonly finisherUserIds = input<string[] | null>(null);
   readonly meId = input<string | null>(null);
   /** My own board's history (sent to me alone once the game is over); null from an older server. */
