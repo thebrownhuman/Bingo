@@ -26,6 +26,8 @@ export interface ProfileRecentGame {
   winners: string[] | null;
   /** Only on a 6x6 game (6 lines win); absent means 5x5. */
   boardSize?: 6;
+  /** Only on a Blind mode game. */
+  blind?: true;
 }
 
 export interface ProfileRival {

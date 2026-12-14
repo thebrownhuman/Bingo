@@ -199,6 +199,33 @@ describe('GameRoomComponent', () => {
     });
   });
 
+  describe('Blind mode', () => {
+    const settings = { turnSeconds: 30 as const, botSpeed: 'normal' as const, blind: true as const };
+
+    it('badges the header in setup and in the game, and only in a Blind room', () => {
+      render(state({ settings }));
+      expect(el.querySelector('.js-blind-badge')!.textContent!.trim()).toBe('Blind');
+      expect(el.querySelector('.js-blind-badge')!.getAttribute('aria-label')).toContain("Nobody sees anyone else's lines");
+      update(playing({ settings, players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin', linesCompleted: null }), p({ userId: 'me', displayName: 'Ben', linesCompleted: 1 })] }));
+      expect(el.querySelector('.js-blind-badge')).not.toBeNull();
+      update(playing());
+      expect(el.querySelector('.js-blind-badge')).toBeNull();
+    });
+
+    it('shows a hidden rival as "?" and my own count as usual', () => {
+      render(playing({ settings, players: [p({ userId: 'maya', displayName: 'Maya', role: 'admin', linesCompleted: null }), p({ userId: 'me', displayName: 'Ben', linesCompleted: 0 })] }));
+      expect(el.querySelectorAll('.js-lines-hidden').length).toBeGreaterThan(0);
+      expect(text('.board-head__lines')).toBe('0 of 5 lines');
+    });
+
+    it('offers the Blind row in settings, but not in a daily', () => {
+      render(state({ settings }));
+      expect(el.querySelectorAll('.js-blind, .js-blind-ro').length).toBeGreaterThan(0);
+      render(state({ settings: { turnSeconds: 30, botSpeed: 'normal' }, daily: { day: '2026-12-15', number: 1, ranked: true } }));
+      expect(el.querySelectorAll('.js-blind, .js-blind-ro').length).toBe(0);
+    });
+  });
+
   describe('setup', () => {
     it('joins the room when it has no state for it yet', () => {
       render(null);

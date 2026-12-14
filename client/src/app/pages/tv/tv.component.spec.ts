@@ -138,6 +138,37 @@ describe('TvComponent', () => {
     expect(el.querySelectorAll('.js-tv-players .tv-l.is-lit').length).toBe(5);
   });
 
+  it('hides every count in a Blind game until it ends, then shows them', async () => {
+    tv.state.set(
+      room({
+        settings: { turnSeconds: 30, botSpeed: 'normal', blind: true },
+        calledNumbers: [3],
+        calls: [{ number: 3, byUserId: 'maya', auto: false, at: 1 }],
+        players: [player('maya', { linesCompleted: null }), player('ben', { linesCompleted: null })],
+      }),
+    );
+    await settle();
+    expect(text('.js-tv-last')).toBe('3');
+    expect(text('.js-tv-blind')).toBe('Blind mode · lines show at the end');
+    expect(el.querySelectorAll('.js-tv-lines-hidden').length).toBe(2);
+    expect(el.querySelector('.js-tv-lines-hidden')!.getAttribute('aria-label')).toBe('Lines hidden until the end');
+    expect(el.querySelectorAll('.js-tv-players .tv-l.is-lit').length).toBe(0);
+    expect(el.querySelectorAll('.js-tv-near').length).toBe(0);
+
+    tv.state.set(
+      room({
+        status: 'finished',
+        settings: { turnSeconds: 30, botSpeed: 'normal', blind: true },
+        currentTurnUserId: null,
+        winnerUserIds: ['maya'],
+        players: [player('maya', { linesCompleted: 5 }), player('ben', { linesCompleted: 3 })],
+      }),
+    );
+    await settle();
+    expect(el.querySelector('.js-tv-blind')).toBeNull();
+    expect(el.querySelectorAll('.js-tv-lines-hidden').length).toBe(0);
+  });
+
   it('celebrates co-winners', async () => {
     tv.state.set(room({ status: 'finished', currentTurnUserId: null, winnerUserIds: ['maya', 'ben'], calledNumbers: [1, 2, 3] }));
     await settle();

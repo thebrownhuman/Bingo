@@ -41,6 +41,15 @@ describe('LAN game messages', () => {
         op: 'settings',
         arg: { turnSeconds: undefined, botSpeed: undefined, series: undefined, teams: undefined, shuffleTeams: undefined, teamMove: undefined, boardSize: 6 },
       });
+      // So does Blind mode, whatever it holds: the engine refuses anything but a boolean.
+      for (const blind of [true, false, 'yes']) {
+        expect(parseToHost({ t: 'do', id: 7, op: 'settings', arg: { blind } })).toEqual({
+          t: 'do',
+          id: 7,
+          op: 'settings',
+          arg: { turnSeconds: undefined, botSpeed: undefined, series: undefined, teams: undefined, shuffleTeams: undefined, teamMove: undefined, blind },
+        });
+      }
     });
 
     it('drops actions a guest may never send, or with a bad argument', () => {

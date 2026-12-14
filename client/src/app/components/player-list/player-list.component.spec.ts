@@ -14,6 +14,7 @@ import {
   pipsFor,
   playerRows,
   stripLabel,
+  linesLabel,
 } from './player-list.component';
 
 const p = (over: Partial<PublicPlayer>): PublicPlayer => ({
@@ -84,6 +85,19 @@ describe('playerRows / gameStatus / stripLabel', () => {
     });
     expect(botRow.bot).toBe('Hard bot');
     expect(stripLabel(botRow)).toBe('Bot 1, hard bot. Online. 0 of 5 lines.');
+  });
+
+  it('keeps a hidden count (Blind mode) as null and says so instead of a number', () => {
+    const blind = playerRows([p({ userId: 'me', displayName: 'Maya', linesCompleted: 2 }), p({ userId: 'rival', displayName: 'Rin', linesCompleted: null })], {
+      meId: 'me',
+      adminUserId: 'host',
+      currentTurnUserId: null,
+      status: 'in_progress',
+    });
+    expect(blind.map((r) => r.lines)).toEqual([2, null]);
+    expect(linesLabel(blind[1])).toBe('Lines hidden until the end');
+    expect(stripLabel(blind[1])).toBe('Rin. Online. Lines hidden until the end.');
+    expect(stripLabel(blind[0])).toBe('Maya (you). Online. 2 of 5 lines.');
   });
 
   it('marks nobody as on turn outside a game', () => {
@@ -175,6 +189,21 @@ describe('PlayerListComponent', () => {
     expect(rowText(3)).toContain('turns auto-called');
     expect(rowText(4)).toContain('Quit · watching');
     expect(el.querySelectorAll('.prow')[0].querySelector('[aria-label="2 of 5 lines"]')).not.toBeNull();
+  });
+
+  it('shows "?" with dimmed pips for a count Blind mode hides, and the real pips for mine', () => {
+    setup({ status: 'in_progress', currentTurnUserId: 'host' }, [
+      p({ userId: 'host', displayName: 'Alex', role: 'admin', linesCompleted: null }),
+      p({ userId: 'me', displayName: 'Maya', linesCompleted: 3 }),
+    ]);
+    const [rival, mine] = Array.from(el.querySelectorAll<HTMLElement>('.prow'));
+    expect(rival.querySelector('.js-lines-hidden')!.getAttribute('aria-label')).toBe('Lines hidden until the end');
+    expect(rival.querySelector('.pips__q')!.textContent).toBe('?');
+    expect(rival.querySelector('.pips--hidden')).not.toBeNull();
+    expect(rival.querySelectorAll('.pips i.on').length).toBe(0);
+    expect(mine.querySelector('.js-lines-hidden, .pips__q, .pips--hidden')).toBeNull();
+    expect(mine.querySelector('[aria-label="3 of 5 lines"]')).not.toBeNull();
+    expect(mine.querySelectorAll('.pips i.on').length).toBe(3);
   });
 
   it('offers kick only when allowed, never on me or a quit player', () => {
@@ -280,6 +309,19 @@ describe('PlayersStripComponent', () => {
     fixture.componentInstance.open.subscribe(() => opened++);
     buttons[0].click();
     expect(opened).toBe(1);
+  });
+
+  it('shows "? of 5" in the strip for a hidden count', () => {
+    const fixture = TestBed.createComponent(PlayersStripComponent);
+    fixture.componentRef.setInput('players', [p({ userId: 'me', displayName: 'Maya', linesCompleted: 1 }), p({ userId: 'rival', displayName: 'Rin', linesCompleted: null })]);
+    fixture.componentRef.setInput('meId', 'me');
+    fixture.detectChanges();
+    const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button.pl');
+    expect(buttons[1].querySelector('.pl__s')!.textContent).toContain('? of 5');
+    expect(buttons[1].querySelector('.pl__s')!.classList).toContain('js-lines-hidden');
+    expect(buttons[1].getAttribute('aria-label')).toBe('Rin. Online. Lines hidden until the end.');
+    expect(buttons[0].querySelector('.pl__s')!.textContent).toContain('1 of 5');
+    expect(buttons[0].querySelector('.js-lines-hidden')).toBeNull();
   });
 
   it('marks the rows of rivals one line from winning', () => {

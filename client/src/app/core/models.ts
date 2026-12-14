@@ -44,6 +44,11 @@ export interface RoomSettings {
   hints?: HintsSetting;
   /** Left out for 5x5 (the default and every older room); 6 for a 6x6 board. */
   boardSize?: BoardSize;
+  /**
+   * Blind mode: while the game runs you see only your own line count (and
+   * your teammates'); everyone's shows at the end. Left out when off.
+   */
+  blind?: true;
 }
 export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };
 
@@ -95,7 +100,8 @@ export interface PublicPlayer {
   connected: boolean;
   /** Grace ran out mid-game: still playing, the server auto-calls their turns. Always implies `connected: false`. */
   away: boolean;
-  linesCompleted: number;
+  /** Null while a Blind game hides this player's count from you (anyone but you and your teammates). */
+  linesCompleted: number | null;
   quit: boolean;
   /** Joined through an invite link without an account. Never host; nothing saved. Missing from older servers. */
   guest?: boolean;

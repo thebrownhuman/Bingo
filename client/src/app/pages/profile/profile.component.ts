@@ -184,7 +184,7 @@ export function percent(rate: number): string {
                   <span class="pf__gm" aria-hidden="true">{{ g.won ? (g.coWin ? '🤝' : '🏆') : g.quit ? '🚪' : '🎲' }}</span>
                   <span class="pf__gt">
                     <b>{{ result(g) }}</b>
-                    <small>{{ g.opponents.length ? 'vs ' + g.opponents.join(', ') : 'Solo' }}</small>
+                    <small>{{ g.opponents.length ? 'vs ' + g.opponents.join(', ') : 'Solo' }}@if (g.blind) {<span class="js-game-blind"> · Blind</span>}</small>
                   </span>
                   <span class="pf__gd sm muted">{{ when(g.playedAt) }}</span>
                 </li>

@@ -21,7 +21,8 @@ export interface PlayerRow {
   isTurn: boolean;
   presence: Presence;
   quit: boolean;
-  lines: number;
+  /** Completed lines, or null when a Blind game hides them from me (shown as "?"). */
+  lines: number | null;
   /** Lines that win this room's board (5, or 6 on 6x6). */
   toWin: number;
   /** Teams mode: Red or Blue; null outside teams. */
@@ -55,7 +56,7 @@ export function playerRows(
     isTurn: inGame && !p.quit && p.userId === opts.currentTurnUserId,
     presence: presenceOf(p),
     quit: p.quit,
-    lines: Math.min(p.linesCompleted, toWin),
+    lines: p.linesCompleted === null ? null : Math.min(p.linesCompleted, toWin),
     toWin,
     team: p.team ?? null,
   }));
@@ -72,7 +73,12 @@ export function gameStatus(r: PlayerRow): string {
 export function stripLabel(r: PlayerRow): string {
   const who = r.isMe ? `${r.player.displayName} (you)` : r.player.displayName;
   const team = r.team ? `, ${teamName(r.team)} team` : '';
-  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}${team}. ${gameStatus(r)}. ${r.lines} of ${r.toWin} lines.`;
+  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}${team}. ${gameStatus(r)}. ${linesLabel(r)}.`;
+}
+
+/** "3 of 5 lines", or "Lines hidden until the end" in a Blind game. */
+export function linesLabel(r: Pick<PlayerRow, 'lines' | 'toWin'>): string {
+  return r.lines === null ? 'Lines hidden until the end' : `${r.lines} of ${r.toWin} lines`;
 }
 
 /**
@@ -152,8 +158,9 @@ export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | 
               <span class="chip prow__state">Arranging</span>
             }
           } @else {
-            <span class="row pips-wrap" [attr.aria-label]="r.lines + ' of ' + r.toWin + ' lines'">
-              <span class="pips" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < r.lines"></i>}</span>
+            <span class="row pips-wrap" [class.js-lines-hidden]="r.lines === null" [attr.aria-label]="linesLabel(r)">
+              @if (r.lines === null) {<b class="pips__q" aria-hidden="true">?</b>}
+              <span class="pips" [class.pips--hidden]="r.lines === null" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < (r.lines ?? 0)"></i>}</span>
             </span>
           }
           @if (showTeamMove() && inSetup() && r.team; as t) {
@@ -255,6 +262,7 @@ export class PlayerListComponent {
   readonly showTeamMove = input(false);
   readonly moveTeam = output<{ userId: string; team: TeamId }>();
   readonly pips = pipsFor;
+  protected readonly linesLabel = linesLabel;
   protected readonly hostBlock = hostBlock;
   protected readonly teamLabel = teamName;
   protected readonly other = otherTeam;
@@ -319,8 +327,8 @@ export class PlayerListComponent {
             />
             <span class="pl__t">
               <span class="pl__n">@if (r.team) {<i class="pl__dot" [attr.data-team]="r.team" aria-hidden="true"></i>}{{ r.isMe ? 'You' : r.player.displayName }}</span>
-              <span class="pl__s">{{ status(r) }} · {{ r.lines }} of {{ r.toWin }}</span>
-              <span class="pips" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < r.lines"></i>}</span>
+              <span class="pl__s" [class.js-lines-hidden]="r.lines === null">{{ status(r) }} · {{ r.lines ?? '?' }} of {{ r.toWin }}</span>
+              <span class="pips" [class.pips--hidden]="r.lines === null" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < (r.lines ?? 0)"></i>}</span>
               @if (r.quit) {
                 <span class="chip">Quit</span>
               } @else if (r.presence === 'away') {

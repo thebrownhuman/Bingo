@@ -51,20 +51,25 @@ export function boardSizeDetail(size: BoardSize): string {
 
 /**
  * One line for the game screen: "30 s turns", plus the bot pace when bots play ("15 s turns · Fast bots").
- * A 6x6 room leads with its board: "6×6 · 6 lines to win · 30 s turns".
+ * A 6x6 room leads with its board: "6×6 · 6 lines to win · 30 s turns". A Blind room says so first.
  */
 export function roomSettingsSummary(settings: RoomSettings, withBots: boolean): string {
   const size = boardSizeOf(settings);
+  const blind = settings.blind === true ? 'Blind · ' : '';
   const board = size === 6 ? `${boardSizeLabel(size)} · ${size} lines to win · ` : '';
-  const turns = `${board}${settings.turnSeconds} s turns`;
+  const turns = `${blind}${board}${settings.turnSeconds} s turns`;
   return withBots ? `${turns} · ${botSpeedLabel(settings.botSpeed)} bots` : turns;
 }
+
+const BLIND_OPTIONS = ['off', 'on'] as const;
+/** What Blind mode does, under its buttons and on the read-only row. */
+export const BLIND_NOTE = "Nobody sees anyone else's lines until the game ends. Teammates still see each other's.";
 
 let nextId = 0;
 
 /**
  * The "Room settings" card on the setup screen. The host picks the board size, turn limit,
- * bot speed, hints, series and teams with segmented buttons; everyone else reads them. The server
+ * bot speed, hints, series, teams and Blind mode with segmented buttons; everyone else reads them. The server
  * pushes the new state to everyone, so nothing changes here until it does.
  */
 @Component({
@@ -146,6 +151,18 @@ let nextId = 0;
           @if (teams()) {<p class="sm muted">Red v Blue: the first teammate to finish wins for the team, and partners see each other's boards.</p>}
         </div>
         }
+        @if (showBlind()) {
+        <div class="rs__field">
+          <span class="rs__label" [id]="id + '-blind'">Blind</span>
+          <div class="seg" role="group" [attr.aria-labelledby]="id + '-blind'">
+            @for (o of blindOptions; track o) {
+              <button type="button" class="js-blind" [attr.data-blind]="o" [attr.aria-pressed]="blindNow() === o"
+                      [disabled]="pending()" (click)="pick({ blind: o === 'on' })">{{ o === 'on' ? 'On' : 'Off' }}</button>
+            }
+          </div>
+          @if (blindNow() === 'on') {<p class="sm muted js-blind-note">{{ blindNote }}</p>}
+        </div>
+        }
         <p class="sm muted">When time runs out, we call a number for that player.</p>
       } @else {
         <dl class="rs__list">
@@ -155,6 +172,7 @@ let nextId = 0;
           @if (showHints()) {<div><dt>Hints</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>}
           <div><dt>Series</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
           @if (showTeams()) {<div><dt>Teams</dt><dd class="js-teams-ro">{{ teams() ? 'Red v Blue' : 'Off' }}</dd></div>}
+          @if (showBlind()) {<div><dt>Blind</dt><dd class="js-blind-ro" [title]="blindNote">{{ blindNow() === 'on' ? 'On' : 'Off' }}</dd></div>}
         </dl>
       }
     </section>
@@ -194,6 +212,8 @@ export class RoomSettingsComponent {
   readonly teams = input(false);
   /** False in a room that never has teams (a daily challenge): the Teams row isn't shown at all. */
   readonly showTeams = input(true);
+  /** False in a room that never plays Blind (a daily challenge): the Blind row isn't shown at all. */
+  readonly showBlind = input(true);
 
   protected readonly id = `rs-${nextId++}`;
   protected readonly turnOptions = TURN_SECONDS_OPTIONS;
@@ -215,12 +235,23 @@ export class RoomSettingsComponent {
   protected readonly seriesLabelOf = seriesSettingLabel;
   protected readonly teamsOptions = TEAMS_SETTINGS;
   protected readonly teamsNow = computed<TeamsSetting>(() => (this.teams() ? 'on' : 'off'));
+  protected readonly blindOptions = BLIND_OPTIONS;
+  protected readonly blindNow = computed<'on' | 'off'>(() => (this.current().blind === true ? 'on' : 'off'));
+  protected readonly blindNote = BLIND_NOTE;
 
   protected seriesShort(setting: SeriesSetting): string {
     return setting === 'off' ? 'Off' : setting === 'bo3' ? 'Bo3' : 'Bo5';
   }
 
-  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; hints?: HintsSetting; series?: SeriesSetting; boardSize?: BoardSize; teams?: TeamsSetting }): Promise<void> {
+  async pick(patch: {
+    turnSeconds?: TurnSeconds;
+    botSpeed?: BotSpeed;
+    hints?: HintsSetting;
+    series?: SeriesSetting;
+    boardSize?: BoardSize;
+    teams?: TeamsSetting;
+    blind?: boolean;
+  }): Promise<void> {
     const now = this.current();
     const unchanged =
       (patch.boardSize ?? this.boardNow()) === this.boardNow() &&
@@ -228,7 +259,8 @@ export class RoomSettingsComponent {
       (patch.botSpeed ?? now.botSpeed) === now.botSpeed &&
       (patch.hints ?? this.hintsNow()) === this.hintsNow() &&
       (patch.series ?? this.seriesNow()) === this.seriesNow() &&
-      (patch.teams ?? this.teamsNow()) === this.teamsNow();
+      (patch.teams ?? this.teamsNow()) === this.teamsNow() &&
+      (patch.blind ?? this.blindNow() === 'on') === (this.blindNow() === 'on');
     if (unchanged || this.pending()) return;
     await this.send(patch);
   }

@@ -42,7 +42,7 @@ describe('RoomSettingsComponent', () => {
     expect(pressed('.js-turn')).toEqual(['60 s']);
     expect(pressed('.js-bots')).toEqual(['Relaxed']);
     const groups = Array.from(el.querySelectorAll('[role="group"]'));
-    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Board', 'Turn time', 'Bot speed', 'Hints', 'Series', 'Teams']);
+    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Board', 'Turn time', 'Bot speed', 'Hints', 'Series', 'Teams', 'Blind']);
     expect(buttons('.js-hints').map((b) => b.textContent!.trim())).toEqual(['Off', '3 per game', 'Unlimited']);
     expect(pressed('.js-hints')).toEqual(['Off']);
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
@@ -139,6 +139,51 @@ describe('RoomSettingsComponent', () => {
         fixture.detectChanges();
         el = fixture.nativeElement;
         expect(el.querySelectorAll('.js-board, .js-board-ro').length).withContext(`canEdit ${canEdit}`).toBe(0);
+      }
+    });
+  });
+
+  describe('Blind mode', () => {
+    it('offers Off and On, Off pressed with no note when the room has no flag', () => {
+      render({ turnSeconds: 30, botSpeed: 'normal' }, true);
+      expect(buttons('.js-blind').map((b) => b.textContent!.trim())).toEqual(['Off', 'On']);
+      expect(pressed('.js-blind')).toEqual(['Off']);
+      expect(el.querySelector('.js-blind-note')).toBeNull();
+    });
+
+    it('sends blind: true, and blind: false to turn it off; never resends the current value', () => {
+      render({ turnSeconds: 30, botSpeed: 'normal' }, true);
+      buttons('.js-blind')[0].click();
+      expect(socket.emitWithAck).not.toHaveBeenCalled();
+      buttons('.js-blind')[1].click();
+      expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', blind: true });
+      socket.emitWithAck.calls.reset();
+      render({ turnSeconds: 30, botSpeed: 'normal', blind: true }, true);
+      expect(pressed('.js-blind')).toEqual(['On']);
+      expect(el.querySelector('.js-blind-note')!.textContent).toContain("Nobody sees anyone else's lines until the game ends.");
+      buttons('.js-blind')[1].click();
+      expect(socket.emitWithAck).not.toHaveBeenCalled();
+      buttons('.js-blind')[0].click();
+      expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', blind: false });
+    });
+
+    it('tells everyone else whether it is on', () => {
+      render({ turnSeconds: 30, botSpeed: 'normal', blind: true }, false);
+      expect(el.querySelector('.js-blind-ro')!.textContent!.trim()).toBe('On');
+      render({ turnSeconds: 30, botSpeed: 'normal' }, false);
+      expect(el.querySelector('.js-blind-ro')!.textContent!.trim()).toBe('Off');
+    });
+
+    it('is left out of a daily challenge', () => {
+      for (const canEdit of [true, false]) {
+        fixture = TestBed.createComponent(RoomSettingsComponent);
+        fixture.componentRef.setInput('roomCode', 'ABCD');
+        fixture.componentRef.setInput('settings', { turnSeconds: 30, botSpeed: 'normal' });
+        fixture.componentRef.setInput('canEdit', canEdit);
+        fixture.componentRef.setInput('showBlind', false);
+        fixture.detectChanges();
+        el = fixture.nativeElement;
+        expect(el.querySelectorAll('.js-blind, .js-blind-ro').length).withContext(`canEdit ${canEdit}`).toBe(0);
       }
     });
   });
@@ -297,5 +342,7 @@ describe('room settings helpers', () => {
     expect(roomSettingsSummary({ turnSeconds: 90, botSpeed: 'relaxed' }, true)).toBe('90 s turns · Relaxed bots');
     expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'normal', boardSize: 5 }, false)).toBe('30 s turns');
     expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'fast', boardSize: 6 }, true)).toBe('6×6 · 6 lines to win · 30 s turns · Fast bots');
+    expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'normal', blind: true }, false)).toBe('Blind · 30 s turns');
+    expect(roomSettingsSummary({ turnSeconds: 15, botSpeed: 'fast', boardSize: 6, blind: true }, true)).toBe('Blind · 6×6 · 6 lines to win · 15 s turns · Fast bots');
   });
 });

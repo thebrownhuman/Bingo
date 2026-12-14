@@ -41,6 +41,8 @@ interface SeatRow {
   isWinner: boolean;
   oneAway: boolean;
   isHost: boolean;
+  /** Blind mode, game still running: nobody's count reaches the TV. */
+  hidden: boolean;
   lit: boolean[];
   team: TeamId | null;
 }
@@ -128,6 +130,7 @@ const END_MESSAGES: Record<string, string> = {
                 </div>
                 @if (lastBy(); as by) { <p class="tv-call__by">{{ by }}</p> }
                 <p class="tv-call__count">{{ s.calledNumbers.length }} of {{ numbers().length }} called</p>
+                @if (s.settings.blind && s.status === 'in_progress') { <p class="tv-call__count js-tv-blind">Blind mode · lines show at the end</p> }
                 @if (s.status === 'in_progress' && turnRow(); as t) {
                   <div class="tv-turn js-tv-turn">
                     <svg class="tv-ring" viewBox="0 0 100 100" aria-hidden="true">
@@ -159,7 +162,8 @@ const END_MESSAGES: Record<string, string> = {
                       @else if (r.player.quit) { <span class="tv-tag">left</span> }
                       @else if (r.team) { <span class="tv-tag tv-tag--team js-tv-team" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span> }
                     </span>
-                    <span class="tv-p__lines" [attr.aria-label]="r.player.linesCompleted + ' of ' + letters().length + ' lines'">
+                    <span class="tv-p__lines" [class.tv-p__lines--hidden]="r.hidden" [class.js-tv-lines-hidden]="r.hidden"
+                          [attr.aria-label]="r.hidden ? 'Lines hidden until the end' : r.player.linesCompleted + ' of ' + letters().length + ' lines'">
                       @for (l of letters(); track $index) { <span class="tv-l" [class.is-lit]="r.lit[$index]">{{ l }}</span> }
                     </span>
                   </li>
@@ -305,6 +309,7 @@ const END_MESSAGES: Record<string, string> = {
     .tv-l{width:calc(var(--u)*2.2);height:calc(var(--u)*2.2);display:grid;place-items:center;border-radius:var(--r-sm);background:var(--inset);
       color:var(--line);font-weight:900;font-size:calc(var(--u)*1.3)}
     .tv-l.is-lit{background:var(--red);color:var(--on-red)}
+    .tv-p__lines--hidden .tv-l{opacity:.4}
 
     /* win */
     .tv-win{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*1.4);
@@ -409,7 +414,9 @@ export class TvComponent implements OnInit, OnDestroy {
       isWinner: winners.has(player.userId),
       oneAway: oneLineAway(s, player),
       isHost: s.adminUserId === player.userId,
-      lit: letters.map((_, i) => i < Math.min(player.linesCompleted, toWin)),
+      // Null in a Blind game until it ends: every letter stays dark.
+      hidden: player.linesCompleted === null,
+      lit: letters.map((_, i) => i < Math.min(player.linesCompleted ?? 0, toWin)),
       team: player.team ?? null,
     }));
   });

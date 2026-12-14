@@ -20,7 +20,8 @@ export interface TvPlayer {
   ready: boolean;
   connected: boolean;
   away: boolean;
-  linesCompleted: number;
+  /** Null while a Blind game runs: the TV shows nobody's count until the end. */
+  linesCompleted: number | null;
   quit: boolean;
   guest: boolean;
   bot: { level: string } | null;
