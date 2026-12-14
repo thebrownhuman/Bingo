@@ -392,12 +392,12 @@ export class LobbyComponent implements OnInit {
     this.router.navigate(['/room', ack['roomCode']]);
   }
 
-  /** A room of your own with one bot, at the level you pick. Nothing is recorded. */
   /** Bots on this device, no server: for no signal, or just to play alone. */
   playOffline(): void {
     void this.router.navigate(['/offline']);
   }
 
+  /** A room of your own with one bot, at the level you pick. Nothing is recorded. */
   async practice(): Promise<void> {
     if (this.busy() || this.inParty()) return;
     const { pickBotLevel } = await import('../../components/bot-level/bot-level-dialog.component');
