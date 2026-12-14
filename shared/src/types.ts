@@ -39,6 +39,8 @@ export interface GameRecord {
   quit?: boolean;
   /** Set only for a 6x6 game; absent means 5x5 (every record from before 6x6 existed). */
   boardSize?: 6;
+  /** Set only for a Blind game (line counts hidden until the end); absent means a normal game. */
+  blind?: true;
 }
 
 /** The emoji avatar every account and guest can pick; `color` is a key of AVATAR_COLORS (see profile/avatar.ts). */
@@ -174,6 +176,14 @@ export interface RoomSettings {
    * did before board sizes existed. Read it with `boardSizeOf`.
    */
   boardSize?: BoardSize;
+  /**
+   * Blind mode: while the game runs, each player sees only their own line
+   * count (and their teammates' in a teams game); everyone's shows at the
+   * end. Left out when off (the default), so a normal room's settings,
+   * public state and snapshot look exactly as they did before Blind mode
+   * existed. See party/blind.ts.
+   */
+  blind?: true;
 }
 
 /** Today's behaviour: a 30 s turn limit, the normal bot pace and no hints (practice rooms start at 'three'). */
@@ -466,7 +476,12 @@ export interface PublicPlayer {
   connected: boolean;
   /** Grace ran out mid-game: still playing, turns auto-called. See the contract on PublicPartyState. */
   away: boolean;
-  linesCompleted: number;
+  /**
+   * Completed lines. Null while a Blind game runs and this viewer may not
+   * see this player's count (anyone but themselves and their teammates).
+   * See the contract on PublicPartyState.
+   */
+  linesCompleted: number | null;
   quit: boolean;
   /** Playing on a guest pass, not an account: clients show a "Guest" tag. */
   guest: boolean;
@@ -575,7 +590,7 @@ export interface PublicSeries {
  * Room settings (`settings`): the turn limit (15, 30, 60 or 90 s) and the
  * practice bot pace ('relaxed', 'normal', 'fast'). Only the host changes
  * them, only in setup:
- *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, boardSize? }`  ack `{ ok: true }` | `{ ok: false, error }`
+ *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, boardSize?, blind? }`  ack `{ ok: true }` | `{ ok: false, error }`
  * Unknown values are refused. Everyone else in the room hears `party:notice`.
  * They stay for Play again and End game. Away players keep the short
  * auto-call delay whatever the limit.
@@ -620,6 +635,17 @@ export interface PublicSeries {
  * state carries `yourTeammates`: their teammates' boards as of the last
  * call (a God mode swap since the last call stays hidden, like the public
  * line counts). Never an opponent's board, never to a bot.
+ *
+ * Blind mode (`settings.blind: true`, left out when off): the host turns it
+ * on or off in setup like the other settings, `party:settings`
+ * `{ roomCode, blind: true | false }`. Not in a daily challenge. While a
+ * Blind game is in progress each player's state carries only their own
+ * `linesCompleted` (and their teammates' in a teams game); every other
+ * player's is null. A TV sees none. Nothing else that would give a count
+ * away is sent either: bots and hints work from the same hidden view.
+ * Called numbers stay public. Once the game is finished every count shows
+ * (results, How it ended). Bots and God mode: unchanged rules (a God mode
+ * holder's suggestions still read every board).
  *
  * Hints (`settings.hints`): 'off', 'three' (HINTS_PER_GAME per player per
  * game) or 'unlimited'. The host sets it with `party:settings` `{ roomCode, hints }`

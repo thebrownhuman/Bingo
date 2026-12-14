@@ -2,7 +2,9 @@
  * The `lethal` bot level: the strongest fair caller we could build. Pure
  * functions, no engine imports, no I/O, randomness only through the
  * injected `Rng`. It reads exactly the `BotView` the other levels get: its
- * own board, the called numbers, the call log and public line counts.
+ * own board, the called numbers, the call log and public line counts
+ * (none in a Blind game: then only what any player knows, that nobody has
+ * won yet).
  *
  * Why it looks like this (measured with `npm run bot:bench` and offline
  * experiments, not just theory):
@@ -348,7 +350,8 @@ function markCell(g: Geo, marks: Int8Array, done: number, cell: number): number 
 
 interface Seat {
   userId: string;
-  linesCompleted: number;
+  /** Their public line count; null in a Blind game, where the sampled boards can't be checked against it. */
+  linesCompleted: number | null;
   label: LabelModel;
   /** Posterior weight per patterned board, if any. */
   patterns: readonly number[] | undefined;
@@ -577,7 +580,8 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
             pos[call.number] = cell;
             done = markCell(g, startMarks, done, cell);
           }
-          if (done === seat.linesCompleted) break;
+          // A Blind game hides their count: all we know is they haven't won yet.
+          if (seat.linesCompleted === null ? done < g.linesToWin : done === seat.linesCompleted) break;
         }
         let nFree = 0;
         for (let c = 0; c < CELLS; c++) if (!taken[c]) free[nFree++] = c;

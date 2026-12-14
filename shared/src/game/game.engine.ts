@@ -1,5 +1,6 @@
 import { BotLevel, LayoutHistory, PartyState, PlayerState, PublicAvatar, PublicPartyState, PublicPlayer, Role, TeammateBoard } from '../types';
 import { partyStore } from '../party/party.store';
+import { isBlind, linesSeenBy } from '../party/blind';
 import { NUMBERS_MIN, boardSizeOf, boardSpec, countCompletedLines, hasWon, isFullBoard, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import {
   GUEST_BOT_NAME_ERROR,
@@ -473,7 +474,7 @@ function startBlock(party: PartyState): string | null {
 
 /** What an auto-start countdown was started for: the seats (in order) and the settings. */
 function autoStartKey(party: PartyState): string {
-  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings), teamsKey(party)]);
+  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings), teamsKey(party), isBlind(party.settings)]);
 }
 
 /** A person (account or guest) still in the room, quit or not (quit players still watch the results). */
@@ -723,7 +724,7 @@ export const gameEngine = {
 
   /**
    * The host changes the room settings (turn limit, bot pace, hints, board
-   * size, series), in setup only. A new board size clears every board in the
+   * size, Blind mode, series), in setup only. A new board size clears every board in the
    * room and un-readies everyone: their boards no longer fit.
    * The series can only change between series (see party/series.ts); a new
    * choice starts a fresh series, or turns series play off.
@@ -745,7 +746,7 @@ export const gameEngine = {
     const seriesChange = rawSeries !== undefined && rawSeries !== seriesBefore;
     // The series is chosen between series only: before its first game is counted, or once it's won.
     if (seriesChange && !canChangeSeries(party.series)) throw new GameError(SERIES_LOCKED_ERROR);
-    const others = rest['turnSeconds'] !== undefined || rest['botSpeed'] !== undefined || rest['hints'] !== undefined || rest['boardSize'] !== undefined;
+    const others = rest['turnSeconds'] !== undefined || rest['botSpeed'] !== undefined || rest['hints'] !== undefined || rest['boardSize'] !== undefined || rest['blind'] !== undefined;
     const changes = others || rawSeries === undefined ? parseSettingsPatch(rest, (message) => new GameError(message)) : {};
     // A mode that forbids hints (see PartyState.hintsLocked) keeps them off.
     if (party.hintsLocked === true && changes.hints !== undefined && changes.hints !== 'off') throw new GameError(HINTS_LOCKED_ERROR);
@@ -1507,8 +1508,10 @@ export const gameEngine = {
       connected: p.connected,
       away: p.away,
       // Your own count straight from your board, so a swap shows at once to
-      // you alone; it is the stored count in any game without one.
-      linesCompleted: inGame && p.userId === forUserId ? countCompletedLines(p.layout, party.calledNumbers) : p.linesCompleted,
+      // you alone; it is the stored count in any game without one. In a
+      // Blind game anyone else's is null unless you may see it (a teammate's;
+      // see party/blind.ts).
+      linesCompleted: inGame && p.userId === forUserId ? countCompletedLines(p.layout, party.calledNumbers) : linesSeenBy(party, forUserId, p),
       quit: p.quit,
       guest: isGuestSeat(p),
       bot: p.bot ? { level: p.bot.level } : null,

@@ -1,5 +1,6 @@
 import { BotLevel, GameRecord, PartyState, PlayerState, PublicAvatar } from '../types';
 import { boardSizeOf, countCompletedLines } from '../game/board.util';
+import { isBlind } from '../party/blind';
 import { userStore } from '../db/userStore';
 import { isGuestId } from '../guest/guest.identity';
 import { isBotId } from '../bot/bot.identity';
@@ -79,6 +80,7 @@ export function buildRecord(party: PartyState, player: PlayerState, won: boolean
   };
   if (quit) record.quit = true;
   if (boardSizeOf(party.settings) === 6) record.boardSize = 6;
+  if (isBlind(party.settings)) record.blind = true;
   return record;
 }
 

@@ -132,6 +132,8 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       hints: party.settings.hints,
       // Only a 6x6 room writes its size: a 5x5 file stays exactly as before.
       ...(party.settings.boardSize === 6 ? { boardSize: 6 as const } : {}),
+      // Only a Blind room writes it: a normal room's file stays exactly as before.
+      ...(party.settings.blind === true ? { blind: true as const } : {}),
     },
     ...(party.autoStartHeld ? { autoStartHeld: true } : {}),
     ...(party.hintsLocked ? { hintsLocked: true } : {}),
@@ -359,6 +361,11 @@ function parseBody(room: unknown, now: number): PartyState {
     if (raw['boardSize'] !== undefined) {
       if (!isBoardSize(raw['boardSize'])) fail('settings.boardSize is unknown');
       if (raw['boardSize'] === 6) settings.boardSize = 6;
+    }
+    // Files from before Blind mode have no flag: off. An off room leaves it out.
+    if (raw['blind'] !== undefined) {
+      if (typeof raw['blind'] !== 'boolean') fail('settings.blind is unknown');
+      if (raw['blind'] === true) settings.blind = true;
     }
   }
   // Every board, call and line count is checked against the room's size.

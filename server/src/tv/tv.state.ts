@@ -8,7 +8,8 @@ export interface TvPlayer {
   ready: boolean;
   connected: boolean;
   away: boolean;
-  linesCompleted: number;
+  /** Null while a Blind game runs: a TV has no seat, so it sees nobody's count until the end. */
+  linesCompleted: number | null;
   quit: boolean;
   guest: boolean;
   bot: BotInfo | null;
