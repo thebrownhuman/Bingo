@@ -1656,6 +1656,8 @@ export const gameEngine = {
     }
     // Swaps are never saved (they are secret), so a restored game's swap log
     // starts from the board as it was saved, and its replay at that call.
+    // A teams game keeps the swaps since the last call (the snapshot set this
+    // history already), so teammates still see the board from that call.
     if (party.status !== 'setup') {
       for (const player of party.players.values()) player.layoutHistory ??= startedHistory(player.layout, party.calls.length);
     }

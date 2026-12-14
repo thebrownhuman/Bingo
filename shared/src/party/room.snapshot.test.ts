@@ -649,4 +649,129 @@ describe('room snapshot: teams', () => {
     file.room['finisherUserIds'] = [];
     expect(parseRoomSnapshot(file, party.roomCode).ok).toBe(false);
   });
+
+  /** A teams game in progress after `calls` calls: Dan, Eve, Fay and Gus all on losing boards. */
+  function teamsGame(calls: number): PartyState {
+    const party = teamsRoom();
+    for (const p of party.players.values()) {
+      gameEngine.setLayout(party.roomCode, p.userId, p.userId === 'eve' ? [...LOSES].reverse() : LOSES);
+      gameEngine.setReady(party.roomCode, p.userId);
+    }
+    gameEngine.startGame(party.roomCode, 'dan');
+    for (let n = 1; n <= calls; n++) gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+    return party;
+  }
+
+  /** `party` written to disk and restored into the engine, the way a server restart does it. */
+  function restarted(party: PartyState): PartyState {
+    const file = fileFor(party);
+    gameEngine.stopAllTimers();
+    partyStore.clear();
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    if (!parsed.ok) throw new Error(parsed.error);
+    gameEngine.restoreParty(parsed.party);
+    return parsed.party;
+  }
+
+  const teammateBoard = (party: PartyState, viewer: string) => gameEngine.toPublicState(party, viewer).yourTeammates;
+
+  it('a God mode swap since the last call stays hidden from teammates across a restart, until the next call', () => {
+    const saved = teamsGame(2);
+    const atLastCall = [...saved.players.get('dan')!.layout];
+    gameEngine.swapOwnCells(saved, 'dan', 0, 24);
+    gameEngine.swapOwnCells(saved, 'dan', 1, 2);
+    const swapped = [...saved.players.get('dan')!.layout];
+
+    const party = restarted(saved);
+    expect(party.players.get('dan')!.layout).toEqual(swapped);
+    expect(teammateBoard(party, 'fay')).toEqual([{ userId: 'dan', layout: atLastCall }]);
+    // Dan still has his own board.
+    expect(gameEngine.toPublicState(party, 'dan').yourLayout).toEqual(swapped);
+
+    // Another swap after the restart stays hidden too.
+    gameEngine.swapOwnCells(party, 'dan', 3, 4);
+    expect(teammateBoard(party, 'fay')).toEqual([{ userId: 'dan', layout: atLastCall }]);
+
+    gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], 3);
+    expect(teammateBoard(party, 'fay')).toEqual([{ userId: 'dan', layout: party.players.get('dan')!.layout }]);
+  });
+
+  it('any number of swaps between calls is saved as a handful and still hidden after a restart', () => {
+    const saved = teamsGame(2);
+    const atLastCall = [...saved.players.get('dan')!.layout];
+    // 300 swaps, as a God mode holder could make over a long wait.
+    for (let k = 0; k < 300; k++) gameEngine.swapOwnCells(saved, 'dan', k % 25, (k + 1 + (k % 7)) % 25);
+    const written = snapshotBody(saved).players[0].pendingSwaps!;
+    expect(written.length).toBeLessThan(25);
+    const party = restarted(saved);
+    expect(teammateBoard(party, 'fay')).toEqual([{ userId: 'dan', layout: atLastCall }]);
+    expect(party.players.get('dan')!.layout).toEqual(saved.players.get('dan')!.layout);
+  });
+
+  it('a swap made before the first call stays hidden across a restart too', () => {
+    const saved = teamsGame(0);
+    const atStart = [...saved.players.get('fay')!.layout];
+    gameEngine.swapOwnCells(saved, 'fay', 5, 6);
+    const party = restarted(saved);
+    expect(teammateBoard(party, 'dan')).toEqual([{ userId: 'fay', layout: atStart }]);
+  });
+
+  it('writes only the swaps since the last call, only in a teams game, and nothing once a call shows them', () => {
+    const party = teamsGame(1);
+    gameEngine.swapOwnCells(party, 'dan', 0, 24);
+    const pendingOf = (p: PartyState) => snapshotBody(p).players.map((s) => s.pendingSwaps);
+    expect(pendingOf(party)).toEqual([[{ a: 0, b: 24, afterCalls: 1 }], undefined, undefined, undefined]);
+    gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], 2);
+    expect(pendingOf(party)).toEqual([undefined, undefined, undefined, undefined]);
+
+    // Outside teams nobody sees another board, so swaps are never written.
+    const plain = startedParty();
+    gameEngine.swapOwnCells(plain, 'ann', 0, 24);
+    expect(JSON.stringify(snapshotBody(plain))).not.toMatch(/swap/i);
+  });
+
+  it('reads a teams file from before swaps were saved: teammates see the board as saved', () => {
+    const saved = teamsGame(1);
+    gameEngine.swapOwnCells(saved, 'dan', 0, 24);
+    const file = fileFor(saved) as File;
+    for (const p of file.room.players) delete p['pendingSwaps'];
+    gameEngine.stopAllTimers();
+    partyStore.clear();
+    const parsed = parseRoomSnapshot(file, saved.roomCode);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    gameEngine.restoreParty(parsed.party);
+    expect(teammateBoard(parsed.party, 'fay')).toEqual([{ userId: 'dan', layout: saved.players.get('dan')!.layout }]);
+  });
+
+  it('rejects saved swaps that do not fit the board or the calls', () => {
+    const party = teamsGame(2);
+    gameEngine.swapOwnCells(party, 'dan', 0, 24);
+    const bad: ((f: File) => void)[] = [
+      (f) => (f.room.players[0]['pendingSwaps'] = 'yes'),
+      (f) => (f.room.players[0]['pendingSwaps'] = [{ a: 0, b: 25, afterCalls: 2 }]),
+      (f) => (f.room.players[0]['pendingSwaps'] = [{ a: -1, b: 3, afterCalls: 2 }]),
+      (f) => (f.room.players[0]['pendingSwaps'] = [{ a: 3, b: 3, afterCalls: 2 }]),
+      (f) => (f.room.players[0]['pendingSwaps'] = [{ a: 0, b: 1.5, afterCalls: 2 }]),
+      // Only swaps since the last call are saved.
+      (f) => (f.room.players[0]['pendingSwaps'] = [{ a: 0, b: 1, afterCalls: 1 }]),
+      (f) => (f.room.players[0]['pendingSwaps'] = [{ a: 0, b: 1, afterCalls: 3 }]),
+      (f) => (f.room.players[0]['pendingSwaps'] = [{ a: 0, b: 1 }]),
+      (f) => (f.room.players[0]['pendingSwaps'] = Array.from({ length: 1000 }, () => ({ a: 0, b: 1, afterCalls: 2 }))),
+    ];
+    for (const change of bad) {
+      const file = fileFor(party) as File;
+      change(file);
+      expect(parseRoomSnapshot(file, party.roomCode).ok).toBe(false);
+    }
+    expect(parseRoomSnapshot(fileFor(party), party.roomCode).ok).toBe(true);
+  });
+
+  it('a room in setup keeps no swaps, whatever the file says', () => {
+    const party = teamsRoom();
+    const file = fileFor(party) as File;
+    file.room.players[0]['pendingSwaps'] = [{ a: 0, b: 1, afterCalls: 0 }];
+    const parsed = parseRoomSnapshot(file, party.roomCode);
+    expect(parsed.ok && parsed.party.players.get('dan')!.layoutHistory).toBeUndefined();
+  });
 });

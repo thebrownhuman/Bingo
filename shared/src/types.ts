@@ -319,7 +319,8 @@ export interface LayoutHistory {
    * How many calls had been made when `initial` was taken: 0 for a history
    * started with the game, more for one started when a game was restored
    * after a server restart (swaps are never saved, so the board before that
-   * can't be known). The replay starts there.
+   * can't be known; a teams game saves only the ones since the last call).
+   * The replay starts there.
    */
   fromCalls?: number;
 }

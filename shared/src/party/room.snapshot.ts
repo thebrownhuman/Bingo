@@ -1,9 +1,9 @@
 import { NUMBERS_MAX, countCompletedLines } from '../game/board.util';
-import { BotInfo, CallRecord, DailyRoom, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState, TeamId } from '../types';
+import { BotInfo, CallRecord, DailyRoom, LayoutHistory, LayoutSwap, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState, TeamId } from '../types';
 import { MAX_SERIES_SCORES, seriesTarget } from './series';
 import { defaultRoomSettings, isBotSpeed, isHintsSetting, isTurnSeconds } from './room.settings';
 import { isRoomCode } from './party.store';
-import { isTeamId } from './teams';
+import { boardAtLastCall, isTeamId } from './teams';
 import { MAX_KICKED_GUESTS, isGuestId } from '../guest/guest.rules';
 import { isBotId, isBotLevel } from '../bot/bot.identity';
 import { isDay } from '../daily/daily.calendar';
@@ -40,6 +40,15 @@ export interface PlayerSnapshot {
   linesCompleted?: number;
   /** The seat's team (see PlayerState.team). Written only in a teams room; every seat has one there. */
   team?: TeamId;
+  /**
+   * A teams game only: the God mode swaps this seat made since the last call,
+   * so after a restart its teammates still see the board as it stood at that
+   * call (see `boardAtLastCall`). Written as the fewest swaps that give the
+   * same board, since a holder may swap any number of times between calls;
+   * missing when there are none. Missing in older files: teammates see the
+   * board as saved.
+   */
+  pendingSwaps?: LayoutSwap[];
 }
 
 export interface RoomSnapshotBody {
@@ -105,6 +114,7 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       ...(p.hintsUsed ? { hintsUsed: p.hintsUsed } : {}),
       linesCompleted: p.linesCompleted,
       ...(party.teams && p.team ? { team: p.team } : {}),
+      ...(party.teams && party.status !== 'setup' ? pendingSwapsOf(p, party.calls.length) : {}),
     })),
     turnOrder: [...party.turnOrder],
     currentTurnIndex: party.currentTurnIndex,
@@ -138,6 +148,40 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
 export type ParseResult = { ok: true; party: PartyState; savedAt: number } | { ok: false; error: string };
 
 class InvalidSnapshot extends Error {}
+
+/** The fewest swaps that turn `player`'s board at the last call into their board now (see PlayerSnapshot.pendingSwaps). */
+function pendingSwapsOf(player: PlayerState, callsMade: number): { pendingSwaps?: LayoutSwap[] } {
+  const board = boardAtLastCall(player, callsMade);
+  const swaps: LayoutSwap[] = [];
+  player.layout.forEach((n, i) => {
+    if (board[i] === n) return;
+    const j = board.indexOf(n, i + 1);
+    [board[i], board[j]] = [board[j], board[i]];
+    swaps.push({ a: i, b: j, afterCalls: callsMade });
+  });
+  return swaps.length ? { pendingSwaps: swaps } : {};
+}
+
+/** Saved swaps since the last call: cells on the board, two different ones each, all after the last call. */
+function savedSwaps(value: unknown, label: string, cells: number, callsMade: number): LayoutSwap[] {
+  if (value === undefined) return [];
+  // The fewest swaps that reorder a board are always fewer than its cells.
+  if (!Array.isArray(value) || value.length >= cells) fail(`${label} is invalid`);
+  const isCell = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < cells;
+  return value.map((swap: unknown, k) => {
+    if (!isObject(swap) || !isCell(swap['a']) || !isCell(swap['b']) || swap['a'] === swap['b'] || swap['afterCalls'] !== callsMade) {
+      fail(`${label}[${k}] is invalid`);
+    }
+    return { a: swap['a'], b: swap['b'], afterCalls: callsMade };
+  });
+}
+
+/** A restored board history that starts at the last call, with the swaps made since (so `boardAtLastCall` undoes them). */
+function historyFromLastCall(layout: readonly (number | null)[], swaps: LayoutSwap[], callsMade: number): LayoutHistory {
+  const initial = [...layout];
+  for (const { a, b } of [...swaps].reverse()) [initial[a], initial[b]] = [initial[b], initial[a]];
+  return callsMade > 0 ? { initial, swaps, fromCalls: callsMade } : { initial, swaps };
+}
 
 function fail(message: string): never {
   throw new InvalidSnapshot(message);
@@ -412,6 +456,12 @@ function parseBody(room: unknown, now: number): PartyState {
   players.forEach((p, i) => {
     const saved = savedLines((room['players'] as Record<string, unknown>[])[i]['linesCompleted'], `players[${i}].linesCompleted`);
     p.linesCompleted = status === 'setup' ? 0 : (saved ?? countCompletedLines(p.layout, calledNumbers));
+  });
+  // A teams game: swaps since the last call stay hidden from teammates (see PlayerSnapshot.pendingSwaps).
+  players.forEach((p, i) => {
+    const raw = (room['players'] as Record<string, unknown>[])[i]['pendingSwaps'];
+    const swaps = savedSwaps(raw, `players[${i}].pendingSwaps`, p.layout.length, calledNumbers.length);
+    if (status !== 'setup' && swaps.length) p.layoutHistory = historyFromLastCall(p.layout, swaps, calledNumbers.length);
   });
   if (status !== 'in_progress') for (const p of players) p.away = false;
   // Hints belong to a game: a room in setup has none used.
