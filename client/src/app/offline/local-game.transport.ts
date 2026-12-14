@@ -14,6 +14,7 @@ import { BROWSER_WINDOW } from '../core/browser-window';
 import { GameEffectsService } from '../core/game-effects.service';
 import { GameTransport } from '../core/game-transport';
 import { PublicPartyState, SocketAck } from '../core/models';
+import { GuestOp, RoomSettingsChange } from '../lan/lan-protocol';
 import type { BadgesEarned, GameEnded, PartyNotice } from '../core/socket.service';
 import {
   appendHistory,
@@ -50,7 +51,7 @@ export const OFFLINE_STORAGE = new InjectionToken<Store>('OFFLINE_STORAGE', {
 export const OFFLINE_SAVE_DEBOUNCE_MS = 300;
 /** How often your seat says "still here" to the engine (the server's sockets ping the same way). */
 const PRESENCE_MS = 10_000;
-const NOT_OFFLINE = 'Not available in an offline game.';
+export const NOT_OFFLINE = 'Not available in an offline game.';
 const NO_ROOM = 'That offline game has ended.';
 
 /**
@@ -80,10 +81,11 @@ export class LocalGameTransport implements GameTransport {
   readonly gameEnded = signal<GameEnded | null>(null);
   readonly badgesEarned = signal<BadgesEarned | null>(null).asReadonly();
 
-  private readonly store = inject(OFFLINE_STORAGE);
+  protected readonly store = inject(OFFLINE_STORAGE);
   private readonly win = inject(BROWSER_WINDOW);
+  private readonly effects = inject(GameEffectsService);
   private readonly bots: BotService;
-  private roomCode: string | null = null;
+  protected roomCode: string | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private presence: ReturnType<typeof setInterval> | null = null;
   private readonly flush = () => this.saveNow();
@@ -104,18 +106,19 @@ export class LocalGameTransport implements GameTransport {
     gameEngine.onNotice((roomCode, message, userIds) => {
       if (roomCode !== this.roomCode) return;
       if (userIds === null || userIds.includes(this.localPlayerId)) this.notice.set({ roomCode, message });
+      this.afterNotice(message, userIds);
     });
     gameEngine.onPartyClosed((roomCode) => {
       if (roomCode !== this.roomCode) return;
+      this.afterClosed();
       this.dropRoom();
     });
     this.win.addEventListener?.('pagehide', this.flush);
     // Screen kept on while you play, your-turn buzz: the same effects as a server game.
-    const effects = inject(GameEffectsService);
-    effects.localGame.set({ state: this.state, meId: this.localPlayerId });
+    this.effects.localGame.set({ state: this.state, meId: this.localPlayerId });
     this.restore();
     inject(DestroyRef).onDestroy(() => {
-      effects.localGame.set(null);
+      this.effects.localGame.set(null);
       this.shutdown();
     });
   }
@@ -131,6 +134,11 @@ export class LocalGameTransport implements GameTransport {
    */
   newGame(displayName: string, level: BotLevel): SocketAck {
     if (!isBotLevel(level)) return { ok: false, error: 'Pick a bot level.' };
+    return this.openRoom(displayName, level);
+  }
+
+  /** A new room you host, with one bot of `level` or none (a LAN game). Any room still open here is closed first. */
+  protected openRoom(displayName: string, level: BotLevel | null): SocketAck {
     const old = this.current();
     if (old) gameEngine.closeParty(old);
     let party: PartyState | null = null;
@@ -138,7 +146,7 @@ export class LocalGameTransport implements GameTransport {
       party = gameEngine.createParty(this.localPlayerId, displayName, 'player');
       party.hintsLocked = true;
       this.roomCode = party.roomCode;
-      gameEngine.addBot(party.roomCode, this.localPlayerId, level);
+      if (level) gameEngine.addBot(party.roomCode, this.localPlayerId, level);
       this.startPresence();
       gameEngine.publishStateChange(party);
       return { ok: true, roomCode: party.roomCode };
@@ -155,7 +163,9 @@ export class LocalGameTransport implements GameTransport {
   }
 
   enterRoom(_roomCode: string): void {
-    // One room per tab: the state signal only ever carries it.
+    // One room per tab: the state signal only ever carries it. The screen
+    // effects follow this tab's game (a LAN guest's page may have had them).
+    this.effects.localGame.set({ state: this.state, meId: this.localPlayerId });
   }
 
   leaveRoomLocally(_roomCode: string | null): void {
@@ -189,51 +199,48 @@ export class LocalGameTransport implements GameTransport {
   }
 
   setBoard(roomCode: string, layout: (number | null)[]): Promise<SocketAck> {
-    return this.act(() => gameEngine.setLayout(roomCode, this.localPlayerId, layout));
+    return this.mine(roomCode, 'setBoard', layout);
   }
 
   setReady(roomCode: string): Promise<SocketAck> {
-    return this.act(() => gameEngine.setReady(roomCode, this.localPlayerId));
+    return this.mine(roomCode, 'setReady');
   }
 
   setNotReady(roomCode: string): Promise<SocketAck> {
-    return this.act(() => gameEngine.unsetReady(roomCode, this.localPlayerId));
+    return this.mine(roomCode, 'setNotReady');
   }
 
   startGame(roomCode: string): Promise<SocketAck> {
-    return this.act(() => gameEngine.startGame(roomCode, this.localPlayerId));
+    return this.mine(roomCode, 'startGame');
   }
 
   holdAutoStart(roomCode: string): Promise<SocketAck> {
-    return this.act(() => gameEngine.holdAutoStart(roomCode, this.localPlayerId));
+    return this.mine(roomCode, 'holdAutoStart');
   }
 
   callNumber(roomCode: string, number: number): Promise<SocketAck> {
-    return this.act(() => gameEngine.callNumber(roomCode, this.localPlayerId, number));
+    return this.mine(roomCode, 'callNumber', number);
   }
 
   restartGame(roomCode: string): Promise<SocketAck> {
-    return this.act(() => gameEngine.restartGame(roomCode, this.localPlayerId));
+    return this.mine(roomCode, 'restartGame');
   }
 
   endGame(roomCode: string): Promise<SocketAck> {
-    return this.act(() => gameEngine.endGame(roomCode, this.localPlayerId));
+    return this.mine(roomCode, 'endGame');
   }
 
   quitGame(roomCode: string): Promise<SocketAck> {
-    return this.act(() => gameEngine.quitGame(roomCode, this.localPlayerId));
+    return this.mine(roomCode, 'quitGame');
   }
 
-  /** Leaving your own offline room ends it: nobody else is there to carry on. */
+  /** Leaving your own offline room ends it: you are the host and the engine. */
   leaveParty(roomCode: string): Promise<SocketAck> {
-    return this.act(() => {
-      const party = gameEngine.requireParty(roomCode);
-      gameEngine.closeParty(party);
-    });
+    return this.mine(roomCode, 'leaveParty');
   }
 
   kickPlayer(roomCode: string, targetUserId: string): Promise<SocketAck> {
-    return this.act(() => gameEngine.kickPlayer(roomCode, this.localPlayerId, targetUserId));
+    return this.mine(roomCode, 'kickPlayer', targetUserId);
   }
 
   /** The few socket events the page and its cards send by name. */
@@ -241,13 +248,7 @@ export class LocalGameTransport implements GameTransport {
     const roomCode = String(payload['roomCode'] ?? '');
     switch (event) {
       case 'party:settings':
-        return this.act(() =>
-          gameEngine.updateSettings(roomCode, this.localPlayerId, {
-            turnSeconds: payload['turnSeconds'],
-            botSpeed: payload['botSpeed'],
-            series: payload['series'],
-          }),
-        );
+        return this.mine(roomCode, 'settings', { turnSeconds: payload['turnSeconds'], botSpeed: payload['botSpeed'], series: payload['series'] });
       case 'party:transferHost':
         return this.act(() => gameEngine.transferHost(roomCode, this.localPlayerId, payload['userId']));
       case 'party:close':
@@ -261,28 +262,95 @@ export class LocalGameTransport implements GameTransport {
 
   // ---- inside ----
 
-  /** Runs one engine command as your seat, then tells everyone (the page, the bots), like a socket handler. */
-  private act(command: () => PartyState | void): Promise<SocketAck> {
-    try {
-      this.touch();
-      const party = command();
-      if (party) gameEngine.publishStateChange(party);
-      return Promise.resolve({ ok: true });
-    } catch (err) {
-      return Promise.resolve({ ok: false, error: errorText(err) });
+  /** One game action as your seat. */
+  private mine(roomCode: string, op: GuestOp, arg: unknown = null): Promise<SocketAck> {
+    return this.act(() => this.perform(this.localPlayerId, roomCode, op, arg));
+  }
+
+  /**
+   * One game action as `actor`'s seat: your own taps, and a LAN guest's
+   * actions (run as the seat its link was given). The engine checks what
+   * each seat may do, as it does for the server's sockets.
+   */
+  protected perform(actor: string, roomCode: string, op: GuestOp, arg: unknown): PartyState | void {
+    switch (op) {
+      case 'setBoard':
+        return gameEngine.setLayout(roomCode, actor, arg as (number | null)[]);
+      case 'setReady':
+        return gameEngine.setReady(roomCode, actor);
+      case 'setNotReady':
+        return gameEngine.unsetReady(roomCode, actor);
+      case 'startGame':
+        return gameEngine.startGame(roomCode, actor);
+      case 'holdAutoStart':
+        return gameEngine.holdAutoStart(roomCode, actor);
+      case 'callNumber':
+        return gameEngine.callNumber(roomCode, actor, arg as number);
+      case 'restartGame':
+        return gameEngine.restartGame(roomCode, actor);
+      case 'endGame':
+        return gameEngine.endGame(roomCode, actor);
+      case 'quitGame':
+        return gameEngine.quitGame(roomCode, actor);
+      case 'leaveParty':
+        // The host's phone is the game: its leaving closes the room for everyone.
+        if (actor === this.localPlayerId) return gameEngine.closeParty(gameEngine.requireParty(roomCode));
+        return gameEngine.leaveParty(roomCode, actor);
+      case 'kickPlayer':
+        return gameEngine.kickPlayer(roomCode, actor, arg as string);
+      case 'settings':
+        return gameEngine.updateSettings(roomCode, actor, arg as RoomSettingsChange);
     }
   }
 
-  /** Your seat is here: keeps it fresh, and brings it back after a restore. */
-  private touch(): void {
+  /** Runs one engine command, then tells everyone (the page, the bots), like a socket handler. */
+  protected act(command: () => PartyState | void, actor = this.localPlayerId): Promise<SocketAck> {
+    return Promise.resolve(this.run(command, actor));
+  }
+
+  /** {@link act}, answered at once. */
+  protected run(command: () => PartyState | void, actor = this.localPlayerId): SocketAck {
+    try {
+      this.touch(actor);
+      const party = command();
+      if (party) gameEngine.publishStateChange(party);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: errorText(err) };
+    }
+  }
+
+  /** A seat is here: keeps it fresh, and brings it back after a restore or a dropped link. */
+  protected touch(seat = this.localPlayerId): void {
     if (!this.roomCode) return;
-    const party = gameEngine.heartbeat(this.roomCode, this.localPlayerId);
+    const party = gameEngine.heartbeat(this.roomCode, seat);
     if (party) gameEngine.publishStateChange(party);
+  }
+
+  /** After each change of this tab's room (a LAN host sends each guest its view). */
+  protected afterChange(_party: PartyState): void {
+    // Nothing else sees a bots game.
+  }
+
+  /** After the engine said something to some seats (null: everyone). */
+  protected afterNotice(_message: string, _userIds: string[] | null): void {
+    // Nobody else to tell in a bots game.
+  }
+
+  /** The room is closing (ended by its host, or replaced by a new one). */
+  protected afterClosed(): void {
+    // Nobody else to tell in a bots game.
+  }
+
+  /** Every 10 s while a room is open, after your own seat's heartbeat. */
+  protected presenceTick(): void {
+    // Only your seat to keep fresh in a bots game.
   }
 
   private onChange(party: PartyState): void {
     if (party.roomCode !== this.roomCode) return;
     this.state.set(gameEngine.toPublicState(party, this.localPlayerId) as PublicPartyState);
+    this.afterChange(party);
     if (party.status === 'finished') {
       this.record(party);
       this.cancelSave();
@@ -338,7 +406,10 @@ export class LocalGameTransport implements GameTransport {
 
   private startPresence(): void {
     if (this.presence) return;
-    this.presence = setInterval(() => this.touch(), PRESENCE_MS);
+    this.presence = setInterval(() => {
+      this.touch();
+      this.presenceTick();
+    }, PRESENCE_MS);
   }
 
   private stopPresence(): void {

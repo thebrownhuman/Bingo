@@ -3,6 +3,17 @@ import { BotLevel, PublicPartyState, SocketAck } from './models';
 import type { BadgesEarned, GameEnded, PartyNotice } from './socket.service';
 import { SocketService } from './socket.service';
 
+/** A hotspot game between phones (docs/offline-play.md §3): what the game room shows about the links. */
+export interface LanInfo {
+  readonly role: 'host' | 'guest';
+  /** This room is a hotspot game (a host's phone also runs bots games). */
+  readonly active: Signal<boolean>;
+  /** Where phones are paired: the host adds phones, a guest scans the host again. */
+  readonly pairUrl: string;
+  /** A link problem to show over the room, or null. */
+  readonly problem: Signal<string | null>;
+}
+
 /**
  * What the game-room page talks to: the room's state, and the actions a
  * player takes in it. `SocketService` fills it for games on the server (the
@@ -20,6 +31,8 @@ export abstract class GameTransport {
   abstract readonly homeUrl?: string;
   /** Your seat's id in an offline game. Unset: the signed-in account's id. */
   abstract readonly localPlayerId?: string;
+  /** Set for a hotspot game's transports. */
+  abstract readonly lan?: LanInfo;
 
   abstract readonly state: Signal<PublicPartyState | null>;
   abstract readonly connected: Signal<boolean>;
