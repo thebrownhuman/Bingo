@@ -81,3 +81,24 @@ describe('rivals', () => {
     expect(watch.update('ROOM', [player('me', 2), player('ben', 4)], 'me')).toEqual([]);
   });
 });
+
+describe('one away on a 6x6 board', () => {
+  /** 1..36 in reading order: row r holds 6r+1..6r+6. */
+  const SIX = Array.from({ length: 36 }, (_, i) => i + 1);
+
+  it('needs five lines done and names the number for the sixth', () => {
+    // Rows 1 to 5 done: 31..36 are left, and each of them finishes its column, not the sixth row.
+    const called = range(1, 30);
+    expect(completedLines(SIX, called).length).toBe(5);
+    const found = oneAway(SIX, called)!;
+    expect(found.numbers).toEqual([31, 32, 33, 34, 35, 36]);
+    // Four lines is not one away on 6x6.
+    expect(oneAway(SIX, range(1, 24))).toBeNull();
+  });
+
+  it('counts rivals one line away against the room\'s lines to win', () => {
+    const players = [player('me', 5), player('a', 5), player('b', 4)];
+    expect(rivalsClose(players, 'me', 6).map((p) => p.userId)).toEqual(['a']);
+    expect(rivalsClose(players, 'me').map((p) => p.userId)).toEqual(['b']);
+  });
+});

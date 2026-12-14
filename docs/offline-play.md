@@ -422,6 +422,16 @@ Not done yet:
   reconnects by itself.
 - Not tested on real phones yet.
 
+### 5b A 6×6 board offline and on a hotspot
+
+Offline bot games and hotspot games run the shared engine, so the room
+settings' **Board** choice (5×5 or 6×6) works there as online: the host picks
+it in setup, every board is dealt again with 1 to 36, and six lines win. The
+offline transport and a guest's `settings` message pass `boardSize` along for
+the engine to check (the protocol only adds the key when it is sent); a 6×6
+board's 36 cells are well inside the message cap of 64. Bots in the browser
+arrange and play 6×6 boards like the server's bots do.
+
 ## 6. Platform limits
 
 | Topic | Android Chrome | iOS Safari |

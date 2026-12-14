@@ -35,12 +35,12 @@ export function whenPlayed(iso: string, now = Date.now()): string {
   return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
-/** One line for a recent game: "Won in 18 calls", "Shared the win", "3 of 5 lines". */
+/** One line for a recent game: "Won in 18 calls", "Shared the win", "3 of 5 lines" ("3 of 6 lines" on 6x6). */
 export function gameResult(g: ProfileRecentGame): string {
   if (g.quit) return 'Left early';
   if (g.won && g.coWin) return g.calls ? `Shared the win · ${g.calls} calls` : 'Shared the win';
   if (g.won) return g.calls ? `Won in ${g.calls} calls` : 'Won';
-  if (g.lines !== null) return `${g.lines} of 5 lines`;
+  if (g.lines !== null) return `${g.lines} of ${g.boardSize === 6 ? 6 : 5} lines`;
   return 'Lost';
 }
 

@@ -1,10 +1,12 @@
 /**
  * Fast, pure game simulation for the benchmark: no engine, no timers, no
  * I/O. Same rules as the engine: random turn order, each call marks every
- * board, 5 lines wins, simultaneous winners are co-winners.
+ * board, 5 lines wins (6 on a 6x6 board), simultaneous winners are
+ * co-winners.
  */
-import { LINES_TO_WIN } from '../game/board.util';
-import { BotView, CallEntry, Level, LayoutStyle, PATTERNED_LAYOUTS, Rng, chooseCall, chooseLayout, layoutStyleFor, linesOn, shuffleWith, uncalledNumbers } from './bot.strategy';
+import { GRID_SIZE, boardSpec } from '../game/board.util';
+import type { BoardSize } from '../types';
+import { BotView, CallEntry, Level, LayoutStyle, Rng, chooseCall, chooseLayout, layoutStyleFor, linesOn, patternedBoards, shuffleWith, uncalledNumbers } from './bot.strategy';
 
 /** Who sits in a seat: a bot level, or a scripted human-like caller. */
 export type SeatKind =
@@ -13,7 +15,7 @@ export type SeatKind =
   | { kind: 'lowFirst' }
   /** Random board, calls a random number. */
   | { kind: 'random' }
-  /** Lazy human: types a patterned board (1..25 by rows, columns, snaking, reversed) and calls greedily like `normal`. */
+  /** Lazy human: types a patterned board (1..25 or 1..36 by rows, columns, snaking, reversed) and calls greedily like `normal`. */
   | { kind: 'lazy' }
   /**
    * Label-biased human: arranges a random board, then on each turn either
@@ -43,15 +45,18 @@ export interface SimResult {
 const BIASED_GREEDY_SHARE = 0.5;
 const BIASED_SPREAD = 1.5;
 
-function layoutFor(seats: readonly SeatKind[], i: number, rng: Rng): number[] {
+function layoutFor(seats: readonly SeatKind[], i: number, rng: Rng, size: BoardSize): number[] {
   const seat = seats[i];
   if (seat.kind === 'bot') {
     // Like the live bot: the default style depends only on which other seats are bots.
     const opponentIsBot = seats.filter((_, j) => j !== i).map((s) => s.kind === 'bot');
-    return chooseLayout(rng, seat.layout ?? layoutStyleFor(seat.level, opponentIsBot));
+    return chooseLayout(rng, seat.layout ?? layoutStyleFor(seat.level, opponentIsBot), size);
   }
-  if (seat.kind === 'lazy') return [...PATTERNED_LAYOUTS[Math.floor(rng() * PATTERNED_LAYOUTS.length)]];
-  return chooseLayout(rng, 'random');
+  if (seat.kind === 'lazy') {
+    const patterned = patternedBoards(size);
+    return [...patterned[Math.floor(rng() * patterned.length)]];
+  }
+  return chooseLayout(rng, 'random', size);
 }
 
 /**
@@ -59,14 +64,15 @@ function layoutFor(seats: readonly SeatKind[], i: number, rng: Rng): number[] {
  * its own board, the called numbers, the call log and every player's public
  * line count. Other boards stay inside this function.
  */
-export function simulateGame(seats: readonly SeatKind[], rng: Rng): SimResult {
+export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSize = GRID_SIZE): SimResult {
+  const { max, linesToWin } = boardSpec(size);
   const ids = seats.map((_, i) => `p${i}`);
-  const layouts = seats.map((_, i) => layoutFor(seats, i, rng));
+  const layouts = seats.map((_, i) => layoutFor(seats, i, rng, size));
   const order = shuffleWith(seats.map((_, i) => i), rng);
   const called: number[] = [];
   const calls: CallEntry[] = [];
   let turn = 0;
-  while (called.length < 25) {
+  while (called.length < max) {
     const seatIndex = order[turn % order.length];
     const seat = seats[seatIndex];
     let n: number;
@@ -81,25 +87,25 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng): SimResult {
       };
       n = chooseCall(view, ids[seatIndex], level, rng);
     } else if (seat.kind === 'lowFirst') {
-      n = uncalledNumbers(called)[0];
+      n = uncalledNumbers(called, size)[0];
     } else if (seat.kind === 'biased') {
-      const left = uncalledNumbers(called);
+      const left = uncalledNumbers(called, size);
       n = left[Math.min(left.length - 1, Math.floor(-BIASED_SPREAD * Math.log(1 - rng())))];
     } else {
-      const left = uncalledNumbers(called);
+      const left = uncalledNumbers(called, size);
       n = left[Math.floor(rng() * left.length)];
     }
     called.push(n);
     calls.push({ number: n, byUserId: ids[seatIndex] });
-    const winners = layouts.map((l, i) => (linesOn(l, called) >= LINES_TO_WIN ? i : -1)).filter((i) => i >= 0);
+    const winners = layouts.map((l, i) => (linesOn(l, called) >= linesToWin ? i : -1)).filter((i) => i >= 0);
     if (winners.length > 0) {
       const score = seats.map((_, i) => (winners.includes(i) ? 1 / winners.length : 0));
       return { score, order, winners: winners.length, calls: called.length, layouts };
     }
     turn++;
   }
-  // Unreachable: with all 25 called every board has 12 lines.
-  return { score: seats.map(() => 0), order, winners: 0, calls: 25, layouts };
+  // Unreachable: with every number called every board has all its lines.
+  return { score: seats.map(() => 0), order, winners: 0, calls: max, layouts };
 }
 
 export interface SeatStats {

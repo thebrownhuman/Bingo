@@ -29,12 +29,21 @@ export type HintsSetting = 'off' | 'three' | 'unlimited';
 export const HINTS_SETTINGS: readonly HintsSetting[] = ['off', 'three', 'unlimited'];
 export const HINTS_PER_GAME = 3;
 
+/**
+ * Board size: 5x5 (numbers 1-25, 5 lines win) or 6x6 (1-36, 6 lines win).
+ * The host picks it in setup; everyone in the room plays the same size.
+ */
+export type BoardSize = 5 | 6;
+export const BOARD_SIZES: readonly BoardSize[] = [5, 6];
+
 /** Picked by the host in setup, locked once the game starts, kept for Play again. */
 export interface RoomSettings {
   turnSeconds: TurnSeconds;
   botSpeed: BotSpeed;
   /** Missing from older servers: off. */
   hints?: HintsSetting;
+  /** Left out for 5x5 (the default and every older room); 6 for a 6x6 board. */
+  boardSize?: BoardSize;
 }
 export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };
 

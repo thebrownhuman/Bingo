@@ -112,7 +112,7 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
     void pushStore.removeAll(userId).catch(() => undefined);
   });
   const httpServer = createServer(createApp(allowedOrigins));
-  // Every legitimate event is a few hundred bytes (a 25-number board at most);
+  // Every legitimate event is a few hundred bytes (a 36-number board at most);
   // cap frames well below socket.io's 1 MB default so nobody can push huge payloads.
   const io = new Server(httpServer, {
     path: SOCKET_IO_PATH,

@@ -38,9 +38,14 @@
  * Off the holder's turn nothing is computed (`suggestionFor` returns an empty
  * suggestion); results are cached per room, so a push that changes nothing
  * (same calls, turn, boards) costs one key build.
+ *
+ * A 6x6 board (36 cells: past the search's 32-bit cell masks) gets this
+ * engine directly, on the holder's thread: it still finds every immediate
+ * win, co-win and number that hands someone the win, but shows no win
+ * chance and plans no swaps. The holder can still swap cells by hand.
  */
-import { LINES_TO_WIN, NUMBERS_MAX, NUMBERS_MIN } from '../game/board.util';
-import { BotView, CallEntry, LINES, Level, chooseCall, seededRng } from '../bot/bot.strategy';
+import { GRID_SIZE, NUMBERS_MIN, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
+import { BotView, CallEntry, Level, chooseCall, seededRng } from '../bot/bot.strategy';
 import type { BotLevel, PartyState } from '../types';
 import { BUDGET_MS, SearchInput, SearchResult, decisive } from './godSearch';
 import { SearchPool, SearchRunner, StaleJob } from './godSuggestPool';
@@ -52,7 +57,7 @@ export interface Suggestion {
   avoid: number[];
   /** The holder's chance to win after calling `best`, 0-100, when known well enough to show. */
   winPercent?: number;
-  /** Two of the holder's own cells (0-24) to swap first, and how many swaps the plan takes in all. */
+  /** Two of the holder's own cells (0-24) to swap first, and how many swaps the plan takes in all (5x5 only). */
   swap?: { a: number; b: number; left: number };
 }
 
@@ -76,13 +81,28 @@ export const LOOKAHEAD_CANDIDATES = 8;
 export const TIME_BUDGET_MS = 15;
 export const AVOID_CAP = 6;
 
-const SIZE = 5;
-const CELLS = SIZE * SIZE;
-const LINE_COUNT = LINES.length;
+/** One board size's lines, as the simple engine uses them. */
+interface Geo {
+  size: number;
+  max: number;
+  linesToWin: number;
+  lineCount: number;
+  cellLines: readonly (readonly number[])[];
+}
 
-const CELL_LINES: readonly (readonly number[])[] = Array.from({ length: CELLS }, (_, cell) =>
-  LINES.map((line, i) => (line.includes(cell) ? i : -1)).filter((i) => i >= 0)
-);
+const GEOS = new Map<number, Geo>();
+
+function geoFor(size: 5 | 6): Geo {
+  let g = GEOS.get(size);
+  if (!g) {
+    const spec = boardSpec(size);
+    const lines = boardLines(size);
+    const cellLines = Array.from({ length: spec.cells }, (_, cell) => lines.map((line, i) => (line.includes(cell) ? i : -1)).filter((i) => i >= 0));
+    g = { size, max: spec.max, linesToWin: spec.linesToWin, lineCount: lines.length, cellLines };
+    GEOS.set(size, g);
+  }
+  return g;
+}
 
 const SOLO_WIN = 1e12;
 const CO_WIN = 1e11;
@@ -94,14 +114,15 @@ const WIN_WAITING = 1e9;
 const CO_WIN_WAITING = 5e8;
 
 const LINE_POTENTIAL = 1_000;
-/** A line reaching k marks is worth PROGRESS[k]: near-complete lines dominate. */
-const PROGRESS = [0, 1, 3, 9, 27, 0];
-/** Four lines done and a fifth one call away. */
+/** A line reaching k marks is worth PROGRESS[k]: near-complete lines dominate (k = 5 only on 6x6). */
+const PROGRESS = [0, 1, 3, 9, 27, 81];
+/** One line short of a win, with a line one call from complete. */
 const ONE_CALL_FROM_WIN = 5_000;
 const STRONGEST_OPPONENT_WEIGHT = 0.8;
 const OTHER_OPPONENTS_WEIGHT = 0.2;
 
 interface Board {
+  g: Geo;
   userId: string;
   bot: BotLevel | null;
   layout: readonly (number | null)[];
@@ -111,19 +132,19 @@ interface Board {
   done: number;
 }
 
-function makeBoard(seat: SuggestSeat, called: readonly number[]): Board {
-  const pos = new Int8Array(NUMBERS_MAX + 1).fill(-1);
+function makeBoard(g: Geo, seat: SuggestSeat, called: readonly number[]): Board {
+  const pos = new Int8Array(g.max + 1).fill(-1);
   seat.layout.forEach((n, cell) => {
-    if (n !== null && n >= NUMBERS_MIN && n <= NUMBERS_MAX) pos[n] = cell;
+    if (n !== null && n >= NUMBERS_MIN && n <= g.max && cell < g.cellLines.length) pos[n] = cell;
   });
-  const marks = new Int8Array(LINE_COUNT);
+  const marks = new Int8Array(g.lineCount);
   for (const n of called) {
     const cell = pos[n];
-    if (cell >= 0) for (const l of CELL_LINES[cell]) marks[l]++;
+    if (cell >= 0) for (const l of g.cellLines[cell]) marks[l]++;
   }
   let done = 0;
-  for (let l = 0; l < LINE_COUNT; l++) if (marks[l] === SIZE) done++;
-  return { userId: seat.userId, bot: seat.bot, layout: seat.layout, pos, marks, done };
+  for (let l = 0; l < g.lineCount; l++) if (marks[l] === g.size) done++;
+  return { g, userId: seat.userId, bot: seat.bot, layout: seat.layout, pos, marks, done };
 }
 
 /** Lines `n` would complete on this board. */
@@ -131,37 +152,38 @@ function gainOf(board: Board, n: number): number {
   const cell = board.pos[n];
   if (cell < 0) return 0;
   let gain = 0;
-  for (const l of CELL_LINES[cell]) if (board.marks[l] === SIZE - 1) gain++;
+  for (const l of board.g.cellLines[cell]) if (board.marks[l] === board.g.size - 1) gain++;
   return gain;
 }
 
 function wins(board: Board, n: number): boolean {
-  return board.done + gainOf(board, n) >= LINES_TO_WIN;
+  return board.done + gainOf(board, n) >= board.g.linesToWin;
 }
 
 /** Marks `n` on the board in place; `unmark` undoes it. */
 function mark(board: Board, n: number): void {
   const cell = board.pos[n];
   if (cell < 0) return;
-  for (const l of CELL_LINES[cell]) if (++board.marks[l] === SIZE) board.done++;
+  for (const l of board.g.cellLines[cell]) if (++board.marks[l] === board.g.size) board.done++;
 }
 
 function unmark(board: Board, n: number): void {
   const cell = board.pos[n];
   if (cell < 0) return;
-  for (const l of CELL_LINES[cell]) if (board.marks[l]-- === SIZE) board.done--;
+  for (const l of board.g.cellLines[cell]) if (board.marks[l]-- === board.g.size) board.done--;
 }
 
 /** How close a board is to winning, as one number. */
 function potential(board: Board): number {
+  const { size, lineCount, linesToWin } = board.g;
   let value = board.done * LINE_POTENTIAL;
-  let fourMarkLine = false;
-  for (let l = 0; l < LINE_COUNT; l++) {
+  let oneShortLine = false;
+  for (let l = 0; l < lineCount; l++) {
     const m = board.marks[l];
-    if (m < SIZE) value += PROGRESS[m];
-    if (m === SIZE - 1) fourMarkLine = true;
+    if (m < size) value += PROGRESS[m];
+    if (m === size - 1) oneShortLine = true;
   }
-  if (board.done === LINES_TO_WIN - 1 && fourMarkLine) value += ONE_CALL_FROM_WIN;
+  if (board.done === linesToWin - 1 && oneShortLine) value += ONE_CALL_FROM_WIN;
   return value;
 }
 
@@ -184,9 +206,9 @@ function greedyCall(board: Board, uncalled: readonly number[]): number {
   let bestScore = -Infinity;
   for (const n of uncalled) {
     const gain = gainOf(board, n);
-    let score = (board.done + gain >= LINES_TO_WIN ? 1e6 : 0) + gain * 1_000;
+    let score = (board.done + gain >= board.g.linesToWin ? 1e6 : 0) + gain * 1_000;
     const cell = board.pos[n];
-    if (cell >= 0) for (const l of CELL_LINES[cell]) if (board.marks[l] < SIZE - 1) score += PROGRESS[board.marks[l] + 1];
+    if (cell >= 0) for (const l of board.g.cellLines[cell]) if (board.marks[l] < board.g.size - 1) score += PROGRESS[board.marks[l] + 1];
     if (score > bestScore) {
       bestScore = score;
       best = n;
@@ -207,7 +229,7 @@ interface Sim {
 
 function uncalledOf(sim: Sim): number[] {
   const out: number[] = [];
-  for (let n = NUMBERS_MIN; n <= NUMBERS_MAX; n++) if (!sim.calledSet[n]) out.push(n);
+  for (let n = NUMBERS_MIN; n <= sim.holder.g.max; n++) if (!sim.calledSet[n]) out.push(n);
   return out;
 }
 
@@ -245,8 +267,9 @@ function modelCall(sim: Sim, board: Board, uncalled: readonly number[]): number 
 
 /** Winners among all boards right now: 'solo' (the holder alone), 'co', 'loss' (others only) or null. */
 function outcome(sim: Sim): 'solo' | 'co' | 'loss' | null {
-  const holderWon = sim.holder.done >= LINES_TO_WIN;
-  const otherWon = sim.opponents.some((o) => o.done >= LINES_TO_WIN);
+  const toWin = sim.holder.g.linesToWin;
+  const holderWon = sim.holder.done >= toWin;
+  const otherWon = sim.opponents.some((o) => o.done >= toWin);
   if (holderWon) return otherWon ? 'co' : 'solo';
   return otherWon ? 'loss' : null;
 }
@@ -302,12 +325,14 @@ export function computeSuggestion(input: SuggestInput, now: () => number = () =>
   const called = input.calls.map((c) => c.number);
   const holderIndex = input.seats.findIndex((s) => s.userId === input.holderId);
   if (holderIndex < 0) return { best: null, avoid: [] };
-  const boards = input.seats.map((s) => makeBoard(s, called));
+  // Everyone plays the room's size: the holder's board says which.
+  const g = geoFor(boardSizeOfCells(input.seats[holderIndex].layout.length) ?? GRID_SIZE);
+  const boards = input.seats.map((s) => makeBoard(g, s, called));
   const holder = boards[holderIndex];
   const opponents = boards.filter((b) => b !== holder);
   // The players after the holder, in the order they call.
   const order = [...boards.slice(holderIndex + 1), ...boards.slice(0, holderIndex)];
-  const calledSet = new Uint8Array(NUMBERS_MAX + 1);
+  const calledSet = new Uint8Array(g.max + 1);
   for (const n of called) calledSet[n] = 1;
   const sim: Sim = { boards, holder, opponents, called: [...called], calledSet, calls: input.calls.map((c) => ({ ...c })), rngSeed: called.length * 7919 + 1 };
 
@@ -511,6 +536,13 @@ export function suggestionFor(party: PartyState, holderId: string): Suggestion {
   const room = perRoom;
   const hit = room.get(holderId);
   if (hit && hit.key === key) return copy(hit.value ?? EMPTY);
+
+  if (party.players.get(holderId)?.layout.length !== GRID_SIZE * GRID_SIZE) {
+    // 6x6: the search's cell masks are 32 bits, so the simple engine answers, at once.
+    const value = computeSuggestion({ holderId, seats, calls: party.calls });
+    room.set(holderId, { key, value });
+    return copy(value);
+  }
 
   const input = searchInputOf(holderId, seats, party, swaps);
   const instant = decisive(input);

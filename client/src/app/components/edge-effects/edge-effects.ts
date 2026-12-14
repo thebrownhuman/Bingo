@@ -2,7 +2,7 @@ import { DestroyRef, Signal, computed, effect, inject, signal, untracked } from 
 import { BROWSER_WINDOW } from '../../core/browser-window';
 import { EffectsSettingsService } from '../../core/effects-settings.service';
 import { HAPTIC_TICK_SECOND, OneAway, RivalWatch, WARM_SECONDS, newLines, oneAway, rivalsClose } from '../../core/edge-effects';
-import { BoardLine, completedLines } from '../../core/game-rules';
+import { BoardLine, boardSizeOf, completedLines, linesToWinFor } from '../../core/game-rules';
 import { HapticsService } from '../../core/haptics.service';
 import { PublicPartyState } from '../../core/models';
 import { SoundService } from '../../core/sound.service';
@@ -84,7 +84,7 @@ export class EdgeEffects {
     this.hotIds = computed(() => {
       const s = inputs.state();
       if (!this.settings.on() || s?.status !== 'in_progress') return [];
-      return rivalsClose(s.players, inputs.meId()).map((p) => p.userId);
+      return rivalsClose(s.players, inputs.meId(), linesToWinFor(boardSizeOf(s.settings))).map((p) => p.userId);
     });
     const seconds = computed(() => {
       const left = inputs.secondsLeft();
@@ -117,9 +117,10 @@ export class EdgeEffects {
 
     // "X has 4 lines!" is news only while the game runs: gone the moment it ends, and none on the results.
     if (!gameKey) this.clearRivalToasts();
-    for (const rival of this.rivals.update(gameKey, s?.players ?? [], meId)) {
+    const toWin = linesToWinFor(boardSizeOf(s?.settings));
+    for (const rival of this.rivals.update(gameKey, s?.players ?? [], meId, toWin)) {
       if (!this.settings.on()) continue;
-      this.rivalToasts.push(this.toasts.warn(`${rival.displayName} has 4 lines!`, { icon: 'bolt', detail: 'One more line and they win.' }));
+      this.rivalToasts.push(this.toasts.warn(`${rival.displayName} has ${toWin - 1} lines!`, { icon: 'bolt', detail: 'One more line and they win.' }));
     }
 
     const playingKey = gameKey && me && !me.quit ? gameKey : null;

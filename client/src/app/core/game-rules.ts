@@ -1,4 +1,4 @@
-import { CallRecord, PublicPartyState, PublicPlayer } from './models';
+import { BoardSize, CallRecord, PublicPartyState, PublicPlayer, RoomSettings } from './models';
 
 /**
  * Pure helpers for the game screens, kept framework-free so they can be
@@ -7,9 +7,37 @@ import { CallRecord, PublicPartyState, PublicPlayer } from './models';
  * `PublicPartyState` in server/src/types.ts).
  */
 
+/** The default board: 5x5, numbers 1-25, 5 lines to win. A room may pick 6x6 instead (see `boardSizeOf`). */
 export const BOARD_SIZE = 5;
 export const LINES_TO_WIN = 5;
 export const LETTERS = ['B', 'I', 'N', 'G', 'O'] as const;
+/** One letter per line to win: BINGO on 5x5, BINGO! on 6x6. */
+const LETTERS_6 = ['B', 'I', 'N', 'G', 'O', '!'] as const;
+
+/** The room's board size: 6 only when the host picked 6x6 (older servers never send one). */
+export function boardSizeOf(settings: Pick<RoomSettings, 'boardSize'> | null | undefined): BoardSize {
+  return settings?.boardSize === 6 ? 6 : 5;
+}
+
+/** The size a board of this many cells has: 36 cells is 6x6, anything else 5x5. */
+export function boardSizeOfLayout(layout: readonly unknown[]): BoardSize {
+  return layout.length === 36 ? 6 : 5;
+}
+
+/** Lines needed to win on a board of this size: one per row of the board. */
+export function linesToWinFor(size: BoardSize): number {
+  return size;
+}
+
+/** The letters lit one per completed line. */
+export function lettersFor(size: BoardSize): readonly string[] {
+  return size === 6 ? LETTERS_6 : LETTERS;
+}
+
+/** Cell indexes by row, for laying out a board of this size. */
+export function boardRows(size: BoardSize): number[][] {
+  return Array.from({ length: size }, (_, r) => Array.from({ length: size }, (_, c) => r * size + c));
+}
 
 /**
  * - `connected`: playing normally.
@@ -45,13 +73,17 @@ export function newCalls(previous: readonly CallRecord[] | null, next: readonly 
 /** One completed line on the board, as cell indexes in order. */
 export interface BoardLine {
   cells: number[];
-  /** End points in board units (0..5), for drawing the strike. */
+  /** End points in board units (0..size), for drawing the strike. */
   from: [number, number];
   to: [number, number];
 }
 
-/** All 12 lines of a 5×5 board: rows, columns, then both diagonals. */
-export function allLines(size = BOARD_SIZE): BoardLine[] {
+const LINES_BY_SIZE = new Map<number, BoardLine[]>();
+
+/** All lines of a board (12 on 5×5, 14 on 6×6): rows, columns, then both diagonals. Shared: don't mutate. */
+export function allLines(size: number = BOARD_SIZE): BoardLine[] {
+  const cached = LINES_BY_SIZE.get(size);
+  if (cached) return cached;
   const lines: BoardLine[] = [];
   const range = Array.from({ length: size }, (_, i) => i);
   const inset = 0.2;
@@ -63,14 +95,15 @@ export function allLines(size = BOARD_SIZE): BoardLine[] {
   }
   lines.push({ cells: range.map((i) => i * size + i), from: [inset, inset], to: [size - inset, size - inset] });
   lines.push({ cells: range.map((i) => i * size + (size - 1 - i)), from: [size - inset, inset], to: [inset, size - inset] });
+  LINES_BY_SIZE.set(size, lines);
   return lines;
 }
 
 /** Lines whose every number has been called. Drawn as strikes; the server's `linesCompleted` stays the score. */
 export function completedLines(layout: readonly (number | null)[], called: readonly number[]): BoardLine[] {
-  if (layout.length !== BOARD_SIZE * BOARD_SIZE) return [];
+  if (layout.length !== 25 && layout.length !== 36) return [];
   const calledSet = new Set(called);
-  return allLines().filter((line) =>
+  return allLines(boardSizeOfLayout(layout)).filter((line) =>
     line.cells.every((i) => {
       const n = layout[i];
       return n !== null && n !== undefined && calledSet.has(n);

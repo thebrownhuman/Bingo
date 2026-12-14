@@ -1,4 +1,5 @@
 import { CallRecord, PartyStatus, RoomSettings } from './models';
+import { boardSizeOf, linesToWinFor } from './game-rules';
 import { ReactionId } from './reactions';
 
 /**
@@ -96,10 +97,15 @@ export function parseTvScan(raw: string | null | undefined, baseUri: string): st
   return normalizeTvCode(decodeURIComponent(url.pathname.slice(prefix.length).replace(/\/$/, '')));
 }
 
-/** Lines a player needs for BINGO. */
+/** Lines a player needs for BINGO on a 5x5 board. */
 export const TV_LINES_TO_WIN = 5;
+
+/** Lines a player needs for BINGO in this room: 5, or 6 on a 6x6 board. */
+export function tvLinesToWin(state: Pick<TvState, 'settings'>): number {
+  return linesToWinFor(boardSizeOf(state.settings));
+}
 
 /** One line from BINGO, in a game still being played. */
 export function oneLineAway(state: TvState, p: TvPlayer): boolean {
-  return state.status === 'in_progress' && !p.quit && p.linesCompleted === TV_LINES_TO_WIN - 1;
+  return state.status === 'in_progress' && !p.quit && p.linesCompleted === tvLinesToWin(state) - 1;
 }

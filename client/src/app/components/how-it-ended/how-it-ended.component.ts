@@ -1,6 +1,6 @@
 import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { BOARD_SIZE, LETTERS, LINES_TO_WIN } from '../../core/game-rules';
+import { boardRows, boardSizeOfLayout, lettersFor, linesToWinFor } from '../../core/game-rules';
 import { CallRecord, PublicPlayer, YourReplay } from '../../core/models';
 import { ReplayStep, coachTips, replayStart, replaySteps } from '../../core/replay';
 import { AppDialog } from '../../ui/app-dialog.service';
@@ -22,8 +22,6 @@ export interface HowItEndedData {
 
 /** Time per frame while playing. */
 export const REPLAY_FRAME_MS = 1_200;
-
-const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c));
 
 /**
  * "How it ended": your own board replayed call by call (prev, next, play and a
@@ -48,6 +46,8 @@ const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: B
     .hie__board .board{--pad:8px;--gap:5px}
     .hie__lines{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0;font-size:var(--fs-sm);font-weight:600;color:var(--ink-2)}
     .hie__lines .letters{padding:0;gap:4px;grid-template-columns:repeat(5,28px)}
+    .hie__lines .letters--6{grid-template-columns:repeat(6,28px)}
+    .hie__board .board--6 .cell{font-size:clamp(13px,5cqw,22px)}
     .hie__lines .letter{width:28px;height:28px;font-size:15px}
     .hie__new{color:var(--red-text);font-weight:700}
     .hie__end{margin:0}
@@ -69,7 +69,7 @@ const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: B
         </p>
 
         <div class="hie__board board-wrap">
-          <div class="board" role="img" [attr.aria-label]="boardLabel()">
+          <div class="board" [class.board--6]="size === 6" role="img" [attr.aria-label]="boardLabel()">
             @for (row of rows(); track $index) {
               @for (c of row; track c.index) {
                 <span class="cell" aria-hidden="true" [class.is-hit]="c.hit" [class.is-latest]="c.latest" [style.--r]="c.rotate"
@@ -77,7 +77,7 @@ const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: B
                 >
               }
             }
-            <svg class="strikes" viewBox="0 0 5 5" preserveAspectRatio="none" aria-hidden="true">
+            <svg class="strikes" [attr.viewBox]="'0 0 ' + size + ' ' + size" preserveAspectRatio="none" aria-hidden="true">
               @for (line of step().lines; track line.cells.join()) {
                 <svg:line [attr.x1]="line.from[0]" [attr.y1]="line.from[1]" [attr.x2]="line.to[0]" [attr.y2]="line.to[1]" pathLength="1" />
               }
@@ -86,7 +86,7 @@ const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: B
         </div>
 
         <p class="hie__lines">
-          <span class="letters" aria-hidden="true">
+          <span class="letters" [class.letters--6]="size === 6" aria-hidden="true">
             @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < step().lineCount">{{ l }}</span>}
           </span>
           <span class="js-lines"><b>{{ step().lineCount }}</b> of {{ linesToWin }} lines</span>
@@ -135,10 +135,12 @@ const ROWS = Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: B
 })
 export class HowItEndedComponent {
   protected readonly data = inject<HowItEndedData>(DIALOG_DATA);
-  readonly letters = LETTERS;
-  readonly linesToWin = LINES_TO_WIN;
-
   private readonly replay: YourReplay = this.data.replay ?? { initialLayout: [...this.data.yourLayout] };
+  /** 5 or 6, from your board: a 6x6 board has 36 cells. */
+  readonly size = boardSizeOfLayout(this.replay.initialLayout);
+  readonly letters = lettersFor(this.size);
+  readonly linesToWin = linesToWinFor(this.size);
+  private readonly rowIndexes = boardRows(this.size);
   private readonly iWon = this.data.meId !== null && this.data.winnerUserIds.includes(this.data.meId);
   readonly steps: ReplayStep[] = replaySteps(this.replay, this.data.calls, this.iWon);
   /** Calls made before the replay starts: more than 0 only for a game resumed after a server restart. */
@@ -161,7 +163,7 @@ export class HowItEndedComponent {
     const s = this.step();
     const called = new Set(s.called);
     const latest = s.call?.number ?? null;
-    return ROWS.map((row) =>
+    return this.rowIndexes.map((row) =>
       row.map((index) => {
         const number = s.layout[index] ?? 0;
         return { index, number, hit: called.has(number), latest: number === latest, rotate: `${((number * 37) % 29) - 14}deg` };
@@ -187,7 +189,7 @@ export class HowItEndedComponent {
   /** On the last frame: who got BINGO on it. */
   readonly endText = computed(() => {
     const ids = this.data.winnerUserIds;
-    if (!ids.length) return 'Nobody finished five lines.';
+    if (!ids.length) return `Nobody finished ${this.linesToWin === 6 ? 'six' : 'five'} lines.`;
     const names = ids.map((id) => nameFor(this.data.players, id, this.data.meId, 'You'));
     names.sort((a, b) => Number(b === 'You') - Number(a === 'You'));
     const last = this.data.calls.at(-1);
@@ -198,7 +200,7 @@ export class HowItEndedComponent {
   readonly boardLabel = computed(() => {
     const s = this.step();
     const marked = [...s.called].filter((n) => s.layout.includes(n)).sort((a, b) => a - b);
-    const lines = `${s.lineCount} of ${LINES_TO_WIN} lines`;
+    const lines = `${s.lineCount} of ${this.linesToWin} lines`;
     return marked.length ? `Your board: ${lines}. Marked: ${marked.join(', ')}.` : `Your board: ${lines}. Nothing marked yet.`;
   });
 
@@ -206,7 +208,7 @@ export class HowItEndedComponent {
     const s = this.step();
     const parts = [this.stepTitle()];
     if (s.call) parts.push(this.callText().replace(/<\/?b>/g, ''));
-    parts.push(`${s.lineCount} of ${LINES_TO_WIN} lines`);
+    parts.push(`${s.lineCount} of ${this.linesToWin} lines`);
     if (s.newLines.length) parts.push(s.newLines.length > 1 ? `${s.newLines.length} lines done` : 'line done');
     if (this.isLast() && this.endText()) parts.push(this.endText());
     return parts.join('. ') + '.';

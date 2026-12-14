@@ -1,9 +1,11 @@
-import { Component, ElementRef, EventEmitter, Input, OnInit, Output, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, EventEmitter, Input, OnChanges, OnInit, Output, SimpleChanges, computed, inject, signal } from '@angular/core';
 import { CdkDrag, CdkDragMove, CdkDropList } from '@angular/cdk/drag-drop';
 import { ButtonComponent } from '../../ui/button.component';
 import { IconComponent } from '../../ui/icon.component';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { BOARD_SIZE, cellPosition, moveFocus, swapCells, tapCell } from './board-arrange';
+import { BoardSize } from '../../core/models';
+import { boardRows } from '../../core/game-rules';
 
 function shuffle<T>(items: T[]): T[] {
   const result = [...items];
@@ -14,14 +16,9 @@ function shuffle<T>(items: T[]): T[] {
   return result;
 }
 
-function randomFullLayout(): number[] {
-  return shuffle(Array.from({ length: BOARD_SIZE * BOARD_SIZE }, (_, i) => i + 1));
+function randomFullLayout(size: number = BOARD_SIZE): number[] {
+  return shuffle(Array.from({ length: size * size }, (_, i) => i + 1));
 }
-
-/** Cell indexes grouped by row, for the grid's row/gridcell structure. */
-const ROWS: number[][] = Array.from({ length: BOARD_SIZE }, (_, r) =>
-  Array.from({ length: BOARD_SIZE }, (_, c) => r * BOARD_SIZE + c),
-);
 
 /**
  * Arrange-your-board step. Tap-to-swap (and the keyboard) is the main way
@@ -48,6 +45,7 @@ const ROWS: number[][] = Array.from({ length: BOARD_SIZE }, (_, r) =>
     <section class="board-wrap">
       <div
         class="board board--setup"
+        [class.board--6]="size === 6"
         [class.has-selection]="selected() !== null"
         role="grid"
         aria-label="Your board, arrange mode"
@@ -87,7 +85,7 @@ const ROWS: number[][] = Array.from({ length: BOARD_SIZE }, (_, r) =>
     </section>
     <div class="setup__tools">
       <button type="button" class="btn btn--sm" (click)="randomize()"><svg icon="shuffle" />Shuffle</button>
-      <span class="sm muted">Numbers 1 to 25, each once.</span>
+      <span class="sm muted js-numbers">Numbers 1 to {{ size * size }}, each once.</span>
     </div>
     <div class="setup__acts">
       <button type="button" class="btn btn--primary btn--block" [busy]="busy" (click)="confirmReady()">
@@ -97,14 +95,16 @@ const ROWS: number[][] = Array.from({ length: BOARD_SIZE }, (_, r) =>
     </div>
   `,
 })
-export class BoardSetupComponent implements OnInit {
+export class BoardSetupComponent implements OnInit, OnChanges {
   /** Restores a previously-submitted board (e.g. after going back from "ready") instead of starting blank. */
   @Input() initialLayout: (number | null)[] | null = null;
+  /** The room's board: 5x5 (1 to 25) or 6x6 (1 to 36). When the host changes it, the board starts over, shuffled. */
+  @Input() size: BoardSize = BOARD_SIZE;
   /** True while the ready request is in flight: the button shows busy and ignores repeat taps. */
   @Input() busy = false;
   @Output() ready = new EventEmitter<(number | null)[]>();
 
-  readonly rows = ROWS;
+  rows: readonly (readonly number[])[] = boardRows(BOARD_SIZE);
   cells = signal<number[]>(randomFullLayout());
   /** Index being dragged, and the cell it is over: the drop target is highlighted so the swap is unambiguous. */
   dragSourceIndex = signal<number | null>(null);
@@ -124,13 +124,27 @@ export class BoardSetupComponent implements OnInit {
   private readonly closeGuard = inject(OverlayCloseGuard);
 
   ngOnInit(): void {
-    if (this.initialLayout?.length === BOARD_SIZE * BOARD_SIZE && this.initialLayout.every((n): n is number => n !== null)) {
+    const n = this.size * this.size;
+    this.rows = boardRows(this.size);
+    if (this.initialLayout?.length === n && this.initialLayout.every((v): v is number => v !== null)) {
       this.cells.set([...this.initialLayout]);
+    } else if (this.cells().length !== n) {
+      this.cells.set(randomFullLayout(this.size));
     }
   }
 
+  ngOnChanges(changes: SimpleChanges): void {
+    const size = changes['size'];
+    if (!size || size.firstChange) return;
+    this.rows = boardRows(this.size);
+    this.cells.set(randomFullLayout(this.size));
+    this.selected.set(null);
+    this.focusIndex.set(0);
+    this.announcement.set(`The board is now ${this.size} by ${this.size}`);
+  }
+
   randomize(): void {
-    this.cells.set(randomFullLayout());
+    this.cells.set(randomFullLayout(this.size));
     this.selected.set(null);
     this.announcement.set('Board shuffled');
   }
@@ -142,7 +156,7 @@ export class BoardSetupComponent implements OnInit {
 
   cellLabel(value: number, index: number): string {
     const state = index === this.selected() ? ', selected' : '';
-    return `Number ${value}, ${cellPosition(index)}${state}`;
+    return `Number ${value}, ${cellPosition(index, this.size)}${state}`;
   }
 
   /** Pointer or keyboard click on a cell; drops the ghost of a tap that just closed an overlay. */
@@ -166,14 +180,14 @@ export class BoardSetupComponent implements OnInit {
     }
   }
 
-  /** Arrow keys / Home / End move focus around the 5×5 grid; Escape clears a selection. */
+  /** Arrow keys / Home / End move focus around the grid; Escape clears a selection. */
   onCellKeydown(event: KeyboardEvent, index: number): void {
     if (event.key === 'Escape' && this.selected() !== null) {
       event.preventDefault();
       this.clearSelection();
       return;
     }
-    const next = moveFocus(index, event.key);
+    const next = moveFocus(index, event.key, this.size);
     if (next === null) return;
     event.preventDefault();
     this.focusIndex.set(next);

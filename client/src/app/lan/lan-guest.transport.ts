@@ -200,7 +200,12 @@ export class LanGuestTransport implements GameTransport {
 
   emitWithAck<T extends Record<string, unknown>>(event: string, payload: T): Promise<SocketAck> {
     if (event !== 'party:settings') return Promise.resolve({ ok: false, error: HOST_ONLY });
-    return this.ask('settings', { turnSeconds: payload['turnSeconds'], botSpeed: payload['botSpeed'], series: payload['series'] });
+    return this.ask('settings', {
+      turnSeconds: payload['turnSeconds'],
+      botSpeed: payload['botSpeed'],
+      series: payload['series'],
+      boardSize: payload['boardSize'],
+    });
   }
 
   // ---- inside ----

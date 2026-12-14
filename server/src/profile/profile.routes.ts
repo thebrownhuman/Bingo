@@ -29,6 +29,8 @@ export interface ProfileRecentGame {
   lines: number | null;
   opponents: string[];
   winners: string[] | null;
+  /** Only on a 6x6 game (6 lines win); absent means 5x5. */
+  boardSize?: 6;
 }
 
 export interface ProfileRival {
@@ -84,6 +86,7 @@ function recentGame(g: GameRecord): ProfileRecentGame {
     lines: g.lines ?? null,
     opponents: g.opponents,
     winners: g.winners ?? null,
+    ...(g.boardSize === 6 ? { boardSize: 6 as const } : {}),
   };
 }
 

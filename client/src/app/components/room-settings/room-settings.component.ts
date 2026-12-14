@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import {
+  BOARD_SIZES,
   BOT_SPEEDS,
+  BoardSize,
   BotSpeed,
   DEFAULT_ROOM_SETTINGS,
   HINTS_SETTINGS,
@@ -16,6 +18,7 @@ import { GameTransport } from '../../core/game-transport';
 import { IconComponent } from '../../ui/icon.component';
 import { canChangeSeries, seriesSettingLabel, seriesSettingOf } from '../series/series.component';
 import { ToastService } from '../../ui/toast.service';
+import { boardSizeOf } from '../../core/game-rules';
 
 const BOT_SPEED_LABELS: Record<BotSpeed, string> = { relaxed: 'Relaxed', normal: 'Normal', fast: 'Fast' };
 
@@ -34,16 +37,31 @@ export function roomSettingsOf(state: { settings?: RoomSettings } | null | undef
   return state?.settings ?? DEFAULT_ROOM_SETTINGS;
 }
 
-/** One line for the game screen: "30 s turns", plus the bot pace when bots play ("15 s turns · Fast bots"). */
+/** "5×5" or "6×6". */
+export function boardSizeLabel(size: BoardSize): string {
+  return `${size}×${size}`;
+}
+
+/** "Numbers 1 to 36, 6 lines to win." (the setting's note). */
+export function boardSizeDetail(size: BoardSize): string {
+  return `Numbers 1 to ${size * size}, ${size} lines to win.`;
+}
+
+/**
+ * One line for the game screen: "30 s turns", plus the bot pace when bots play ("15 s turns · Fast bots").
+ * A 6x6 room leads with its board: "6×6 · 6 lines to win · 30 s turns".
+ */
 export function roomSettingsSummary(settings: RoomSettings, withBots: boolean): string {
-  const turns = `${settings.turnSeconds} s turns`;
+  const size = boardSizeOf(settings);
+  const board = size === 6 ? `${boardSizeLabel(size)} · ${size} lines to win · ` : '';
+  const turns = `${board}${settings.turnSeconds} s turns`;
   return withBots ? `${turns} · ${botSpeedLabel(settings.botSpeed)} bots` : turns;
 }
 
 let nextId = 0;
 
 /**
- * The "Room settings" card on the setup screen. The host picks the turn limit,
+ * The "Room settings" card on the setup screen. The host picks the board size, turn limit,
  * bot speed, hints and series with segmented buttons; everyone else reads them. The server
  * pushes the new state to everyone, so nothing changes here until it does.
  */
@@ -58,6 +76,18 @@ let nextId = 0;
         @if (!canEdit()) {<span class="sm muted rs__lock"><svg icon="lock" class="ic--sm" />Set by the host</span>}
       </div>
       @if (canEdit()) {
+        @if (showBoard()) {
+        <div class="rs__field">
+          <span class="rs__label" [id]="id + '-board'">Board</span>
+          <div class="seg" role="group" [attr.aria-labelledby]="id + '-board'" [attr.aria-describedby]="id + '-board-note'">
+            @for (b of boardSizes; track b) {
+              <button type="button" class="js-board" [attr.data-board]="b" [attr.aria-pressed]="boardNow() === b"
+                      [attr.aria-label]="b + ' by ' + b" [disabled]="pending()" (click)="pick({ boardSize: b })">{{ boardLabelOf(b) }}</button>
+            }
+          </div>
+          <p class="sm muted js-board-note" [id]="id + '-board-note'">{{ boardDetailOf(boardNow()) }} Changing it clears every board.</p>
+        </div>
+        }
         <div class="rs__field">
           <span class="rs__label" [id]="id + '-turn'">Turn time</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-turn'">
@@ -100,6 +130,7 @@ let nextId = 0;
         <p class="sm muted">When time runs out, we call a number for that player.</p>
       } @else {
         <dl class="rs__list">
+          @if (showBoard()) {<div><dt>Board</dt><dd class="js-board-ro" [title]="boardDetailOf(boardNow())">{{ boardLabelOf(boardNow()) }} · {{ boardNow() }} lines to win</dd></div>}
           <div><dt>Turn time</dt><dd class="js-turn-ro">{{ current().turnSeconds }} seconds</dd></div>
           <div><dt>Bot speed</dt><dd class="js-bots-ro">{{ label(current().botSpeed) }}</dd></div>
           @if (showHints()) {<div><dt>Hints</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>}
@@ -134,6 +165,8 @@ export class RoomSettingsComponent {
   readonly series = input<PublicSeries | null | undefined>(null);
   /** False in a room that never has hints (a daily challenge): the Hints row isn't shown at all. */
   readonly showHints = input(true);
+  /** False in a daily challenge, which is always 5x5. */
+  readonly showBoard = input(true);
 
   protected readonly id = `rs-${nextId++}`;
   protected readonly turnOptions = TURN_SECONDS_OPTIONS;
@@ -145,6 +178,10 @@ export class RoomSettingsComponent {
   protected readonly hintsOptions = HINTS_SETTINGS;
   protected readonly hintsNow = computed<HintsSetting>(() => this.current().hints ?? 'off');
   protected readonly hintsLabelOf = hintsLabel;
+  protected readonly boardSizes = BOARD_SIZES;
+  protected readonly boardNow = computed<BoardSize>(() => boardSizeOf(this.current()));
+  protected readonly boardLabelOf = boardSizeLabel;
+  protected readonly boardDetailOf = boardSizeDetail;
   protected readonly seriesNow = computed(() => seriesSettingOf(this.series()));
   /** Mid-series: the server refuses a change until the series is won. */
   protected readonly seriesLocked = computed(() => !canChangeSeries(this.series()));
@@ -154,9 +191,10 @@ export class RoomSettingsComponent {
     return setting === 'off' ? 'Off' : setting === 'bo3' ? 'Bo3' : 'Bo5';
   }
 
-  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; hints?: HintsSetting; series?: SeriesSetting }): Promise<void> {
+  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; hints?: HintsSetting; series?: SeriesSetting; boardSize?: BoardSize }): Promise<void> {
     const now = this.current();
     const unchanged =
+      (patch.boardSize ?? this.boardNow()) === this.boardNow() &&
       (patch.turnSeconds ?? now.turnSeconds) === now.turnSeconds &&
       (patch.botSpeed ?? now.botSpeed) === now.botSpeed &&
       (patch.hints ?? this.hintsNow()) === this.hintsNow() &&

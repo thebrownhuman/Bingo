@@ -78,3 +78,69 @@ describe('lethal', () => {
     expect(chooseCall(v, 'me', 'lethal', seededRng(2))).toBe(chooseCall(v, 'me', 'lethal', seededRng(2)));
   });
 });
+
+describe('lethal on a 6x6 board', () => {
+  const ID36 = Array.from({ length: 36 }, (_, i) => i + 1);
+
+  function position36(seed: number, count: number, players = 3): BotView {
+    const rng = seededRng(seed);
+    const layout = chooseLayout(rng, 'random', 6);
+    const called = shuffleWith(ID36, rng).slice(0, count);
+    const ids = ['me', 'o1', 'o2', 'o3'].slice(0, players);
+    const calls = called.map((number, i) => ({ number, byUserId: ids[i % players] }));
+    return view(layout, called, calls);
+  }
+
+  it('always returns a legal number 1-36, from the opening to the last call', () => {
+    for (let trial = 0; trial < 120; trial++) {
+      const v = position36(trial, trial % 36, 2 + (trial % 3));
+      const n = chooseLethalCall(v, 'me', seededRng(trial), frozen);
+      expect(uncalledNumbers(v.calledNumbers, 6)).toContain(n);
+    }
+  });
+
+  it('takes an immediate win (the 6th line) when one is there', () => {
+    // Identity board: rows 0-3 and column 0 done (5 lines); only 26 (the anti-diagonal) makes a 6th.
+    const called = [...ID36.slice(0, 25), 31];
+    const winning = uncalledNumbers(called, 6).filter((n) => countCompletedLines(ID36, [...called, n]) >= 6);
+    expect(winning).toEqual([26]);
+    for (let seed = 0; seed < 20; seed++) {
+      expect(chooseLethalCall(view(ID36, called, [], { opp: 0 }), 'me', seededRng(seed), frozen)).toBe(26);
+    }
+  });
+
+  it('finds the fastest win in the endgame search', () => {
+    // Identity board, 1-25 called: rows 0-3 (4 lines), 11 numbers left. No call wins now; only
+    // 26 and 31 together make two more lines (column 0 and the anti-diagonal), so the search
+    // should start on one of them.
+    const called = ID36.slice(0, 25);
+    expect(36 - called.length).toBeLessThanOrEqual(DP_MAX_LEFT);
+    expect(uncalledNumbers(called, 6).filter((n) => countCompletedLines(ID36, [...called, n]) >= 6)).toEqual([]);
+    const calls = called.map((number, i) => ({ number, byUserId: i % 2 === 0 ? 'me' : 'opp' }));
+    for (let seed = 0; seed < 10; seed++) {
+      expect([26, 31]).toContain(chooseLethalCall(view(ID36, called, calls, { opp: seed % 4 }), 'me', seededRng(seed), frozen));
+    }
+  });
+
+  it('returns the last number when only one is left', () => {
+    expect(chooseLethalCall(view(ID36, ID36.filter((n) => n !== 33)), 'me', seededRng(1))).toBe(33);
+  });
+
+  it('is deterministic for a given seed', () => {
+    for (const count of [0, 6, 36 - DP_MAX_LEFT - 1, 36 - DP_MAX_LEFT, 28]) {
+      const v = position36(7 + count, count);
+      expect(chooseLethalCall(v, 'me', seededRng(5), frozen)).toBe(chooseLethalCall(v, 'me', seededRng(5), frozen));
+    }
+  });
+
+  it('decides within its time budget at the slowest point of the game', () => {
+    let worst = 0;
+    for (let trial = 0; trial < 40; trial++) {
+      const v = position36(100 + trial, 36 - DP_MAX_LEFT + (trial % 3), 4);
+      const t0 = performance.now();
+      chooseLethalCall(v, 'me', seededRng(trial));
+      worst = Math.max(worst, performance.now() - t0);
+    }
+    expect(worst).toBeLessThan(LETHAL_BUDGET_MS + 80);
+  });
+});

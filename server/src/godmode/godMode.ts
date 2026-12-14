@@ -56,10 +56,9 @@ export const GOD_MODE_BAD_TOGGLE_ERROR = 'Say on or off.';
 export const SWAP_CELLS_ERROR = 'Pick two different cells.';
 export const SWAP_RATE_ERROR = 'Too fast. Wait a moment.';
 
-const CELLS = 25;
-
-function isCellIndex(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < CELLS;
+/** A cell of the holder's own board: 0-24 on 5x5, 0-35 on 6x6. */
+function isCellIndex(value: unknown, cells: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < cells;
 }
 
 /** Buckets idle this long are full again, so they can be forgotten. */
@@ -172,7 +171,8 @@ export function registerGodModeHandlers({ onActiveSession, userId, isGuest, send
       ack({ ok: false, error: GOD_MODE_OFF_ERROR });
       return;
     }
-    if (!isCellIndex(payload.a) || !isCellIndex(payload.b) || payload.a === payload.b) {
+    const cells = seated.seat.layout.length;
+    if (!isCellIndex(payload.a, cells) || !isCellIndex(payload.b, cells) || payload.a === payload.b) {
       ack({ ok: false, error: SWAP_CELLS_ERROR });
       return;
     }
