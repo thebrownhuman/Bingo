@@ -21,6 +21,7 @@ import { AvatarComponent } from '../../ui/avatar.component';
 import { ButtonComponent } from '../../ui/button.component';
 import { ChipComponent } from '../../ui/chip.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
+import { isSpeed } from '../../core/game-rules';
 import { IconComponent } from '../../ui/icon.component';
 import { GameListComponent, GameStatsComponent } from './game-stats.component';
 import { DailyCardComponent } from '../../components/daily/daily-card.component';
@@ -303,13 +304,13 @@ export class LobbyComponent implements OnInit {
     if (live) {
       const s = state?.roomCode === live ? state : null;
       if (s?.status === 'in_progress') {
-        return { code: live, title: `You're still in room ${live}`, detail: `Game in progress · ${s.players.length} players`, action: 'Return to the game' };
+        return { code: live, title: `You're still in room ${live}`, detail: `Game in progress · ${s.players.length} players${isSpeed(s.settings) ? ' · Speed' : ''}`, action: 'Return to the game' };
       }
       if (s?.status === 'setup') {
         return {
           code: live,
           title: `You're still in room ${live}`,
-          detail: `Getting ready · ${s.players.length} of ${s.maxPlayers} seats`,
+          detail: `Getting ready · ${s.players.length} of ${s.maxPlayers} seats${isSpeed(s.settings) ? ' · Speed' : ''}`,
           action: 'Return to the room',
         };
       }

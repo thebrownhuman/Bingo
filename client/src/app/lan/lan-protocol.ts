@@ -42,6 +42,8 @@ export interface RoomSettingsChange {
   teamMove: unknown;
   /** 5 or 6; the engine checks it. */
   boardSize?: unknown;
+  /** true or false; the engine checks it. */
+  speed?: unknown;
 }
 
 /** A seat to take back after a dropped link: the id and the secret the host gave with it. */
@@ -102,6 +104,7 @@ function argOf(op: GuestOp, arg: unknown): unknown {
         shuffleTeams: arg['shuffleTeams'],
         teamMove: arg['teamMove'],
         ...(arg['boardSize'] === undefined ? {} : { boardSize: arg['boardSize'] }),
+        ...(arg['speed'] === undefined ? {} : { speed: arg['speed'] }),
       };
     default:
       return null;

@@ -1,4 +1,4 @@
-import { BoardSize, CallRecord, PublicPartyState, PublicPlayer, RoomSettings } from './models';
+import { BotSpeed, BoardSize, CallRecord, PublicPartyState, PublicPlayer, RoomSettings, SPEED_TURN_SECONDS } from './models';
 
 /**
  * Pure helpers for the game screens, kept framework-free so they can be
@@ -17,6 +17,21 @@ const LETTERS_6 = ['B', 'I', 'N', 'G', 'O', '!'] as const;
 /** The room's board size: 6 only when the host picked 6x6 (older servers never send one). */
 export function boardSizeOf(settings: Pick<RoomSettings, 'boardSize'> | null | undefined): BoardSize {
   return settings?.boardSize === 6 ? 6 : 5;
+}
+
+/** Whether the room is a Speed room (older servers never say so). */
+export function isSpeed(settings: Pick<RoomSettings, 'speed'> | null | undefined): boolean {
+  return settings?.speed === true;
+}
+
+/** The turn limit in force: 10 s in a Speed room, otherwise the host's pick (30 when none is sent). */
+export function turnSecondsOf(settings: Pick<RoomSettings, 'speed' | 'turnSeconds'> | null | undefined): number {
+  return isSpeed(settings) ? SPEED_TURN_SECONDS : (settings?.turnSeconds ?? 30);
+}
+
+/** The bot pace in force: fast in a Speed room, otherwise the host's pick. */
+export function botSpeedOf(settings: Pick<RoomSettings, 'speed' | 'botSpeed'> | null | undefined): BotSpeed {
+  return isSpeed(settings) ? 'fast' : (settings?.botSpeed ?? 'normal');
 }
 
 /** The size a board of this many cells has: 36 cells is 6x6, anything else 5x5. */

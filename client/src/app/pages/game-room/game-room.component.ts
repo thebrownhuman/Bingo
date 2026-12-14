@@ -20,7 +20,7 @@ import { emptyTeam, teamName } from '../../core/teams';
 import { TeamBoardsComponent, TeamBoardsData } from '../../components/team-boards/team-boards.component';
 import { FlashService } from '../../core/flash.service';
 import { turnRemainingMs } from '../../core/socket-utils';
-import { boardRows, boardSizeOf, boardSizeOfLayout, completedLines, isPaused, lettersFor, linesToWinFor, newCalls, presenceOf } from '../../core/game-rules';
+import { boardRows, boardSizeOf, boardSizeOfLayout, completedLines, isPaused, isSpeed, lettersFor, linesToWinFor, newCalls, presenceOf, turnSecondsOf } from '../../core/game-rules';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { BoardSetupComponent } from '../board-setup/board-setup.component';
 import {
@@ -136,6 +136,9 @@ function andList(items: string[]): string {
   // In-game layout. Lazy with this page, so it stays out of the initial bundle.
   encapsulation: ViewEncapsulation.None,
   styles: `
+    /* The Speed badge beside the room code: bolt and word, the bolt alone on narrow phones. */
+    .speedtag{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:var(--r-pill);background:var(--mus);color:var(--on-mus);border:var(--bw-line) solid var(--edge);font-weight:700;font-size:var(--fs-sm)}
+    @media (max-width:420px){.speedtag{padding:0 6px}.speedtag__t{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
     /* A hotspot game's lost link: a strip above the page, its button on the right. */
     .room__lan{flex:none;align-items:center;margin:var(--s-2) max(var(--s-4),env(safe-area-inset-right)) 0 max(var(--s-4),env(safe-area-inset-left))}
     .room__lan>span{flex:1}
@@ -219,6 +222,7 @@ function andList(items: string[]): string {
           </button>
         }
         <div class="room-id"><span class="eyebrow">Room</span><b>{{ s.roomCode }}</b></div>
+        @if (speed()) {<span class="speedtag js-speed-badge" role="img" aria-label="Speed room: 10 second turns"><svg icon="bolt" class="ic--sm" /><span class="speedtag__t">Speed</span></span>}
         <span class="spacer"></span>
         @if (s.status === 'setup') {
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' of ' + s.maxPlayers + ' seats filled'" (click)="openPlayers()">
@@ -301,7 +305,7 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
               @if (!s.daily && !offline) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
@@ -355,7 +359,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -380,7 +384,7 @@ function andList(items: string[]): string {
                     (moveTeam)="moveTeam($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" />
                 @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
@@ -399,6 +403,7 @@ function andList(items: string[]): string {
                 [paused]="paused()"
                 [pendingNumber]="pendingNumber()"
                 [offline]="!transport.connected()"
+                [speed]="speed()"
               />
               <p class="sm muted game__rules js-settings-summary">{{ settingsSummary() }}</p>
               <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" [total]="boardSize() * boardSize()" (showAll)="openCalls()" />
@@ -559,7 +564,9 @@ export class GameRoomComponent implements OnInit {
   readonly tvScreens = computed(() => (this.state()?.roomCode ? this.tvHost.screens(this.state()!.roomCode) : 0));
 
   /** This room's turn limit (the default when an older server sends no settings). */
-  readonly turnSeconds = computed(() => roomSettingsOf(this.state()).turnSeconds);
+  readonly turnSeconds = computed(() => turnSecondsOf(roomSettingsOf(this.state())));
+  /** A Speed room: 10 s turns, fast bots, the last 3 seconds stand out. */
+  readonly speed = computed(() => isSpeed(this.state()?.settings));
   readonly settingsSummary = computed(() => {
     const s = this.state();
     return roomSettingsSummary(roomSettingsOf(s), !!s?.players.some((p) => p.bot));

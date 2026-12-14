@@ -28,6 +28,19 @@ design export the visual language was pulled from.
   did before. The daily challenge is always 5×5. A 6×6 game counts like any other for
   games, wins, streaks, head-to-head and the leaderboard; it can't take fewer than 24
   calls, so Speedster (17 or fewer) and Perfect card (16 or fewer) are only earned on 5×5.
+- **Speed mode:** in setup the host can switch **Speed** on in Room settings. Every turn is
+  then 10 s and bots play at their fast pace; both pickers are locked (with the reason shown)
+  while Speed is on, and switching it off brings back the turn limit and bot speed the host
+  had picked, since those are never overwritten. A player who lets the 10 s run out has a
+  number called for them (after the usual short grace on the server's clock); away players are
+  still auto-called after the shorter away delay, and bots always call well inside the turn
+  (fast bots think for at most a second, even Lethal on 6×6). The game room and the TV view
+  show the countdown with the last 3 seconds standing out (red and pulsing, still only when
+  animations are on), and a Speed badge sits in the room header and on the lobby's room card.
+  It works with 5×5 and 6×6, teams, series, hints, God mode, offline bots and the hotspot
+  game; the daily challenge never has it. A room that never switches it on stores and sends
+  exactly what it did before, and rooms saved before it load with Speed off. Games count like
+  any other for stats; the game record carries `speed: true` only for Speed games.
 - **Host controls:** the host can kick a player (mid-game that counts as the player
   quitting) and can **End game** at any time: everyone goes back to setup with no winner
   and nothing written to anyone's game history, and the room stays open.

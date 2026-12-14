@@ -7,6 +7,8 @@ import { botTag } from '../shared/bots';
 
 /** Under this many seconds your own turn turns red and the timer pulses (DESIGN 6). */
 export const HURRY_SECONDS = 6;
+/** A Speed turn is 10 s long: only its last 3 seconds (3, 2, 1) stand out. */
+export const SPEED_HURRY_SECONDS = 4;
 
 export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 'paused';
 
@@ -21,7 +23,7 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
   imports: [AvatarComponent, IconComponent],
   host: { style: 'display:contents' },
   template: `
-    <section class="turn turn--{{ cssKind() }}" aria-label="Turn">
+    <section class="turn turn--{{ cssKind() }}" [class.turn--speed]="speed()" [class.turn--last]="lastSeconds()" aria-label="Turn">
       @if (showAvatar() && player(); as p) {
         <app-avatar [name]="p.displayName" [seat]="seat()" [avatar]="p.avatar" [away]="kind() === 'auto'" [badges]="avatarBadges()" />
       }
@@ -59,6 +61,11 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
     .game .timer span{font-size:17px}
     /* Short phones: a smaller heading, but the line under it keeps its two lines ("X lost connection…"). */
     @media (max-height:600px){.game .turn{height:56px;padding-block:2px}.game .turn__h{font-size:17px}}
+    /* Speed: the last 3 seconds of anyone's turn grow, turn red and beat (see the Speed badge). */
+    .turn--speed.turn--last .timer{--ring:var(--red);--track:var(--line);--face:var(--paper);--tink:var(--red-text);box-shadow:0 0 0 3px var(--red);animation:t-pulse .5s var(--ease-out) infinite}
+    .turn--speed.turn--last.turn--hurry .timer{--ring:#FFFFFF;--track:rgba(255,255,255,.3);--face:var(--red);--tink:#FFFFFF;box-shadow:0 0 0 3px #FFFFFF}
+    .game[data-fx=off] .turn--speed.turn--last .timer,.game:not([data-fx=full]) .turn--speed.turn--last .timer{animation:none}
+    @media (prefers-reduced-motion:reduce){.turn--speed.turn--last .timer{animation:none!important}}
     @media (min-height:561px){@container app (min-width:880px){
       .game .turn{height:auto;flex-direction:column;align-items:flex-start;padding:16px}
       .game .turn .avatar{--size:40px}
@@ -98,6 +105,8 @@ export class TurnBannerComponent {
   readonly pendingNumber = input<number | null>(null);
   /** You are offline yourself: their call shows up once you are back. */
   readonly offline = input(false);
+  /** A Speed room: 10 s turns, and only the last 3 seconds hurry you. */
+  readonly speed = input(false);
 
   readonly seconds = computed(() => {
     const s = this.secondsLeft();
@@ -111,12 +120,18 @@ export class TurnBannerComponent {
     return Math.min(1, Math.max(0, s / Math.max(1, this.totalSeconds())));
   });
 
+  /** Speed room, the last 3 seconds of whoever's turn it is: the clock stands out for everyone. */
+  readonly lastSeconds = computed(() => {
+    const s = this.seconds();
+    return this.speed() && s !== null && s > 0 && s < SPEED_HURRY_SECONDS && !this.paused();
+  });
+
   readonly kind = computed<TurnKind>(() => {
     if (this.paused()) return 'paused';
     if (this.isMyTurn()) {
       if (this.pendingNumber() !== null) return 'pending';
       const s = this.seconds();
-      return s !== null && s < HURRY_SECONDS ? 'hurry' : 'you';
+      return s !== null && s < (this.speed() ? SPEED_HURRY_SECONDS : HURRY_SECONDS) ? 'hurry' : 'you';
     }
     const p = this.player();
     if (p) {
