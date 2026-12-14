@@ -59,13 +59,16 @@ export function buildRecord(party: PartyState, player: PlayerState, won: boolean
   const all = [...party.players.values()];
   const others = all.filter((p) => p.userId !== player.userId);
   const winners = all.filter((p) => party.winnerUserIds.includes(p.userId));
+  // In a teams game every member of the winning team won; it is a co-win only
+  // when both teams won on the same call (a draw).
+  const sides = party.teams === true ? new Set(winners.map((p) => p.team)).size : winners.length;
   const record: GameRecord = {
     roomCode: party.roomCode,
     playedAt,
     opponents: others.map((p) => p.displayName),
     won,
     calls: party.calledNumbers.length,
-    coWin: won && winners.length > 1,
+    coWin: won && sides > 1,
     winners: winners.map((p) => p.displayName),
     winnerIds: winners.filter(isAccount).map((p) => p.userId),
     lines: countCompletedLines(player.layout, party.calledNumbers),

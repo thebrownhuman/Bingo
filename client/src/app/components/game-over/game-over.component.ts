@@ -26,6 +26,7 @@ import { IconComponent } from '../../ui/icon.component';
 import { joinNames } from '../shared/names';
 import { botTag } from '../shared/bots';
 import { SeriesTableComponent, isSeriesOver, seriesGameLine, seriesLabel, seriesWinLine } from '../series/series.component';
+import { otherTeam, teamName, winningTeams } from '../../core/teams';
 
 export interface Standing {
   player: PublicPlayer;
@@ -83,7 +84,7 @@ const CONFETTI = [
               </span>
             }
           </div>
-          <span class="stamp">{{ winners().length > 1 ? 'Bingo · co-winners' : 'Bingo' }}</span>
+          <span class="stamp js-stamp" [attr.data-team]="winTeams().length === 1 ? winTeams()[0] : null">{{ stamp() }}</span>
         }
         @if (nearMiss()) {
           <span class="so-close js-so-close" [class.so-close--shake]="effects.motion()">So close!</span>
@@ -107,7 +108,7 @@ const CONFETTI = [
           <div class="series-over__crown" aria-hidden="true"><svg icon="crown" /></div>
           <h2 class="series-over__h js-series-win" id="series-over-h">{{ winLine() }}</h2>
           <p class="vh" role="status">{{ seriesStatus() }}</p>
-          <app-series-table [series]="sr" [meId]="meId()" />
+          <app-series-table [series]="sr" [meId]="meId()" [players]="players()" />
         </section>
       }
 
@@ -133,6 +134,7 @@ const CONFETTI = [
           @if (s.isMe) {<span class="chip chip--you">You</span>}
           @if (s.isGuest) {<span class="chip chip--guest">Guest</span>}
           @if (s.bot) {<span class="chip chip--bot">{{ s.bot }}</span>}
+          @if (s.player.team) {<span class="chip chip--team js-team-chip" [attr.data-team]="s.player.team">{{ teamLabel(s.player.team) }}</span>}
           <small>{{ s.detail }}</small>
         </span>
       </ng-template>
@@ -165,6 +167,8 @@ const CONFETTI = [
     /* Reduced effects (or the system's reduced motion): the still paper confetti instead of the burst. */
     .over--still .confetti{display:block}
     .over--still .burst{display:none}
+    .stamp[data-team="red"]{background:var(--team-red)}
+    .stamp[data-team="blue"]{background:var(--team-blue)}
     .so-close{display:inline-block;margin-top:8px;padding:4px 12px;border-radius:var(--r-pill);background:var(--warn-bg);color:var(--warn-fg);
       font-weight:800;font-size:13px;letter-spacing:.04em;border:var(--bw-line) solid var(--edge)}
     .so-close--shake{animation:so-shake .5s .3s ease-in-out both}
@@ -176,6 +180,14 @@ const CONFETTI = [
 export class GameOverComponent implements AfterViewInit {
   readonly players = input.required<PublicPlayer[]>();
   readonly winnerUserIds = input<string[]>([]);
+  /**
+   * Who completed the winning lines (5, or 6 on 6x6). Outside teams the same as the winners; in a
+   * teams game the winners are the finishers' whole teams. Empty when a team
+   * won because the other one left. Missing: same as the winners.
+   */
+  readonly finisherUserIds = input<string[] | null>(null);
+  /** Teams mode: the result is told per team ("Red team wins!"). */
+  readonly teams = input(false);
   readonly meId = input<string | null>(null);
   /** Guests see no profiles; accounts can open any other account's (not a guest's or a bot's). */
   private readonly viewerIsGuest = inject(AuthService).isGuest;
@@ -223,6 +235,20 @@ export class GameOverComponent implements AfterViewInit {
     const ids = new Set(this.winnerUserIds());
     return this.players().filter((p) => ids.has(p.userId));
   });
+  /** Who got BINGO: the winners outside teams, the finishing teammates in a teams game. */
+  readonly finishers = computed(() => {
+    const ids = new Set(this.finisherUserIds() ?? this.winnerUserIds());
+    return this.players().filter((p) => ids.has(p.userId));
+  });
+  /** Teams mode: the winning team, or both for a draw. Empty outside teams. */
+  readonly winTeams = computed(() => (this.teams() ? winningTeams(this.players(), this.winnerUserIds()) : []));
+  protected readonly teamLabel = teamName;
+  readonly stamp = computed(() => {
+    const teams = this.winTeams();
+    if (teams.length === 1) return `Bingo · ${teamName(teams[0])} team`;
+    if (teams.length > 1) return 'Bingo · draw';
+    return this.winners().length > 1 ? 'Bingo · co-winners' : 'Bingo';
+  });
 
   readonly me = computed(() => this.players().find((p) => p.userId === this.meId()) ?? null);
   readonly iWon = computed(() => this.winners().some((w) => w.userId === this.meId()));
@@ -238,7 +264,7 @@ export class GameOverComponent implements AfterViewInit {
   });
   readonly seriesWon = computed(() => isSeriesOver(this.series()));
   /** "Ann wins the series 3–1" once this game decided it. */
-  readonly winLine = computed(() => seriesWinLine(this.series(), this.meId()));
+  readonly winLine = computed(() => seriesWinLine(this.series(), this.meId(), this.players()));
   readonly againLabel = computed(() => (this.seriesWon() ? 'New series' : 'Play again'));
   /** Read out once with the series result: every player's wins. */
   readonly seriesStatus = computed(() => {
@@ -260,6 +286,9 @@ export class GameOverComponent implements AfterViewInit {
   readonly headline = computed(() => {
     const winners = this.winners();
     if (!winners.length) return 'Game over';
+    const teams = this.winTeams();
+    if (teams.length === 1) return `${teamName(teams[0])} team wins!`;
+    if (teams.length > 1) return "It's a draw!";
     if (this.iWon() && winners.length === 1) return 'You win!';
     const names = winners.map((w) => (w.userId === this.meId() ? 'You' : w.displayName));
     // Keep "You" first: "You & Priya win".
@@ -279,6 +308,7 @@ export class GameOverComponent implements AfterViewInit {
     const winners = this.winners();
     const toWin = this.linesToWin();
     if (!winners.length) return `Nobody finished ${LINE_COUNT_WORDS[toWin] ?? toWin} lines.`;
+    if (this.winTeams().length) return this.teamSubline();
     // Won by default: everyone else quit before anyone finished the last line.
     if (winners.every((w) => w.linesCompleted < toWin)) {
       return this.iWon() ? 'Everyone else left, so the game is yours.' : `${escapeHtml(winners[0].displayName)} was the last player left.`;
@@ -289,6 +319,31 @@ export class GameOverComponent implements AfterViewInit {
     const who = winners.length > 1 ? `${listWith(names, 'and')} got BINGO together.` : `${names[0]} got BINGO.`;
     return [who, this.lastCallText(), this.myShortfall()].filter(Boolean).join(' ');
   });
+
+  /**
+   * Teams: who got BINGO for which team ("Ann got BINGO for the Red team."),
+   * both teams' finishers for a draw, or that the other team left.
+   */
+  private teamSubline(): string {
+    const teams = this.winTeams();
+    const finishers = this.finishers();
+    if (!finishers.length) {
+      const lost = teams.length === 1 ? otherTeam(teams[0]) : null;
+      return lost ? `The ${teamName(lost)} team left, so the game goes to ${teamName(teams[0])}.` : 'The other team left.';
+    }
+    const meId = this.meId();
+    const nameOf = (p: PublicPlayer) => (p.userId === meId ? 'You' : escapeHtml(p.displayName));
+    const youFirst = (a: string, b: string) => Number(b === 'You') - Number(a === 'You');
+    let who: string;
+    if (teams.length === 1) {
+      const names = finishers.map(nameOf).sort(youFirst);
+      who = `${listWith(names, 'and')} got BINGO for the ${teamName(teams[0])} team.`;
+    } else {
+      const names = finishers.map((p) => `${nameOf(p)} (${p.team ? teamName(p.team) : ''})`).sort((a, b) => youFirst(a.split(' ')[0], b.split(' ')[0]));
+      who = `${listWith(names, 'and')} got BINGO on the same call.`;
+    }
+    return [who, this.lastCallText(), this.myShortfall()].filter(Boolean).join(' ');
+  }
 
   /** "Last call: 21 by Ann (call 21)." or "Last call: 21, auto-called for you (call 21)." */
   private lastCallText(): string {

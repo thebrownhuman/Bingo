@@ -895,3 +895,57 @@ describe('series over the socket', () => {
     expect(seriesOf(p2)!.championUserIds).toEqual([]);
   });
 });
+
+describe('teams over the socket', () => {
+  type TeamsView = {
+    teams: boolean;
+    players: { userId: string; team: string | null }[];
+    yourTeammates?: { userId: string; layout: (number | null)[] }[];
+    winnerUserIds: string[];
+    finisherUserIds: string[];
+  };
+  const view = (c: TestClient) => c.latest() as unknown as TeamsView;
+
+  it('the host turns teams on and moves a seat; teammates get each other\'s boards, opponents never do, and the team wins together', async () => {
+    const host = await connect(newUserId('host'));
+    const p2 = await connect(newUserId('p'));
+    const p3 = await connect(newUserId('q'));
+    const p4 = await connect(newUserId('r'));
+    const all = [host, p2, p3, p4];
+    const roomCode = await partyOf(host, p2, p3, p4);
+
+    expect(await p2.emit('party:settings', { roomCode, teams: 'on' })).toEqual({ ok: false, error: SETTINGS_HOST_ONLY_ERROR });
+    expect(await host.emit('party:settings', { roomCode, teams: 'on' })).toEqual({ ok: true });
+    await waitUntil(() => all.every((c) => view(c).teams), 'everyone sees teams');
+    // Join order: host red, p2 blue, p3 red, p4 blue. Move p3 to blue and p2 to red: host + p2 v p3 + p4.
+    expect(await host.emit('party:settings', { roomCode, teamMove: { userId: p3.userId, team: 'blue' } })).toEqual({ ok: true });
+    expect(await host.emit('party:settings', { roomCode, teamMove: { userId: p2.userId, team: 'red' } })).toEqual({ ok: true });
+    await waitUntil(() => view(p4).players.find((p) => p.userId === p2.userId)?.team === 'red', 'p4 sees the moves');
+
+    // Two more losing boards, told apart from LOSER: its cells reversed, and its rows in reverse order.
+    const rowsReversed = [4, 3, 2, 1, 0].flatMap((r) => LOSER.slice(r * 5, r * 5 + 5));
+    const boards = new Map([[host, LOSER], [p2, IDENTITY], [p3, [...LOSER].reverse()], [p4, rowsReversed]]);
+    await readyAndStart(roomCode, host, boards);
+    await waitUntil(() => all.every((c) => !!view(c).yourTeammates), 'teammate boards arrive');
+    expect(view(host).yourTeammates).toEqual([{ userId: p2.userId, layout: IDENTITY }]);
+    expect(view(p3).yourTeammates).toEqual([{ userId: p4.userId, layout: rowsReversed }]);
+    for (const c of all) {
+      const text = JSON.stringify(c.latest());
+      for (const [other, layout] of boards) {
+        if (other === c) continue;
+        const mates = view(c).players.find((p) => p.userId === c.userId)!.team === view(c).players.find((p) => p.userId === other.userId)!.team;
+        if (!mates) expect(text).not.toContain(JSON.stringify(layout));
+      }
+    }
+
+    const byId = new Map(all.map((c) => [c.userId, c]));
+    for (let n = 1; host.latest()!.status === 'in_progress'; n++) {
+      expect((await byId.get(host.latest()!.currentTurnUserId!)!.emit('game:call', { roomCode, number: n })).ok).toBe(true);
+      await waitUntil(() => all.every((c) => c.latest()!.calledNumbers.length === n || c.latest()!.status === 'finished'), `everyone sees call ${n}`);
+    }
+    await waitUntil(() => all.every((c) => c.latest()!.status === 'finished'), 'game over for everyone');
+    // p2's board finishes first (1..21 in order); the host shares the team win.
+    expect(new Set(view(p4).winnerUserIds)).toEqual(new Set([host.userId, p2.userId]));
+    expect(view(p4).finisherUserIds).toEqual([p2.userId]);
+  });
+});

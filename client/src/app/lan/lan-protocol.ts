@@ -37,6 +37,9 @@ export interface RoomSettingsChange {
   turnSeconds: unknown;
   botSpeed: unknown;
   series: unknown;
+  teams: unknown;
+  shuffleTeams: unknown;
+  teamMove: unknown;
   /** 5 or 6; the engine checks it. */
   boardSize?: unknown;
 }
@@ -95,6 +98,9 @@ function argOf(op: GuestOp, arg: unknown): unknown {
         turnSeconds: arg['turnSeconds'],
         botSpeed: arg['botSpeed'],
         series: arg['series'],
+        teams: arg['teams'],
+        shuffleTeams: arg['shuffleTeams'],
+        teamMove: arg['teamMove'],
         ...(arg['boardSize'] === undefined ? {} : { boardSize: arg['boardSize'] }),
       };
     default:

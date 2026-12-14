@@ -253,6 +253,9 @@ export class LocalGameTransport implements GameTransport {
           botSpeed: payload['botSpeed'],
           series: payload['series'],
           boardSize: payload['boardSize'],
+          teams: payload['teams'],
+          shuffleTeams: payload['shuffleTeams'],
+          teamMove: payload['teamMove'],
         });
       case 'party:transferHost':
         return this.act(() => gameEngine.transferHost(roomCode, this.localPlayerId, payload['userId']));

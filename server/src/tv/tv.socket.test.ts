@@ -180,10 +180,10 @@ async function paired(host: Player, roomCode: string): Promise<Tv> {
 }
 
 const STATE_KEYS = [
-  'adminUserId', 'autoStartAt', 'autoStartHeld', 'calledNumbers', 'calls', 'currentTurnUserId', 'hostLeft', 'maxPlayers',
-  'players', 'practice', 'roomCode', 'serverNow', 'settings', 'status', 'turnEndsAt', 'winnerUserIds',
+  'adminUserId', 'autoStartAt', 'autoStartHeld', 'calledNumbers', 'calls', 'currentTurnUserId', 'finisherUserIds', 'hostLeft', 'maxPlayers',
+  'players', 'practice', 'roomCode', 'serverNow', 'settings', 'status', 'teams', 'turnEndsAt', 'winnerUserIds',
 ];
-const PLAYER_KEYS = ['away', 'bot', 'connected', 'displayName', 'guest', 'linesCompleted', 'quit', 'ready', 'userId'];
+const PLAYER_KEYS = ['away', 'bot', 'connected', 'displayName', 'guest', 'linesCompleted', 'quit', 'ready', 'team', 'userId'];
 
 beforeAll(() => {
   configureTiming(TEST_TIMING);

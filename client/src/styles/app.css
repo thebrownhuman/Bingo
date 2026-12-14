@@ -152,6 +152,9 @@ button{cursor:pointer}
 .chip--live{background:var(--paper);border-style:dashed;border-color:var(--ink-2)}
 .chip--guest{background:transparent;border-style:dashed;border-color:var(--ink-2)}
 .chip--you{background:transparent;text-transform:uppercase;letter-spacing:.06em;font-size:11px;height:22px;padding:0 6px}
+/* Teams mode: the team's colour, always with its name. */
+.chip--team{height:22px;padding:0 7px;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#fff;border-color:var(--edge);background:var(--team-red)}
+.chip--team[data-team="blue"]{background:var(--team-blue)}
 .badge{min-width:22px;height:22px;padding:0 6px;border-radius:var(--r-pill);display:inline-grid;place-items:center;background:var(--red);color:var(--on-red);font-size:12px;font-weight:800}
 .avatar{--size:40px;position:relative;width:var(--size);height:var(--size);flex:none;border-radius:50%;display:grid;place-items:center;background:var(--c,var(--p4));color:#fff;
   font:800 calc(var(--size) * .34)/1 var(--font-body);letter-spacing:.03em;border:var(--bw-edge) solid var(--edge)}

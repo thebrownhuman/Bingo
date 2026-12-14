@@ -16,6 +16,8 @@
   --timer-ring:#27211A;--timer-face:#FFFAF1;--timer-ink:#27211A;
   /* players */
   --p1:#C8371F;--p2:#2E6A4E;--p3:#9A6212;--p4:#3B5C8C;--p5:#8A4A6B;--p6:#1F6F78;--p7:#5B6B2A;--p8:#4F5560;
+  /* teams (white text on both) */
+  --team-red:#C8371F;--team-blue:#2C5AA0;
   /* type */
   --font-display:"Fraunces","Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,Georgia,serif;
   --font-body:"Figtree","Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
@@ -34,6 +36,7 @@
   color-scheme:dark;--scroll-thumb:rgba(189,175,155,.4);
   --bg:#1A1511;--paper:#29221C;--inset:#211B16;--ink:#F3E8D6;--ink-2:#BDAF9B;--line:#4A3E33;--edge:#0B0806;
   --red:#D1402A;--red-text:#F28B74;
+  --team-red:#D1402A;--team-blue:#3A66B0;
   --mus:#E8B04A;--on-mus:#1A1511;
   --green:#4C9A73;--on-green:#10100C;--green-text:#7CC49E;
   --warn-bg:#4A3714;--warn-fg:#F6D58C;

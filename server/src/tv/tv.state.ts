@@ -1,5 +1,5 @@
 import { gameEngine } from '../game/game.engine';
-import { BotInfo, CallRecord, PartyState, PartyStatus, RoomSettings } from '../types';
+import { BotInfo, CallRecord, PartyState, PartyStatus, RoomSettings, TeamId } from '../types';
 
 /** One seat as a TV shows it: who, how far along, and nothing about their board. */
 export interface TvPlayer {
@@ -12,6 +12,8 @@ export interface TvPlayer {
   quit: boolean;
   guest: boolean;
   bot: BotInfo | null;
+  /** Red or Blue in a teams room, null otherwise. */
+  team: TeamId | null;
 }
 
 /**
@@ -35,6 +37,10 @@ export interface TvState {
   hostLeft: boolean;
   autoStartAt: number | null;
   autoStartHeld: boolean;
+  /** Teams mode is on (each player has a `team`). */
+  teams: boolean;
+  /** Who completed their board on the call that ended the game (the winners in a teams game are their teams). */
+  finisherUserIds: string[];
   serverNow: number;
 }
 
@@ -59,6 +65,7 @@ export function toTvState(party: PartyState): TvState {
       quit: p.quit,
       guest: p.guest,
       bot: p.bot ? { level: p.bot.level } : null,
+      team: p.team,
     })),
     currentTurnUserId: pub.currentTurnUserId,
     calledNumbers: [...pub.calledNumbers],
@@ -69,6 +76,8 @@ export function toTvState(party: PartyState): TvState {
     hostLeft: pub.hostLeft,
     autoStartAt: pub.autoStartAt,
     autoStartHeld: pub.autoStartHeld,
+    teams: pub.teams,
+    finisherUserIds: [...pub.finisherUserIds],
     serverNow: pub.serverNow,
   };
 }

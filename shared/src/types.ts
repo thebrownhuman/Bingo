@@ -211,6 +211,28 @@ export interface SeriesState {
   championUserIds: string[];
 }
 
+/**
+ * Teams mode (see party/teams.ts): the room plays as two teams, Red and
+ * Blue. Everyone still plays their own board; the first teammate to finish
+ * wins for the whole team.
+ */
+export type TeamId = 'red' | 'blue';
+export const TEAM_IDS: readonly TeamId[] = ['red', 'blue'];
+/** The host's teams choice, sent with `party:settings` `{ teams }`. */
+export type TeamsSetting = 'off' | 'on';
+export const TEAMS_SETTINGS: readonly TeamsSetting[] = ['off', 'on'];
+
+/**
+ * A teammate's board as their partner sees it in a teams game (see
+ * `yourTeammates` in gameEngine.toPublicState): the numbers as they stood
+ * at the last call. Marks follow from the called numbers; the line count is
+ * the teammate's public `linesCompleted`.
+ */
+export interface TeammateBoard {
+  userId: string;
+  layout: (number | null)[];
+}
+
 /** A seat played by a server-side practice bot. */
 export interface BotInfo {
   level: BotLevel;
@@ -288,6 +310,11 @@ export interface PlayerState {
    * the room goes back to setup.
    */
   layoutHistory?: LayoutHistory;
+  /**
+   * The seat's team while the room plays teams (`PartyState.teams`), missing
+   * otherwise. Public: everyone sees who is on which team.
+   */
+  team?: TeamId;
 }
 
 /** One swap of two cells on a player's own board, after `afterCalls` calls had been made. */
@@ -307,7 +334,8 @@ export interface LayoutHistory {
    * How many calls had been made when `initial` was taken: 0 for a history
    * started with the game, more for one started when a game was restored
    * after a server restart (swaps are never saved, so the board before that
-   * can't be known). The replay starts there.
+   * can't be known; a teams game saves only the ones since the last call).
+   * The replay starts there.
    */
   fromCalls?: number;
 }
@@ -382,6 +410,15 @@ export interface PartyState {
   hintsLocked?: boolean;
   /** Set only on a daily challenge room (see server/src/daily). */
   daily?: DailyRoom;
+  /** Teams mode is on (see party/teams.ts): every seat has a `team`. Missing means off. */
+  teams?: boolean;
+  /**
+   * Who completed their board on the call that ended the game (empty for a
+   * win by default). Outside teams it equals `winnerUserIds`; in a teams
+   * game the winners are every teammate of a finisher. Set when a game
+   * finishes, dropped when the room goes back to setup.
+   */
+  finisherUserIds?: string[];
 }
 
 /** A daily bot seat: which of the day's bots plays it. */
@@ -439,6 +476,8 @@ export interface PublicPlayer {
   hintsUsed: number;
   /** The player's chosen avatar, or null for the default initials disc (always null for bots). */
   avatar: PublicAvatar | null;
+  /** The seat's team in a teams room, null otherwise. See the contract on PublicPartyState. */
+  team: TeamId | null;
 }
 
 /** A row of the series table: a live seat, or someone who left (`left: true`, shown greyed out). */
@@ -558,6 +597,29 @@ export interface PublicSeries {
  * their score (`left: true`); new joiners start at 0; bots count like anyone.
  * A won series and its crown stay until the next game starts, which begins a
  * fresh series of the same length. The score survives a server restart.
+ * In a teams game every member of a winning team gets the point: the series
+ * is scored per player, so the table stays right when teams are reshuffled.
+ *
+ * Teams (`teams: true`, each player's `team` 'red' or 'blue'): the host turns
+ * them on or off and arranges them, in setup only, with `party:settings`:
+ *   `{ roomCode, teams: 'on' | 'off' }`         on: seats split Red, Blue, Red... in join order
+ *   `{ roomCode, shuffleTeams: true }`          random split, sizes differ by at most 1
+ *   `{ roomCode, teamMove: { userId, team } }`  moves one seat (any seat, bots included)
+ * each on its own (not mixed with other settings). Anyone who joins later
+ * (bots too) goes to the smaller team (Red on a tie). Any split is allowed,
+ * uneven ones too (3 v 1 as a handicap), but Start (and auto-start) is
+ * refused while a team is empty. Teams stay for Play again and End game.
+ * Turn order alternates teams (Red, Blue, Red...), each team in a random
+ * order, the bigger team first when they differ, a random team first when
+ * even. Everyone plays their own board; the first teammate to finish wins
+ * for the whole team: `winnerUserIds` lists every team member still in the
+ * game, `finisherUserIds` who completed the board. Finishers on both teams
+ * on the same call: both teams win (team co-winners, a draw). If every
+ * player of one team quits or is kicked, the other team wins by default.
+ * While a teams game runs (and on its results screen) each player's own
+ * state carries `yourTeammates`: their teammates' boards as of the last
+ * call (a God mode swap since the last call stays hidden, like the public
+ * line counts). Never an opponent's board, never to a bot.
  *
  * Hints (`settings.hints`): 'off', 'three' (HINTS_PER_GAME per player per
  * game) or 'unlimited'. The host sets it with `party:settings` `{ roomCode, hints }`
@@ -615,6 +677,10 @@ export interface PublicPartyState {
   autoStartHeld: boolean;
   /** The running best-of series, or null when series play is off. See the contract above. */
   series: PublicSeries | null;
+  /** Teams mode is on: every player has a `team`. See the contract above. */
+  teams: boolean;
+  /** Who completed their board on the call that ended the game; empty for a win by default. See the contract above. */
+  finisherUserIds: string[];
   /** Server's Date.now() when this state was serialised, so clients can correct `turnEndsAt` and `autoStartAt` for clock skew. */
   serverNow: number;
   /** Only in a daily challenge room: which daily, and whether this game counts. */

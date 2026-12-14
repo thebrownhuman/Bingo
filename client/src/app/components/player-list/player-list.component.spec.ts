@@ -202,6 +202,58 @@ describe('PlayerListComponent', () => {
       expect(a.querySelectorAll('.avatar__b').length).toBeLessThanOrEqual(1);
     }
   });
+
+  describe('teams', () => {
+    const teamed = [
+      p({ userId: 'host', displayName: 'Alex', ready: true, team: 'red' }),
+      p({ userId: 'me', displayName: 'Maya', team: 'blue' }),
+      p({ userId: 'cat', displayName: 'Cat', team: 'red' }),
+    ];
+    const heads = () => Array.from(el.querySelectorAll('.js-team-head')).map((h) => h.textContent!.replace(/\s+/g, ' ').trim());
+    const names = () => Array.from(el.querySelectorAll('.prow__n')).map((n) => n.firstChild!.textContent!.trim());
+
+    it('lists Red then Blue under headings, each name with its team chip', () => {
+      setup({ status: 'setup' }, teamed);
+      expect(heads()).toEqual(['Red team · 2', 'Blue team · 1']);
+      expect(names()).toEqual(['Alex', 'Cat', 'Maya']);
+      expect(Array.from(el.querySelectorAll('.js-team-chip')).map((c) => c.textContent)).toEqual(['Red', 'Red', 'Blue']);
+      // Avatars keep their join-order colour.
+      expect(el.querySelector('.js-team-move')).toBeNull();
+    });
+
+    it('says when a team has nobody on it', () => {
+      setup({ status: 'setup', showTeamMove: true }, teamed.map((x) => ({ ...x, team: 'red' as const })));
+      expect(heads()).toEqual(['Red team · 3', 'Blue team · 0']);
+      expect(el.querySelector('.js-team-empty')!.textContent).toContain('Nobody on this team yet. Move someone here to start.');
+    });
+
+    it('lets the host move anyone to the other team in setup', () => {
+      setup({ status: 'setup', showTeamMove: true }, teamed);
+      const moves = Array.from(el.querySelectorAll<HTMLButtonElement>('.js-team-move'));
+      expect(moves.map((b) => b.getAttribute('aria-label'))).toEqual([
+        'Move Alex to the Blue team',
+        'Move Cat to the Blue team',
+        'Move Maya to the Red team',
+      ]);
+      expect(moves[2].textContent!.trim()).toBe('Red');
+      let moved: unknown = null;
+      fixture.componentInstance.moveTeam.subscribe((m) => (moved = m));
+      moves[1].click();
+      expect(moved).toEqual({ userId: 'cat', team: 'blue' });
+    });
+
+    it('offers no team moves once the game is on', () => {
+      setup({ status: 'in_progress', showTeamMove: true }, teamed);
+      expect(el.querySelector('.js-team-move')).toBeNull();
+      expect(heads().length).toBe(2);
+    });
+
+    it('has no headings outside teams', () => {
+      setup({ status: 'setup' });
+      expect(heads()).toEqual([]);
+      expect(el.querySelector('.js-team-chip')).toBeNull();
+    });
+  });
 });
 
 describe('PlayersStripComponent', () => {
@@ -238,6 +290,35 @@ describe('PlayersStripComponent', () => {
     const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button.pl');
     expect(Array.from(buttons).map((b) => b.classList.contains('is-hot'))).toEqual([false, false, true, false, false]);
     expect(buttons[2].dataset['hot']).toBe('true');
+  });
+
+  it('shows each team and a Team button that opens the teammates boards', () => {
+    const fixture = TestBed.createComponent(PlayersStripComponent);
+    const teamed = [p({ userId: 'a', displayName: 'Ann', team: 'red' }), p({ userId: 'b', displayName: 'Bob', team: 'blue' })];
+    fixture.componentRef.setInput('players', teamed);
+    fixture.componentRef.setInput('meId', 'a');
+    fixture.componentRef.setInput('teamBoards', 1);
+    fixture.componentRef.setInput('myTeam', 'red');
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const team = el.querySelector<HTMLButtonElement>('.js-team-boards')!;
+    expect(team.getAttribute('aria-label')).toBe("See your Red team's board");
+    expect(team.dataset['team']).toBe('red');
+    let opened = 0;
+    fixture.componentInstance.openTeam.subscribe(() => opened++);
+    team.click();
+    expect(opened).toBe(1);
+    const players = el.querySelectorAll<HTMLButtonElement>('button.pl:not(.js-team-boards)');
+    expect(players[1].getAttribute('aria-label')).toBe('Bob, Blue team. Online. 0 of 5 lines.');
+    expect(Array.from(el.querySelectorAll<HTMLElement>('.pl__dot')).map((d) => d.dataset['team'])).toEqual(['red', 'blue']);
+  });
+
+  it('has no Team button without teammates boards', () => {
+    const fixture = TestBed.createComponent(PlayersStripComponent);
+    fixture.componentRef.setInput('players', players);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('.js-team-boards')).toBeNull();
+    expect((fixture.nativeElement as HTMLElement).querySelector('.pl__dot')).toBeNull();
   });
 });
 
@@ -302,6 +383,48 @@ describe('PlayersDialogComponent', () => {
     expect(makeHostLabels(open('finished', 'host').el)).toEqual(['Make Maya the host']);
     TestBed.resetTestingModule();
     expect(makeHostLabels(open('in_progress', 'me').el)).toEqual([]);
+  });
+
+  function openTeams(status: PartyStatus, meId: string, teams: boolean): { el: HTMLElement; moves: Array<{ userId: string; team: string }> } {
+    const moves: Array<{ userId: string; team: string }> = [];
+    const teamed = players.slice(0, 3).map((x, i) => ({ ...x, team: teams ? (i % 2 ? ('blue' as const) : ('red' as const)) : null }));
+    const data: PlayersDialogData = {
+      state: signal({ ...party(status), teams, players: teamed }),
+      meId,
+      isHost: signal(meId === 'host'),
+      kick: () => undefined,
+      makeHost: () => undefined,
+      moveTeam: (move) => moves.push(move),
+    };
+    TestBed.configureTestingModule({
+      imports: [PlayersDialogComponent],
+      providers: [
+        { provide: DIALOG_DATA, useValue: data },
+        { provide: DialogRef, useValue: { config: {}, close: () => undefined } },
+      ],
+    });
+    const fixture = TestBed.createComponent(PlayersDialogComponent);
+    fixture.detectChanges();
+    return { el: fixture.nativeElement, moves };
+  }
+
+  it('lets the host move players between teams in setup (a phone host arranging its board reaches them from the pill)', () => {
+    const { el, moves } = openTeams('setup', 'host', true);
+    const move = el.querySelector<HTMLButtonElement>('.js-team-move[aria-label="Move Maya to the Red team"]')!;
+    expect(move).not.toBeNull();
+    move.click();
+    expect(moves).toEqual([{ userId: 'me', team: 'red' }]);
+  });
+
+  it('shows no team moves with teams off, to other players, or once the game is on', () => {
+    const moveCount = (status: PartyStatus, meId: string, teams: boolean) => {
+      const n = openTeams(status, meId, teams).el.querySelectorAll('.js-team-move').length;
+      TestBed.resetTestingModule();
+      return n;
+    };
+    expect(moveCount('setup', 'host', false)).toBe(0);
+    expect(moveCount('setup', 'me', true)).toBe(0);
+    expect(moveCount('in_progress', 'host', true)).toBe(0);
   });
 
   it('offers no removal to other players or once the game is over', () => {

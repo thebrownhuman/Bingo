@@ -353,6 +353,53 @@ describe('GameOverComponent', () => {
     });
   });
 
+  describe('teams', () => {
+    // Red: Ann (finished), Cara. Blue: Ben, Dev.
+    const teamed = [
+      p('a', 'Ann', 5, { team: 'red' }),
+      p('b', 'Ben', 3, { team: 'blue' }),
+      p('c', 'Cara', 2, { team: 'red' }),
+      p('d', 'Dev', 4, { team: 'blue' }),
+    ];
+
+    it('names the winning team and the teammate who got BINGO', () => {
+      const { el, text } = render({ winnerUserIds: ['a', 'c'], finisherUserIds: ['a'], teams: true, meId: 'c' }, teamed);
+      expect(text('#over-heading')).toBe('Red team wins!');
+      expect(text('.js-stamp')).toBe('Bingo · Red team');
+      expect(el.querySelector<HTMLElement>('.js-stamp')!.dataset['team']).toBe('red');
+      expect(text('.over__sub')).toBe('Ann got BINGO for the Red team. Last call: 21 by Ann (call 21).');
+      // Everyone on the team is a winner; each name wears its team.
+      expect(Array.from(el.querySelectorAll('.stand li')).filter((li) => li.querySelector('.win')).length).toBe(2);
+      expect(Array.from(el.querySelectorAll('.js-team-chip')).map((c) => c.textContent)).toEqual(['Red', 'Red', 'Blue', 'Blue']);
+    });
+
+    it('tells the losing team their own lines', () => {
+      const { text } = render({ winnerUserIds: ['a', 'c'], finisherUserIds: ['a'], teams: true, meId: 'b' }, teamed);
+      expect(text('#over-heading')).toBe('Red team wins!');
+      expect(text('.over__sub')).toBe('Ann got BINGO for the Red team. Last call: 21 by Ann (call 21). You had 3 of 5 lines.');
+    });
+
+    it('says "You" when I finished for my team', () => {
+      const { text } = render({ winnerUserIds: ['a', 'c'], finisherUserIds: ['a'], teams: true, meId: 'a' }, teamed);
+      expect(text('.over__sub')).toBe('You got BINGO for the Red team. Last call: 21 by you (call 21).');
+    });
+
+    it('calls both teams finishing on one call a draw', () => {
+      const list = teamed.map((x) => (x.userId === 'b' ? { ...x, linesCompleted: 5 } : x));
+      const { el, text } = render({ winnerUserIds: ['a', 'b', 'c', 'd'], finisherUserIds: ['a', 'b'], teams: true, meId: 'b' }, list);
+      expect(text('#over-heading')).toBe("It's a draw!");
+      expect(text('.js-stamp')).toBe('Bingo · draw');
+      expect(el.querySelector<HTMLElement>('.js-stamp')!.dataset['team']).toBeUndefined();
+      expect(text('.over__sub')).toBe('You (Blue) and Ann (Red) got BINGO on the same call. Last call: 21 by Ann (call 21).');
+    });
+
+    it('gives the game to the team still playing when the other left', () => {
+      const { text } = render({ winnerUserIds: ['a', 'c'], finisherUserIds: [], teams: true, meId: 'a' }, teamed);
+      expect(text('#over-heading')).toBe('Red team wins!');
+      expect(text('.over__sub')).toBe('The Blue team left, so the game goes to Red.');
+    });
+  });
+
   describe('in a daily challenge room', () => {
     const board: DailyBoard = {
       day: '2026-12-13', number: 1, scope: 'all', players: 1, winners: 1,

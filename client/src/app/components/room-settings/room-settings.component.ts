@@ -11,7 +11,9 @@ import {
   RoomSettings,
   SERIES_SETTINGS,
   SeriesSetting,
+  TEAMS_SETTINGS,
   TURN_SECONDS_OPTIONS,
+  TeamsSetting,
   TurnSeconds,
 } from '../../core/models';
 import { GameTransport } from '../../core/game-transport';
@@ -62,7 +64,7 @@ let nextId = 0;
 
 /**
  * The "Room settings" card on the setup screen. The host picks the board size, turn limit,
- * bot speed, hints and series with segmented buttons; everyone else reads them. The server
+ * bot speed, hints, series and teams with segmented buttons; everyone else reads them. The server
  * pushes the new state to everyone, so nothing changes here until it does.
  */
 @Component({
@@ -127,6 +129,23 @@ let nextId = 0;
           </div>
           @if (seriesLocked()) {<p class="sm muted js-series-locked" [id]="id + '-series-lock'">Locked until this series is won.</p>}
         </div>
+        @if (showTeams()) {
+        <div class="rs__field">
+          <span class="rs__label" [id]="id + '-teams'">Teams</span>
+          <div class="rs__teams">
+            <div class="seg" role="group" [attr.aria-labelledby]="id + '-teams'">
+              @for (o of teamsOptions; track o) {
+                <button type="button" class="js-teams" [attr.data-teams]="o" [attr.aria-pressed]="teamsNow() === o"
+                        [disabled]="pending()" (click)="pick({ teams: o })">{{ o === 'on' ? 'On' : 'Off' }}</button>
+              }
+            </div>
+            @if (teams()) {
+              <button type="button" class="btn btn--sm js-shuffle-teams" [disabled]="pending()" (click)="shuffleTeams()"><svg icon="shuffle" />Shuffle teams</button>
+            }
+          </div>
+          @if (teams()) {<p class="sm muted">Red v Blue: the first teammate to finish wins for the team, and partners see each other's boards.</p>}
+        </div>
+        }
         <p class="sm muted">When time runs out, we call a number for that player.</p>
       } @else {
         <dl class="rs__list">
@@ -135,6 +154,7 @@ let nextId = 0;
           <div><dt>Bot speed</dt><dd class="js-bots-ro">{{ label(current().botSpeed) }}</dd></div>
           @if (showHints()) {<div><dt>Hints</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>}
           <div><dt>Series</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
+          @if (showTeams()) {<div><dt>Teams</dt><dd class="js-teams-ro">{{ teams() ? 'Red v Blue' : 'Off' }}</dd></div>}
         </dl>
       }
     </section>
@@ -146,6 +166,9 @@ let nextId = 0;
     .rs__label,.rs__list dt{font-weight:600;font-size:var(--fs-sm);color:var(--ink-2)}
     .seg button{height:36px;font-size:var(--fs-sm)}
     .seg button:disabled{opacity:.6}
+    .rs__teams{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    .rs__teams .seg{flex:1 1 140px}
+    .rs__teams .btn{flex:none}
     .rs__list{display:flex;flex-direction:column;gap:6px;margin:0}
     .rs__list div{display:flex;justify-content:space-between;gap:12px}
     .rs__list dd{margin:0;font-weight:700}
@@ -167,6 +190,10 @@ export class RoomSettingsComponent {
   readonly showHints = input(true);
   /** False in a daily challenge, which is always 5x5. */
   readonly showBoard = input(true);
+  /** Teams mode is on (`state.teams`). */
+  readonly teams = input(false);
+  /** False in a room that never has teams (a daily challenge): the Teams row isn't shown at all. */
+  readonly showTeams = input(true);
 
   protected readonly id = `rs-${nextId++}`;
   protected readonly turnOptions = TURN_SECONDS_OPTIONS;
@@ -186,20 +213,33 @@ export class RoomSettingsComponent {
   /** Mid-series: the server refuses a change until the series is won. */
   protected readonly seriesLocked = computed(() => !canChangeSeries(this.series()));
   protected readonly seriesLabelOf = seriesSettingLabel;
+  protected readonly teamsOptions = TEAMS_SETTINGS;
+  protected readonly teamsNow = computed<TeamsSetting>(() => (this.teams() ? 'on' : 'off'));
 
   protected seriesShort(setting: SeriesSetting): string {
     return setting === 'off' ? 'Off' : setting === 'bo3' ? 'Bo3' : 'Bo5';
   }
 
-  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; hints?: HintsSetting; series?: SeriesSetting; boardSize?: BoardSize }): Promise<void> {
+  async pick(patch: { turnSeconds?: TurnSeconds; botSpeed?: BotSpeed; hints?: HintsSetting; series?: SeriesSetting; boardSize?: BoardSize; teams?: TeamsSetting }): Promise<void> {
     const now = this.current();
     const unchanged =
       (patch.boardSize ?? this.boardNow()) === this.boardNow() &&
       (patch.turnSeconds ?? now.turnSeconds) === now.turnSeconds &&
       (patch.botSpeed ?? now.botSpeed) === now.botSpeed &&
       (patch.hints ?? this.hintsNow()) === this.hintsNow() &&
-      (patch.series ?? this.seriesNow()) === this.seriesNow();
+      (patch.series ?? this.seriesNow()) === this.seriesNow() &&
+      (patch.teams ?? this.teamsNow()) === this.teamsNow();
     if (unchanged || this.pending()) return;
+    await this.send(patch);
+  }
+
+  /** A new random split, sizes kept as even as they go. */
+  shuffleTeams(): Promise<void> {
+    if (this.pending()) return Promise.resolve();
+    return this.send({ shuffleTeams: true });
+  }
+
+  private async send(patch: Record<string, unknown>): Promise<void> {
     this.pending.set(true);
     try {
       // Host only, in setup. The server pushes the new state to everyone.

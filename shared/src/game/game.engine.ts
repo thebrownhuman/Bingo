@@ -1,4 +1,4 @@
-import { BotLevel, LayoutHistory, PartyState, PlayerState, PublicAvatar, PublicPartyState, PublicPlayer, Role } from '../types';
+import { BotLevel, LayoutHistory, PartyState, PlayerState, PublicAvatar, PublicPartyState, PublicPlayer, Role, TeammateBoard } from '../types';
 import { partyStore } from '../party/party.store';
 import { NUMBERS_MIN, boardSizeOf, boardSpec, countCompletedLines, hasWon, isFullBoard, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
 import {
@@ -54,6 +54,22 @@ import {
   describeHostTransfer,
   hostTransferBlock,
 } from '../party/host.controls';
+import {
+  TEAMS_OFF_ERROR,
+  TEAM_MOVE_ERROR,
+  TeamsChange,
+  describeTeamsChange,
+  lastSideStanding,
+  parseTeamsPatch,
+  setTeams,
+  shuffleTeams,
+  smallerTeam,
+  teamTurnOrder,
+  teammateBoards,
+  teamsKey,
+  teamsStartBlock,
+  winnersFor,
+} from '../party/teams';
 
 export const DISCONNECT_GRACE_MS = 30_000;
 /** If no heartbeat ping arrives within this window, treat the player as disconnected even though their socket never fired a "disconnect" event (e.g. a phone screen turning off can leave the socket half-open for a long time). Client pings every 2s, so this tolerates a couple of missed beats before flipping. */
@@ -452,12 +468,12 @@ function startBlock(party: PartyState): string | null {
   if (party.status !== 'setup') return 'The game has already started.';
   if (party.players.size < MIN_PLAYERS) return `Need at least ${MIN_PLAYERS} players.`;
   if ([...party.players.values()].some((p) => !p.ready)) return 'All players must be ready first.';
-  return null;
+  return teamsStartBlock(party);
 }
 
 /** What an auto-start countdown was started for: the seats (in order) and the settings. */
 function autoStartKey(party: PartyState): string {
-  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings)]);
+  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings), teamsKey(party)]);
 }
 
 /** A person (account or guest) still in the room, quit or not (quit players still watch the results). */
@@ -633,6 +649,8 @@ export const gameEngine = {
       bot: botLevel === null ? null : { level: botLevel },
       deviceKey: guest ? (options.deviceKey ?? null) : null,
     };
+    // In a teams room a new seat (a bot too) evens up the teams.
+    if (party.teams === true) player.team = smallerTeam(party.players.values());
     party.players.set(userId, player);
     if (guest && seatName !== displayName) {
       emitNotice(
@@ -719,6 +737,8 @@ export const gameEngine = {
     if (!isHost(party, requesterUserId)) throw new GameError(SETTINGS_HOST_ONLY_ERROR);
     if (party.status !== 'setup') throw new GameError(SETTINGS_SETUP_ONLY_ERROR);
     const input = typeof patch === 'object' && patch !== null && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
+    const teamsChange = parseTeamsPatch(input, (message) => new GameError(message));
+    if (teamsChange) return this.updateTeams(party, requesterUserId, teamsChange);
     const { series: rawSeries, ...rest } = input;
     if (rawSeries !== undefined && !isSeriesSetting(rawSeries)) throw new GameError(SERIES_SETTING_ERROR);
     const seriesBefore = seriesSettingOf(party.series);
@@ -746,6 +766,33 @@ export const gameEngine = {
     const message = describeSettingsChange(hostName, before, told, seriesChange ? [describeSeriesSetting(rawSeries)] : []);
     const otherIds = [...party.players.values()].filter((p) => p.userId !== requesterUserId && isHuman(p)).map((p) => p.userId);
     if (message && otherIds.length > 0) emitNotice(party.roomCode, message, otherIds);
+    return party;
+  },
+
+  /**
+   * One teams change from `updateSettings` (the host, in setup, already
+   * checked): on/off, a shuffle, or one seat moved. Everyone else hears it.
+   * See party/teams.ts and the contract on PublicPartyState.
+   */
+  updateTeams(party: PartyState, requesterUserId: string, change: TeamsChange): PartyState {
+    if (change.kind === 'set') {
+      if (change.on === (party.teams === true)) return party;
+      setTeams(party, change.on);
+    } else {
+      if (party.teams !== true) throw new GameError(TEAMS_OFF_ERROR);
+      if (change.kind === 'shuffle') {
+        shuffleTeams(party, shuffle);
+      } else {
+        const seat = party.players.get(change.userId);
+        if (!seat) throw new GameError(TEAM_MOVE_ERROR);
+        if (seat.team === change.team) return party;
+        seat.team = change.team;
+      }
+    }
+    touchActivity(party, requesterUserId);
+    const hostName = party.players.get(requesterUserId)?.displayName ?? 'The host';
+    const otherIds = [...party.players.values()].filter((p) => p.userId !== requesterUserId && isHuman(p)).map((p) => p.userId);
+    if (otherIds.length > 0) emitNotice(party.roomCode, describeTeamsChange(hostName, change, party), otherIds);
     return party;
   },
 
@@ -847,7 +894,12 @@ export const gameEngine = {
     // The first game after a won series starts a fresh one of the same length: the crown comes off here.
     if (party.series && isSeriesOver(party.series)) party.series = newSeries(seriesSettingOf(party.series));
     // A daily plays in the day's turn order, the same for everyone.
-    party.turnOrder = party.daily ? party.daily.order.filter((id) => party.players.has(id)) : shuffle([...party.players.keys()]);
+    // A teams game alternates teams (see party/teams.ts).
+    party.turnOrder = party.daily
+      ? party.daily.order.filter((id) => party.players.has(id))
+      : party.teams === true
+        ? teamTurnOrder(party, shuffle)
+        : shuffle([...party.players.keys()]);
     party.currentTurnIndex = 0;
     party.status = 'in_progress';
     // The swap power and suggestions start off in every game (see godmode/godMode.ts), and every player has all their hints.
@@ -974,6 +1026,7 @@ export const gameEngine = {
     party.calledNumbers = [];
     party.calls = [];
     party.winnerUserIds = [];
+    delete party.finisherUserIds;
     party.finishedAt = null;
     party.lastHumanActivityAt = Date.now();
     // Anyone who quit, was kicked, or isn't connected (away included) would
@@ -1195,9 +1248,14 @@ export const gameEngine = {
     return sent;
   },
 
-  /** Marks the game finished: stops the turn clock, starts the idle TTL and writes everyone's history. */
-  finishGame(party: PartyState, winnerUserIds: string[]): void {
+  /**
+   * Marks the game finished: stops the turn clock, starts the idle TTL and
+   * writes everyone's history. `finisherUserIds` completed their boards (none
+   * for a win by default); in a teams game the winners are their whole teams.
+   */
+  finishGame(party: PartyState, winnerUserIds: string[], finisherUserIds: string[] = winnerUserIds): void {
     party.winnerUserIds = winnerUserIds;
+    party.finisherUserIds = [...finisherUserIds];
     party.status = 'finished';
     party.finishedAt = Date.now();
     this.clearTurnTimer(party.roomCode);
@@ -1312,11 +1370,12 @@ export const gameEngine = {
 
     safeRecordGame(party, player, false, true);
 
-    // If a quit or kick leaves only one player still in the game, they win
-    // by default (even if they're away) — nobody's left to play against.
-    const remaining = [...party.players.values()].filter((p) => !p.quit);
-    if (remaining.length === 1) {
-      this.finishGame(party, [remaining[0].userId]);
+    // If a quit or kick leaves only one player still in the game (in a teams
+    // game, one team), they win by default (even if they're away) — nobody's
+    // left to play against.
+    const lastSide = party.status === 'in_progress' ? lastSideStanding(party) : null;
+    if (lastSide) {
+      this.finishGame(party, lastSide, []);
     } else if (party.status === 'in_progress' && party.turnOrder[party.currentTurnIndex] !== turnUserBefore) {
       // Only a new player on turn gets a fresh window: someone else quitting
       // mustn't hand the current player a free extra turn timeout.
@@ -1347,11 +1406,13 @@ export const gameEngine = {
     for (const player of party.players.values()) {
       player.linesCompleted = countCompletedLines(player.layout, party.calledNumbers);
     }
-    const winners = [...party.players.values()]
+    const finishers = [...party.players.values()]
       .filter((p) => !p.quit)
-      .filter((p) => hasWon(p.layout, party.calledNumbers));
-    if (winners.length > 0) {
-      this.finishGame(party, winners.map((w) => w.userId));
+      .filter((p) => hasWon(p.layout, party.calledNumbers))
+      .map((p) => p.userId);
+    if (finishers.length > 0) {
+      // In a teams game the first teammate to finish wins for the whole team.
+      this.finishGame(party, winnersFor(party, finishers), finishers);
       return;
     }
     this.advanceTurn(party);
@@ -1435,6 +1496,7 @@ export const gameEngine = {
     yourSwapLog?: YourSwap[];
     yourSuggestion?: YourSuggestion;
     yourReplay?: YourReplay;
+    yourTeammates?: TeammateBoard[];
   } {
     const inGame = party.status === 'in_progress';
     const players: PublicPlayer[] = [...party.players.values()].map((p) => ({
@@ -1452,6 +1514,7 @@ export const gameEngine = {
       bot: p.bot ? { level: p.bot.level } : null,
       hintsUsed: p.hintsUsed ?? 0,
       avatar: avatarOf ? avatarOf(p) : null,
+      team: p.team ?? null,
     }));
     const you = party.players.get(forUserId);
     // Only a holder seated in a game in progress ever gets this field.
@@ -1474,6 +1537,9 @@ export const gameEngine = {
           },
         }
       : {};
+    // A teams game: your teammates' boards, never an opponent's (see party/teams.ts).
+    const mates = teammateBoards(party, forUserId);
+    const teammates = mates.length > 0 ? { yourTeammates: mates } : {};
     return {
       roomCode: party.roomCode,
       adminUserId: party.adminUserId,
@@ -1491,6 +1557,8 @@ export const gameEngine = {
       autoStartAt: party.status === 'setup' ? this.autoStartAt(party.roomCode) : null,
       autoStartHeld: party.autoStartHeld === true,
       series: publicSeries(party.series, party.players),
+      teams: party.teams === true,
+      finisherUserIds: [...(party.finisherUserIds ?? party.winnerUserIds)],
       serverNow: Date.now(),
       ...(party.daily ? { daily: { day: party.daily.day, number: party.daily.number, ranked: party.daily.ranked } } : {}),
       yourLayout: you ? you.layout : emptyLayout(party),
@@ -1498,6 +1566,7 @@ export const gameEngine = {
       ...swapLog,
       ...suggestion,
       ...replay,
+      ...teammates,
     };
   },
 
@@ -1594,6 +1663,8 @@ export const gameEngine = {
     }
     // Swaps are never saved (they are secret), so a restored game's swap log
     // starts from the board as it was saved, and its replay at that call.
+    // A teams game keeps the swaps since the last call (the snapshot set this
+    // history already), so teammates still see the board from that call.
     if (party.status !== 'setup') {
       for (const player of party.players.values()) player.layoutHistory ??= startedHistory(player.layout, party.calls.length);
     }

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import { PublicSeries, PublicSeriesScore, SeriesSetting } from '../../core/models';
+import { PublicPlayer, PublicSeries, PublicSeriesScore, SeriesSetting, TeamId } from '../../core/models';
+import { teamName } from '../../core/teams';
 import { IconComponent } from '../../ui/icon.component';
 import { joinNames } from '../shared/names';
 
@@ -51,12 +52,18 @@ function finalScore(series: PublicSeries): string {
   return `${top}–${next}`;
 }
 
-/** "Ann wins the series 3–1", "You win the series 2–0", "Ann and Ben share the series 2–1". Empty while it runs. */
-export function seriesWinLine(series: PublicSeries | null | undefined, meId: string | null): string {
+/**
+ * "Ann wins the series 3–1", "You win the series 2–0", "Ann and Ben share the series 2–1". Empty while it runs.
+ * Teams mode (`players` with teams): champions who are all on one team win it as that team, "Red team wins the series 2–0".
+ */
+export function seriesWinLine(series: PublicSeries | null | undefined, meId: string | null, players: readonly PublicPlayer[] = []): string {
   if (!series || !isSeriesOver(series)) return '';
   const champs = series.scores.filter((r) => series.championUserIds.includes(r.userId));
   const names = champs.map((r) => nameOf(r, meId)).sort((a, b) => Number(b === 'You') - Number(a === 'You'));
   const score = finalScore(series);
+  const teams = new Set(champs.map((r) => players.find((p) => p.userId === r.userId)?.team ?? null));
+  const [team] = [...teams];
+  if (champs.length > 1 && teams.size === 1 && team) return `${teamName(team)} team wins the series ${score}`;
   if (names.length > 1) return `${joinNames(names).replace(/ & ([^&]*)$/, ' and $1')} share the series ${score}`;
   return `${names[0]} ${names[0] === 'You' ? 'win' : 'wins'} the series ${score}`;
 }
@@ -93,6 +100,7 @@ export function seriesLabel(series: PublicSeries, meId: string | null): string {
               <span class="sr-table__n">{{ r.displayName }}</span>
               @if (isChamp(r)) {&ngsp;<span class="chip chip--champ js-champ"><svg icon="crown" />Champion</span>}
               @if (r.userId === meId()) {&ngsp;<span class="chip chip--you">You</span>}
+              @if (teamOf(r); as t) {&ngsp;<span class="chip chip--team js-team-chip" [attr.data-team]="t">{{ teamLabel(t) }}</span>}
               @if (r.left) {&ngsp;<span class="sr-table__left">left</span>}
             </th>
             <td class="num">{{ r.points }}<small class="sr-table__w"> {{ r.points === 1 ? 'win' : 'wins' }}</small></td>
@@ -116,6 +124,13 @@ export function seriesLabel(series: PublicSeries, meId: string | null): string {
 export class SeriesTableComponent {
   readonly series = input.required<PublicSeries>();
   readonly meId = input<string | null>(null);
+  /** The room's players: in teams mode each row wears its team. */
+  readonly players = input<readonly PublicPlayer[]>([]);
+  protected readonly teamLabel = teamName;
+
+  teamOf(r: PublicSeriesScore): TeamId | null {
+    return this.players().find((p) => p.userId === r.userId)?.team ?? null;
+  }
 
   readonly caption = computed(() => `Best of ${this.series().bestOf} series score, first to ${this.series().target} wins`);
   readonly rows = computed(() => seriesStandings(this.series()));

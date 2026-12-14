@@ -19,6 +19,8 @@ import { REACTIONS } from '../../core/reactions';
 import { SoundService } from '../../core/sound.service';
 import { TvPlayer, TvState, formatTvCode, oneLineAway, tvLinesToWin, tvPairLink } from '../../core/tv';
 import { boardSizeOf, lettersFor } from '../../core/game-rules';
+import { TEAM_IDS, TeamId } from '../../core/models';
+import { teamName } from '../../core/teams';
 import { WakeLockService } from '../../core/wake-lock.service';
 import { InviteActions, QrSvg } from '../../components/room-invite/room-invite.component';
 import { AvatarComponent } from '../../ui/avatar.component';
@@ -40,6 +42,7 @@ interface SeatRow {
   oneAway: boolean;
   isHost: boolean;
   lit: boolean[];
+  team: TeamId | null;
 }
 
 const END_MESSAGES: Record<string, string> = {
@@ -95,7 +98,7 @@ const END_MESSAGES: Record<string, string> = {
                   @for (r of rows(); track r.player.userId) {
                     <li class="tv-lobby__p" [class.is-ready]="r.player.ready">
                       <app-avatar size="lg" [name]="r.player.displayName" [seat]="r.seat" [away]="!r.player.connected" />
-                      <span class="tv-lobby__name">{{ r.player.displayName }}@if (r.isHost) { <span class="tv-tag">host</span> }</span>
+                      <span class="tv-lobby__name">{{ r.player.displayName }}@if (r.isHost) { <span class="tv-tag">host</span> }@if (r.team) { <span class="tv-tag tv-tag--team js-tv-team" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span> }</span>
                       <span class="tv-lobby__state">{{ r.player.ready ? '✓ Ready' : 'Arranging…' }}</span>
                     </li>
                   }
@@ -149,11 +152,12 @@ const END_MESSAGES: Record<string, string> = {
               <ul class="tv-players js-tv-players" aria-label="Players">
                 @for (r of rows(); track r.player.userId) {
                   <li class="tv-p" [class.is-turn]="r.isTurn" [class.is-away]="r.player.quit || r.player.away"
-                      [class.is-near]="r.oneAway" [class.is-win]="r.isWinner">
+                      [class.is-near]="r.oneAway" [class.is-win]="r.isWinner" [attr.data-team]="r.team">
                     <app-avatar [name]="r.player.displayName" [seat]="r.seat" [turn]="r.isTurn" [away]="r.player.quit || r.player.away" />
                     <span class="tv-p__name">{{ r.player.displayName }}
                       @if (r.oneAway) { <span class="tv-tag tv-tag--near js-tv-near">One line away!</span> }
                       @else if (r.player.quit) { <span class="tv-tag">left</span> }
+                      @else if (r.team) { <span class="tv-tag tv-tag--team js-tv-team" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span> }
                     </span>
                     <span class="tv-p__lines" [attr.aria-label]="r.player.linesCompleted + ' of ' + letters().length + ' lines'">
                       @for (l of letters(); track $index) { <span class="tv-l" [class.is-lit]="r.lit[$index]">{{ l }}</span> }
@@ -167,7 +171,7 @@ const END_MESSAGES: Record<string, string> = {
               <section class="tv-win js-tv-win" role="status">
                 <canvas #confetti class="tv-win__confetti" aria-hidden="true"></canvas>
                 <p class="tv-win__stamp">BINGO!</p>
-                <p class="tv-eyebrow">{{ winners().length > 1 ? 'Co-winners' : winners().length ? 'Winner' : 'Game over' }}</p>
+                <p class="tv-eyebrow js-tv-win-title" [attr.data-team]="winTeams().length === 1 ? winTeams()[0] : null">{{ winTitle() }}</p>
                 <div class="tv-win__list">
                   @for (w of winners(); track w.player.userId) {
                     <div class="tv-win__who js-tv-winner">
@@ -176,7 +180,7 @@ const END_MESSAGES: Record<string, string> = {
                     </div>
                   }
                 </div>
-                <p class="tv-win__sub">after {{ s.calledNumbers.length }} calls</p>
+                <p class="tv-win__sub js-tv-win-sub">{{ winSub() }}</p>
               </section>
             }
           }
@@ -236,6 +240,9 @@ const END_MESSAGES: Record<string, string> = {
     .tv-tag{display:inline-block;margin-left:calc(var(--u)*.6);padding:0 calc(var(--u)*.6);border-radius:var(--r-pill);background:var(--inset);
       color:var(--ink-2);font-size:calc(var(--u)*1.1);font-weight:800;text-transform:uppercase;letter-spacing:.08em;vertical-align:middle}
     .tv-tag--near{background:var(--mus);color:var(--on-mus)}
+    .tv-tag--team{background:var(--team-red);color:#fff}.tv-tag--team[data-team="blue"]{background:var(--team-blue)}
+    .tv-p[data-team]{border-left:calc(var(--u)*.6) solid var(--team-red)}.tv-p[data-team="blue"]{border-left-color:var(--team-blue)}
+    .tv-eyebrow[data-team="red"]{color:var(--team-red)}.tv-eyebrow[data-team="blue"]{color:var(--team-blue)}
     .tv .avatar{--size:calc(var(--u)*3.6);font-size:calc(var(--u)*1.4)}.tv .avatar--lg{--size:calc(var(--u)*5.4);font-size:calc(var(--u)*2.2)}
 
     /* pairing */
@@ -403,7 +410,34 @@ export class TvComponent implements OnInit, OnDestroy {
       oneAway: oneLineAway(s, player),
       isHost: s.adminUserId === player.userId,
       lit: letters.map((_, i) => i < Math.min(player.linesCompleted, toWin)),
+      team: player.team ?? null,
     }));
+  });
+  protected readonly teamLabel = teamName;
+  /** Teams mode: the winning team, or both for a draw. */
+  protected readonly winTeams = computed(() => {
+    const s = this.tv.state();
+    if (s?.teams !== true) return [];
+    const winners = this.rows().filter((r) => r.isWinner);
+    return TEAM_IDS.filter((t) => winners.some((r) => r.team === t));
+  });
+  protected readonly winTitle = computed(() => {
+    const teams = this.winTeams();
+    if (teams.length === 1) return `${teamName(teams[0])} team wins`;
+    if (teams.length > 1) return "It's a draw";
+    const n = this.winners().length;
+    return n > 1 ? 'Co-winners' : n ? 'Winner' : 'Game over';
+  });
+  /** "after 21 calls"; in teams also who got BINGO: "Ann got BINGO after 21 calls". */
+  protected readonly winSub = computed(() => {
+    const s = this.tv.state();
+    if (!s) return '';
+    const after = `after ${s.calledNumbers.length} calls`;
+    if (!this.winTeams().length) return after;
+    const ids = s.finisherUserIds ?? s.winnerUserIds;
+    const names = s.players.filter((p) => ids.includes(p.userId)).map((p) => p.displayName);
+    if (!names.length) return 'The other team left';
+    return `${names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names.at(-1)}` : names[0]} got BINGO ${after}`;
   });
   protected readonly turnRow = computed(() => this.rows().find((r) => r.isTurn) ?? null);
   protected readonly winners = computed(() => this.rows().filter((r) => r.isWinner));

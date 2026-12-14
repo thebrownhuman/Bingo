@@ -8,11 +8,18 @@ import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { nameFor } from '../called-numbers/called-numbers.component';
 import { joinNames } from '../shared/names';
+import { otherTeam, teamName, winningTeams } from '../../core/teams';
 
 export interface HowItEndedData {
   players: PublicPlayer[];
   calls: CallRecord[];
   winnerUserIds: string[];
+  /**
+   * Who completed the winning lines (5, or 6 on 6x6); missing means the winners. In a teams game the
+   * winners are the finishers' whole teams, but only a finisher's own board
+   * got BINGO, so the replay and coach go by this list.
+   */
+  finisherUserIds?: string[];
   meId: string | null;
   /** Your own board as it ended (`yourReplay`); null when the server sent none, which replays `yourLayout`. */
   replay: YourReplay | null;
@@ -141,7 +148,9 @@ export class HowItEndedComponent {
   readonly letters = lettersFor(this.size);
   readonly linesToWin = linesToWinFor(this.size);
   private readonly rowIndexes = boardRows(this.size);
-  private readonly iWon = this.data.meId !== null && this.data.winnerUserIds.includes(this.data.meId);
+  private readonly finisherIds = this.data.finisherUserIds ?? this.data.winnerUserIds;
+  /** My own board got BINGO (in teams, a teammate's BINGO wins the game but not my board). */
+  private readonly iWon = this.data.meId !== null && this.finisherIds.includes(this.data.meId);
   readonly steps: ReplayStep[] = replaySteps(this.replay, this.data.calls, this.iWon);
   /** Calls made before the replay starts: more than 0 only for a game resumed after a server restart. */
   readonly start = replayStart(this.replay, this.data.calls);
@@ -188,12 +197,21 @@ export class HowItEndedComponent {
 
   /** On the last frame: who got BINGO on it. */
   readonly endText = computed(() => {
-    const ids = this.data.winnerUserIds;
-    if (!ids.length) return `Nobody finished ${this.linesToWin === 6 ? 'six' : 'five'} lines.`;
+    const ids = this.finisherIds;
+    const teams = winningTeams(this.data.players, this.data.winnerUserIds);
+    if (!ids.length) {
+      // Won by default: the other team (or everyone else) left before anyone finished.
+      if (teams.length === 1) return `The ${teamName(otherTeam(teams[0]))} team left, so ${teamName(teams[0])} wins.`;
+      const last = this.data.winnerUserIds[0];
+      if (last) return `${nameFor(this.data.players, last, this.data.meId, 'You')} ${last === this.data.meId ? 'were' : 'was'} the last player left.`;
+      return `Nobody finished ${this.linesToWin === 6 ? 'six' : 'five'} lines.`;
+    }
     const names = ids.map((id) => nameFor(this.data.players, id, this.data.meId, 'You'));
     names.sort((a, b) => Number(b === 'You') - Number(a === 'You'));
     const last = this.data.calls.at(-1);
     const on = last ? ` Last call: ${last.number}.` : '';
+    if (teams.length === 1) return `${joinNames(names)} got BINGO for the ${teamName(teams[0])} team.${on}`;
+    if (teams.length > 1) return `${joinNames(names)} got BINGO on the same call: a draw.${on}`;
     return ids.length > 1 ? `${joinNames(names)} got BINGO together.${on}` : `${names[0]} got BINGO.${on}`;
   });
 
