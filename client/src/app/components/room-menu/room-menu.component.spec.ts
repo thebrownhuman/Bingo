@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { BROWSER_WINDOW } from '../../core/browser-window';
 import { PartyStatus } from '../../core/models';
+import { PushAlertsService } from '../../core/push-alerts.service';
 import { FakeWindow, fakeWindow } from '../../core/testing/fake-window';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { RoomMenuComponent } from './room-menu.component';
@@ -134,6 +135,15 @@ describe('RoomMenuComponent', () => {
 
   it('offline, keeps out what needs the server: leaderboard, profile, TV and handing over host', () => {
     expect(labels(open('finished', true, false, false, true))).toEqual(['How to play', 'Sounds', 'Dark mode', 'Close party', 'Leave party']);
+  });
+
+  it('offline, never asks the server for push keys', () => {
+    const load = spyOn(TestBed.inject(PushAlertsService), 'load').and.resolveTo();
+    open('setup', true, false, false, true);
+    expect(load).not.toHaveBeenCalled();
+    fixture.destroy();
+    open('setup', true);
+    expect(load).toHaveBeenCalled();
   });
 
   it('emits Make host and Close party for the host', () => {

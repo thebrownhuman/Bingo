@@ -218,7 +218,8 @@ export class RoomMenuComponent implements OnInit {
   ];
 
   ngOnInit(): void {
-    void this.push.load();
+    // Push keys come from the server: an offline room never asks.
+    if (!this.offline()) void this.push.load();
   }
 
   /** The line under "Turn alerts": why it can't be turned on, or what went wrong. */
