@@ -209,3 +209,42 @@ describe('hard: opponent modelling', () => {
     expect(contradicted.every((w) => w === 0)).toBe(true);
   });
 });
+
+describe('6x6 board', () => {
+  const ID36 = Array.from({ length: 36 }, (_, i) => i + 1);
+
+  it('chooseLayout returns each of 1-36 exactly once, for every style', () => {
+    const rng = seededRng(3);
+    for (const style of ['exploit', 'random', 'edge'] as const) {
+      for (let i = 0; i < 50; i++) expect([...chooseLayout(rng, style, 6)].sort((a, b) => a - b)).toEqual(ID36);
+    }
+  });
+
+  it('every level returns a legal number 1-36 from any position', () => {
+    const rng = seededRng(9);
+    for (const level of LEVELS) {
+      for (let trial = 0; trial < 40; trial++) {
+        const layout = chooseLayout(rng, 'random', 6);
+        const called = shuffleWith(ID36, rng).slice(0, trial % 36);
+        const calls = called.map((number, i) => ({ number, byUserId: i % 2 === 0 ? 'me' : 'opp' }));
+        const n = chooseCall(pv(layout, called, calls), 'me', level, rng);
+        expect(uncalledNumbers(called, 6)).toContain(n);
+      }
+    }
+  });
+
+  it('normal and hard take the 6th line when it is there', () => {
+    // Identity board: rows 0-3 and column 0 done (5 lines); only 26 (anti-diagonal) makes a 6th.
+    const called = [...ID36.slice(0, 25), 31];
+    for (const level of ['normal', 'hard'] as const) expect(chooseCall(pv(ID36, called, [], { opp: 0 }), 'me', level, seededRng(4))).toBe(26);
+  });
+
+  it('a simulated 6x6 game ends with a winner on 6 lines', () => {
+    for (let seed = 0; seed < 10; seed++) {
+      const result = simulateGame([{ kind: 'bot', level: 'lethal' }, { kind: 'bot', level: 'easy' }, { kind: 'lazy' }], seededRng(seed), 6);
+      expect(result.layouts.every((l) => l.length === 36)).toBe(true);
+      expect(result.winners).toBeGreaterThan(0);
+      expect(result.calls).toBeLessThanOrEqual(36);
+    }
+  });
+});

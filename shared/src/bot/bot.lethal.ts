@@ -63,54 +63,115 @@
  *    nothing for the bot's board. Against two or more of them nothing we
  *    tried helped (not even sampling their boards from the true layout
  *    distribution); see docs/bot-poc.md.
+ *
+ * Board sizes. Everything above is written for 5x5 (25 cells, 12 lines, 5
+ * to win) and runs unchanged on a 6x6 board (36 cells, 14 lines, 6 to win,
+ * 3003 six-line combinations): the size comes from the bot's own board.
+ * 36 cells don't fit a 32-bit mask, so a cell set is two words: cells 0-29
+ * in `lo`, 30-35 in `hi` (30 bits each, so no sign bit is ever set and
+ * `(a & b) === b` holds as written). A 5x5 board only ever uses `lo`. The
+ * endgame programme needs neither: its states are subsets of the numbers
+ * left (at most DP_MAX_LEFT bits), and each line is the subset of those
+ * it still needs.
  */
-import { LINES_TO_WIN, NUMBERS_MAX } from '../game/board.util';
+import { GRID_SIZE, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
+import type { BoardSize } from '../types';
 import { Rng } from './bot.rng';
 import type { BotView } from './bot.strategy';
 
-const SIZE = 5;
-const CELLS = SIZE * SIZE;
-const NN = NUMBERS_MAX + 1;
+/** Cells 0..LO_BITS-1 go in a set's `lo` word, the rest (6x6 only) in `hi`. */
+const LO_BITS = 30;
 
-/** The 12 lines as 25-bit cell masks (row-major cells). */
-const LINE_MASKS: readonly number[] = (() => {
-  const idx = [0, 1, 2, 3, 4];
-  const out: number[] = [];
-  for (let r = 0; r < SIZE; r++) out.push(idx.reduce((m, c) => m | (1 << (r * SIZE + c)), 0));
-  for (let c = 0; c < SIZE; c++) out.push(idx.reduce((m, r) => m | (1 << (r * SIZE + c)), 0));
-  out.push(idx.reduce((m, i) => m | (1 << (i * SIZE + i)), 0));
-  out.push(idx.reduce((m, i) => m | (1 << (i * SIZE + SIZE - 1 - i)), 0));
-  return out;
-})();
-const NL = LINE_MASKS.length;
+/** One board size's lines and line combinations, as two-word cell masks. Built once per size. */
+interface Geo {
+  size: number;
+  cells: number;
+  /** The highest number (25 or 36). */
+  max: number;
+  /** max + 1: arrays indexed by number. */
+  nn: number;
+  linesToWin: number;
+  /** How many lines (12 or 14). */
+  nl: number;
+  /** Cells of each line. */
+  lineCells: readonly (readonly number[])[];
+  lineLo: Int32Array;
+  lineHi: Int32Array;
+  /** Lines through each cell, flattened: cellLineIds[cellLineStart[c] .. cellLineStart[c + 1]). */
+  cellLineStart: Int8Array;
+  cellLineIds: Int8Array;
+  /** Every combination of linesToWin lines (792 on 5x5, 3003 on 6x6), as the cell mask of its union. */
+  comboLo: Int32Array;
+  comboHi: Int32Array;
+  /** The combinations through each cell. */
+  cellCombos: readonly Uint16Array[];
+  /** SOFT_W^k for k = 0..cells. */
+  pw: Float64Array;
+}
 
-/** Lines through each cell, flattened: CELL_LINE_IDS[CELL_LINE_START[c] .. CELL_LINE_START[c + 1]). */
-const CELL_LINE_START: Int8Array = (() => {
-  const out = [0];
-  for (let c = 0; c < CELLS; c++) out.push(out[c] + LINE_MASKS.filter((m) => m & (1 << c)).length);
-  return Int8Array.from(out);
-})();
-const CELL_LINE_IDS: Int8Array = (() => {
-  const out: number[] = [];
-  for (let c = 0; c < CELLS; c++) LINE_MASKS.forEach((m, i) => (m & (1 << c) ? out.push(i) : 0));
-  return Int8Array.from(out);
-})();
+function loBit(cell: number): number {
+  return cell < LO_BITS ? 1 << cell : 0;
+}
 
-/** All C(12,5) = 792 five-line combinations, as cell masks of their union. */
-const COMBO_MASKS: Uint32Array = (() => {
-  const out: number[] = [];
-  const pick = (start: number, k: number, mask: number) => {
-    if (k === LINES_TO_WIN) return void out.push(mask >>> 0);
-    for (let l = start; l < NL; l++) pick(l + 1, k + 1, mask | LINE_MASKS[l]);
-  };
-  pick(0, 0, 0);
-  return Uint32Array.from(out);
-})();
-const CELL_COMBOS: readonly Uint16Array[] = Array.from({ length: CELLS }, (_, c) => {
+function hiBit(cell: number): number {
+  return cell < LO_BITS ? 0 : 1 << (cell - LO_BITS);
+}
+
+const GEOS = new Map<BoardSize, Geo>();
+
+function geo(size: BoardSize): Geo {
+  let g = GEOS.get(size);
+  if (g) return g;
+  const spec = boardSpec(size);
+  const cells = spec.cells;
+  const lineCells = boardLines(size);
+  const lineLo = Int32Array.from(lineCells.map((line) => line.reduce((m, c) => m | loBit(c), 0)));
+  const lineHi = Int32Array.from(lineCells.map((line) => line.reduce((m, c) => m | hiBit(c), 0)));
+  const nl = lineCells.length;
+  const starts = [0];
   const ids: number[] = [];
-  COMBO_MASKS.forEach((m, i) => (m & (1 << c) ? ids.push(i) : 0));
-  return Uint16Array.from(ids);
-});
+  for (let c = 0; c < cells; c++) {
+    lineCells.forEach((line, i) => (line.includes(c) ? ids.push(i) : 0));
+    starts.push(ids.length);
+  }
+  const comboLo: number[] = [];
+  const comboHi: number[] = [];
+  const pick = (start: number, k: number, lo: number, hi: number) => {
+    if (k === spec.linesToWin) {
+      comboLo.push(lo);
+      comboHi.push(hi);
+      return;
+    }
+    for (let l = start; l < nl; l++) pick(l + 1, k + 1, lo | lineLo[l], hi | lineHi[l]);
+  };
+  pick(0, 0, 0, 0);
+  const cellCombos = Array.from({ length: cells }, (_, c) => {
+    const out: number[] = [];
+    for (let i = 0; i < comboLo.length; i++) if (comboLo[i] & loBit(c) || comboHi[i] & hiBit(c)) out.push(i);
+    return Uint16Array.from(out);
+  });
+  const pw = new Float64Array(cells + 1);
+  for (let k = 0; k <= cells; k++) pw[k] = Math.pow(SOFT_W, k);
+  g = {
+    size,
+    cells,
+    max: spec.max,
+    nn: spec.max + 1,
+    linesToWin: spec.linesToWin,
+    nl,
+    lineCells,
+    lineLo,
+    lineHi,
+    cellLineStart: Int8Array.from(starts),
+    cellLineIds: Int8Array.from(ids),
+    comboLo: Int32Array.from(comboLo),
+    comboHi: Int32Array.from(comboHi),
+    cellCombos,
+    pw,
+  };
+  GEOS.set(size, g);
+  return g;
+}
 
 function popcount(x: number): number {
   x = x - ((x >>> 1) & 0x55555555);
@@ -118,9 +179,10 @@ function popcount(x: number): number {
   return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
 }
 
-function linesIn(mask: number): number {
+/** Complete lines in the cell set (lo, hi). */
+function linesIn(g: Geo, lo: number, hi: number): number {
   let k = 0;
-  for (let i = 0; i < NL; i++) if ((mask & LINE_MASKS[i]) === LINE_MASKS[i]) k++;
+  for (let i = 0; i < g.nl; i++) if ((lo & g.lineLo[i]) === g.lineLo[i] && (hi & g.lineHi[i]) === g.lineHi[i]) k++;
   return k;
 }
 
@@ -192,11 +254,12 @@ function sampleRank(lambda: number, left: number, rng: Rng): number {
 interface LabelModel {
   /** Posterior weight per grid entry. */
   post: Float64Array;
-  /** Predictive P(they call the rank-r lowest | `left` numbers left), at index left * NN + r. */
+  /** Predictive P(they call the rank-r lowest | `left` numbers left), at index left * nn + r. */
   table: Float64Array;
 }
 
-function fitLabelModel(view: BotView, userId: string): LabelModel {
+function fitLabelModel(geo: Geo, view: BotView, userId: string): LabelModel {
+  const NN = geo.nn;
   const logPost = LABEL_GRID.map((g) => Math.log(g.prior));
   const called = new Uint8Array(NN);
   for (const call of view.calls) {
@@ -204,7 +267,7 @@ function fitLabelModel(view: BotView, userId: string): LabelModel {
     if (call.byUserId === userId && !call.auto) {
       let left = 0;
       let rank = 0;
-      for (let n = 1; n <= NUMBERS_MAX; n++) {
+      for (let n = 1; n <= geo.max; n++) {
         if (called[n]) continue;
         if (n < call.number) rank++;
         left++;
@@ -218,7 +281,7 @@ function fitLabelModel(view: BotView, userId: string): LabelModel {
   const total = post.reduce((a, b) => a + b, 0);
   for (let i = 0; i < post.length; i++) post[i] /= total;
   const table = new Float64Array(NN * NN);
-  for (let left = 1; left <= NUMBERS_MAX; left++) {
+  for (let left = 1; left <= geo.max; left++) {
     for (let r = 0; r < left; r++) {
       let p = 0;
       LABEL_GRID.forEach((g, i) => (p += post[i] * (g.m * rankProb(g.lambda, r, left) + (1 - g.m) / left)));
@@ -241,28 +304,29 @@ function sampleIndex(weights: ArrayLike<number>, total: number, rng: Rng): numbe
 // Greedy caller, the model of an opponent's board-driven calls
 // ---------------------------------------------------------------------------
 
-const SHAPE_WEIGHT = [0, 1, 3, 9, 27, 0];
+/** Index m + 1 for a line at m marks; 5 only comes up on a 6x6 board. */
+const SHAPE_WEIGHT = [0, 1, 3, 9, 27, 81];
 
 /** `normal`'s score for calling the number in `cell`, from per-line marks. */
-function greedyScore(marks: Int8Array, done: number, cell: number): number {
+function greedyScore(g: Geo, marks: Int8Array, done: number, cell: number): number {
   let gain = 0;
   let shape = 0;
-  const end = CELL_LINE_START[cell + 1];
-  for (let k = CELL_LINE_START[cell]; k < end; k++) {
-    const m = marks[CELL_LINE_IDS[k]];
-    if (m === SIZE - 1) gain++;
+  const end = g.cellLineStart[cell + 1];
+  for (let k = g.cellLineStart[cell]; k < end; k++) {
+    const m = marks[g.cellLineIds[k]];
+    if (m === g.size - 1) gain++;
     else shape += SHAPE_WEIGHT[m + 1];
   }
-  return (done + gain >= LINES_TO_WIN ? 1e6 : 0) + gain * 1000 + shape + (end - CELL_LINE_START[cell]) * 0.01;
+  return (done + gain >= g.linesToWin ? 1e6 : 0) + gain * 1000 + shape + (end - g.cellLineStart[cell]) * 0.01;
 }
 
 /** Index into `cells[0..n)` of the greedy pick, ties broken at random. */
-function greedyIndex(cells: ArrayLike<number>, n: number, marks: Int8Array, done: number, rng: Rng): number {
+function greedyIndex(g: Geo, cells: ArrayLike<number>, n: number, marks: Int8Array, done: number, rng: Rng): number {
   let best = -Infinity;
   let ties = 0;
   let pick = 0;
   for (let i = 0; i < n; i++) {
-    const s = greedyScore(marks, done, cells[i]);
+    const s = greedyScore(g, marks, done, cells[i]);
     if (s > best + 1e-9) {
       best = s;
       ties = 1;
@@ -272,9 +336,9 @@ function greedyIndex(cells: ArrayLike<number>, n: number, marks: Int8Array, done
   return pick;
 }
 
-function markCell(marks: Int8Array, done: number, cell: number): number {
-  const end = CELL_LINE_START[cell + 1];
-  for (let k = CELL_LINE_START[cell]; k < end; k++) if (++marks[CELL_LINE_IDS[k]] === SIZE) done++;
+function markCell(g: Geo, marks: Int8Array, done: number, cell: number): number {
+  const end = g.cellLineStart[cell + 1];
+  for (let k = g.cellLineStart[cell]; k < end; k++) if (++marks[g.cellLineIds[k]] === g.size) done++;
   return done;
 }
 
@@ -291,6 +355,7 @@ interface Seat {
 }
 
 interface Game {
+  g: Geo;
   view: BotView;
   seats: readonly Seat[];
   /** rot[i] = seat making call c0 + 1 + i (mod P): 1-based into `seats`, 0 = us. */
@@ -312,27 +377,35 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
   const started = now();
   const budgetMs = opts.budgetMs ?? LETHAL_BUDGET_MS;
 
+  // The board size is the bot's own board's: 25 cells for 5x5, 36 for 6x6.
+  const g = geo(boardSizeOfCells(view.yourLayout.length) ?? GRID_SIZE);
+  const NN = g.nn;
   const called = new Uint8Array(NN);
   for (const n of view.calledNumbers) called[n] = 1;
   const remaining: number[] = [];
-  for (let n = 1; n <= NUMBERS_MAX; n++) if (!called[n]) remaining.push(n);
+  for (let n = 1; n <= g.max; n++) if (!called[n]) remaining.push(n);
   const left = remaining.length;
   if (left === 0) throw new Error('No numbers left to call.');
   if (left === 1) return remaining[0];
 
   const myPos = new Int8Array(NN).fill(-1);
   view.yourLayout.forEach((n, c) => {
-    if (n !== null && n >= 1 && n <= NUMBERS_MAX) myPos[n] = c;
+    if (n !== null && n >= 1 && n <= g.max) myPos[n] = c;
   });
   // A board with holes cannot be planned on; any legal number will do.
   if (remaining.some((n) => myPos[n] < 0)) return remaining[Math.floor(rng() * left)];
-  let myMask = 0;
-  for (const n of view.calledNumbers) if (myPos[n] >= 0) myMask |= 1 << myPos[n];
-  for (const n of remaining) if (linesIn(myMask | (1 << myPos[n])) >= LINES_TO_WIN) return n;
+  let myLo = 0;
+  let myHi = 0;
+  for (const n of view.calledNumbers) {
+    if (myPos[n] < 0) continue;
+    myLo |= loBit(myPos[n]);
+    myHi |= hiBit(myPos[n]);
+  }
+  for (const n of remaining) if (linesIn(g, myLo | loBit(myPos[n]), myHi | hiBit(myPos[n])) >= g.linesToWin) return n;
 
   const seats: Seat[] = view.players
     .filter((p) => p.userId !== selfId && !p.quit)
-    .map((p) => ({ userId: p.userId, linesCompleted: p.linesCompleted, label: fitLabelModel(view, p.userId), patterns: patterns?.beliefs.get(p.userId) }));
+    .map((p) => ({ userId: p.userId, linesCompleted: p.linesCompleted, label: fitLabelModel(g, view, p.userId), patterns: patterns?.beliefs.get(p.userId) }));
   // Calling order after us: whoever called longest ago goes next.
   const lastCall = new Map<string, number>();
   view.calls.forEach((c, i) => lastCall.set(c.byUserId, i));
@@ -346,16 +419,16 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
     board.forEach((n, c) => (pos[n] = c));
     return pos;
   });
-  const game: Game = { view, seats, rot, c0: view.calledNumbers.length, remaining, patternPos };
+  const game: Game = { g, view, seats, rot, c0: view.calledNumbers.length, remaining, patternPos };
   const threat = patternThreat(game);
 
   let values: Float64Array;
   if (left > DP_MAX_LEFT) {
-    values = openingScores(game, myMask, myPos);
+    values = openingScores(game, myLo, myHi, myPos);
     for (let i = 0; i < left; i++) values[i] *= (1 - threat.win[i]) * Math.max(0, 1 - PATTERN_LINE_DISCOUNT * threat.lines[i]);
   } else {
     const finish = finishValues(game, rng, () => now() - started > budgetMs, opts.maxSamples);
-    values = endgameValues(game, myMask, myPos, finish);
+    values = endgameValues(game, myPos, finish);
     for (let i = 0; i < left; i++) values[i] = values[i] * (1 - threat.win[i]) - PATTERN_LINE_PENALTY * threat.lines[i];
   }
 
@@ -382,15 +455,21 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
  * expected lines it hands them, on boards they may have typed in order.
  */
 function patternThreat(game: Game): { win: Float64Array; lines: Float64Array } {
-  const { remaining, seats, patternPos, view } = game;
+  const { g, remaining, seats, patternPos, view } = game;
   const win = new Float64Array(remaining.length);
   const lines = new Float64Array(remaining.length);
   if (!seats.some((s) => s.patterns)) return { win, lines };
   const perBoard = patternPos.map((pos) => {
-    let mask = 0;
-    for (const n of view.calledNumbers) mask |= 1 << pos[n];
-    const done = linesIn(mask);
-    return remaining.map((n) => linesIn(mask | (1 << pos[n])) - done).map((gain) => ({ gain, wins: gain > 0 && done + gain >= LINES_TO_WIN }));
+    let lo = 0;
+    let hi = 0;
+    for (const n of view.calledNumbers) {
+      lo |= loBit(pos[n]);
+      hi |= hiBit(pos[n]);
+    }
+    const done = linesIn(g, lo, hi);
+    return remaining
+      .map((n) => linesIn(g, lo | loBit(pos[n]), hi | hiBit(pos[n])) - done)
+      .map((gain) => ({ gain, wins: gain > 0 && done + gain >= g.linesToWin }));
   });
   for (const s of seats) {
     s.patterns?.forEach((w, b) => {
@@ -410,33 +489,34 @@ function patternThreat(game: Game): { win: Float64Array; lines: Float64Array } {
  * (relative to unbiased callers, so against those the ranking is pure
  * soft-min).
  */
-function openingScores(game: Game, myMask: number, myPos: Int8Array): Float64Array {
-  const { remaining, seats } = game;
-  const pw = new Float64Array(CELLS + 1);
-  for (let k = 0; k <= CELLS; k++) pw[k] = Math.pow(SOFT_W, k);
-  const comboValue = new Float64Array(COMBO_MASKS.length);
-  for (let i = 0; i < comboValue.length; i++) comboValue[i] = pw[popcount(COMBO_MASKS[i] & ~myMask)];
+function openingScores(game: Game, myLo: number, myHi: number, myPos: Int8Array): Float64Array {
+  const { g, remaining, seats } = game;
+  const { pw, comboLo, comboHi } = g;
+  const comboValue = new Float64Array(comboLo.length);
+  for (let i = 0; i < comboValue.length; i++) comboValue[i] = pw[popcount(comboLo[i] & ~myLo) + popcount(comboHi[i] & ~myHi)];
   const left = remaining.length;
   const out = new Float64Array(left);
   const uniformKeep = Math.pow(1 - 1 / left, seats.length);
   for (let i = 0; i < left; i++) {
     let s = 0;
-    for (const id of CELL_COMBOS[myPos[remaining[i]]]) s += comboValue[id];
+    for (const id of g.cellCombos[myPos[remaining[i]]]) s += comboValue[id];
     let keep = 1;
-    for (const seat of seats) keep *= 1 - seat.label.table[left * NN + i];
+    for (const seat of seats) keep *= 1 - seat.label.table[left * g.nn + i];
     out[i] = (s * keep) / uniformKeep;
   }
   return out;
 }
 
 /**
- * V[t] = value of us completing 5 lines after exactly t calls: the chance
- * that every opponent is still short of 5 by then, plus half the chance that
- * someone completes on that same call (a co-win).
+ * V[t] = value of us completing the winning lines (5, or 6 on 6x6) after
+ * exactly t calls: the chance that every opponent is still short of them by
+ * then, plus half the chance that someone completes on that same call (a
+ * co-win).
  */
 function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples: number | undefined): Float64Array {
-  const { view, seats, rot, c0, remaining, patternPos } = game;
-  const H = NUMBERS_MAX + 2;
+  const { g, view, seats, rot, c0, remaining, patternPos } = game;
+  const { cells: CELLS, nn: NN, nl: NL } = g;
+  const H = g.max + 2;
   const V = new Float64Array(H);
   if (seats.length === 0) {
     // Nobody left to race: sooner is simply better.
@@ -452,10 +532,10 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
   const startMarks = new Int8Array(NL);
   const taken = new Uint8Array(CELLS);
   const free = new Int8Array(CELLS);
-  const pool = new Uint8Array(NUMBERS_MAX);
+  const pool = new Uint8Array(g.max);
   const inPool = new Uint8Array(NN);
   const seen = new Uint8Array(NN);
-  const poolCells = new Int8Array(NUMBERS_MAX);
+  const poolCells = new Int8Array(g.max);
   const hist = new Float64Array(H);
   const seatOf = new Map(seats.map((s, i) => [s.userId, i + 1]));
 
@@ -466,13 +546,13 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
     let samples = 0;
     while (samples < perSeat && (samples < OPP_SAMPLES_FLOOR || !outOfTime())) {
       samples++;
-      const g = LABEL_GRID[sampleIndex(seat.label.post, 1, rng)];
+      const lg = LABEL_GRID[sampleIndex(seat.label.post, 1, rng)];
       let done = 0;
       if (patternTotal > 0 && rng() < patternTotal) {
         // One of the boards they may have typed in order.
         pos.set(patternPos[sampleIndex(seat.patterns!, patternTotal, rng)]);
         startMarks.fill(0);
-        for (const n of view.calledNumbers) done = markCell(startMarks, done, pos[n]);
+        for (const n of view.calledNumbers) done = markCell(g, startMarks, done, pos[n]);
       } else {
         for (let attempt = 0; attempt < SAMPLE_RETRIES; attempt++) {
           taken.fill(0);
@@ -488,14 +568,14 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
               // Was this call about their board, or about its label?
               let rank = 0;
               for (let n = 1; n < call.number; n++) if (!seen[n]) rank++;
-              const labelP = g.m * rankProb(g.lambda, rank, nFree);
-              const boardP = (1 - g.m) / nFree;
-              if (rng() * (labelP + boardP) < boardP) cell = free[greedyIndex(free, nFree, startMarks, done, rng)];
+              const labelP = lg.m * rankProb(lg.lambda, rank, nFree);
+              const boardP = (1 - lg.m) / nFree;
+              if (rng() * (labelP + boardP) < boardP) cell = free[greedyIndex(g, free, nFree, startMarks, done, rng)];
             }
             seen[call.number] = 1;
             taken[cell] = 1;
             pos[call.number] = cell;
-            done = markCell(startMarks, done, cell);
+            done = markCell(g, startMarks, done, cell);
           }
           if (done === seat.linesCompleted) break;
         }
@@ -522,20 +602,20 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
         let i: number;
         if (caller !== b) {
           i = Math.floor(rng() * nPool);
-        } else if (g.m > 0 && rng() < g.m) {
-          const r = sampleRank(g.lambda, nPool, rng);
+        } else if (lg.m > 0 && rng() < lg.m) {
+          const r = sampleRank(lg.lambda, nPool, rng);
           let n = 0;
           for (let rank = -1; rank < r; ) if (inPool[++n]) rank++;
           i = pool.indexOf(n);
         } else {
           for (let q = 0; q < nPool; q++) poolCells[q] = pos[pool[q]];
-          i = greedyIndex(poolCells, nPool, marks, done, rng);
+          i = greedyIndex(g, poolCells, nPool, marks, done, rng);
         }
         const x = pool[i];
         pool[i] = pool[--nPool];
         inPool[x] = 0;
-        done = markCell(marks, done, pos[x]);
-        if (done >= LINES_TO_WIN) {
+        done = markCell(g, marks, done, pos[x]);
+        if (done >= g.linesToWin) {
           t = j + 1;
           break;
         }
@@ -559,29 +639,38 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
  * cells. The state is which of them are marked; the number of calls so far,
  * hence whose turn it is, follows from that. Our turns take the best child,
  * opponents' turns average over children weighted by their calling model,
- * and a state with 5 lines is worth V[calls so far]. Returns the value of
- * calling each remaining number now.
+ * and a state with the winning lines is worth V[calls so far]. Returns the
+ * value of calling each remaining number now.
+ *
+ * Bit i of a state is remaining[i] called (every unmarked cell of ours holds
+ * a remaining number: the board is full). A line is complete in a state
+ * exactly when the state holds every remaining number on it (`need`), so
+ * the programme never builds a cell mask: at most DP_MAX_LEFT bits, on any
+ * board size.
  */
-function endgameValues(game: Game, myMask: number, myPos: Int8Array, V: Float64Array): Float64Array {
-  const { remaining, seats, rot, c0 } = game;
+function endgameValues(game: Game, myPos: Int8Array, V: Float64Array): Float64Array {
+  const { g, remaining, seats, rot, c0 } = game;
   const k = remaining.length;
   const P = seats.length + 1;
   const size = 1 << k;
-  const bit = new Int32Array(k);
-  for (let i = 0; i < k; i++) bit[i] = 1 << myPos[remaining[i]];
-  const full = new Int32Array(size);
+  const indexOfCell = new Int8Array(g.cells).fill(-1);
+  for (let i = 0; i < k; i++) indexOfCell[myPos[remaining[i]]] = i;
+  const need = new Int32Array(g.nl);
+  g.lineCells.forEach((line, l) => {
+    for (const c of line) if (indexOfCell[c] >= 0) need[l] |= 1 << indexOfCell[c];
+  });
+  const nl = g.nl;
+  const toWin = g.linesToWin;
   const marked = new Uint8Array(size);
-  full[0] = myMask;
-  for (let s = 1; s < size; s++) {
-    const low = s & -s;
-    full[s] = full[s ^ low] | bit[31 - Math.clz32(low)];
-    marked[s] = marked[s ^ low] + 1;
-  }
+  for (let s = 1; s < size; s++) marked[s] = marked[s & (s - 1)] + 1;
   const tables = seats.map((s) => s.label.table);
+  const NN = g.nn;
   const val = new Float64Array(size);
   for (let s = size - 1; s >= 1; s--) {
     const t = c0 + marked[s];
-    if (linesIn(full[s]) >= LINES_TO_WIN) {
+    let lines = 0;
+    for (let l = 0; l < nl; l++) if ((s & need[l]) === need[l]) lines++;
+    if (lines >= toWin) {
       val[s] = V[t];
       continue;
     }

@@ -16,6 +16,7 @@
 import { BotPublicState, BotSeat } from './bot.adapter';
 import { BotView, Level, LayoutStyle, Rng, chooseCall, chooseLayout, layoutStyleFor } from './bot.strategy';
 import { BOT_SPEED_FACTOR } from '../party/room.settings';
+import { boardSizeOf } from '../game/board.util';
 
 /** Picks a number from the same public view the strategy gets. */
 export type Chooser = (view: BotView, selfId: string, rng: Rng) => number;
@@ -129,7 +130,8 @@ export class BotAgent {
       const stale = ready && this.arrangedStyle !== null && this.arrangedStyle !== style;
       if (!ready || stale) {
         if (stale) await seat.unready();
-        await seat.setLayout(this.options.layout ? [...this.options.layout] : chooseLayout(this.options.rng, style));
+        // The room's board size (a size change in setup un-readies everyone, so we re-arrange).
+        await seat.setLayout(this.options.layout ? [...this.options.layout] : chooseLayout(this.options.rng, style, boardSizeOf(s.settings)));
         this.arrangedStyle = style;
         await seat.ready();
       }
