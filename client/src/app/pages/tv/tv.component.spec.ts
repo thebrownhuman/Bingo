@@ -145,6 +145,24 @@ describe('TvComponent', () => {
     expect(el.querySelectorAll('.js-tv-winner').length).toBe(2);
   });
 
+  it('shows teams: each player in their colour, and the winning team named', async () => {
+    const players = [player('maya', { team: 'red' }), player('ben', { team: 'blue' }), player('cat', { team: 'red' })];
+    tv.state.set(room({ teams: true, players }));
+    await settle();
+    expect(Array.from(el.querySelectorAll('.js-tv-team')).map((t) => t.textContent)).toEqual(['Red', 'Blue', 'Red']);
+    expect(Array.from(el.querySelectorAll<HTMLElement>('.tv-p')).map((p) => p.dataset['team'])).toEqual(['red', 'blue', 'red']);
+
+    tv.state.set(room({ teams: true, players, status: 'finished', currentTurnUserId: null, winnerUserIds: ['maya', 'cat'], finisherUserIds: ['cat'], calledNumbers: [1, 2, 3] }));
+    await settle();
+    expect(text('.js-tv-win-title')).toBe('Red team wins');
+    expect(text('.js-tv-win-sub')).toBe('CAT got BINGO after 3 calls');
+    expect(el.querySelectorAll('.js-tv-winner').length).toBe(2);
+
+    tv.state.set(room({ teams: true, players, status: 'finished', currentTurnUserId: null, winnerUserIds: ['maya', 'ben', 'cat'], finisherUserIds: ['maya', 'ben'], calledNumbers: [1, 2, 3] }));
+    await settle();
+    expect(text('.js-tv-win-title')).toBe("It's a draw");
+  });
+
   it('floats reactions with the sender name', async () => {
     tv.state.set(room());
     tv.reactions.set([{ id: 1, userId: 'ben', displayName: 'BEN', emoji: 'fire' }]);

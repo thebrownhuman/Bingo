@@ -37,6 +37,9 @@ export interface RoomSettingsChange {
   turnSeconds: unknown;
   botSpeed: unknown;
   series: unknown;
+  teams: unknown;
+  shuffleTeams: unknown;
+  teamMove: unknown;
 }
 
 /** A seat to take back after a dropped link: the id and the secret the host gave with it. */
@@ -88,7 +91,16 @@ function argOf(op: GuestOp, arg: unknown): unknown {
     case 'kickPlayer':
       return str(arg, ID_MAX) ?? undefined;
     case 'settings':
-      return isObject(arg) ? { turnSeconds: arg['turnSeconds'], botSpeed: arg['botSpeed'], series: arg['series'] } : undefined;
+      return isObject(arg)
+        ? {
+            turnSeconds: arg['turnSeconds'],
+            botSpeed: arg['botSpeed'],
+            series: arg['series'],
+            teams: arg['teams'],
+            shuffleTeams: arg['shuffleTeams'],
+            teamMove: arg['teamMove'],
+          }
+        : undefined;
     default:
       return null;
   }

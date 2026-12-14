@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { PublicSeries, PublicSeriesScore } from '../../core/models';
+import { PublicPlayer, PublicSeries, PublicSeriesScore } from '../../core/models';
 import {
   SeriesTableComponent,
   canChangeSeries,
@@ -96,5 +96,33 @@ describe('SeriesTableComponent', () => {
     fixture.detectChanges();
     const names = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.js-series-row .sr-table__n')).map((n) => n.textContent);
     expect(names).toEqual(['Ann', 'Ben', 'Cara']);
+  });
+
+  it('shows each row its team in a teams room', () => {
+    const fixture = TestBed.createComponent(SeriesTableComponent);
+    fixture.componentRef.setInput('series', bo5(3, [row('a', 'Ann', 3), row('b', 'Ben', 0), row('c', 'Cara', 3)], ['a', 'c']));
+    fixture.componentRef.setInput('players', [teamPlayer('a', 'red'), teamPlayer('b', 'blue'), teamPlayer('c', 'red')]);
+    fixture.detectChanges();
+    const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.js-series-row'));
+    expect(rows.map((r) => r.querySelector('.js-team-chip')?.textContent)).toEqual(['Red', 'Red', 'Blue']);
+  });
+});
+
+function teamPlayer(userId: string, team: 'red' | 'blue'): PublicPlayer {
+  return { userId, displayName: userId, role: 'player', ready: true, connected: true, away: false, linesCompleted: 0, quit: false, team };
+}
+
+describe('seriesWinLine in teams', () => {
+  const series = bo5(3, [row('a', 'Ann', 3), row('b', 'Ben', 0), row('c', 'Cara', 3), row('d', 'Dev', 0)], ['a', 'c']);
+
+  it('names the team when every champion is on it', () => {
+    const players = [teamPlayer('a', 'red'), teamPlayer('b', 'blue'), teamPlayer('c', 'red'), teamPlayer('d', 'blue')];
+    expect(seriesWinLine(series, 'b', players)).toBe('Red team wins the series 3–0');
+  });
+
+  it('names the players when the champions are on different teams, or teams are off', () => {
+    const split = [teamPlayer('a', 'red'), teamPlayer('c', 'blue')];
+    expect(seriesWinLine(series, null, split)).toBe('Ann and Cara share the series 3–0');
+    expect(seriesWinLine(series, null)).toBe('Ann and Cara share the series 3–0');
   });
 });

@@ -25,7 +25,14 @@ describe('LAN game messages', () => {
         t: 'do',
         id: 5,
         op: 'settings',
-        arg: { turnSeconds: 15, botSpeed: undefined, series: undefined },
+        arg: { turnSeconds: 15, botSpeed: undefined, series: undefined, teams: undefined, shuffleTeams: undefined, teamMove: undefined },
+      });
+      const move = { userId: 'lan-2', team: 'blue' };
+      expect(parseToHost({ t: 'do', id: 6, op: 'settings', arg: { teamMove: move } })).toEqual({
+        t: 'do',
+        id: 6,
+        op: 'settings',
+        arg: { turnSeconds: undefined, botSpeed: undefined, series: undefined, teams: undefined, shuffleTeams: undefined, teamMove: move },
       });
     });
 

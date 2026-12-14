@@ -1,4 +1,4 @@
-import { CallRecord, PartyStatus, RoomSettings } from './models';
+import { CallRecord, PartyStatus, RoomSettings, TeamId } from './models';
 import { ReactionId } from './reactions';
 
 /**
@@ -23,6 +23,8 @@ export interface TvPlayer {
   quit: boolean;
   guest: boolean;
   bot: { level: string } | null;
+  /** Teams mode: Red or Blue. Null outside teams; missing from older servers. */
+  team?: TeamId | null;
 }
 
 /** `tv:state`: the room as a TV shows it. */
@@ -43,6 +45,10 @@ export interface TvState {
   autoStartAt: number | null;
   autoStartHeld: boolean;
   serverNow: number;
+  /** Teams mode is on. Missing from older servers. */
+  teams?: boolean;
+  /** Who completed five lines (in teams the winners are their whole teams). Missing from older servers. */
+  finisherUserIds?: string[];
 }
 
 export type TvEndReason = 'unpaired' | 'closed' | 'expired';

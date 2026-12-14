@@ -15,7 +15,9 @@ import { AuthService } from '../../core/auth.service';
 import { GameTransport } from '../../core/game-transport';
 import { SoundService } from '../../core/sound.service';
 import { VoiceService } from '../../core/voice.service';
-import { CallRecord, HINTS_PER_GAME, MIN_PLAYERS, PublicPartyState, PublicPlayer } from '../../core/models';
+import { CallRecord, HINTS_PER_GAME, MIN_PLAYERS, PublicPartyState, PublicPlayer, TeamId } from '../../core/models';
+import { emptyTeam, teamName } from '../../core/teams';
+import { TeamBoardsComponent, TeamBoardsData } from '../../components/team-boards/team-boards.component';
 import { FlashService } from '../../core/flash.service';
 import { turnRemainingMs } from '../../core/socket-utils';
 import { BOARD_SIZE, LETTERS, LINES_TO_WIN, completedLines, isPaused, newCalls, presenceOf } from '../../core/game-rules';
@@ -291,12 +293,14 @@ function andList(items: string[]): string {
                   [maxPlayers]="s.maxPlayers"
                   [showKick]="isHost()"
                   [showMakeHost]="isHost()"
+                  [showTeamMove]="isHost() && s.teams === true"
                   (kick)="confirmKick($event)"
                   (makeHost)="confirmMakeHost($event)"
+                  (moveTeam)="moveTeam($event)"
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [teams]="s.teams === true" [showTeams]="!s.daily" />
               @if (!s.daily && !offline) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
@@ -319,7 +323,7 @@ function andList(items: string[]): string {
                 } @else {
                   <p class="notice" role="status">
                     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span>{{ s.autoStartHeld ? hostName() + ' will start the game.' : 'The game starts by itself once everyone is ready.' }}</span>
+                    <span class="js-wait-note">{{ teamGap() ? 'Waiting for ' + hostName() + ' to put someone on the ' + teamGap() + ' team.' : s.autoStartHeld ? hostName() + ' will start the game.' : 'The game starts by itself once everyone is ready.' }}</span>
                   </p>
                 }
                 <button type="button" class="btn btn--ghost room__rearrange-m js-rearrange" (click)="confirmUnready()"><svg icon="shuffle" />Rearrange my board</button>
@@ -350,7 +354,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [teams]="s.teams === true" [showTeams]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -369,11 +373,13 @@ function andList(items: string[]): string {
                     [championIds]="s.series?.championUserIds ?? []"
                     [showKick]="isHost()"
                     [showMakeHost]="isHost()"
+                    [showTeamMove]="isHost() && s.teams === true"
                     (kick)="confirmKick($event)"
                     (makeHost)="confirmMakeHost($event)"
+                    (moveTeam)="moveTeam($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [teams]="s.teams === true" [showTeams]="!s.daily" />
                 @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
@@ -471,7 +477,10 @@ function andList(items: string[]): string {
               [meId]="meId()"
               [currentTurnUserId]="s.currentTurnUserId"
               [hot]="fx.hotIds()"
+              [teamBoards]="s.yourTeammates?.length ?? 0"
+              [myTeam]="me()?.team ?? null"
               (open)="openPlayers()"
+              (openTeam)="openTeamBoards()"
             />
           </main>
         }
@@ -479,6 +488,8 @@ function andList(items: string[]): string {
           <app-game-over
             [players]="s.players"
             [winnerUserIds]="s.winnerUserIds"
+            [finisherUserIds]="s.finisherUserIds ?? s.winnerUserIds"
+            [teams]="s.teams === true"
             [meId]="meId()"
             [isHost]="isHost()"
             [guest]="isGuest()"
@@ -500,6 +511,7 @@ function andList(items: string[]): string {
               [players]="s.players"
               [calls]="s.calls"
               [winnerUserIds]="s.winnerUserIds"
+              [finisherUserIds]="s.finisherUserIds ?? s.winnerUserIds"
               [meId]="meId()"
               [replay]="s.yourReplay ?? null"
               [yourLayout]="s.yourLayout"
@@ -635,12 +647,20 @@ export class GameRoomComponent implements OnInit {
     const players = this.state()?.players ?? [];
     return players.length > 0 && players.every((p) => p.ready);
   });
-  /** Game rules: at least two players, all of them ready. */
-  readonly canStart = computed(() => this.allReady() && (this.state()?.players.length ?? 0) >= MIN_PLAYERS);
+  /** Teams mode: the team with nobody on it yet ("Blue"), or '' when both have players or teams are off. */
+  readonly teamGap = computed(() => {
+    const s = this.state();
+    if (s?.teams !== true) return '';
+    const team = emptyTeam(s.players);
+    return team ? teamName(team) : '';
+  });
+  /** Game rules: at least two players, all of them ready, and in teams mode a player on each team. */
+  readonly canStart = computed(() => this.allReady() && (this.state()?.players.length ?? 0) >= MIN_PLAYERS && !this.teamGap());
   readonly startLabel = computed(() => {
     const players = this.state()?.players ?? [];
     const missing = MIN_PLAYERS - players.length;
     if (missing > 0) return `Need ${missing} more player${missing === 1 ? '' : 's'}`;
+    if (this.teamGap()) return `${this.teamGap()} team needs a player`;
     const waiting = players.filter((p) => !p.ready).map((p) => p.displayName);
     if (waiting.length === 0) return 'Start game';
     return waiting.length > 2 ? `Waiting on ${waiting.length} players` : `Waiting on ${andList(waiting)}`;
@@ -1186,6 +1206,20 @@ export class GameRoomComponent implements OnInit {
       },
     };
     this.dialogs.open(PlayersDialogComponent, { data });
+  }
+
+  /** Teams mode: my teammates' boards, live while the dialog is open. */
+  openTeamBoards(): void {
+    const data: TeamBoardsData = { state: this.state, meId: this.meId() };
+    this.dialogs.open(TeamBoardsComponent, { data });
+  }
+
+  /** Host in setup, teams mode: move a player to the other team. The server pushes the new teams to everyone. */
+  moveTeam(move: { userId: string; team: TeamId }): Promise<void> {
+    return this.withBusy(async () => {
+      const ack = await this.transport.emitWithAck('party:settings', { roomCode: this.roomCode, teamMove: move });
+      if (!ack.ok) this.showError(ack.error ?? 'Could not move that player.');
+    });
   }
 
   /** Host: the room menu's "Make someone else host…": pick who, then confirm. */

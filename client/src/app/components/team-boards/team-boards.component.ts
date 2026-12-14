@@ -1,0 +1,117 @@
+import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { ChangeDetectionStrategy, Component, Signal, computed, inject } from '@angular/core';
+import { LINES_TO_WIN } from '../../core/game-rules';
+import { PublicPartyState, TeamId } from '../../core/models';
+import { teamName, teamOf } from '../../core/teams';
+import { AvatarComponent } from '../../ui/avatar.component';
+import { DialogShellComponent } from '../../ui/dialog-shell.component';
+
+export interface TeamBoardsData {
+  /** The live room state: the boards follow each call while the dialog is open. */
+  state: Signal<PublicPartyState | null>;
+  meId: string | null;
+}
+
+export interface TeamBoardView {
+  userId: string;
+  name: string;
+  /** Join order, for the avatar colour. */
+  seat: number;
+  avatar: PublicPartyState['players'][number]['avatar'];
+  lines: number;
+  quit: boolean;
+  /** Board width in cells (5 today). */
+  size: number;
+  cells: { n: number | null; hit: boolean }[];
+  /** "Ann's board: 3 of 5 lines. Marked: 4, 9 and 17." */
+  label: string;
+}
+
+/**
+ * Teams mode: your teammates' boards, live (the server sends them to you
+ * alone, as of the last call: see `yourTeammates`). One board per slide,
+ * swiped sideways when there are several, so it fits a phone.
+ */
+export function teamBoardViews(state: PublicPartyState | null, meId: string | null): TeamBoardView[] {
+  if (!state?.yourTeammates?.length) return [];
+  const called = new Set(state.calledNumbers);
+  return state.yourTeammates.flatMap((b) => {
+    const seat = state.players.findIndex((p) => p.userId === b.userId);
+    const p = state.players[seat];
+    if (!p || p.userId === meId) return [];
+    const lines = Math.min(p.linesCompleted, LINES_TO_WIN);
+    const marked = b.layout.filter((n): n is number => n !== null && called.has(n)).sort((x, y) => x - y);
+    const label = `${p.displayName}'s board: ${lines} of ${LINES_TO_WIN} lines. ${marked.length ? `Marked: ${marked.join(', ')}.` : 'Nothing marked yet.'}`;
+    return [
+      {
+        userId: p.userId,
+        name: p.displayName,
+        seat,
+        avatar: p.avatar,
+        lines,
+        quit: p.quit,
+        size: Math.max(1, Math.round(Math.sqrt(b.layout.length))),
+        cells: b.layout.map((n) => ({ n, hit: n !== null && called.has(n) })),
+        label: p.quit ? `${label} Quit this game.` : label,
+      },
+    ];
+  });
+}
+
+@Component({
+  selector: 'app-team-boards',
+  imports: [DialogShellComponent, AvatarComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <app-dialog-shell closable [heading]="heading()">
+      <div dialogExtra class="tb">
+        @if (boards().length) {
+          <ul class="tb__track" [class.tb__track--one]="boards().length === 1" aria-label="Teammates' boards">
+            @for (b of boards(); track b.userId) {
+              <li class="tb__slide js-team-board" [attr.data-user]="b.userId">
+                <div class="tb__who">
+                  <app-avatar size="sm" [name]="b.name" [seat]="b.seat" [avatar]="b.avatar" [away]="b.quit" />
+                  <b class="tb__name">{{ b.name }}</b>
+                  <span class="tb__lines js-team-lines">{{ b.quit ? 'Quit · ' : '' }}{{ b.lines }} of {{ linesToWin }} lines</span>
+                </div>
+                <div class="tb__board" role="img" [attr.aria-label]="b.label" [style.--n]="b.size">
+                  @for (c of b.cells; track $index) {<i [class.h]="c.hit">{{ c.n }}</i>}
+                </div>
+              </li>
+            }
+          </ul>
+          @if (boards().length > 1) {<p class="sm muted tb__swipe">Swipe for the next board.</p>}
+        } @else {
+          <p class="sm muted js-team-none">Your teammates' boards show here once the game is under way.</p>
+        }
+      </div>
+      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Done</button>
+    </app-dialog-shell>
+  `,
+  styles: `
+    .tb{display:flex;flex-direction:column;gap:8px;min-width:0}
+    .tb__track{list-style:none;margin:0;padding:0 0 4px;display:grid;grid-auto-flow:column;grid-auto-columns:min(86%,300px);gap:12px;
+      overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain}
+    .tb__track--one{grid-auto-columns:min(100%,300px);justify-content:center}
+    .tb__slide{scroll-snap-align:center;display:flex;flex-direction:column;gap:8px;min-width:0}
+    .tb__who{display:flex;align-items:center;gap:8px;min-width:0}
+    .tb__name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .tb__lines{margin-left:auto;flex:none;font-size:var(--fs-xs);font-weight:700;color:var(--ink-2)}
+    .tb__board{display:grid;grid-template-columns:repeat(var(--n,5),1fr);gap:4px;padding:6px;background:var(--paper);border:var(--bw-line) solid var(--edge);border-radius:12px}
+    .tb__board i{aspect-ratio:1;border-radius:6px;background:var(--inset);display:grid;place-items:center;font:600 15px/1 var(--font-display);font-style:normal;color:var(--ink-2)}
+    .tb__board i.h{background:var(--red);color:#fff;border-radius:50%}
+    .tb__swipe{margin:0;text-align:center}
+  `,
+})
+export class TeamBoardsComponent {
+  protected readonly data = inject<TeamBoardsData>(DIALOG_DATA);
+  protected readonly ref = inject(DialogRef);
+  protected readonly linesToWin = LINES_TO_WIN;
+
+  readonly boards = computed(() => teamBoardViews(this.data.state(), this.data.meId));
+  readonly heading = computed(() => {
+    const s = this.data.state();
+    const team: TeamId | null = s ? teamOf(s.players, this.data.meId) : null;
+    return team ? `${teamName(team)} team boards` : 'Team boards';
+  });
+}

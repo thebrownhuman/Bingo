@@ -248,7 +248,14 @@ export class LocalGameTransport implements GameTransport {
     const roomCode = String(payload['roomCode'] ?? '');
     switch (event) {
       case 'party:settings':
-        return this.mine(roomCode, 'settings', { turnSeconds: payload['turnSeconds'], botSpeed: payload['botSpeed'], series: payload['series'] });
+        return this.mine(roomCode, 'settings', {
+          turnSeconds: payload['turnSeconds'],
+          botSpeed: payload['botSpeed'],
+          series: payload['series'],
+          teams: payload['teams'],
+          shuffleTeams: payload['shuffleTeams'],
+          teamMove: payload['teamMove'],
+        });
       case 'party:transferHost':
         return this.act(() => gameEngine.transferHost(roomCode, this.localPlayerId, payload['userId']));
       case 'party:close':

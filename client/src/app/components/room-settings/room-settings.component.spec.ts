@@ -42,7 +42,7 @@ describe('RoomSettingsComponent', () => {
     expect(pressed('.js-turn')).toEqual(['60 s']);
     expect(pressed('.js-bots')).toEqual(['Relaxed']);
     const groups = Array.from(el.querySelectorAll('[role="group"]'));
-    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed', 'Hints', 'Series']);
+    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed', 'Hints', 'Series', 'Teams']);
     expect(buttons('.js-hints').map((b) => b.textContent!.trim())).toEqual(['Off', '3 per game', 'Unlimited']);
     expect(pressed('.js-hints')).toEqual(['Off']);
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
@@ -165,6 +165,83 @@ describe('RoomSettingsComponent', () => {
       render(DEFAULTS, false);
       expect(el.querySelector('.js-series-ro')?.textContent?.trim()).toBe('Off');
     });
+  });
+});
+
+describe('RoomSettingsComponent: teams', () => {
+  let socket: { emitWithAck: jasmine.Spy };
+  let fixture: ComponentFixture<RoomSettingsComponent>;
+  let el: HTMLElement;
+  const DEFAULTS: RoomSettings = { turnSeconds: 30, botSpeed: 'normal' };
+
+  beforeEach(() => {
+    socket = { emitWithAck: jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true }) };
+    TestBed.configureTestingModule({
+      imports: [RoomSettingsComponent],
+      providers: [
+        { provide: SocketService, useValue: socket },
+        { provide: ToastService, useValue: jasmine.createSpyObj<ToastService>('ToastService', ['error']) },
+      ],
+    });
+  });
+
+  function render(teams: boolean, canEdit: boolean, showTeams = true): void {
+    fixture = TestBed.createComponent(RoomSettingsComponent);
+    fixture.componentRef.setInput('roomCode', 'ABCD');
+    fixture.componentRef.setInput('settings', DEFAULTS);
+    fixture.componentRef.setInput('canEdit', canEdit);
+    fixture.componentRef.setInput('teams', teams);
+    fixture.componentRef.setInput('showTeams', showTeams);
+    fixture.detectChanges();
+    el = fixture.nativeElement;
+  }
+
+  const buttons = (sel: string) => Array.from(el.querySelectorAll<HTMLButtonElement>(sel));
+  const pressed = () => buttons('.js-teams').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent!.trim());
+
+  it('offers Off and On, Off by default, with no Shuffle until teams are on', () => {
+    render(false, true);
+    expect(buttons('.js-teams').map((b) => b.textContent!.trim())).toEqual(['Off', 'On']);
+    expect(pressed()).toEqual(['Off']);
+    expect(el.querySelector('.js-shuffle-teams')).toBeNull();
+  });
+
+  it('turns teams on with the teams key alone', () => {
+    render(false, true);
+    buttons('.js-teams')[1].click();
+    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', teams: 'on' });
+  });
+
+  it('does not resend teams already on, and turns them off', () => {
+    render(true, true);
+    expect(pressed()).toEqual(['On']);
+    buttons('.js-teams')[1].click();
+    expect(socket.emitWithAck).not.toHaveBeenCalled();
+    buttons('.js-teams')[0].click();
+    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', teams: 'off' });
+  });
+
+  it('shuffles the teams once they are on', async () => {
+    render(true, true);
+    const shuffle = el.querySelector<HTMLButtonElement>('.js-shuffle-teams')!;
+    expect(shuffle.textContent).toContain('Shuffle teams');
+    shuffle.click();
+    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', shuffleTeams: true });
+    await fixture.whenStable();
+  });
+
+  it('shows everyone else whether teams are on', () => {
+    render(true, false);
+    expect(el.querySelector('.js-teams-ro')?.textContent?.trim()).toBe('Red v Blue');
+    render(false, false);
+    expect(el.querySelector('.js-teams-ro')?.textContent?.trim()).toBe('Off');
+  });
+
+  it('leaves Teams out in a room that never has them (a daily)', () => {
+    for (const canEdit of [true, false]) {
+      render(false, canEdit, false);
+      expect(el.querySelectorAll('.js-teams, .js-teams-ro, .js-shuffle-teams').length).withContext(`canEdit ${canEdit}`).toBe(0);
+    }
   });
 });
 

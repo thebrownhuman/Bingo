@@ -42,6 +42,19 @@ export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, 
 export type SeriesSetting = 'off' | 'bo3' | 'bo5';
 export const SERIES_SETTINGS: readonly SeriesSetting[] = ['off', 'bo3', 'bo5'];
 
+/** Teams mode: two teams, Red and Blue. */
+export type TeamId = 'red' | 'blue';
+export const TEAM_IDS: readonly TeamId[] = ['red', 'blue'];
+/** The host's teams choice, sent with `party:settings` `{ teams }` on its own. */
+export type TeamsSetting = 'off' | 'on';
+export const TEAMS_SETTINGS: readonly TeamsSetting[] = ['off', 'on'];
+
+/** A teammate's board, sent to you alone in a teams game: their layout as of the last call. */
+export interface TeammateBoard {
+  userId: string;
+  layout: (number | null)[];
+}
+
 /** One row of the series table. `left`: no longer playing here; the score stays, greyed out. */
 export interface PublicSeriesScore {
   userId: string;
@@ -86,6 +99,8 @@ export interface PublicPlayer {
   hintsUsed?: number;
   /** Chosen avatar, or null/missing for the default initials disc. */
   avatar?: PublicAvatar | null;
+  /** Teams mode: Red or Blue. Null (or missing on older servers) outside teams. */
+  team?: TeamId | null;
 }
 
 /** One entry per number called, in call order. */
@@ -187,6 +202,19 @@ export interface PublicPartyState {
    * Missing from older servers.
    */
   hostLeft?: boolean;
+  /**
+   * Teams mode is on: two teams, the first teammate to finish wins for the
+   * whole team, and partners see each other's boards. Missing from older servers (off).
+   */
+  teams?: boolean;
+  /**
+   * Who completed five lines. Outside teams it equals `winnerUserIds`; in a
+   * teams game the winners are the finishers' whole teams. Empty when a team
+   * won because the other one left. Missing from older servers.
+   */
+  finisherUserIds?: string[];
+  /** Sent to you alone in a teams game in progress or over: your teammates' boards. */
+  yourTeammates?: TeammateBoard[];
 }
 
 export interface AuthUser {

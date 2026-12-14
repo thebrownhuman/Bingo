@@ -1,6 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output, ViewEncapsulation } from '@angular/core';
-import { PartyStatus, PublicPartyState, PublicPlayer } from '../../core/models';
+import { PartyStatus, PublicPartyState, PublicPlayer, TEAM_IDS, TeamId } from '../../core/models';
+import { otherTeam, teamName } from '../../core/teams';
 import { LINES_TO_WIN, Presence, presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
@@ -21,6 +22,19 @@ export interface PlayerRow {
   presence: Presence;
   quit: boolean;
   lines: number;
+  /** Teams mode: Red or Blue; null outside teams. */
+  team: TeamId | null;
+}
+
+/** The roster split by team (Red, then Blue), or one group with no team outside teams. */
+export interface PlayerGroup {
+  team: TeamId | null;
+  rows: PlayerRow[];
+}
+
+export function groupByTeam(rows: PlayerRow[]): PlayerGroup[] {
+  if (!rows.some((r) => r.team)) return [{ team: null, rows }];
+  return TEAM_IDS.map((team) => ({ team, rows: rows.filter((r) => r.team === team) }));
 }
 
 export function playerRows(
@@ -39,6 +53,7 @@ export function playerRows(
     presence: presenceOf(p),
     quit: p.quit,
     lines: Math.min(p.linesCompleted, LINES_TO_WIN),
+    team: p.team ?? null,
   }));
 }
 
@@ -52,7 +67,8 @@ export function gameStatus(r: PlayerRow): string {
 
 export function stripLabel(r: PlayerRow): string {
   const who = r.isMe ? `${r.player.displayName} (you)` : r.player.displayName;
-  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
+  const team = r.team ? `, ${teamName(r.team)} team` : '';
+  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}${team}. ${gameStatus(r)}. ${r.lines} of ${LINES_TO_WIN} lines.`;
 }
 
 /**
@@ -72,13 +88,24 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
  * Roster rows (`.plist`): room setup (ready state, open seats, invite) and
  * the in-game players dialog (presence, lines, remove). The host's kick
  * button never shows on their own row or on a player who already quit.
+ * In teams mode the rows come under a Red and a Blue heading, each name
+ * wears its team chip, and in setup the host can move anyone to the other team.
  */
 @Component({
   selector: 'app-player-list',
   imports: [AvatarComponent, IconComponent],
   template: `
     <ul class="plist" [class.plist--setup]="inSetup()">
-      @for (r of rows(); track r.player.userId) {
+      @for (g of groups(); track g.team) {
+      @if (g.team; as t) {
+        <li class="plist__team js-team-head" [attr.data-team]="t">
+          <span class="plist__swatch" aria-hidden="true"></span>{{ teamLabel(t) }} team · {{ g.rows.length }}
+        </li>
+        @if (!g.rows.length) {
+          <li class="prow prow--team-empty js-team-empty"><span class="prow__s">Nobody on this team yet.{{ showTeamMove() ? ' Move someone here to start.' : '' }}</span></li>
+        }
+      }
+      @for (r of g.rows; track r.player.userId) {
         <li class="prow">
           <app-avatar [name]="r.player.displayName" [seat]="r.seat" [avatar]="r.player.avatar" [turn]="r.isTurn" [away]="r.presence === 'away' || r.quit" [badges]="badges(r)" />
           <div class="prow__t">
@@ -89,6 +116,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
               @if (r.isHost && inSetup()) {<span class="chip chip--host"><svg icon="crown" />Host</span>}
               @if (r.isGuest) {<span class="chip chip--guest">Guest</span>}
               @if (r.bot) {<span class="chip chip--bot">{{ r.bot }}</span>}
+              @if (r.team) {<span class="chip chip--team js-team-chip" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span>}
             </span>
             <span class="prow__s" [class.prow__s--ready]="inSetup() && !(r.presence === 'dropped' && !r.quit)">
               @if (r.presence === 'dropped' && !r.quit) {
@@ -115,6 +143,17 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
               <span class="pips" aria-hidden="true">@for (i of pips; track i) {<i [class.on]="i < r.lines"></i>}</span>
             </span>
           }
+          @if (showTeamMove() && inSetup() && r.team; as t) {
+            <button
+              type="button"
+              class="btn btn--sm prow__move js-team-move"
+              [attr.data-to]="other(t)"
+              [attr.aria-label]="'Move ' + r.player.displayName + ' to the ' + teamLabel(other(t)) + ' team'"
+              (click)="moveTeam.emit({ userId: r.player.userId, team: other(t) })"
+            >
+              <svg icon="arrow" class="ic--sm" />{{ teamLabel(other(t)) }}
+            </button>
+          }
           @if (showMakeHost() && !r.isMe && !hostBlock(r.player)) {
             <button
               type="button"
@@ -137,6 +176,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
           }
         </li>
       }
+      }
       @if (inSetup() && openSeats() > 0) {
         <li class="prow prow--open">
           <span class="seat" aria-hidden="true"><svg icon="plus" /></span>
@@ -152,6 +192,11 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
     :host{display:block;width:100%;container:plist / inline-size}
     /* Long names (up to 40 characters, maybe with no space) wrap inside the row. */
     .prow__n{flex-wrap:wrap;row-gap:2px;overflow-wrap:anywhere}
+    .plist__team{display:flex;align-items:center;gap:8px;padding:10px 0 2px;font-size:var(--fs-xs);font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+    .plist__swatch{width:12px;height:12px;border-radius:50%;border:var(--bw-line) solid var(--edge);background:var(--team-red)}
+    .plist__team[data-team="blue"] .plist__swatch{background:var(--team-blue)}
+    .prow--team-empty{min-height:44px}
+    .prow__move{flex:none}
     /*
      * Setup in a narrow list (phones, the desktop side column): the name and its
      * chips get the whole first line, and the Ready / Arranging chip goes under
@@ -159,8 +204,8 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
      * so that line only shows when someone is reconnecting.
      */
     @container plist (max-width:399px){
-      .plist--setup .prow:not(.prow--open){display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;
-        grid-template-areas:'av name name name name' 'av state . host kick' 'av status status status status';gap:6px 8px;align-items:center}
+      .plist--setup .prow:not(.prow--open):not(.prow--team-empty){display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto auto;
+        grid-template-areas:'av name name name name name' 'av state . move host kick' 'av status status status status status';gap:6px 8px;align-items:center}
       .plist--setup .prow:not(.prow--open) > app-avatar{grid-area:av;align-self:start}
       .plist--setup .prow__t{display:contents}
       .plist--setup .prow__n{grid-area:name}
@@ -169,6 +214,7 @@ const PIPS = Array.from({ length: LINES_TO_WIN }, (_, i) => i);
       .plist--setup .prow__state{grid-area:state;justify-self:start}
       .plist--setup .js-make-host{grid-area:host}
       .plist--setup .js-kick{grid-area:kick}
+      .plist--setup .prow__move{grid-area:move}
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -190,8 +236,13 @@ export class PlayerListComponent {
   readonly championIds = input<string[]>([]);
   readonly makeHost = output<string>();
   readonly invite = output<void>();
+  /** Teams mode, host in setup: a button on each row moves that player to the other team. */
+  readonly showTeamMove = input(false);
+  readonly moveTeam = output<{ userId: string; team: TeamId }>();
   readonly pips = PIPS;
   protected readonly hostBlock = hostBlock;
+  protected readonly teamLabel = teamName;
+  protected readonly other = otherTeam;
 
   readonly inSetup = computed(() => this.status() === 'setup');
   readonly openSeats = computed(() => Math.max(0, this.maxPlayers() - this.players().length));
@@ -203,6 +254,7 @@ export class PlayerListComponent {
       status: this.status(),
     }),
   );
+  readonly groups = computed(() => groupByTeam(this.rows()));
 
   isChampion(r: PlayerRow): boolean {
     return this.championIds().includes(r.player.userId);
@@ -226,6 +278,17 @@ export class PlayerListComponent {
   template: `
     <ul class="players" aria-label="Players">
       <li class="players__title eyebrow">Players · {{ rows().length }}</li>
+      @if (teamBoards() > 0) {
+        <li>
+          <button type="button" class="pl pl--team js-team-boards" [attr.data-team]="myTeam()" [attr.aria-label]="teamBoardsLabel()" (click)="openTeam.emit()">
+            <span class="pl__team-ic" aria-hidden="true"><svg icon="eye" /></span>
+            <span class="pl__t">
+              <span class="pl__n">Team</span>
+              <span class="pl__s">See your teammates' boards</span>
+            </span>
+          </button>
+        </li>
+      }
       @for (r of rows(); track r.player.userId) {
         <li>
           <button type="button" class="pl" [class.is-turn]="r.isTurn" [class.is-hot]="hot().includes(r.player.userId)"
@@ -239,7 +302,7 @@ export class PlayerListComponent {
               [badges]="badges(r)"
             />
             <span class="pl__t">
-              <span class="pl__n">{{ r.isMe ? 'You' : r.player.displayName }}</span>
+              <span class="pl__n">@if (r.team) {<i class="pl__dot" [attr.data-team]="r.team" aria-hidden="true"></i>}{{ r.isMe ? 'You' : r.player.displayName }}</span>
               <span class="pl__s">{{ status(r) }} · {{ r.lines }} of 5</span>
               <span class="pips" aria-hidden="true">@for (i of pips; track i) {<i [class.on]="i < r.lines"></i>}</span>
               @if (r.quit) {
@@ -262,11 +325,17 @@ export class PlayerListComponent {
     .game .pl__t{gap:3px}
     .game .pips i{width:5px;height:5px}
     .game .pl .chip{position:absolute;top:16px;left:50%;transform:translateX(-50%)}
+    .game .pl__dot{display:inline-block;width:8px;height:8px;margin-right:3px;border-radius:50%;border:1px solid var(--edge);background:var(--team-red);vertical-align:1px}
+    .game .pl__dot[data-team="blue"]{background:var(--team-blue)}
+    .game .pl__team-ic{width:30px;height:30px;flex:none;border-radius:50%;display:grid;place-items:center;color:#fff;background:var(--team-red);border:var(--bw-edge) solid var(--edge)}
+    .game .pl--team[data-team="blue"] .pl__team-ic{background:var(--team-blue)}
+    .game .pl__team-ic .ic{width:16px;height:16px}
     @media (min-height:561px){@container app (min-width:880px){
       .game .players{display:flex;flex-direction:column;gap:2px;padding:8px}
       .game .pl{flex-direction:row;align-items:center;gap:12px;padding:8px;text-align:left}
       .game .pl.is-turn{background:var(--warn-bg)}
       .game .pl .avatar{--size:40px}
+      .game .pl__team-ic{width:40px;height:40px}
       .game .pl__t{align-items:flex-start;flex:1}
       .game .pl__n{font-size:var(--fs-md)}
       .game .pl__s{display:block;font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
@@ -280,6 +349,7 @@ export class PlayerListComponent {
     @media (min-height:561px) and (max-height:650px){@container app (min-width:880px){
       .game .pl{padding:3px 8px}
       .game .pl .avatar{--size:32px}
+      .game .pl__team-ic{width:32px;height:32px}
       .game .pips{display:none}
     }}
   `,
@@ -293,6 +363,16 @@ export class PlayersStripComponent {
   /** Rivals one line from winning (public line counts), marked on their row. */
   readonly hot = input<readonly string[]>([]);
   readonly open = output<void>();
+  /** Teams mode: how many teammates' boards the server sent me; more than 0 shows the Team button. */
+  readonly teamBoards = input(0);
+  /** My team, for the Team button's colour. */
+  readonly myTeam = input<TeamId | null>(null);
+  readonly openTeam = output<void>();
+  protected readonly teamBoardsLabel = computed(() => {
+    const team = this.myTeam();
+    const n = this.teamBoards();
+    return `See your ${team ? teamName(team) + ' ' : ''}team's ${n === 1 ? 'board' : `${n} boards`}`;
+  });
   readonly pips = PIPS;
 
   readonly rows = computed(() =>

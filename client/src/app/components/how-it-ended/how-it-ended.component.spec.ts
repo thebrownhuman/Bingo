@@ -99,6 +99,40 @@ describe('HowItEndedComponent', () => {
     expect(el.querySelector('[aria-live]')!.textContent).toContain('Ann <b> got BINGO.');
   });
 
+  describe('teams', () => {
+    const teamed = [
+      { ...player('me', 'Me'), team: 'red' as const },
+      { ...player('ann', 'Ann <b>'), team: 'blue' as const },
+      { ...player('cat', 'Cat'), team: 'red' as const },
+    ];
+
+    it("names the teammate who got BINGO for my team; my own board didn't", () => {
+      render({ players: teamed, winnerUserIds: ['me', 'cat'], finisherUserIds: ['cat'] });
+      key('End');
+      expect(text('.js-end')).toBe('Cat got BINGO for the Red team. Last call: 5.');
+      // My board never finished: no "Nice game" for it.
+      expect(el.textContent).not.toContain('Nice game');
+    });
+
+    it('calls both teams finishing a draw', () => {
+      render({ players: teamed, winnerUserIds: ['me', 'ann', 'cat'], finisherUserIds: ['cat', 'ann'] });
+      key('End');
+      expect(text('.js-end')).toBe('Cat & Ann <b> got BINGO on the same call: a draw. Last call: 5.');
+    });
+
+    it('names the last player left when everyone else quit (no teams)', () => {
+      render({ winnerUserIds: ['ann'], finisherUserIds: [] });
+      key('End');
+      expect(text('.js-end')).toBe('Ann <b> was the last player left.');
+    });
+
+    it('says when the other team left', () => {
+      render({ players: teamed, winnerUserIds: ['me', 'cat'], finisherUserIds: [] });
+      key('End');
+      expect(text('.js-end')).toBe('The Blue team left, so Red wins.');
+    });
+  });
+
   it('arrow keys step, Home and End jump, and the scrubber seeks', () => {
     render();
     key('ArrowRight');
@@ -203,11 +237,12 @@ describe('HowItEndedButtonComponent', () => {
     const replay = { initialLayout: IDENTITY };
     fixture.componentRef.setInput('calls', calls);
     fixture.componentRef.setInput('replay', replay);
+    fixture.componentRef.setInput('finisherUserIds', ['ann']);
     fixture.detectChanges();
     (el.querySelector('.js-how') as HTMLButtonElement).click();
     expect(open).toHaveBeenCalledTimes(1);
     expect(open.calls.mostRecent().args[0]).toBe(HowItEndedComponent);
-    expect(open.calls.mostRecent().args[1].data).toEqual(jasmine.objectContaining({ calls, replay, meId: 'me' }));
+    expect(open.calls.mostRecent().args[1].data).toEqual(jasmine.objectContaining({ calls, replay, meId: 'me', finisherUserIds: ['ann'] }));
     fixture.destroy();
     expect(close).toHaveBeenCalled();
   });
