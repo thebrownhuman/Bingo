@@ -43,6 +43,10 @@ async function whatTheySee(page: Page): Promise<string> {
   return page.locator('main').evaluate((main) => main.innerText);
 }
 
+// Both tests sign in the same admin. Run in parallel, the second sign-in kicks the first
+// session out ("Already signed in elsewhere") and that dialog blocks its next click.
+test.describe.configure({ mode: 'serial' });
+
 test('God mode: granted by an admin, used only in a game, unseen by the others', async ({ players, newGuest }, testInfo) => {
   const [ava, ben] = await players(2);
   // Listen to every event Ben's app receives: reload so it opens a socket we see.
