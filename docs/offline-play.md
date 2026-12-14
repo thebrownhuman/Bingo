@@ -432,6 +432,17 @@ the engine to check (the protocol only adds the key when it is sent); a 6×6
 board's 36 cells are well inside the message cap of 64. Bots in the browser
 arrange and play 6×6 boards like the server's bots do.
 
+### 5c Speed mode offline and on a hotspot
+
+Speed (10 s turns, fast bots) is a room setting like the board size, so it works
+in offline bot games and on a hotspot too. The offline transport and a guest's
+`settings` message pass `speed` along for the engine to check (the protocol only
+adds the key when it is sent; a guest still cannot change settings, the host's
+engine refuses it). The turn timer runs in the host's engine, so the 10 s
+auto-call and the fast bots behave as online.
+
+### 5d Blind mode offline and on a hotspot
+
 **Blind mode** works the same way: the host turns it on in setup, the offline
 transport and a guest's `settings` message pass `blind` along (the protocol's
 allowlist adds the key only when it is sent), and the engine checks it. Each

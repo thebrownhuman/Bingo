@@ -39,6 +39,8 @@ export interface GameRecord {
   quit?: boolean;
   /** Set only for a 6x6 game; absent means 5x5 (every record from before 6x6 existed). */
   boardSize?: 6;
+  /** Set only for a Speed game (10 s turns, fast bots); absent means a normal game. */
+  speed?: true;
   /** Set only for a Blind game (line counts hidden until the end); absent means a normal game. */
   blind?: true;
 }
@@ -177,6 +179,15 @@ export interface RoomSettings {
    */
   boardSize?: BoardSize;
   /**
+   * true for a Speed room: every turn is `SPEED_TURN_SECONDS` long and the
+   * bots play fast, whatever `turnSeconds` and `botSpeed` say (they are kept
+   * as the host picked them and come back when Speed goes off). Left out when
+   * off, so an ordinary room's settings, public state and snapshot look
+   * exactly as they did before Speed existed. Read the effective values with
+   * `turnSecondsOf` and `botSpeedOf` (party/room.settings.ts).
+   */
+  speed?: true;
+  /**
    * Blind mode: while the game runs, each player sees only their own line
    * count (and their teammates' in a teams game); everyone's shows at the
    * end. Left out when off (the default), so a normal room's settings,
@@ -185,6 +196,9 @@ export interface RoomSettings {
    */
   blind?: true;
 }
+
+/** The turn limit in a Speed room. Not a picker option: only Speed uses it. */
+export const SPEED_TURN_SECONDS = 10;
 
 /** Today's behaviour: a 30 s turn limit, the normal bot pace and no hints (practice rooms start at 'three'). */
 export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };
@@ -590,7 +604,7 @@ export interface PublicSeries {
  * Room settings (`settings`): the turn limit (15, 30, 60 or 90 s) and the
  * practice bot pace ('relaxed', 'normal', 'fast'). Only the host changes
  * them, only in setup:
- *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, boardSize?, blind? }`  ack `{ ok: true }` | `{ ok: false, error }`
+ *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, boardSize?, speed?, blind? }`  ack `{ ok: true }` | `{ ok: false, error }`
  * Unknown values are refused. Everyone else in the room hears `party:notice`.
  * They stay for Play again and End game. Away players keep the short
  * auto-call delay whatever the limit.
@@ -601,6 +615,14 @@ export interface PublicSeries {
  * clears every board in the room and un-readies everyone (bots arrange
  * again by themselves). `yourLayout`, `party:setBoard` and calls follow the
  * size. A daily challenge is always 5x5.
+ *
+ * Speed (`settings.speed`): true for a Speed room, left out when off. The
+ * host turns it on or off in setup, with the other settings (`party:settings`
+ * `{ roomCode, speed: true | false }`). While it is on every turn is 10 s
+ * (`SPEED_TURN_SECONDS`) and the bots play fast; `turnSeconds` and `botSpeed`
+ * are locked (changing them is refused) and keep the host's earlier values,
+ * which are back when Speed goes off. Players who run out of time still get a
+ * number called for them. Not in a daily challenge.
  *
  * Series (`series`, null when off): the host picks Off, Best of 3 or Best of 5
  * with the same event, `party:settings` `{ roomCode, series: 'off' | 'bo3' | 'bo5' }`,

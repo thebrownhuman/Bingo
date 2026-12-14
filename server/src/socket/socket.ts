@@ -505,7 +505,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * series; the series only between series) or the teams (on/off, a
      * shuffle, one seat moved; each on its own). Unknown values are refused;
      * everyone else hears `party:notice`.
-     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, hints?, series?, boardSize?, blind? }`  ack `{ ok: true }` | `{ ok: false, error }`
+     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, hints?, series?, boardSize?, speed?, blind? }`  ack `{ ok: true }` | `{ ok: false, error }`
      *   emit `party:settings` `{ roomCode, teams: 'on' | 'off' }` | `{ roomCode, shuffleTeams: true }` | `{ roomCode, teamMove: { userId, team } }`
      */
     type SettingsPayload = {
@@ -515,6 +515,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
       hints?: unknown;
       series?: unknown;
       boardSize?: unknown;
+      speed?: unknown;
       blind?: unknown;
       teams?: unknown;
       shuffleTeams?: unknown;
@@ -529,6 +530,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
           hints: payload.hints,
           series: payload.series,
           boardSize: payload.boardSize,
+          speed: payload.speed,
           blind: payload.blind,
           teams: payload.teams,
           shuffleTeams: payload.shuffleTeams,

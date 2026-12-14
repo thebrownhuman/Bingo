@@ -15,6 +15,7 @@ import {
   HintsSetting,
   PartyState,
   RoomSettings,
+  SPEED_TURN_SECONDS,
   TURN_SECONDS_OPTIONS,
   TurnSeconds,
 } from '../types';
@@ -27,7 +28,9 @@ export const HINTS_SETTING_ERROR = 'Hints must be off, 3 per game or unlimited.'
 export const HINTS_LOCKED_ERROR = 'Hints are off in this room.';
 export const BOARD_SIZE_ERROR = 'Board size must be 5x5 or 6x6.';
 export const BLIND_SETTING_ERROR = 'Blind mode must be on or off.';
-export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints, board size, Blind mode or series to change.';
+export const SPEED_ERROR = 'Speed must be on or off.';
+export const SPEED_LOCKED_ERROR = 'The turn limit and bot speed are locked while Speed is on.';
+export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints, board size, Speed, Blind mode or series to change.';
 
 /** The turn limit the server's base turn timeout (`timing.turnTimeoutMs`) stands for. */
 export const BASE_TURN_SECONDS = 30;
@@ -38,6 +41,21 @@ export const BOT_SPEED_FACTOR: Readonly<Record<BotSpeed, number>> = {
   normal: 1,
   fast: 0.4,
 };
+
+/** Whether a Speed room: 10 s turns and fast bots. */
+export function isSpeed(settings: Pick<RoomSettings, 'speed'> | null | undefined): boolean {
+  return settings?.speed === true;
+}
+
+/** The turn limit in force: `SPEED_TURN_SECONDS` in a Speed room, otherwise the host's pick. */
+export function turnSecondsOf(settings: Pick<RoomSettings, 'speed' | 'turnSeconds'>): number {
+  return isSpeed(settings) ? SPEED_TURN_SECONDS : settings.turnSeconds;
+}
+
+/** The bot pace in force: fast in a Speed room, otherwise the host's pick. */
+export function botSpeedOf(settings: Pick<RoomSettings, 'speed' | 'botSpeed'> | null | undefined): BotSpeed {
+  return isSpeed(settings) ? 'fast' : (settings?.botSpeed ?? 'normal');
+}
 
 export function isTurnSeconds(value: unknown): value is TurnSeconds {
   return TURN_SECONDS_OPTIONS.includes(value as TurnSeconds);
@@ -95,6 +113,11 @@ export function parseSettingsPatch(raw: unknown, makeError: (message: string) =>
     if (!isBoardSize(input['boardSize'])) throw makeError(BOARD_SIZE_ERROR);
     patch.boardSize = input['boardSize'];
   }
+  if (input['speed'] !== undefined) {
+    if (typeof input['speed'] !== 'boolean') throw makeError(SPEED_ERROR);
+    // Off stays in the patch as `speed: undefined`, so applying it clears the flag.
+    patch.speed = input['speed'] ? true : undefined;
+  }
   if (input['blind'] !== undefined) {
     if (typeof input['blind'] !== 'boolean') throw makeError(BLIND_SETTING_ERROR);
     patch.blind = input['blind'];
@@ -105,26 +128,43 @@ export function parseSettingsPatch(raw: unknown, makeError: (message: string) =>
 
 /**
  * Settings with a patch applied, in their stored form: a 5x5 board leaves
- * `boardSize` out, and Blind mode off leaves `blind` out.
+ * `boardSize` out, a room with Speed off leaves `speed` out and Blind mode off leaves `blind` out.
+ * Speed keeps `turnSeconds` and `botSpeed` as they were, so turning it off brings them back.
  */
 export function applySettingsPatch(before: RoomSettings, patch: SettingsPatch): RoomSettings {
-  const { boardSize, blind, ...rest } = { ...before, ...patch };
+  const { boardSize, speed, blind, ...rest } = { ...before, ...patch };
   return {
     ...rest,
     ...(boardSizeOf({ boardSize }) === 6 ? { boardSize: 6 as const } : {}),
+    ...(speed === true ? { speed: true as const } : {}),
     ...(blind === true ? { blind: true as const } : {}),
   };
 }
 
+/**
+ * Whether a patch (already parsed) is allowed on top of the current settings:
+ * the turn limit and bot speed can't change while Speed is on (or is being
+ * turned on in the same patch). Throws `makeError(SPEED_LOCKED_ERROR)` if not.
+ */
+export function assertSpeedLock(before: RoomSettings, patch: SettingsPatch, makeError: (message: string) => Error): void {
+  const speedAfter = 'speed' in patch ? patch.speed === true : isSpeed(before);
+  if (speedAfter && (patch.turnSeconds !== undefined || patch.botSpeed !== undefined)) throw makeError(SPEED_LOCKED_ERROR);
+}
+
 /** The turn window for a present player, scaled from the base timeout so tests that shorten it still work. */
 export function turnTimeoutFor(settings: RoomSettings, baseTimeoutMs: number): number {
-  if (settings.turnSeconds === BASE_TURN_SECONDS) return baseTimeoutMs;
-  return Math.round((baseTimeoutMs * settings.turnSeconds) / BASE_TURN_SECONDS);
+  const seconds = turnSecondsOf(settings);
+  if (seconds === BASE_TURN_SECONDS) return baseTimeoutMs;
+  return Math.round((baseTimeoutMs * seconds) / BASE_TURN_SECONDS);
 }
 
 const HINTS_LABEL: Readonly<Record<HintsSetting, string>> = { off: 'off', three: `${HINTS_PER_GAME} per game`, unlimited: 'unlimited' };
 
-/** "Alex set the turn limit to 15 seconds and bot speed to fast." `extra` adds other changes ("the series to best of 3"). */
+/**
+ * "Alex set the turn limit to 15 seconds and bot speed to fast." `extra` adds other changes ("the series to best of 3").
+ * Speed and Blind mode are switches: "Alex turned Speed on.", "Ann set the board to 6x6 and turned Blind on.",
+ * "Ava turned Speed on and turned Blind on."
+ */
 export function describeSettingsChange(hostName: string, before: RoomSettings, after: RoomSettings, extra: string[] = []): string | null {
   const parts: string[] = [];
   if (before.turnSeconds !== after.turnSeconds) parts.push(`the turn limit to ${after.turnSeconds} seconds`);
@@ -132,8 +172,11 @@ export function describeSettingsChange(hostName: string, before: RoomSettings, a
   if (before.hints !== after.hints) parts.push(`hints to ${HINTS_LABEL[after.hints]}`);
   const size = boardSizeOf(after);
   if (boardSizeOf(before) !== size) parts.push(`the board to ${size}x${size}`);
-  if (isBlind(before) !== isBlind(after)) parts.push(`Blind mode ${isBlind(after) ? 'on' : 'off'}`);
   parts.push(...extra);
-  if (parts.length === 0) return null;
-  return `${hostName} set ${parts.join(' and ')}.`;
+  const switches: string[] = [];
+  if (isSpeed(before) !== isSpeed(after)) switches.push(`turned Speed ${isSpeed(after) ? 'on' : 'off'}`);
+  if (isBlind(before) !== isBlind(after)) switches.push(`turned Blind ${isBlind(after) ? 'on' : 'off'}`);
+  if (parts.length === 0 && switches.length === 0) return null;
+  const doing = [...(parts.length > 0 ? [`set ${parts.join(' and ')}`] : []), ...switches];
+  return `${hostName} ${doing.join(' and ')}.`;
 }

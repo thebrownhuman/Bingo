@@ -124,17 +124,27 @@ describe('Blind mode setting', () => {
     blindOn(party);
     expect(party.settings.blind).toBe(true);
     expect(gameEngine.toPublicState(party, 'bob').settings.blind).toBe(true);
-    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann set Blind mode on.', ['bob']);
+    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann turned Blind on.', ['bob']);
     gameEngine.updateSettings(party.roomCode, 'ann', { blind: false });
     expect(party.settings).not.toHaveProperty('blind');
-    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann set Blind mode off.', ['bob']);
+    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann turned Blind off.', ['bob']);
   });
 
   it('goes with other settings in one change', () => {
     const party = room('bob');
     gameEngine.updateSettings(party.roomCode, 'ann', { blind: true, turnSeconds: 15, boardSize: 6 });
     expect(party.settings).toEqual({ turnSeconds: 15, botSpeed: 'normal', hints: 'off', boardSize: 6, blind: true });
-    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann set the turn limit to 15 seconds and the board to 6x6 and Blind mode on.', ['bob']);
+    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann set the turn limit to 15 seconds and the board to 6x6 and turned Blind on.', ['bob']);
+  });
+
+  it('goes with Speed: both flags stored and both switches told in one line', () => {
+    const party = room('bob');
+    gameEngine.updateSettings(party.roomCode, 'ann', { speed: true, blind: true });
+    expect(party.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off', speed: true, blind: true });
+    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann turned Speed on and turned Blind on.', ['bob']);
+    gameEngine.updateSettings(party.roomCode, 'ann', { speed: false });
+    expect(party.settings).toEqual({ turnSeconds: 30, botSpeed: 'normal', hints: 'off', blind: true });
+    expect(notices).toHaveBeenLastCalledWith(party.roomCode, 'Ann turned Speed off.', ['bob']);
   });
 
   it('turning it on again changes nothing and tells nobody', () => {

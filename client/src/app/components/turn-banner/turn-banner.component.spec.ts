@@ -45,6 +45,30 @@ describe('TurnBannerComponent', () => {
     expect(live(el)).toBe('Your turn. Tap a number.');
   });
 
+  it('in a Speed room only the last 3 seconds hurry, and they stand out', () => {
+    const { fixture, el } = render({ isMyTurn: true, secondsLeft: 8, speed: true });
+    expect(el.querySelector('.turn')?.classList).toContain('turn--speed');
+    expect(el.querySelector('.turn')?.classList).not.toContain('turn--hurry');
+    expect(el.querySelector('.turn')?.classList).not.toContain('turn--last');
+    // The clock shows whole seconds, rounded up: 4 is still calm, 3 2 1 are the last three.
+    fixture.componentRef.setInput('secondsLeft', 3.4);
+    fixture.detectChanges();
+    expect(el.querySelector('.turn')?.classList).not.toContain('turn--last');
+    fixture.componentRef.setInput('secondsLeft', 2.6);
+    fixture.detectChanges();
+    expect(el.querySelector('.turn')?.classList).toContain('turn--hurry');
+    expect(el.querySelector('.turn')?.classList).toContain('turn--last');
+    fixture.componentRef.setInput('secondsLeft', 5.5);
+    fixture.detectChanges();
+    expect(el.querySelector('.turn')?.classList).not.toContain('turn--hurry');
+  });
+
+  it('outside Speed there is no last-seconds styling', () => {
+    const { el } = render({ isMyTurn: true, secondsLeft: 2 });
+    expect(el.querySelector('.turn')?.classList).not.toContain('turn--speed');
+    expect(el.querySelector('.turn')?.classList).not.toContain('turn--last');
+  });
+
   it('shows the number being called while the server confirms it', () => {
     const { el } = render({ isMyTurn: true, secondsLeft: 14, pendingNumber: 9 });
     expect(el.querySelector('.turn__h')?.textContent).toBe('Calling 9…');

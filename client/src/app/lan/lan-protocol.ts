@@ -42,6 +42,8 @@ export interface RoomSettingsChange {
   teamMove: unknown;
   /** 5 or 6; the engine checks it. */
   boardSize?: unknown;
+  /** true or false; the engine checks it. */
+  speed?: unknown;
   /** Blind mode on or off (a boolean); the engine checks it. */
   blind?: unknown;
 }
@@ -104,6 +106,7 @@ function argOf(op: GuestOp, arg: unknown): unknown {
         shuffleTeams: arg['shuffleTeams'],
         teamMove: arg['teamMove'],
         ...(arg['boardSize'] === undefined ? {} : { boardSize: arg['boardSize'] }),
+        ...(arg['speed'] === undefined ? {} : { speed: arg['speed'] }),
         ...(arg['blind'] === undefined ? {} : { blind: arg['blind'] }),
       };
     default:

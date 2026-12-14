@@ -67,7 +67,7 @@ async function turnBlindOn(host: Player, others: Player[]): Promise<void> {
   await on.click();
   await expect(on).toHaveAttribute('aria-pressed', 'true');
   for (const p of others) {
-    await expect(toast(p.page, `${host.name} set Blind mode on.`)).toBeVisible();
+    await expect(toast(p.page, `${host.name} turned Blind on.`)).toBeVisible();
     await expect(onScreen(p.page, '.js-blind-ro')).toHaveText('On');
   }
 }
@@ -115,6 +115,19 @@ test('Blind mode: opponents show "?" and their counts never reach the browser un
 
   await turnBlindOn(ava, [ben]);
   for (const p of [ava, ben]) await expect(p.page.locator('.js-blind-badge')).toBeVisible();
+
+  // With Speed on too, both badges sit in the bar and nothing spills out of it; then Speed goes off again.
+  const speed = (o: 'on' | 'off') => onScreen(ava.page, `.js-speed[data-speed="${o}"]`);
+  await speed('on').click();
+  await expect(toast(ben.page, 'Ava turned Speed on.')).toBeVisible();
+  for (const p of [ava, ben]) {
+    await expect(p.page.locator('.js-speed-badge')).toBeVisible();
+    await expect(p.page.locator('.js-blind-badge')).toBeVisible();
+    const bar = await p.page.locator('header.topbar--room').first().evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(bar.scroll, 'the room bar does not overflow').toBeLessThanOrEqual(bar.client);
+  }
+  await speed('off').click();
+  await expect(ben.page.locator('.js-speed-badge')).toHaveCount(0);
 
   // Ben's board builds lines as the numbers are called; Ava's never makes one.
   const rig = rigFrom(await setupBoard(ava.page));

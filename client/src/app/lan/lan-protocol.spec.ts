@@ -52,6 +52,15 @@ describe('LAN game messages', () => {
       }
     });
 
+    it('carries the Speed switch along when sent, for the engine to check', () => {
+      expect(parseToHost({ t: 'do', id: 7, op: 'settings', arg: { speed: true } })).toEqual({
+        t: 'do',
+        id: 7,
+        op: 'settings',
+        arg: { turnSeconds: undefined, botSpeed: undefined, series: undefined, teams: undefined, shuffleTeams: undefined, teamMove: undefined, speed: true },
+      });
+    });
+
     it('drops actions a guest may never send, or with a bad argument', () => {
       for (const bad of [
         { t: 'do', id: 1, op: 'transferHost', arg: 'lan-2' },

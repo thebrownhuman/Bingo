@@ -132,6 +132,8 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       hints: party.settings.hints,
       // Only a 6x6 room writes its size: a 5x5 file stays exactly as before.
       ...(party.settings.boardSize === 6 ? { boardSize: 6 as const } : {}),
+      // Likewise Speed: left out when off, so old files and ordinary rooms are unchanged.
+      ...(party.settings.speed === true ? { speed: true as const } : {}),
       // Only a Blind room writes it: a normal room's file stays exactly as before.
       ...(party.settings.blind === true ? { blind: true as const } : {}),
     },
@@ -362,6 +364,11 @@ function parseBody(room: unknown, now: number): PartyState {
       if (!isBoardSize(raw['boardSize'])) fail('settings.boardSize is unknown');
       if (raw['boardSize'] === 6) settings.boardSize = 6;
     }
+    // Files from before Speed have none: off.
+    if (raw['speed'] !== undefined) {
+      if (typeof raw['speed'] !== 'boolean') fail('settings.speed is unknown');
+      if (raw['speed']) settings.speed = true;
+    }
     // Files from before Blind mode have no flag: off. An off room leaves it out.
     if (raw['blind'] !== undefined) {
       if (typeof raw['blind'] !== 'boolean') fail('settings.blind is unknown');
@@ -377,6 +384,7 @@ function parseBody(room: unknown, now: number): PartyState {
 
   const daily = room['daily'] === undefined ? undefined : parseDaily(room['daily'], byId);
   if (daily && spec.size !== 5) fail('a daily room is 5x5');
+  if (daily && settings.speed) fail('a daily room has no Speed');
   const hostLeft = room['hostLeft'] === undefined ? false : bool(room['hostLeft'], 'hostLeft');
   let adminUserId: string;
   if (hostLeft) {
