@@ -40,7 +40,7 @@ used in the browser, but it will not install.
 | Win confetti | All browsers | A big burst for the winner (each co-winner too), a light puff for everyone else. Drawn on the page's own canvas. With reduced motion turned on in the phone's settings it is skipped, and still paper pieces show instead. |
 | Screen stays on | Chrome/Edge on Android, Safari 16.4+ on iPhone | While a game is in progress on screen. Released when the game ends or you leave the room. If the browser refuses (battery saver), the screen sleeps as usual. |
 | Offline | All browsers with service workers | The app shell, fonts and icons are cached, so the app opens without a network and says "You're offline". Playing needs the server, so the board comes back once the connection does; turns missed meanwhile are called for you. |
-| Updates | All browsers with service workers | A new version is downloaded in the background and a **New version available — Reload** toast appears. It never reloads by itself, and it waits until a game in progress has ended. |
+| Updates | All browsers with service workers | A new version is downloaded in the background and a **New version available — Reload** toast appears. It never reloads by itself, and it waits until a game in progress and its results are off the screen. |
 
 ## How it is built
 

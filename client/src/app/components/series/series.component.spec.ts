@@ -1,14 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 import { PublicSeries, PublicSeriesScore } from '../../core/models';
-import { AppDialog } from '../../ui/app-dialog.service';
 import {
-  SeriesChipComponent,
-  SeriesDialogComponent,
   SeriesTableComponent,
   canChangeSeries,
-  seriesChipText,
+  seriesGameLine,
   seriesLabel,
   seriesSettingOf,
+  seriesStandings,
   seriesWinLine,
 } from './series.component';
 
@@ -39,9 +37,16 @@ describe('series helpers', () => {
     expect(canChangeSeries(bo5(3, [row('a', 'Ann', 3)], ['a']))).toBeTrue();
   });
 
-  it('writes the chip text from the two leaders', () => {
-    expect(seriesChipText(bo5(3, [row('a', 'Ann', 2), row('b', 'Ben', 1), row('c', 'Cara', 0)]))).toBe('Bo5 · Ann 2 – Ben 1');
-    expect(seriesChipText(bo5(0, []))).toBe('Bo5');
+  it('says which game of the series just ended, without the score', () => {
+    expect(seriesGameLine(bo5(1, [row('a', 'Ann', 1)]))).toBe('Game 1 of 5');
+    expect(seriesGameLine(bo5(4, [row('a', 'Ann', 2)]))).toBe('Game 4 of 5');
+    // More players can stretch a best of 3 past three games.
+    expect(seriesGameLine({ ...bo5(4, []), bestOf: 3, target: 2 })).toBe('Game 4 · best of 3');
+  });
+
+  it('sorts the standings: most games won first, people who left after the rest on a tie', () => {
+    const s = bo5(5, [row('c', 'Cara', 0), row('d', 'Dev', 1, { left: true }), row('a', 'Ann', 3), row('b', 'Ben', 1)], ['a']);
+    expect(seriesStandings(s).map((r) => r.userId)).toEqual(['a', 'b', 'd', 'c']);
   });
 
   it('says who won and by how much', () => {
@@ -66,42 +71,6 @@ describe('series helpers', () => {
   });
 });
 
-describe('SeriesChipComponent', () => {
-  let dialogs: jasmine.SpyObj<AppDialog>;
-
-  beforeEach(() => {
-    dialogs = jasmine.createSpyObj<AppDialog>('AppDialog', ['open']);
-    TestBed.configureTestingModule({ imports: [SeriesChipComponent], providers: [{ provide: AppDialog, useValue: dialogs }] });
-  });
-
-  function render(series: PublicSeries, meId: string | null = null) {
-    const fixture = TestBed.createComponent(SeriesChipComponent);
-    fixture.componentRef.setInput('series', series);
-    fixture.componentRef.setInput('meId', meId);
-    fixture.detectChanges();
-    return fixture.nativeElement.querySelector('.js-series-chip') as HTMLButtonElement;
-  }
-
-  it('shows the format and the two leaders, with the full score as its label', () => {
-    const chip = render(bo5(3, [row('a', 'Ann', 2), row('b', 'Ben', 1), row('c', 'Cara', 0)]), 'c');
-    expect(chip.textContent!.replace(/\s+/g, ' ').trim()).toBe('Bo5 · Ann 2 – Ben 1');
-    expect(chip.getAttribute('aria-label')).toBe('Best of 5 series, first to 3 wins. Ann 2, Ben 1, You 0. Show the series table.');
-    expect(chip.querySelector('svg')).toBeNull();
-  });
-
-  it('wears the crown once the series is won', () => {
-    const chip = render(bo5(3, [row('a', 'Ann', 3)], ['a']));
-    expect(chip.classList).toContain('is-won');
-    expect(chip.querySelector('svg')).not.toBeNull();
-  });
-
-  it('opens the full table', () => {
-    const chip = render(bo5(1, [row('a', 'Ann', 1)]), 'a');
-    chip.click();
-    expect(dialogs.open).toHaveBeenCalledOnceWith(SeriesDialogComponent, jasmine.objectContaining({ data: jasmine.objectContaining({ meId: 'a' }) }));
-  });
-});
-
 describe('SeriesTableComponent', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [SeriesTableComponent] }));
 
@@ -117,6 +86,15 @@ describe('SeriesTableComponent', () => {
     expect(rows[0].querySelector('.js-champ')?.textContent?.trim()).toBe('Champion');
     expect(rows[1].classList).toContain('is-left');
     expect(rows[1].querySelector('th')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Ben You left');
-    expect(rows[1].querySelector('td')!.textContent!.trim()).toBe('1');
+    expect(rows[1].querySelector('td')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('1 win');
+    expect(rows[0].querySelector('td')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('3 wins');
+  });
+
+  it('lists the rows most games won first, whatever order they came in', () => {
+    const fixture = TestBed.createComponent(SeriesTableComponent);
+    fixture.componentRef.setInput('series', bo5(4, [row('b', 'Ben', 1), row('c', 'Cara', 0), row('a', 'Ann', 3)], ['a']));
+    fixture.detectChanges();
+    const names = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.js-series-row .sr-table__n')).map((n) => n.textContent);
+    expect(names).toEqual(['Ann', 'Ben', 'Cara']);
   });
 });

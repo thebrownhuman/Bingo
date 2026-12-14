@@ -22,7 +22,7 @@ import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { joinNames } from '../shared/names';
 import { botTag } from '../shared/bots';
-import { SeriesTableComponent, isSeriesOver, seriesLabel, seriesWinLine } from '../series/series.component';
+import { SeriesTableComponent, isSeriesOver, seriesGameLine, seriesLabel, seriesWinLine } from '../series/series.component';
 
 export interface Standing {
   player: PublicPlayer;
@@ -88,19 +88,19 @@ const CONFETTI = [
         <h1 id="over-heading" class="over__h" tabindex="-1" #heading>{{ headline() }}</h1>
         <p class="over__sub" [innerHTML]="subline()"></p>
         <ng-content select="[overExtra]" />
+        @if (seriesNext(); as next) {
+          <p class="sm muted over__series js-series-next">{{ next }}</p>
+        }
         @if (practice() && !daily()) {
           <p class="sm muted js-practice">Practice game with a bot: not saved to anyone's history or stats.</p>
         }
       </section>
 
-      @if (series(); as sr) {
-        <section class="card series-over js-series-over" [class.is-won]="seriesWon()" aria-labelledby="series-over-h">
-          @if (seriesWon()) {
-            <div class="series-over__crown" aria-hidden="true"><svg icon="crown" /></div>
-            <h2 class="series-over__h js-series-win" id="series-over-h">{{ winLine() }}</h2>
-          } @else {
-            <h2 class="series-over__h" id="series-over-h">Series · best of {{ sr.bestOf }}<span class="sm muted"> · first to {{ sr.target }}</span></h2>
-          }
+      <!-- The series is played out first: the full result shows only once it is won. -->
+      @if (seriesWon() && series(); as sr) {
+        <section class="card series-over is-won js-series-over" aria-labelledby="series-over-h">
+          <div class="series-over__crown" aria-hidden="true"><svg icon="crown" /></div>
+          <h2 class="series-over__h js-series-win" id="series-over-h">{{ winLine() }}</h2>
           <p class="vh" role="status">{{ seriesStatus() }}</p>
           <app-series-table [series]="sr" [meId]="meId()" />
         </section>
@@ -230,10 +230,20 @@ export class GameOverComponent implements AfterViewInit {
   /** "Ann wins the series 3–1" once this game decided it. */
   readonly winLine = computed(() => seriesWinLine(this.series(), this.meId()));
   readonly againLabel = computed(() => (this.seriesWon() ? 'New series' : 'Play again'));
-  /** Read out once with the result: the score after this game. */
+  /** Read out once with the series result: every player's wins. */
   readonly seriesStatus = computed(() => {
     const s = this.series();
     return s ? seriesLabel(s, this.meId()) : '';
+  });
+  /**
+   * Mid-series, one small line under the result instead of a running score:
+   * "Game 2 of 5 · next game starts soon" (no promise once the host has left).
+   */
+  readonly seriesNext = computed(() => {
+    const s = this.series();
+    if (!s || this.seriesWon() || s.games < 1) return '';
+    const line = seriesGameLine(s);
+    return this.hostLeft() ? line : `${line} · next game starts soon`;
   });
   readonly hostName = computed(() => this.players().find((p) => p.userId === this.adminUserId())?.displayName ?? '');
 

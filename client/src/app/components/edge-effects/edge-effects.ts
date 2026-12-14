@@ -28,7 +28,8 @@ export interface EdgeEffectsInputs {
  * - one away: one more call gives you BINGO (from your own board only): the
  *   board's heartbeat, the glow on the winning cells, one soft buzz;
  * - rival close: another player's public line count reaches 4: a toast
- *   once per player per game, and their row in the strip is marked;
+ *   once per player per game (taken away when the game ends), and their
+ *   row in the strip is marked;
  * - the warm clock in the last seconds of your turn, with soft ticks and a
  *   buzz at 3 s;
  * - a quick sparkle on each line you finish.
@@ -65,6 +66,8 @@ export class EdgeEffects {
   private lastOneAway: { key: string; on: boolean } | null = null;
   private lastTick: { turn: string; second: number } | null = null;
   private sparkTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The rival toasts of the game in progress, taken away when it ends. */
+  private rivalToasts: number[] = [];
 
   constructor(private readonly inputs: EdgeEffectsInputs) {
     const playing = computed(() => {
@@ -103,6 +106,7 @@ export class EdgeEffects {
     });
     inject(DestroyRef).onDestroy(() => {
       if (this.sparkTimer) clearTimeout(this.sparkTimer);
+      this.clearRivalToasts();
     });
   }
 
@@ -111,9 +115,11 @@ export class EdgeEffects {
     const me = s?.players.find((p) => p.userId === meId);
     const gameKey = s && s.status === 'in_progress' ? s.roomCode : null;
 
+    // "X has 4 lines!" is news only while the game runs: gone the moment it ends, and none on the results.
+    if (!gameKey) this.clearRivalToasts();
     for (const rival of this.rivals.update(gameKey, s?.players ?? [], meId)) {
       if (!this.settings.on()) continue;
-      this.toasts.warn(`${rival.displayName} has 4 lines!`, { icon: 'bolt', detail: 'One more line and they win.' });
+      this.rivalToasts.push(this.toasts.warn(`${rival.displayName} has 4 lines!`, { icon: 'bolt', detail: 'One more line and they win.' }));
     }
 
     const playingKey = gameKey && me && !me.quit ? gameKey : null;
@@ -133,6 +139,11 @@ export class EdgeEffects {
     if (playingKey && prevOne?.key === playingKey && on && !prevOne.on && this.settings.on()) {
       this.haptics.oneAway();
     }
+  }
+
+  private clearRivalToasts(): void {
+    for (const id of this.rivalToasts) this.toasts.dismiss(id);
+    this.rivalToasts = [];
   }
 
   private spark(lines: BoardLine[]): void {

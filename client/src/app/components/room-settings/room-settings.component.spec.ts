@@ -28,7 +28,6 @@ describe('RoomSettingsComponent', () => {
     fixture.componentRef.setInput('settings', settings);
     fixture.componentRef.setInput('canEdit', canEdit);
     fixture.componentRef.setInput('series', series);
-    fixture.componentRef.setInput('meId', 'a');
     fixture.detectChanges();
     el = fixture.nativeElement;
   }
@@ -143,14 +142,15 @@ describe('RoomSettingsComponent', () => {
       expect(socket.emitWithAck).not.toHaveBeenCalled();
     });
 
-    it('locks mid-series and says why, but the other settings stay open; the score chip shows', () => {
+    it('locks mid-series and says why, but the other settings stay open; no running score', () => {
       render(DEFAULTS, true, bo3(1, [['a', 1], ['b', 0]]));
       expect(buttons('.js-series').every((b) => b.disabled)).toBeTrue();
       expect(buttons('.js-turn').some((b) => b.disabled)).toBeFalse();
       const note = el.querySelector('.js-series-locked')!;
       expect(note.textContent).toContain('Locked until this series is won');
       expect(el.querySelector('[role="group"][aria-describedby="' + note.id + '"]')).not.toBeNull();
-      expect(el.querySelector('.js-series-chip')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Bo3 · A 1 – B 0');
+      expect(el.querySelector('.js-series-chip')).toBeNull();
+      expect(el.textContent).not.toMatch(/A 1|B 0/);
     });
 
     it('opens again once the series is won', () => {

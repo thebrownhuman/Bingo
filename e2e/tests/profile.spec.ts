@@ -13,6 +13,7 @@ import {
   setupBoard,
   startGame,
   turnHolder,
+  watchToasts,
 } from '../support/game';
 
 /** A small, real PNG (a colour gradient), made here so the repo needs no binary fixture. */
@@ -144,11 +145,20 @@ test('pick an emoji, then upload a photo: others see it, and a profile shows the
   await markReady(ben.page);
   await startGame(ava, [ava, ben]);
   await playCalls([ava, ben], rig.calls.slice(0, -1));
+  // Toasts close by themselves after 2 s: write down each one as it shows.
+  const avaToasts = await watchToasts(ava.page);
   await callNumber(await turnHolder([ava, ben]), rig.calls.at(-1)!, [ava, ben]);
   await expect(overHeading(ava.page)).toHaveText('You win!');
 
-  // Ava hears about her first badge.
-  await expect(ava.page.getByText('New badge: First BINGO')).toBeVisible();
+  // Ava hears about her first badge, at the top, under the top bar, with a ×; it goes by itself.
+  // ("New badge: First BINGO", or one "2 new badges" toast naming it when the
+  // same win earns another, such as Night owl for a game after midnight.)
+  await expect.poll(async () => (await avaToasts()).filter((t) => t.text.includes('First BINGO')).length).toBe(1);
+  for (const t of await avaToasts()) {
+    expect(t.top, `${t.text}: toast stack top`).toBeGreaterThanOrEqual(t.barBottom);
+    expect(Math.min(t.closeWidth, t.closeHeight), `${t.text}: toast ×`).toBeGreaterThanOrEqual(44);
+  }
+  await expect(ava.page.locator('.toast')).toHaveCount(0, { timeout: 5_000 });
 
   // Ben opens Ava's profile from the final standings: Ava leads 1–0.
   await ben.page.locator('.js-standing-profile', { hasText: ava.name }).click();
