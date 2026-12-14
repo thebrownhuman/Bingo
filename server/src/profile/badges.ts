@@ -7,6 +7,9 @@ import { BOT_LEVELS, BotLevel, BotRecord, PlayerTotals } from '../types';
  *
  * The fewest calls a BINGO can take is 16: five complete lines cover at
  * least 16 of the 25 cells. Speedster and Perfect card build on that.
+ * A 6x6 game counts like any other (games, wins, streaks, the
+ * leaderboard), but six lines there cover at least 24 of its 36 cells, so
+ * those two badges can only be earned on a 5x5 board.
  */
 export interface BadgeFacts {
   gamesPlayed: number;

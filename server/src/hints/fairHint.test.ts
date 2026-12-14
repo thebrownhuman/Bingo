@@ -90,3 +90,45 @@ describe('hintReason (own board only)', () => {
     expect(hintReason(IDENTITY, [], 2)).toBe('starts 2 new lines');
   });
 });
+
+describe('fairHint on a 6x6 board', () => {
+  const ID36 = Array.from({ length: 36 }, (_, i) => i + 1);
+  const view36 = (layout: number[], called: number[]): HintView => ({
+    holderId: 'me',
+    layout,
+    calls: called.map((number, i) => ({ number, byUserId: i % 2 === 0 ? 'me' : 'opp' })),
+    players: [
+      { userId: 'me', linesCompleted: linesOn(layout, called), quit: false },
+      { userId: 'opp', linesCompleted: 0, quit: false },
+    ],
+  });
+
+  it('suggests only uncalled numbers 1-36', () => {
+    const rng = seededRng(6);
+    for (let trial = 0; trial < 20; trial++) {
+      const layout = shuffleWith(ID36, rng);
+      const called = shuffleWith(ID36, rng).slice(0, trial);
+      const hint = fairHint(view36(layout, called), { ...FIXED, maxSamples: 20 })!;
+      expect(hint.number).toBeGreaterThanOrEqual(1);
+      expect(hint.number).toBeLessThanOrEqual(36);
+      expect(called).not.toContain(hint.number);
+    }
+  });
+
+  it('points at the winning 6th line and says so', () => {
+    // Identity board: rows 0-3 and column 0 done (5 lines); 26 completes the anti-diagonal.
+    const called = [...ID36.slice(0, 25), 31];
+    expect(fairHint(view36(ID36, called), FIXED)).toEqual({ number: 26, reason: 'wins the game' });
+  });
+
+  it('counts lines on 6: the 5th line does not win', () => {
+    // Rows 0-3 done; 31 finishes column 0, the 5th line of 6.
+    expect(hintReason(ID36, ID36.slice(0, 25), 31)).toBe('completes your 5th line');
+    expect(hintReason(ID36, [...ID36.slice(0, 4), 5], 6)).toBe('completes your 1st line');
+    expect(hintReason(ID36, [1, 2, 3, 4], 5)).toBe('gets a line to 5 marks');
+  });
+
+  it('a board of the wrong size gets no hint', () => {
+    expect(fairHint(view36(ID36.slice(0, 30), []), FIXED)).toBeNull();
+  });
+});

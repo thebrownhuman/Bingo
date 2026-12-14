@@ -437,3 +437,58 @@ describe('suggestionFor (per-room cache, searches off the event loop)', () => {
     }
   });
 });
+
+describe('6x6 boards', () => {
+  const ID36 = Array.from({ length: 36 }, (_, i) => i + 1);
+  /** Rows 0-3 and column 0 on the identity board: 5 lines, and 26 (the anti-diagonal) makes the 6th. */
+  const CALLED36 = [...ID36.slice(0, 25), 31];
+
+  it('computeSuggestion takes the 6th line', () => {
+    const other = [...ID36].reverse();
+    const s = computeSuggestion({ holderId: 'h', seats: [seat('h', ID36), seat('o', other)], calls: calls(CALLED36, ['h', 'o']) });
+    expect(s.best).toBe(26);
+    expect(s.avoid).not.toContain(26);
+  });
+
+  it('computeSuggestion avoids a number that hands someone else 6 lines', () => {
+    // The opponent has the identity board; the holder's is shuffled, with no win of its own on any call.
+    const left = ID36.filter((n) => !CALLED36.includes(n));
+    let seed = 0;
+    let holder = shuffleWith(ID36, seededRng(seed));
+    while (left.some((n) => countCompletedLines(holder, [...CALLED36, n]) >= 6)) holder = shuffleWith(ID36, seededRng(++seed));
+    const s = computeSuggestion({ holderId: 'h', seats: [seat('h', holder), seat('o', ID36)], calls: calls(CALLED36, ['h', 'o']) });
+    expect(s.avoid).toContain(26);
+    expect(s.best).not.toBe(26);
+    expect(s.best).toBeGreaterThanOrEqual(1);
+    expect(s.best).toBeLessThanOrEqual(36);
+  });
+
+  it('suggestionFor answers a 6x6 game at once with the simple engine: no search, no win chance, no swap', () => {
+    const runner = vi.fn<SearchRunner>();
+    setSearchRunner(runner);
+    try {
+      const player = (userId: string, layout: number[]): PlayerState =>
+        ({ userId, displayName: userId, layout, quit: false, bot: null, godModeOn: true }) as unknown as PlayerState;
+      const room = (called: number[]): PartyState =>
+        ({
+          roomCode: 'SIX6',
+          players: new Map([['h', player('h', [...ID36])], ['o', player('o', shuffleWith(ID36, seededRng(3)))]]),
+          turnOrder: ['h', 'o'],
+          currentTurnIndex: 0,
+          calledNumbers: called,
+          calls: calls(called, ['h', 'o']).map((c, i) => ({ ...c, at: i })),
+          status: 'in_progress',
+        }) as unknown as PartyState;
+      expect(suggestionFor(room(CALLED36), 'h').best).toBe(26);
+      const early = suggestionFor(room([3, 11, 19, 30]), 'h');
+      expect(early.best).not.toBeNull();
+      expect([3, 11, 19, 30]).not.toContain(early.best);
+      expect(early.best!).toBeLessThanOrEqual(36);
+      expect(early.winPercent).toBeUndefined();
+      expect(early.swap).toBeUndefined();
+      expect(runner).not.toHaveBeenCalled();
+    } finally {
+      setSearchRunner(null);
+    }
+  });
+});

@@ -504,9 +504,9 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
      * Host only, in setup: changes the room settings (turn limit, bot pace,
      * series; the series only between series). Unknown values are refused;
      * everyone else hears `party:notice`.
-     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, hints?, series? }`  ack `{ ok: true }` | `{ ok: false, error }`
+     *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, hints?, series?, boardSize? }`  ack `{ ok: true }` | `{ ok: false, error }`
      */
-    type SettingsPayload = { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown; hints?: unknown; series?: unknown };
+    type SettingsPayload = { roomCode?: unknown; turnSeconds?: unknown; botSpeed?: unknown; hints?: unknown; series?: unknown; boardSize?: unknown };
     onActiveSession('party:settings', (payload: SettingsPayload, ack) => {
       if (refuseGuestHostAction(ack)) return;
       try {
@@ -515,6 +515,7 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
           botSpeed: payload.botSpeed,
           hints: payload.hints,
           series: payload.series,
+          boardSize: payload.boardSize,
         });
         ack({ ok: true });
         gameEngine.publishStateChange(party);
