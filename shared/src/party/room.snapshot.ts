@@ -1,4 +1,4 @@
-import { NUMBERS_MAX, countCompletedLines } from '../game/board.util';
+import { BoardSpec, boardSpec, countCompletedLines, isBoardSize } from '../game/board.util';
 import { BotInfo, CallRecord, DailyRoom, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState } from '../types';
 import { MAX_SERIES_SCORES, seriesTarget } from './series';
 import { defaultRoomSettings, isBotSpeed, isHintsSetting, isTurnSeconds } from './room.settings';
@@ -108,7 +108,13 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
     hostLeft: party.hostLeft,
     kickedGuests: { guestIds: [...party.kickedGuests.guestIds], deviceKeys: [...party.kickedGuests.deviceKeys] },
     lastHumanActivityAt: party.lastHumanActivityAt,
-    settings: { turnSeconds: party.settings.turnSeconds, botSpeed: party.settings.botSpeed, hints: party.settings.hints },
+    settings: {
+      turnSeconds: party.settings.turnSeconds,
+      botSpeed: party.settings.botSpeed,
+      hints: party.settings.hints,
+      // Only a 6x6 room writes its size: a 5x5 file stays exactly as before.
+      ...(party.settings.boardSize === 6 ? { boardSize: 6 as const } : {}),
+    },
     ...(party.autoStartHeld ? { autoStartHeld: true } : {}),
     ...(party.hintsLocked ? { hintsLocked: true } : {}),
     ...(party.series
@@ -142,8 +148,6 @@ const ROLES: readonly Role[] = ['super_admin', 'admin', 'player'];
 const MAX_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 200;
 const MAX_PLAYERS_LIMIT = 8;
-/** Rows, columns and the two diagonals. */
-const MAX_LINES = 12;
 /** A stored device key: the first 32 hex characters of a sha256 (see `deviceKey` in guest.identity.ts). */
 const DEVICE_KEY_PATTERN = /^[0-9a-f]{32}$/;
 
@@ -151,8 +155,8 @@ function isEpochMs(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0;
 }
 
-function isBoardNumber(n: unknown): n is number {
-  return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 25;
+function isBoardNumber(n: unknown, spec: BoardSpec): n is number {
+  return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= spec.max;
 }
 
 function shortString(value: unknown, max: number, label: string): string {
@@ -173,22 +177,22 @@ function uniqueIds(value: unknown, known: Set<string>, label: string): string[] 
   return ids;
 }
 
-function parseLayout(value: unknown, label: string): (number | null)[] {
-  if (!Array.isArray(value) || value.length !== 25) fail(`${label} must have 25 cells`);
+function parseLayout(value: unknown, label: string, spec: BoardSpec): (number | null)[] {
+  if (!Array.isArray(value) || value.length !== spec.cells) fail(`${label} must have ${spec.cells} cells`);
   const filled = value.filter((n) => n !== null);
-  if (!filled.every(isBoardNumber)) fail(`${label} has a cell outside 1-25`);
+  if (!filled.every((n) => isBoardNumber(n, spec))) fail(`${label} has a cell outside 1-${spec.max}`);
   if (new Set(filled).size !== filled.length) fail(`${label} repeats a number`);
   return value as (number | null)[];
 }
 
-/** A saved public line count, or null when the file has none. */
-function savedLines(value: unknown, label: string): number | null {
+/** A saved public line count (at most the board's rows, columns and two diagonals), or null when the file has none. */
+function savedLines(value: unknown, label: string, spec: BoardSpec): number | null {
   if (value === undefined) return null;
-  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > MAX_LINES) fail(`${label} is invalid`);
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > spec.lines) fail(`${label} is invalid`);
   return value as number;
 }
 
-function parsePlayer(value: unknown, index: number, now: number): PlayerState {
+function parsePlayer(value: unknown, index: number, now: number, spec: BoardSpec): PlayerState {
   const label = `players[${index}]`;
   if (!isObject(value)) fail(`${label} must be an object`);
   const role = value['role'];
@@ -214,7 +218,7 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
   }
   let hintsUsed = 0;
   if (value['hintsUsed'] !== undefined) {
-    if (!Number.isInteger(value['hintsUsed']) || (value['hintsUsed'] as number) < 0 || (value['hintsUsed'] as number) > NUMBERS_MAX) fail(`${label}.hintsUsed is invalid`);
+    if (!Number.isInteger(value['hintsUsed']) || (value['hintsUsed'] as number) < 0 || (value['hintsUsed'] as number) > spec.max) fail(`${label}.hintsUsed is invalid`);
     if (bot) fail(`${label}.hintsUsed on a bot seat`);
     hintsUsed = value['hintsUsed'] as number;
   }
@@ -222,7 +226,7 @@ function parsePlayer(value: unknown, index: number, now: number): PlayerState {
     userId,
     displayName: shortString(value['displayName'], MAX_NAME_LENGTH, `${label}.displayName`),
     role: role as Role,
-    layout: parseLayout(value['layout'], `${label}.layout`),
+    layout: parseLayout(value['layout'], `${label}.layout`, spec),
     ready: bool(value['ready'], `${label}.ready`),
     quit: bool(value['quit'], `${label}.quit`),
     away: bool(value['away'], `${label}.away`),
@@ -281,12 +285,37 @@ function parseBody(room: unknown, now: number): PartyState {
   if (!Array.isArray(room['players']) || room['players'].length === 0 || room['players'].length > (maxPlayers as number)) {
     fail('players must list 1..maxPlayers players');
   }
-  const players = room['players'].map((p, i) => parsePlayer(p, i, now));
+  const settings = defaultRoomSettings();
+  if (room['settings'] !== undefined) {
+    const raw = room['settings'];
+    if (!isObject(raw)) fail('settings must be an object');
+    if (raw['turnSeconds'] !== undefined) {
+      if (!isTurnSeconds(raw['turnSeconds'])) fail('settings.turnSeconds is unknown');
+      settings.turnSeconds = raw['turnSeconds'];
+    }
+    if (raw['botSpeed'] !== undefined) {
+      if (!isBotSpeed(raw['botSpeed'])) fail('settings.botSpeed is unknown');
+      settings.botSpeed = raw['botSpeed'];
+    }
+    if (raw['hints'] !== undefined) {
+      if (!isHintsSetting(raw['hints'])) fail('settings.hints is unknown');
+      settings.hints = raw['hints'];
+    }
+    // Files from before 6x6 have no size: 5x5. A 5x5 room leaves it out.
+    if (raw['boardSize'] !== undefined) {
+      if (!isBoardSize(raw['boardSize'])) fail('settings.boardSize is unknown');
+      if (raw['boardSize'] === 6) settings.boardSize = 6;
+    }
+  }
+  // Every board, call and line count is checked against the room's size.
+  const spec = boardSpec(settings.boardSize === 6 ? 6 : 5);
+  const players = room['players'].map((p, i) => parsePlayer(p, i, now, spec));
   const byId = new Map(players.map((p) => [p.userId, p]));
   if (byId.size !== players.length) fail('players has duplicate userIds');
   const known = new Set(byId.keys());
 
   const daily = room['daily'] === undefined ? undefined : parseDaily(room['daily'], byId);
+  if (daily && spec.size !== 5) fail('a daily room is 5x5');
   const hostLeft = room['hostLeft'] === undefined ? false : bool(room['hostLeft'], 'hostLeft');
   let adminUserId: string;
   if (hostLeft) {
@@ -318,23 +347,6 @@ function parseBody(room: unknown, now: number): PartyState {
   }
   if (room['autoStartHeld'] !== undefined && typeof room['autoStartHeld'] !== 'boolean') fail('autoStartHeld must be a boolean');
   const autoStartHeld = room['autoStartHeld'] === true && status === 'setup';
-  const settings = defaultRoomSettings();
-  if (room['settings'] !== undefined) {
-    const raw = room['settings'];
-    if (!isObject(raw)) fail('settings must be an object');
-    if (raw['turnSeconds'] !== undefined) {
-      if (!isTurnSeconds(raw['turnSeconds'])) fail('settings.turnSeconds is unknown');
-      settings.turnSeconds = raw['turnSeconds'];
-    }
-    if (raw['botSpeed'] !== undefined) {
-      if (!isBotSpeed(raw['botSpeed'])) fail('settings.botSpeed is unknown');
-      settings.botSpeed = raw['botSpeed'];
-    }
-    if (raw['hints'] !== undefined) {
-      if (!isHintsSetting(raw['hints'])) fail('settings.hints is unknown');
-      settings.hints = raw['hints'];
-    }
-  }
   if (room['hintsLocked'] !== undefined && typeof room['hintsLocked'] !== 'boolean') fail('hintsLocked must be a boolean');
   const series = room['series'] === undefined ? null : parseSeries(room['series']);
   const lastHumanActivityAt = room['lastHumanActivityAt'] === undefined ? now : room['lastHumanActivityAt'];
@@ -344,7 +356,7 @@ function parseBody(room: unknown, now: number): PartyState {
   const currentTurnIndex = room['currentTurnIndex'];
   if (!Number.isInteger(currentTurnIndex) || (currentTurnIndex as number) < 0) fail('currentTurnIndex is invalid');
 
-  if (!Array.isArray(room['calledNumbers']) || !room['calledNumbers'].every(isBoardNumber)) fail('calledNumbers is invalid');
+  if (!Array.isArray(room['calledNumbers']) || !room['calledNumbers'].every((n) => isBoardNumber(n, spec))) fail('calledNumbers is invalid');
   const calledNumbers = [...(room['calledNumbers'] as number[])];
   if (new Set(calledNumbers).size !== calledNumbers.length) fail('calledNumbers repeats a number');
 
@@ -388,7 +400,7 @@ function parseBody(room: unknown, now: number): PartyState {
   // The public count as of the last call: as saved (a swap since must not
   // show), or from the board in a file from before it was saved.
   players.forEach((p, i) => {
-    const saved = savedLines((room['players'] as Record<string, unknown>[])[i]['linesCompleted'], `players[${i}].linesCompleted`);
+    const saved = savedLines((room['players'] as Record<string, unknown>[])[i]['linesCompleted'], `players[${i}].linesCompleted`, spec);
     p.linesCompleted = status === 'setup' ? 0 : (saved ?? countCompletedLines(p.layout, calledNumbers));
   });
   if (status !== 'in_progress') for (const p of players) p.away = false;

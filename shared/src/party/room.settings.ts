@@ -1,9 +1,10 @@
 /**
- * Per-room settings the host picks in setup: the turn limit and the practice
- * bots' pace. The engine stores them on the party (`PartyState.settings`),
+ * Per-room settings the host picks in setup: the turn limit, the practice
+ * bots' pace, hints and the board size. The engine stores them on the party (`PartyState.settings`),
  * snapshots keep them, and every player sees them in `PublicPartyState`.
  * Defaults are exactly the behaviour before settings existed.
  */
+import { boardSizeOf, isBoardSize } from '../game/board.util';
 import {
   BOT_SPEEDS,
   BotSpeed,
@@ -23,7 +24,8 @@ export const TURN_SECONDS_ERROR = 'Turn limit must be 15, 30, 60 or 90 seconds.'
 export const BOT_SPEED_ERROR = 'Bot speed must be relaxed, normal or fast.';
 export const HINTS_SETTING_ERROR = 'Hints must be off, 3 per game or unlimited.';
 export const HINTS_LOCKED_ERROR = 'Hints are off in this room.';
-export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints or series to change.';
+export const BOARD_SIZE_ERROR = 'Board size must be 5x5 or 6x6.';
+export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints, board size or series to change.';
 
 /** The turn limit the server's base turn timeout (`timing.turnTimeoutMs`) stands for. */
 export const BASE_TURN_SECONDS = 30;
@@ -84,8 +86,20 @@ export function parseSettingsPatch(raw: unknown, makeError: (message: string) =>
     if (!isHintsSetting(input['hints'])) throw makeError(HINTS_SETTING_ERROR);
     patch.hints = input['hints'];
   }
-  if (patch.turnSeconds === undefined && patch.botSpeed === undefined && patch.hints === undefined) throw makeError(SETTINGS_EMPTY_ERROR);
+  if (input['boardSize'] !== undefined) {
+    if (!isBoardSize(input['boardSize'])) throw makeError(BOARD_SIZE_ERROR);
+    patch.boardSize = input['boardSize'];
+  }
+  if (patch.turnSeconds === undefined && patch.botSpeed === undefined && patch.hints === undefined && patch.boardSize === undefined) {
+    throw makeError(SETTINGS_EMPTY_ERROR);
+  }
   return patch;
+}
+
+/** Settings with a patch applied, in their stored form: a 5x5 board leaves `boardSize` out. */
+export function applySettingsPatch(before: RoomSettings, patch: Partial<RoomSettings>): RoomSettings {
+  const { boardSize, ...rest } = { ...before, ...patch };
+  return boardSizeOf({ boardSize }) === 6 ? { ...rest, boardSize: 6 } : rest;
 }
 
 /** The turn window for a present player, scaled from the base timeout so tests that shorten it still work. */
@@ -102,6 +116,8 @@ export function describeSettingsChange(hostName: string, before: RoomSettings, a
   if (before.turnSeconds !== after.turnSeconds) parts.push(`the turn limit to ${after.turnSeconds} seconds`);
   if (before.botSpeed !== after.botSpeed) parts.push(`bot speed to ${after.botSpeed}`);
   if (before.hints !== after.hints) parts.push(`hints to ${HINTS_LABEL[after.hints]}`);
+  const size = boardSizeOf(after);
+  if (boardSizeOf(before) !== size) parts.push(`the board to ${size}x${size}`);
   parts.push(...extra);
   if (parts.length === 0) return null;
   return `${hostName} set ${parts.join(' and ')}.`;
