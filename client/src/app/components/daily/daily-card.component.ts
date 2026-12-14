@@ -17,7 +17,12 @@ import { ButtonComponent } from '../../ui/button.component';
   host: { style: 'display:contents' },
   styles: `
     .daily__top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
-    .daily__facts{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 12px;min-height:calc(2lh + 6px);font-size:var(--fs-sm);color:var(--ink-2)}
+    /* One fact per fixed-height row: when the status loads (or a font swaps in) the
+       text changes but no fact moves. Wrapped facts used to jump a whole line sideways,
+       and that one frame was the lobby's whole layout-shift score. */
+    .daily__facts{display:grid;grid-template-rows:repeat(3,1.5em);row-gap:2px;margin:6px 0 12px;font-size:var(--fs-sm);line-height:1.5;color:var(--ink-2)}
+    .daily__facts>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .daily__next{grid-row:3}
     .daily__facts b{color:var(--ink)}
     .daily__status{font-weight:700}
   `,
@@ -40,7 +45,7 @@ import { ButtonComponent } from '../../ui/button.component';
         } @else if (!status()) {
           <span>Streak <b>…</b></span>
         }
-        <span>Next in <b class="num js-daily-countdown">{{ status() ? countdown() : '…' }}</b></span>
+        <span class="daily__next">Next in <b class="num js-daily-countdown">{{ status() ? countdown() : '…' }}</b></span>
       </div>
       <button type="button" class="btn btn--block js-daily-play" [class.btn--primary]="status()?.canRank ?? true" [busy]="busy()"
               [disabled]="disabled() || !status()" (click)="play()">
