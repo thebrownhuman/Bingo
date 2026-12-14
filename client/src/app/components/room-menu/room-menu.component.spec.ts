@@ -4,13 +4,14 @@ import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { BROWSER_WINDOW } from '../../core/browser-window';
 import { PartyStatus } from '../../core/models';
+import { PushAlertsService } from '../../core/push-alerts.service';
 import { FakeWindow, fakeWindow } from '../../core/testing/fake-window';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { RoomMenuComponent } from './room-menu.component';
 
 @Component({
   imports: [RoomMenuComponent],
-  template: `<app-room-menu [phase]="phase()" [isHost]="isHost()" [hasQuit]="hasQuit()" [canAddBot]="canAddBot()" [tvScreens]="tvScreens()"
+  template: `<app-room-menu [phase]="phase()" [isHost]="isHost()" [hasQuit]="hasQuit()" [canAddBot]="canAddBot()" [tvScreens]="tvScreens()" [offline]="offline()"
     (showOnTv)="events.push('tv')" (invite)="events.push('invite')" (addBot)="events.push('bot')" (removePlayer)="events.push('remove')" (endGame)="events.push('end')"
     (makeHost)="events.push('makeHost')" (closeParty)="events.push('close')"
     (quit)="events.push('quit')" (leave)="events.push('leave')" />`,
@@ -21,6 +22,7 @@ class Host {
   readonly hasQuit = signal(false);
   readonly canAddBot = signal(false);
   readonly tvScreens = signal(0);
+  readonly offline = signal(false);
   readonly events: string[] = [];
 }
 
@@ -34,8 +36,9 @@ describe('RoomMenuComponent', () => {
     TestBed.configureTestingModule({ providers: [{ provide: BROWSER_WINDOW, useFactory: () => browser.win }] });
   });
 
-  function open(phase: PartyStatus, isHost = false, hasQuit = false, canAddBot = false): HTMLButtonElement[] {
+  function open(phase: PartyStatus, isHost = false, hasQuit = false, canAddBot = false, offline = false): HTMLButtonElement[] {
     fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.offline.set(offline);
     fixture.componentInstance.canAddBot.set(canAddBot);
     fixture.componentInstance.phase.set(phase);
     fixture.componentInstance.isHost.set(isHost);
@@ -128,6 +131,19 @@ describe('RoomMenuComponent', () => {
     expect(labels(open('finished', true))).toEqual([
       'How to play', 'Leaderboard', 'Your profile', 'Sounds', 'Dark mode', 'Show on TV…', 'Make someone else host…', 'Close party', 'Leave party',
     ]);
+  });
+
+  it('offline, keeps out what needs the server: leaderboard, profile, TV and handing over host', () => {
+    expect(labels(open('finished', true, false, false, true))).toEqual(['How to play', 'Sounds', 'Dark mode', 'Close party', 'Leave party']);
+  });
+
+  it('offline, never asks the server for push keys', () => {
+    const load = spyOn(TestBed.inject(PushAlertsService), 'load').and.resolveTo();
+    open('setup', true, false, false, true);
+    expect(load).not.toHaveBeenCalled();
+    fixture.destroy();
+    open('setup', true);
+    expect(load).toHaveBeenCalled();
   });
 
   it('emits Make host and Close party for the host', () => {

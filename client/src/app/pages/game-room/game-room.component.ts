@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
-import { SocketService } from '../../core/socket.service';
+import { GameTransport } from '../../core/game-transport';
 import { SoundService } from '../../core/sound.service';
 import { VoiceService } from '../../core/voice.service';
 import { CallRecord, HINTS_PER_GAME, MIN_PLAYERS, PublicPartyState, PublicPlayer } from '../../core/models';
@@ -218,7 +218,7 @@ function andList(items: string[]): string {
           <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' of ' + s.maxPlayers + ' seats filled'" (click)="openPlayers()">
             <svg icon="users" />{{ s.players.length }}/{{ s.maxPlayers }}
           </button>
-          @if (!s.daily) {
+          @if (!s.daily && !offline) {
             <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
           }
         } @else {
@@ -226,7 +226,7 @@ function andList(items: string[]): string {
             <svg icon="users" />{{ s.players.length }}
           </button>
         }
-        <app-reactions [roomCode]="s.roomCode" />
+        @if (!offline) {<app-reactions [roomCode]="s.roomCode" />}
         <app-room-menu
           [phase]="s.status"
           [isHost]="isHost()"
@@ -234,7 +234,8 @@ function andList(items: string[]): string {
           [hasQuit]="hasQuit()"
           [canAddBot]="canAddBot()"
           [tvScreens]="isHost() ? tvScreens() : 0"
-          [canInvite]="!s.daily"
+          [canInvite]="!s.daily && !offline"
+          [offline]="offline"
           (invite)="openInvite()"
           (showOnTv)="openTv()"
           (addBot)="addBot()"
@@ -246,7 +247,7 @@ function andList(items: string[]): string {
           (leave)="confirmLeave()"
         />
       </header>
-      <app-connection-banner [inGame]="s.status === 'in_progress' && !hasQuit()" />
+      @if (!offline) {<app-connection-banner [inGame]="s.status === 'in_progress' && !hasQuit()" />}
 
       @switch (s.status) {
         @case ('setup') {
@@ -283,8 +284,8 @@ function andList(items: string[]): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily" />
-              @if (!s.daily) {
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" />
+              @if (!s.daily && !offline) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
                   <div class="grow">
@@ -313,7 +314,7 @@ function andList(items: string[]): string {
                 <button type="button" class="btn btn--ghost btn--danger-text js-leave" (click)="confirmLeave()">Leave party</button>
               </div>
               <aside class="room__side">
-                @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
+                @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
                 <section class="card card--flat" aria-labelledby="mine-h">
                   <div class="row room__mine">
                     <div class="mini" aria-hidden="true">
@@ -337,7 +338,7 @@ function andList(items: string[]): string {
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -360,8 +361,8 @@ function andList(items: string[]): string {
                     (makeHost)="confirmMakeHost($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily" />
-                @if (!s.daily) {<app-room-invite [code]="s.roomCode" />}
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" />
+                @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
           }
@@ -378,7 +379,7 @@ function andList(items: string[]): string {
                 [totalSeconds]="turnSeconds()"
                 [paused]="paused()"
                 [pendingNumber]="pendingNumber()"
-                [offline]="!socket.connected()"
+                [offline]="!transport.connected()"
               />
               <p class="sm muted game__rules js-settings-summary">{{ settingsSummary() }}</p>
               <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" (showAll)="openCalls()" />
@@ -469,6 +470,7 @@ function andList(items: string[]): string {
             [meId]="meId()"
             [isHost]="isHost()"
             [guest]="isGuest()"
+            [offline]="offline"
             [practice]="s.practice === true"
             [hostLeft]="s.hostLeft === true"
             [adminUserId]="s.adminUserId"
@@ -497,7 +499,7 @@ function andList(items: string[]): string {
       <header class="topbar topbar--room">
         <div class="room-id"><span class="eyebrow">Room</span><b>{{ roomCode }}</b></div>
       </header>
-      <app-connection-banner />
+      @if (!offline) {<app-connection-banner />}
       <main class="main" aria-busy="true">
         <p class="notice" role="status"><span class="spin" aria-hidden="true"></span><span>Joining room {{ roomCode }}…</span></p>
       </main>
@@ -515,7 +517,12 @@ export class GameRoomComponent implements OnInit {
   private readonly toasts = inject(ToastService);
   protected readonly invite = inject(InviteActions);
   readonly auth = inject(AuthService);
-  readonly socket = inject(SocketService);
+  /** The server's socket, or the offline engine in this tab (see GameTransport). */
+  readonly transport = inject(GameTransport);
+  /** A game played in this tab against bots: no server, so no invites, TV, reactions or hints. */
+  readonly offline = this.transport.offline === true;
+  /** Where leaving the room goes: the lobby, or the offline games page. */
+  private readonly home = this.transport.homeUrl ?? '/lobby';
   /** TV mode: pair a TV, and how many show this room (see components/tv-pair). */
   private readonly tvHost = inject(TvHostService);
   readonly tvScreens = computed(() => (this.state()?.roomCode ? this.tvHost.screens(this.state()!.roomCode) : 0));
@@ -535,12 +542,12 @@ export class GameRoomComponent implements OnInit {
   /** The number whose call is in flight, shown as pending on the board and in the banner. */
   readonly pendingNumber = signal<number | null>(null);
 
-  readonly state = this.socket.state;
-  readonly meId = computed(() => this.auth.user?.userId ?? null);
+  readonly state = this.transport.state;
+  readonly meId = computed(() => this.transport.localPlayerId ?? this.auth.user?.userId ?? null);
   /** Whoever hosts this room right now: starts, ends, restarts and removes. */
   readonly isHost = computed(() => this.meId() !== null && this.meId() === this.state()?.adminUserId && !this.state()?.daily);
   /** Signed in with a guest pass: no lobby to step back to, so no back button. */
-  readonly isGuest = computed(() => this.auth.isGuest);
+  readonly isGuest = computed(() => !this.offline && this.auth.isGuest);
   /** Host in setup with a free seat (a host is never a guest). */
   readonly canAddBot = computed(() => {
     const s = this.state();
@@ -549,7 +556,7 @@ export class GameRoomComponent implements OnInit {
   /** Host in setup, not a practice game, with a free seat: may invite everyone online. */
   readonly canInviteOnline = computed(() => {
     const s = this.state();
-    return this.canAddBot() && !!s && s.practice !== true && !s.players.some((p) => p.bot);
+    return !this.offline && this.canAddBot() && !!s && s.practice !== true && !s.players.some((p) => p.bot);
   });
   readonly me = computed(() => this.state()?.players.find((p) => p.userId === this.meId()));
   readonly hasQuit = computed(() => this.me()?.quit ?? false);
@@ -570,7 +577,7 @@ export class GameRoomComponent implements OnInit {
     return !!s && isPaused(s);
   });
   /** No input while we are offline (the server may have moved on) or while the game is paused. */
-  readonly frozen = computed(() => !this.socket.connected() || this.paused());
+  readonly frozen = computed(() => !this.transport.connected() || this.paused());
   /** Board picks for the holder's swaps; only a holder ever loads the part that fills it. */
   protected readonly godBridge = inject(GodModeBridge);
   /** God mode is on for me in this game: board taps swap numbers instead of calling. */
@@ -581,7 +588,7 @@ export class GameRoomComponent implements OnInit {
     return s?.yourGodMode && s.yourSuggestion && this.isMyTurn() && !this.hasQuit() ? s.yourSuggestion : null;
   });
   /** Hints are on in this game and it's my turn: the Hint button shows. Bots never ask. */
-  readonly canHint = computed(() => !this.state()?.daily && (this.state()?.settings?.hints ?? 'off') !== 'off' && this.isMyTurn() && !this.hasQuit());
+  readonly canHint = computed(() => !this.offline && !this.state()?.daily && (this.state()?.settings?.hints ?? 'off') !== 'off' && this.isMyTurn() && !this.hasQuit());
   /** Hints left this game, or null when unlimited. */
   readonly hintsLeft = computed(() =>
     this.state()?.settings?.hints === 'unlimited' ? null : Math.max(0, HINTS_PER_GAME - (this.me()?.hintsUsed ?? 0)),
@@ -699,7 +706,7 @@ export class GameRoomComponent implements OnInit {
   readonly boardLabel = computed(() => {
     const n = this.myLines();
     let tail = '';
-    if (!this.socket.connected()) tail = ' Reconnecting, so the board is frozen.';
+    if (!this.transport.connected()) tail = ' Reconnecting, so the board is frozen.';
     else if (this.paused()) tail = ' Game paused.';
     else if (this.pendingNumber() !== null) tail = ` Calling ${this.pendingNumber()}.`;
     else if (this.isMyTurn() && !this.hasQuit()) tail = ' Your turn: pick a number.';
@@ -742,7 +749,7 @@ export class GameRoomComponent implements OnInit {
   private yourTurnSoundTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
-    this.watchTv();
+    if (!this.offline) this.watchTv();
     inject(DestroyRef).onDestroy(() => {
       this.stopTick();
       if (this.yourTurnSoundTimer) clearTimeout(this.yourTurnSoundTimer);
@@ -753,7 +760,7 @@ export class GameRoomComponent implements OnInit {
     // Turn countdown: restart from each new state (also absorbs clock skew drift).
     effect(() => {
       const endsAt = this.state()?.turnEndsAt ?? null;
-      const offset = this.socket.clockOffset();
+      const offset = this.transport.clockOffset();
       const now = Date.now();
       this.now.set(now);
       this.localTurnDeadline.set(endsAt === null ? null : now + turnRemainingMs(endsAt, now, offset, this.turnSeconds() * 1000));
@@ -779,10 +786,10 @@ export class GameRoomComponent implements OnInit {
 
     // A note from the server about this room (renamed, idle bots sent home).
     effect(() => {
-      const notice = this.socket.notice();
+      const notice = this.transport.notice();
       if (!notice) return;
       untracked(() => {
-        this.socket.acknowledgeNotice();
+        this.transport.acknowledgeNotice();
         if (notice.roomCode === this.roomCode) {
           this.noticeToast = this.toasts.info('Room update', { icon: 'info', detail: notice.message });
         }
@@ -791,10 +798,10 @@ export class GameRoomComponent implements OnInit {
 
     // The game that just ended earned you badges: one short toast names them (the profile lists them all).
     effect(() => {
-      const earned = this.socket.badgesEarned();
+      const earned = this.transport.badgesEarned();
       if (!earned) return;
       untracked(() => {
-        this.socket.acknowledgeBadges();
+        this.transport.acknowledgeBadges();
         if (earned.roomCode !== this.roomCode || !earned.badges.length) return;
         const [first] = earned.badges;
         // No action button: a toast with one stays until dismissed, over the game-over card.
@@ -811,7 +818,7 @@ export class GameRoomComponent implements OnInit {
 
     // The host ended the game: everyone else gets an info dialog on the arrange screen.
     effect(() => {
-      const ended = this.socket.gameEnded();
+      const ended = this.transport.gameEnded();
       if (!ended) return;
       untracked(() => this.announceGameEnded(ended.roomCode, ended.byUserId));
     });
@@ -819,16 +826,16 @@ export class GameRoomComponent implements OnInit {
 
   ngOnInit(): void {
     this.roomCode = (this.route.snapshot.paramMap.get('code') ?? '').toUpperCase();
-    this.socket.connect();
+    this.transport.connect();
     // Presence pings come from SocketService on every screen; this page only has to (re)join its room.
-    const haveState = this.socket.state()?.roomCode === this.roomCode;
-    this.socket.enterRoom(this.roomCode);
+    const haveState = this.transport.state()?.roomCode === this.roomCode;
+    this.transport.enterRoom(this.roomCode);
     if (!haveState) {
-      this.socket.joinParty(this.roomCode).then((ack) => {
+      this.transport.joinParty(this.roomCode).then((ack) => {
         if (!ack.ok) {
           // Shown by the lobby: this page is about to go away.
           this.flash.set(ack.error ?? 'Could not join that room.');
-          this.router.navigate(['/lobby']);
+          this.router.navigate([this.home]);
         }
       });
     }
@@ -912,7 +919,7 @@ export class GameRoomComponent implements OnInit {
     this.lastCalls = {
       roomCode: state.roomCode,
       calls: state.calls,
-      meAway: !this.socket.connected() || (!!me && presenceOf(me) !== 'connected'),
+      meAway: !this.transport.connected() || (!!me && presenceOf(me) !== 'connected'),
     };
     if (!prev || prev.roomCode !== state.roomCode || state.status !== 'in_progress' || !me || me.quit) return;
     const fresh = newCalls(prev.calls, state.calls).filter((c) => c.auto);
@@ -989,7 +996,7 @@ export class GameRoomComponent implements OnInit {
   }
 
   private announceGameEnded(roomCode: string, byUserId: string): void {
-    this.socket.acknowledgeGameEnded();
+    this.transport.acknowledgeGameEnded();
     if (roomCode !== this.roomCode) return;
     // The host chose this; a short note is enough for them.
     if (byUserId === this.meId()) {
@@ -1013,12 +1020,12 @@ export class GameRoomComponent implements OnInit {
 
   submitReady(layout: (number | null)[]): Promise<void> {
     return this.withBusy(async () => {
-      const setAck = await this.socket.setBoard(this.roomCode, layout);
+      const setAck = await this.transport.setBoard(this.roomCode, layout);
       if (!setAck.ok) {
         this.showError(setAck.error ?? 'Could not save your board.');
         return;
       }
-      const readyAck = await this.socket.setReady(this.roomCode);
+      const readyAck = await this.transport.setReady(this.roomCode);
       if (!readyAck.ok) this.showError(readyAck.error ?? 'Could not mark ready.');
     });
   }
@@ -1026,7 +1033,7 @@ export class GameRoomComponent implements OnInit {
   startGame(): Promise<void> {
     if (!this.canStart()) return Promise.resolve();
     return this.withBusy(async () => {
-      const ack = await this.socket.startGame(this.roomCode);
+      const ack = await this.transport.startGame(this.roomCode);
       if (!ack.ok) this.showError(ack.error ?? 'Could not start the game.');
     });
   }
@@ -1036,7 +1043,7 @@ export class GameRoomComponent implements OnInit {
     return this.withBusy(async () => {
       this.pendingNumber.set(n);
       try {
-        const ack = await this.socket.callNumber(this.roomCode, n);
+        const ack = await this.transport.callNumber(this.roomCode, n);
         if (!ack.ok) this.showError(ack.error ?? 'Could not call that number.');
       } finally {
         this.pendingNumber.set(null);
@@ -1068,18 +1075,18 @@ export class GameRoomComponent implements OnInit {
   backToLobby(): void {
     if (this.isGuest()) {
       void this.withBusy(async () => {
-        await this.socket.leaveParty(this.roomCode);
-        this.router.navigate(['/lobby']);
+        await this.transport.leaveParty(this.roomCode);
+        this.router.navigate([this.home]);
       });
       return;
     }
-    this.router.navigate(['/lobby']);
+    this.router.navigate([this.home]);
   }
 
   /** Resets this same room back to setup so everyone can play another round. */
   playAgain(): Promise<void> {
     return this.withBusy(async () => {
-      const ack = await this.socket.restartGame(this.roomCode);
+      const ack = await this.transport.restartGame(this.roomCode);
       if (!ack.ok) this.showError(ack.error ?? 'Could not start a new game.');
     });
   }
@@ -1087,7 +1094,7 @@ export class GameRoomComponent implements OnInit {
   /** Starts another (unranked) go at today's daily in a fresh room. */
   practiceDaily(): Promise<void> {
     return this.withBusy(async () => {
-      const ack = await this.socket.startDaily();
+      const ack = await this.transport.startDaily();
       const code = ack['roomCode'];
       if (!ack.ok || typeof code !== 'string') {
         this.showError(ack.error ?? "Couldn't start the daily.");
@@ -1194,7 +1201,7 @@ export class GameRoomComponent implements OnInit {
     });
     if (!ok) return;
     await this.withBusy(async () => {
-      const ack = await this.socket.emitWithAck('party:transferHost', { roomCode: this.roomCode, userId });
+      const ack = await this.transport.emitWithAck('party:transferHost', { roomCode: this.roomCode, userId });
       if (!ack.ok) this.showError(ack.error ?? 'Could not change the host.');
     });
   }
@@ -1217,14 +1224,14 @@ export class GameRoomComponent implements OnInit {
     if (!ok) return;
     await this.withBusy(async () => {
       const code = this.roomCode;
-      const ack = await this.socket.emitWithAck('party:close', { roomCode: code });
+      const ack = await this.transport.emitWithAck('party:close', { roomCode: code });
       if (!ack.ok) {
         this.showError(ack.error ?? 'Could not close the party.');
         return;
       }
-      this.socket.leaveRoomLocally(code);
+      this.transport.leaveRoomLocally(code);
       this.toasts.info('You closed the party', { icon: 'x', detail: `Room ${code} is gone for everyone.` });
-      this.router.navigate(['/lobby']);
+      this.router.navigate([this.home]);
     });
   }
 
@@ -1243,12 +1250,12 @@ export class GameRoomComponent implements OnInit {
     });
     if (!ok) return;
     await this.withBusy(async () => {
-      const ack = await this.socket.leaveParty(this.roomCode);
+      const ack = await this.transport.leaveParty(this.roomCode);
       if (!ack.ok) {
         this.showError(ack.error ?? 'Could not leave the party.');
         return;
       }
-      this.router.navigate(['/lobby']);
+      this.router.navigate([this.home]);
     });
   }
 
@@ -1265,12 +1272,12 @@ export class GameRoomComponent implements OnInit {
     });
     if (!ok) return;
     await this.withBusy(async () => {
-      const ack = await this.socket.quitGame(this.roomCode);
+      const ack = await this.transport.quitGame(this.roomCode);
       if (!ack.ok) {
         this.showError(ack.error ?? 'Could not quit the game.');
         return;
       }
-      this.router.navigate(['/lobby']);
+      this.router.navigate([this.home]);
     });
   }
 
@@ -1297,7 +1304,7 @@ export class GameRoomComponent implements OnInit {
     });
     if (!ok) return;
     await this.withBusy(async () => {
-      const ack = await this.socket.kickPlayer(this.roomCode, userId);
+      const ack = await this.transport.kickPlayer(this.roomCode, userId);
       if (!ack.ok) this.showError(ack.error ?? 'Could not remove that player.');
     });
   }
@@ -1312,7 +1319,7 @@ export class GameRoomComponent implements OnInit {
     });
     if (!level) return;
     await this.withBusy(async () => {
-      const ack = await this.socket.addBot(this.roomCode, level);
+      const ack = await this.transport.addBot(this.roomCode, level);
       if (!ack.ok) this.showError(ack.error ?? 'Could not add a bot.');
     });
   }
@@ -1330,7 +1337,7 @@ export class GameRoomComponent implements OnInit {
     });
     if (!ok) return;
     await this.withBusy(async () => {
-      const ack = await this.socket.endGame(this.roomCode);
+      const ack = await this.transport.endGame(this.roomCode);
       if (!ack.ok) this.showError(ack.error ?? 'Could not end the game.');
     });
   }
@@ -1341,7 +1348,7 @@ export class GameRoomComponent implements OnInit {
     // "Stay ready" then readies again, which starts a fresh countdown.
     const stoppedCountdown = !!this.state()?.autoStartAt;
     if (stoppedCountdown) {
-      const ack = await this.socket.setNotReady(this.roomCode);
+      const ack = await this.transport.setNotReady(this.roomCode);
       if (!ack.ok) return this.showError(ack.error ?? 'Could not go back to rearranging.');
     }
     const ok = await this.dialogs.confirm({
@@ -1353,14 +1360,14 @@ export class GameRoomComponent implements OnInit {
     });
     if (!ok) {
       if (stoppedCountdown && this.state()?.status === 'setup') {
-        const ack = await this.socket.setReady(this.roomCode);
+        const ack = await this.transport.setReady(this.roomCode);
         if (!ack.ok) this.showError(ack.error ?? 'Could not mark ready.');
       }
       return;
     }
     if (stoppedCountdown) return;
     await this.withBusy(async () => {
-      const ack = await this.socket.setNotReady(this.roomCode);
+      const ack = await this.transport.setNotReady(this.roomCode);
       if (!ack.ok) this.showError(ack.error ?? 'Could not go back to rearranging.');
     });
   }

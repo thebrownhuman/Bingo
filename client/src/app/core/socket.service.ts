@@ -1,6 +1,7 @@
 import { Injectable, signal } from '@angular/core';
 import { io, Socket } from 'socket.io-client';
 import { AuthService } from './auth.service';
+import type { GameTransport } from './game-transport';
 import { SOCKET_IO_PATH } from './server.config';
 import { BotLevel, PublicPartyState, SocketAck } from './models';
 import {
@@ -42,7 +43,7 @@ export interface GameEnded {
 }
 
 @Injectable({ providedIn: 'root' })
-export class SocketService {
+export class SocketService implements GameTransport {
   private socket: Socket | null = null;
   private connectedToken: string | null = null;
   readonly deviceId = getOrCreateDeviceId(safeLocalStorage());

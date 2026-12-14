@@ -116,6 +116,9 @@ export const DEFAULT_SEATS = 6;
                 [disabled]="inParty()" (click)="practice()">
           <svg icon="bolt" />Practice vs bot
         </button>
+        <button type="button" class="btn btn--ghost btn--block js-offline" (click)="playOffline()">
+          <svg icon="users" />Play with bots offline
+        </button>
         @if (inParty()) {
           <p class="field__hint" id="leave-h">Leave room {{ socket.liveRoomCode() }} before you host or join another.</p>
         }
@@ -387,6 +390,11 @@ export class LobbyComponent implements OnInit {
       return;
     }
     this.router.navigate(['/room', ack['roomCode']]);
+  }
+
+  /** Bots on this device, no server: for no signal, or just to play alone. */
+  playOffline(): void {
+    void this.router.navigate(['/offline']);
   }
 
   /** A room of your own with one bot, at the level you pick. Nothing is recorded. */

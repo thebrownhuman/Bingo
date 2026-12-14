@@ -94,6 +94,7 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
           <button #guestButton type="button" class="btn btn--block js-play-guest" (click)="openGuest()">Play as guest</button>
           <button type="button" class="btn btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
           <button type="button" class="btn btn--block js-daily-guest-link" (click)="playDaily()"><svg icon="bolt" />Today's daily challenge</button>
+          <button type="button" class="btn btn--block js-offline" (click)="playOffline()"><svg icon="users" />Play with bots</button>
           <p class="auth__foot">Have a room code from a friend? Guests play in that room only; nothing is saved.</p>
         </form>
       }
@@ -134,6 +135,11 @@ export class LoginComponent {
   /** Today's daily challenge as a guest: its own screen asks for a name. */
   playDaily(): void {
     void this.router.navigate(['/daily']);
+  }
+
+  /** A game against bots on this device: works with no network at all. */
+  playOffline(): void {
+    void this.router.navigate(['/offline']);
   }
 
   howToPlay(): void {

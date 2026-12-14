@@ -1188,4 +1188,51 @@ describe('GameRoomComponent', () => {
       expect(el.querySelector('.cell.is-swap')).toBeNull();
     });
   });
+
+  describe('offline (a game against bots in this tab)', () => {
+    const bot = (over: Partial<PublicPlayer> = {}) => p({ userId: 'bot-1', displayName: 'Bot 1', bot: { level: 'easy' }, ...over });
+    const local = (over: Partial<PublicPartyState> = {}) =>
+      state({ adminUserId: 'local-me', practice: true, players: [p({ userId: 'local-me', displayName: 'Ava', ready: false }), bot()], ...over });
+
+    beforeEach(() => {
+      Object.assign(socket, { offline: true, homeUrl: '/offline', localPlayerId: 'local-me' });
+    });
+
+    it('seats you by your local id, with no invites, reactions or connection banner', () => {
+      render(local());
+      expect(fixture.componentInstance.meId()).toBe('local-me');
+      expect(fixture.componentInstance.isHost()).toBeTrue();
+      expect(el.querySelector('[aria-label="Invite players"]')).toBeNull();
+      expect(el.querySelector('app-room-invite')).toBeNull();
+      expect(el.querySelector('.room__invite-m')).toBeNull();
+      expect(el.querySelector('app-reactions')).toBeNull();
+      expect(el.querySelector('app-connection-banner')).toBeNull();
+    });
+
+    it('gives no hints, even with hints on in the settings', () => {
+      render(local({ status: 'in_progress', currentTurnUserId: 'local-me', turnEndsAt: Date.now() + 20_000, settings: { turnSeconds: 30, botSpeed: 'normal', hints: 'unlimited' } }));
+      expect(fixture.componentInstance.canHint()).toBeFalse();
+      expect(el.querySelector('app-hint')).toBeNull();
+    });
+
+    it('goes back to the offline page, not the lobby', async () => {
+      render(local({ status: 'finished', winnerUserIds: ['local-me'], calls: calls([1, 2, 3], 'local-me') }));
+      const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+      const back = el.querySelector<HTMLButtonElement>('app-game-over .js-lobby')!;
+      expect(back.textContent?.trim()).toBe('Back to offline games');
+      expect(text('app-game-over .js-practice')).toBe('Offline game: kept on this device only, not in your history or stats.');
+      back.click();
+      await settle();
+      expect(socket.leaveParty).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith(['/offline']);
+    });
+
+    it('sends you to the offline page when the room is gone', async () => {
+      socket.joinParty.and.resolveTo({ ok: false, error: 'That offline game has ended.' });
+      const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+      render(null);
+      await settle();
+      expect(navigate).toHaveBeenCalledWith(['/offline']);
+    });
+  });
 });

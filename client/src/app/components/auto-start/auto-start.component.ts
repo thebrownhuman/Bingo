@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
-import { SocketService } from '../../core/socket.service';
+import { GameTransport } from '../../core/game-transport';
 import { turnRemainingMs } from '../../core/socket-utils';
 import { ButtonComponent } from '../../ui/button.component';
 import { IconComponent } from '../../ui/icon.component';
@@ -91,7 +91,7 @@ export class AutoStartComponent {
   /** Host pressed "Start now": run the normal start. */
   readonly startNow = output<void>();
 
-  private readonly socket = inject(SocketService);
+  private readonly socket = inject(GameTransport);
   private readonly toasts = inject(ToastService);
 
   private readonly now = signal(Date.now());

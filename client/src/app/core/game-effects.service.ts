@@ -1,4 +1,4 @@
-import { Injectable, computed, effect, inject, untracked } from '@angular/core';
+import { Injectable, Signal, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -28,10 +28,15 @@ interface Snapshot {
  *
  * The other game sounds (number called, your turn, line, win/lose) and the
  * spoken calls are played by the game room. Created at app start (see app.config).
+ *
+ * An offline game (`/offline/room/:code`) has no socket: its transport hands
+ * its state and your seat to `localGame`, read instead of the socket there.
  */
 @Injectable({ providedIn: 'root' })
 export class GameEffectsService {
   private readonly socket = inject(SocketService);
+  /** The game run in this tab, set by LocalGameTransport; read on `/offline/room/:code` only. */
+  readonly localGame = signal<{ state: Signal<PublicPartyState | null>; meId: string } | null>(null);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly haptics = inject(HapticsService);
@@ -52,9 +57,11 @@ export class GameEffectsService {
 
   constructor() {
     effect(() => {
-      const state = this.socket.state();
+      const offline = this.url().startsWith('/offline/');
+      const local = offline ? this.localGame() : null;
+      const state = offline ? (local?.state() ?? null) : this.socket.state();
       const onScreen = this.roomOnScreen();
-      const myId = this.auth.current()?.user.userId ?? null;
+      const myId = offline ? (local?.meId ?? null) : (this.auth.current()?.user.userId ?? null);
       untracked(() => this.update(state, onScreen, myId));
     });
   }
@@ -103,8 +110,8 @@ export class GameEffectsService {
   }
 }
 
-/** `/room/7k4p?x=1` → `7K4P`; null for any other route. */
+/** `/room/7k4p?x=1` (or `/offline/room/7k4p`) → `7K4P`; null for any other route. */
 export function roomCodeFromUrl(url: string): string | null {
-  const match = /^\/room\/([^/?#]+)/.exec(url);
+  const match = /^\/(?:offline\/)?room\/([^/?#]+)/.exec(url);
   return match ? decodeURIComponent(match[1]).toUpperCase() : null;
 }

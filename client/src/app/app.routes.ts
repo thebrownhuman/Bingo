@@ -73,5 +73,10 @@ export const routes: Routes = [
     canActivate: [guestGuard],
     loadComponent: () => import('./pages/daily-guest/daily-guest.component').then((m) => m.DailyGuestComponent),
   },
+  // Bots on this device: no server, no account, works with no network (docs/offline-play.md §2.5).
+  {
+    path: 'offline',
+    loadChildren: () => import('./offline/offline.routes').then((m) => m.OFFLINE_ROUTES),
+  },
   { path: '**', redirectTo: 'login' },
 ];
