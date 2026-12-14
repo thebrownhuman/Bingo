@@ -162,15 +162,26 @@ async function resetPassword({ playersDir, username, password, validate, hash, d
   return { username: user.username, file, tokenVersion, written: !dryRun };
 }
 
+/**
+ * Where the compiled auth code is in appDir: dist/server/src/auth since the
+ * build also compiles ../shared, dist/auth in images built before that (a
+ * rolled-back version).
+ */
+function appAuthDir(appDir) {
+  const current = './dist/server/src/auth';
+  return fs.existsSync(path.join(appDir, current, 'passwordRules.js')) ? current : './dist/auth';
+}
+
 /** The app's own password rule and hashing, from its compiled code in appDir. */
 function appPasswordTools(appDir) {
   const appRequire = createRequire(path.join(path.resolve(appDir), 'package.json'));
+  const authDir = appAuthDir(path.resolve(appDir));
   let rules;
   let hasher;
   let bcrypt;
   try {
-    rules = appRequire('./dist/auth/passwordRules.js');
-    hasher = appRequire('./dist/auth/passwordHasher.js');
+    rules = appRequire(`${authDir}/passwordRules.js`);
+    hasher = appRequire(`${authDir}/passwordHasher.js`);
     bcrypt = appRequire('bcryptjs');
   } catch (err) {
     throw new Refusal(`Cannot load the app's password code from ${appDir}: ${err.message}`);

@@ -11,8 +11,9 @@ vi.mock('../db/userStore', () => ({
   userStore: { recordGame: vi.fn() },
 }));
 
-vi.mock('./bot.strategy', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./bot.strategy')>();
+// The bots live in shared/src (this folder re-exports them), so the spy goes on the shared module.
+vi.mock('../../../shared/src/bot/bot.strategy', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../shared/src/bot/bot.strategy')>();
   return { ...real, chooseCall: vi.fn(real.chooseCall) };
 });
 

@@ -1,0 +1,19 @@
+# Both images build from the repo root (docker-compose.yml), so they can see
+# shared/. Each Dockerfile copies only what it needs; this keeps the context
+# small and keeps secrets and local data out of it.
+.git
+**/node_modules
+**/dist
+**/.angular
+**/npm-debug.log*
+.env
+**/.env
+**/.env.local
+**/telerik-license.txt
+server/data
+backups
+e2e
+.planning
+.claude
+.lighthouseci
+stitch_bingo_party_mobile_app

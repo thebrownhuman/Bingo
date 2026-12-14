@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { DATA_DIR } from '../dataDir';
 import { randomBytes } from 'crypto';
 import { PHOTO_TOKEN, SAFE_USER_ID } from './avatar';
 
@@ -24,7 +25,7 @@ export type PhotoType = 'image/webp' | 'image/jpeg' | 'image/png';
 const EXTENSION: Record<PhotoType, string> = { 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png' };
 
 function avatarsDir(): string {
-  return process.env.BINGO_AVATARS_DIR || path.join(__dirname, '..', '..', 'data', 'avatars');
+  return process.env.BINGO_AVATARS_DIR || path.join(DATA_DIR, 'avatars');
 }
 
 /** The image type the bytes really are (by their magic numbers), whatever name or header came with them. */

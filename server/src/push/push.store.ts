@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { DATA_DIR } from '../dataDir';
 
 /**
  * Web Push subscriptions, one JSON file per account under `data/push/`
@@ -25,7 +26,7 @@ interface Writer {
   tail: Promise<void>;
 }
 
-const pushDir = (): string => process.env.BINGO_PUSH_DIR || path.join(__dirname, '..', '..', 'data', 'push');
+const pushDir = (): string => process.env.BINGO_PUSH_DIR || path.join(DATA_DIR, 'push');
 /** Account ids are UUIDs (tests use other simple ids); anything else never reaches the disk. */
 const SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
