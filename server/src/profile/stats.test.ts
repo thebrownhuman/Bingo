@@ -164,6 +164,16 @@ describe('game records', () => {
     expect(r.lines).toBe(1);
   });
 
+  it('marks a Speed game, and only a Speed game, with speed: true', () => {
+    const normal = party([1, 2, 3, 4, 5], ['me']);
+    expect('speed' in buildRecord(normal, normal.players.get('me')!, true, false, 'now')).toBe(false);
+    const fast = { ...party([1, 2, 3, 4, 5], ['me']), settings: { turnSeconds: 30, botSpeed: 'normal', hints: 'off', speed: true } } as unknown as PartyState;
+    const r = buildRecord(fast, fast.players.get('me')!, true, false, 'now');
+    expect(r.speed).toBe(true);
+    expect(r.boardSize).toBeUndefined();
+    expect(r).toMatchObject({ won: true, calls: 5, lines: 1 });
+  });
+
   it('leaves guests and bots out of the ids, and marks a co-win', () => {
     const p = party([1, 2, 3, 4, 5], ['me', 'ava'], [{ userId: 'guest-1', guest: true }, { userId: 'bot-1', bot: { level: 'hard' } as PlayerState['bot'] }]);
     const r = buildRecord(p, p.players.get('me')!, true, false, 'now');

@@ -15,7 +15,7 @@
  */
 import { BotPublicState, BotSeat } from './bot.adapter';
 import { BotView, Level, LayoutStyle, Rng, chooseCall, chooseLayout, layoutStyleFor } from './bot.strategy';
-import { BOT_SPEED_FACTOR } from '../party/room.settings';
+import { BOT_SPEED_FACTOR, botSpeedOf } from '../party/room.settings';
 import { boardSizeOf } from '../game/board.util';
 
 /** Picks a number from the same public view the strategy gets. */
@@ -108,8 +108,8 @@ export class BotAgent {
     // A null turnEndsAt mid-game means the game is paused (no person connected): wait, like a player would.
     if (s.status === 'in_progress' && s.currentTurnUserId === this.userId && s.turnEndsAt !== null && !this.timer) {
       const [min, max] = this.options.thinkMs ?? PRODUCT_THINK_MS;
-      // The host's bot speed for this room scales the pace (normal: as is).
-      const factor = BOT_SPEED_FACTOR[s.settings?.botSpeed] ?? 1;
+      // The host's bot speed for this room scales the pace (normal: as is; a Speed room is always fast).
+      const factor = BOT_SPEED_FACTOR[botSpeedOf(s.settings)] ?? 1;
       const delay = (min + this.options.rng() * Math.max(0, max - min)) * factor;
       this.timer = setTimeout(() => {
         this.timer = null;
