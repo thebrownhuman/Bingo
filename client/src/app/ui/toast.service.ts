@@ -15,8 +15,6 @@ export interface ToastOptions {
   icon?: IconName;
   /** A toast with an action stays until it is used or dismissed. */
   action?: ToastAction;
-  /** Visible time; never less than {@link MIN_TOAST_MS}. */
-  durationMs?: number;
 }
 
 export interface Toast {
@@ -28,32 +26,31 @@ export interface Toast {
   readonly action?: ToastAction;
 }
 
-/** DESIGN 8: toasts stay at least 6 s. */
-export const MIN_TOAST_MS = 6000;
-/** At most this many are on screen; the rest wait their turn. */
-export const MAX_VISIBLE_TOASTS = 3;
+/** How long a toast stays: a glance, then it gets out of the way. Tapping closes it sooner. */
+export const TOAST_MS = 2000;
+/** At most this many are on screen; a newer one pushes the oldest off. */
+export const MAX_VISIBLE_TOASTS = 2;
 
 const DEFAULT_ICON: Record<ToastKind, IconName> = { info: 'info', success: 'check', warn: 'bolt', error: 'alert' };
 
-interface Timer {
-  remaining: number;
-  startedAt: number;
-  handle: ReturnType<typeof setTimeout> | null;
-  sticky: boolean;
-}
-
 /**
- * Signal-backed toast queue. A toast never
- * carries the only path to something: dialogs do that.
+ * Signal-backed toasts: short notes at the top of the screen that close by
+ * themselves after {@link TOAST_MS}. Nothing waits in a queue: a third toast
+ * drops the oldest. Only a toast with an action stays until it is used or
+ * dismissed. A toast never carries the only path to something: dialogs do that.
+ *
+ * There is no hold on hover or focus: on a phone a tap leaves the "pointer"
+ * resting on the toast with no leave event to follow, which kept toasts on
+ * screen for good.
  */
 @Injectable({ providedIn: 'root' })
 export class ToastService {
-  private readonly queue = signal<Toast[]>([]);
-  private readonly timers = new Map<number, Timer>();
+  private readonly list = signal<Toast[]>([]);
+  private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
   private nextId = 0;
 
   /** The toasts on screen, oldest first. */
-  readonly visible = computed(() => this.queue().slice(0, MAX_VISIBLE_TOASTS));
+  readonly visible = computed(() => this.list().slice(-MAX_VISIBLE_TOASTS));
 
   show(title: string, options: ToastOptions = {}): number {
     const kind = options.kind ?? 'info';
@@ -65,14 +62,20 @@ export class ToastService {
       icon: options.icon ?? DEFAULT_ICON[kind],
       action: options.action,
     };
-    this.timers.set(toast.id, {
-      remaining: Math.max(MIN_TOAST_MS, options.durationMs ?? MIN_TOAST_MS),
-      startedAt: 0,
-      handle: null,
-      sticky: !!options.action,
-    });
-    this.queue.update((list) => [...list, toast]);
-    this.startVisibleTimers();
+    // The same message again (a second copy, a repeat event) replaces the one on screen.
+    for (const t of this.list()) {
+      if (!t.action && !toast.action && t.kind === toast.kind && t.title === toast.title && t.detail === toast.detail) this.forget(t.id);
+    }
+    let next = [...this.list(), toast];
+    // Over the limit: drop the oldest that can go (a toast waiting on its action stays).
+    while (next.length > MAX_VISIBLE_TOASTS) {
+      const oldest = next.find((t) => !t.action && t !== toast);
+      if (!oldest) break;
+      this.clearTimer(oldest.id);
+      next = next.filter((t) => t !== oldest);
+    }
+    this.list.set(next);
+    if (!toast.action) this.timers.set(toast.id, setTimeout(() => this.dismiss(toast.id), TOAST_MS));
     return toast.id;
   }
 
@@ -93,17 +96,13 @@ export class ToastService {
   }
 
   dismiss(id: number): void {
-    const timer = this.timers.get(id);
-    if (timer?.handle) clearTimeout(timer.handle);
-    this.timers.delete(id);
-    this.queue.update((list) => list.filter((t) => t.id !== id));
-    this.startVisibleTimers();
+    this.forget(id);
   }
 
   clear(): void {
-    for (const timer of this.timers.values()) if (timer.handle) clearTimeout(timer.handle);
+    for (const handle of this.timers.values()) clearTimeout(handle);
     this.timers.clear();
-    this.queue.set([]);
+    this.list.set([]);
   }
 
   runAction(toast: Toast): void {
@@ -111,33 +110,14 @@ export class ToastService {
     toast.action?.run();
   }
 
-  /** Hover or focus inside a toast holds it on screen. */
-  pause(id: number): void {
-    const timer = this.timers.get(id);
-    if (!timer?.handle) return;
-    clearTimeout(timer.handle);
-    timer.handle = null;
-    timer.remaining = Math.max(0, timer.remaining - (Date.now() - timer.startedAt));
+  private forget(id: number): void {
+    this.clearTimer(id);
+    if (this.list().some((t) => t.id === id)) this.list.update((list) => list.filter((t) => t.id !== id));
   }
 
-  resume(id: number): void {
-    const timer = this.timers.get(id);
-    if (!timer || timer.handle || timer.sticky) return;
-    if (!this.visible().some((t) => t.id === id)) return;
-    // Give the reader a moment after they move away.
-    timer.remaining = Math.max(timer.remaining, 1500);
-    this.arm(id, timer);
-  }
-
-  private startVisibleTimers(): void {
-    for (const toast of this.visible()) {
-      const timer = this.timers.get(toast.id);
-      if (timer && !timer.handle && !timer.sticky && timer.startedAt === 0) this.arm(toast.id, timer);
-    }
-  }
-
-  private arm(id: number, timer: Timer): void {
-    timer.startedAt = Date.now();
-    timer.handle = setTimeout(() => this.dismiss(id), timer.remaining);
+  private clearTimer(id: number): void {
+    const handle = this.timers.get(id);
+    if (handle !== undefined) clearTimeout(handle);
+    this.timers.delete(id);
   }
 }

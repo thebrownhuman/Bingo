@@ -143,10 +143,10 @@ anywhere, so no italic files are shipped.
 
 - **One breakpoint: 880 px**, measured on the app shell (container query `@container app
   (min-width: 880px)`, with a media query fallback). Below it, the layout is a single column:
-  bottom-sheet dialogs, toasts pinned to the bottom, and a horizontal players strip.
+  bottom-sheet dialogs, toasts at the top under the top bar, and a horizontal players strip.
   At 880 px and up:
   - centred 460 px dialogs (600 px for wide ones)
-  - toasts bottom-right, 380 px wide
+  - toasts top-right under the top bar, 380 px wide
   - the game room becomes three panes: players rail, board, called-numbers side
   - game over uses a two-column hero and standings
 - **Board container query at 440 px.** The board gets `--pad: 12px; --gap: 8px` and 34 px
@@ -157,7 +157,7 @@ anywhere, so no italic files are shipped.
   - desktop: 32 × 40 px
   - stacks use 12 px gaps, sections 16–24 px
 - Top bar: 60 px on phone, 68 px on desktop (with a hairline under it on desktop).
-- Safe areas: pad the top bar and the bottom sheet / toasts with
+- Safe areas: pad the top bar, the toasts and the bottom sheet with
   `env(safe-area-inset-top / -bottom)`. Never lock zoom (`user-scalable` stays on).
 
 ## 4. Component inventory
@@ -179,7 +179,7 @@ These are plain Angular standalone components with no UI library. Class names ma
 | Chip | `.chip` `--ready` `--host` `--away` `--live` `--you` | text always present; colour is never the only cue |
 | Avatar | `.avatar` `--sm/md/lg`, `.is-turn` `.is-away`, badges `.avatar__b--host/ready/away/recon` | colour from `--p1..8` by seat |
 | Notice | `.notice` `--warn` `--error` `--ticket` | inline, not dismissable |
-| Toast | `.toasts` > `.toast` `--success` `--error` | icon disc, title + small line, optional action / close |
+| Toast | `.toasts` > `.toast` `--success` `--error` | icon disc, title + small line, optional action, × close (44 px) |
 | Reconnect banner | `.banner` | warn colours, spinner, sits under the top bar |
 | Dialog / sheet | `.scrim` `.dialog` `--center` `--wide`, `.dialog__icon--danger/quiet` | bottom sheet < 880, centred ≥ 880 |
 | Menu popover | `.menu` `.menu__item` `--danger` `.menu__sep` `.menu__label` | room menu and game menu (host section) |
@@ -280,7 +280,7 @@ These are plain Angular standalone components with no UI library. Class names ma
 | Button / cell press | `--dur-1` 90 ms | ease-out | translateY plus the lift shrinking to 0; no scale |
 | Hover / colour, switch knob | `--dur-2` 160 ms | ease-out | colour and transform only |
 | Menu pop | 160 ms | ease-out | scale .92 → 1 from the trigger corner |
-| Scrim fade, sheet rise (24 px), centred dialog (−4 % y), toast rise (12 px) | `--dur-3` 240 ms | ease-out | exits use `--ease-in` at about 70 % of the duration |
+| Scrim fade, sheet rise (24 px), centred dialog (−4 % y), toast drop (10 px, none under reduced motion) | `--dur-3` 240 ms | ease-out | exits use `--ease-in` at about 70 % of the duration |
 | Dauber hit stamp | 240 ms | `--ease-stamp` (overshoot) | scale 1.35 → 1 at the cell's own rotation |
 | Line strike | `--dur-4` 420 ms | ease-out | `stroke-dashoffset` 1 → 0 with `pathLength="1"` |
 | Hurry pulse | 1 s loop | ease-out | timer scale 1 → 1.07, only under 6 s |
@@ -391,8 +391,14 @@ text node at or above 4.5:1 (3:1 for 24 px+ / 18.66 px bold) and no horizontal o
 
 **Toasts:**
 - The container is `role="status"` (polite); error toasts use `role="alert"`.
-- Toasts stay at least 6 s, pause on hover or focus, and those with an action stay until
-  dismissed.
+- Toasts show at the top, under the top bar (never over its buttons), and close by
+  themselves after 2 s. Every toast has a × (`aria-label="Dismiss"`, 44 × 44 px hit area);
+  a tap on the × or anywhere else on it closes it sooner. At most 2 show: a newer one drops the
+  oldest, nothing waits in a queue. No pause on hover or focus (a phone tap leaves both
+  behind and held toasts for good). Only those with an action stay until used or
+  dismissed, and they wait while a game or its results are on screen.
+- In-game news ("X has 4 lines!") is taken away when the game ends, and never shows on
+  the results.
 - A toast never carries the only path to something; dialogs do that.
 
 ## 9. Fonts (self-hosted, OFL; strict CSP)
@@ -488,7 +494,7 @@ Counts are from the current client templates. Add `@angular/cdk@^18.2.0` (it mat
 | `kendo-avatar` | 2 | `AvatarComponent` (initials, `--c: var(--pN)`, badges, `is-turn` / `is-away`). |
 | `kendo-sortable` | 1 | `@angular/cdk/drag-drop` with **swap** semantics: each cell is its own `cdkDropList` holding one `cdkDrag`, inside a `cdkDropListGroup`, with `cdkDropListSortingDisabled`; on drop, swap the two numbers in the model. Tap-to-swap (§8) is the primary path and works with keyboard and switch access. |
 | `kendoCheckBox` | 1 | Native checkbox with the `.check` styles. |
-| `NotificationService` (game-room) | 1 service | Own `ToastService` (signal-backed queue, at most 3 visible) + `ToastHostComponent` in the app shell with `role="status"` / `role="alert"`. |
+| `NotificationService` (game-room) | 1 service | Own `ToastService` (signal-backed, at most 2 visible, 2 s each) + `ToastHostComponent` in the app shell with `role="status"` / `role="alert"`. |
 | `kendo-angular-popup` (menus) | n/a | `@angular/cdk/menu` (`cdkMenuTriggerFor`, `cdkMenu`, `cdkMenuItem`, `cdkMenuItemCheckbox`) for roving focus and keys, styled as `.menu`. |
 | `kendo-angular-icons` + `kendo-svg-icons` | n/a | One inline SVG sprite (`<symbol id="i-…">`, 33 icons, all in `prototype.html`) rendered by an `IconComponent`. |
 | `kendo-angular-progressbar` | n/a | `.progress` with `role="progressbar"` and `aria-valuenow/min/max`. |

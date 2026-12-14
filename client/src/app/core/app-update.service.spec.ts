@@ -63,24 +63,30 @@ describe('AppUpdateService', () => {
     expect(fake.reload).toHaveBeenCalledTimes(1);
   });
 
-  it('waits for the game in progress to end before showing it', () => {
+  it('waits for the game in progress and its results before showing it', () => {
     setup();
     setStatus('in_progress');
     versionUpdates.next(READY);
     TestBed.tick();
     expect(titles()).toEqual([]);
 
+    // The results stay clear too: it waits for the next round's setup (or the lobby).
     setStatus('finished');
+    expect(titles()).toEqual([]);
+    setStatus('setup');
     expect(titles()).toEqual(['New version available']);
   });
 
-  it('takes the toast away when a game starts, and brings it back after', () => {
+  it('takes the toast away when a game starts, and brings it back after the results', () => {
     setup();
     versionUpdates.next(READY);
     TestBed.tick();
     setStatus('in_progress');
     expect(titles()).toEqual([]);
     setStatus('finished');
+    expect(titles()).toEqual([]);
+    state.set(null);
+    TestBed.tick();
     expect(titles()).toEqual(['New version available']);
   });
 

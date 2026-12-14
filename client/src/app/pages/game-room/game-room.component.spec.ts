@@ -8,7 +8,7 @@ import { BadgesEarned, GameEnded, SocketService } from '../../core/socket.servic
 import { SoundService } from '../../core/sound.service';
 import { VoiceService } from '../../core/voice.service';
 import { ConfettiService } from '../../core/confetti.service';
-import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
+import { CallRecord, PublicPartyState, PublicPlayer, PublicSeries } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { HowToPlayComponent } from '../../components/how-to-play/how-to-play.component';
 import { GHOST_CLICK_MS, OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -696,12 +696,18 @@ describe('GameRoomComponent', () => {
       expect(toasts.info).toHaveBeenCalledOnceWith('Room update', {
         icon: 'info',
         detail: 'You show as "Sam (guest)" in this room.',
-        durationMs: 8_000,
       });
       expect(socket.acknowledgeNotice).toHaveBeenCalled();
     });
 
-    it('toasts each badge the game earned, for this room only, and acknowledges them', () => {
+    it('toasts the one badge the game earned by name', () => {
+      render(state());
+      socket.badgesEarned.set({ roomCode: '7K4P', badges: [{ id: 'lethal', name: 'Lethal weapon', icon: '🗡️' }] });
+      fixture.detectChanges();
+      expect(toasts.success).toHaveBeenCalledOnceWith('🗡️ New badge: Lethal weapon', jasmine.objectContaining({ detail: 'Added to your profile.' }));
+    });
+
+    it('toasts the badges the game earned, for this room only, and acknowledges them', () => {
       render(state());
       socket.badgesEarned.set({ roomCode: 'ZZZZ', badges: [{ id: 'x', name: 'Other room', icon: '⭐' }] });
       fixture.detectChanges();
@@ -714,7 +720,8 @@ describe('GameRoomComponent', () => {
         ],
       });
       fixture.detectChanges();
-      expect(toasts.success.calls.allArgs().map((a) => a[0])).toEqual(['🎉 New badge: First BINGO', '⚡ New badge: Speedster']);
+      // One toast for the lot, so they never push each other off the screen.
+      expect(toasts.success).toHaveBeenCalledOnceWith('2 new badges', jasmine.objectContaining({ detail: '🎉 First BINGO · ⚡ Speedster' }));
       expect(socket.acknowledgeBadges).toHaveBeenCalled();
       expect(socket.badgesEarned()).toBeNull();
     });
@@ -755,6 +762,37 @@ describe('GameRoomComponent', () => {
     expect(react().length).toBe(1);
     update(playing({ players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben', quit: true })] }));
     expect(react().length).toBe(0);
+  });
+
+  describe('in a series', () => {
+    const row = (userId: string, displayName: string, points: number) => ({ userId, displayName, points, left: false, guest: false, bot: false });
+    const bo5 = (games: number, championUserIds: string[] = []): PublicSeries => ({
+      bestOf: 5,
+      target: 3,
+      games,
+      scores: [row('me', 'Ben', championUserIds.length ? 3 : 1), row('maya', 'Maya', 1)],
+      championUserIds,
+    });
+    const header = () => el.querySelector('header.topbar')!;
+
+    it('keeps the score out of the room bar: room code, players, reactions and menu only', () => {
+      render(playing({ series: bo5(2) }));
+      expect(header().querySelector('app-series-chip, .js-series-chip, .series-chip')).toBeNull();
+      expect(header().textContent).not.toContain('Bo5');
+      expect(header().querySelector('.room-id b')!.textContent).toBe('7K4P');
+      expect(header().querySelector('[aria-label="Players: 2 players"]')).not.toBeNull();
+      expect(header().querySelector('app-reactions')).not.toBeNull();
+      expect(header().querySelector('app-room-menu')).not.toBeNull();
+    });
+
+    it('keeps it out on the results too, mid-series and once won', () => {
+      render(state({ status: 'finished', winnerUserIds: ['me'], calls: calls([1, 2]), series: bo5(2) }));
+      expect(header().textContent).not.toContain('Bo5');
+      expect(text('app-game-over .js-series-next')).toBe('Game 2 of 5 · next game starts soon');
+      update(state({ status: 'finished', winnerUserIds: ['me'], calls: calls([1, 2]), series: bo5(3, ['me']) }));
+      expect(header().textContent).not.toContain('Bo5');
+      expect(text('app-game-over .js-series-win')).toBe('You win the series 3–1');
+    });
   });
 
   describe('as a guest', () => {

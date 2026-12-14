@@ -113,14 +113,21 @@ test('a series score survives a server restart', async ({ players }) => {
 
   await restartServer();
 
-  // The score and the lock come back with the room.
-  const chip = (page: Page) => page.locator('.js-series-chip').filter({ visible: true });
+  // The lock comes back with the room (no running score is shown mid-series).
   for (const p of all) {
-    await expect(chip(p.page)).toHaveAttribute('aria-label', /^Best of 3 series, first to 2 wins\. (Ava|You) 1, (Ben|You) 0\./, {
-      timeout: 20_000,
-    });
+    await expect(p.page.locator('.js-series-ro, .js-series-locked').filter({ visible: true }).first()).toBeVisible({ timeout: 20_000 });
     expect(await stillTagged(p.page), `${p.name}'s page was not reloaded`).toBe(true);
   }
-  await expect(series.getByRole('button', { name: 'Best of 3' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(series.getByRole('button', { name: 'Best of 3' })).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 });
   await expect(series.getByRole('button', { name: 'Off' })).toBeDisabled();
+
+  // And so does the score: Ava's game 1 win counts, so game 2 takes the series 2-0.
+  const rig2 = rigFrom(await setupBoard(ava.page));
+  await markReady(ava.page);
+  await arrange(ben.page, rig2.blocked);
+  await markReady(ben.page);
+  await startGame(ava, all);
+  await playCalls(all, rig2.calls);
+  await expect(ava.page.locator('.js-series-win')).toHaveText('You win the series 2–0');
+  await expect(ben.page.locator('.js-series-win')).toHaveText('Ava wins the series 2–0');
 });
