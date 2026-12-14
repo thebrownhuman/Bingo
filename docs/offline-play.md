@@ -265,6 +265,50 @@ local party.
   `LanHostTransport` = `LocalGameTransport` plus forwarding to the `LanLink`
   channels, and `LanGuestTransport` = intents over the channel, public state back.
 
+### 2.5a What the offline-bots PR built
+
+Branch `feature/offline-bots`:
+
+- **The seam.** `client/src/app/core/game-transport.ts` is an abstract class
+  whose default (`providedIn: 'root'`, `useExisting: SocketService`) is the
+  socket, so every screen that is not offline is unchanged. The game room, the
+  auto-start card and the room settings card inject `GameTransport`. It has
+  three optional fields that only the offline transport sets: `offline`,
+  `homeUrl` (where leaving the room goes) and `localPlayerId` (your seat).
+- **Routes.** `/offline` is lazy (`loadChildren`) and provides
+  `LocalGameTransport` as `GameTransport` for its two children: the offline
+  page (`''`) and the same `GameRoomComponent` (`room/:code`). The engine,
+  `partyStore` and `BotService` come in with that chunk only; the initial
+  bundle does not grow.
+- **Offline in the room.** With `offline` set, the room hides what needs the
+  server: invites and the QR code, reactions, the connection banner, hints
+  (the room is created with `hintsLocked`), TV, handing over host, and the
+  leaderboard and profile links. Leaving goes back to `/offline`, and the
+  game-over screen says the game stays on this device.
+- **Storage** (`client/src/app/offline/offline-store.ts`). There are three
+  localStorage keys:
+  - `bingo.offline.player.v1` holds the `local-<uuid>` seat and the last name.
+  - `bingo.offline.room.v1` holds the room. It is saved 300 ms after a change
+    and on `pagehide`, restored through `parseRoomSnapshot` and
+    `gameEngine.restoreParty`, and removed when the game ends or is closed.
+  - `bingo.offline.history.v1` holds the last 50 finished games.
+
+  A write the browser refuses is skipped and the game goes on.
+- **Screen and buzz.** `GameEffectsService` reads the transport's state on
+  `/offline/room/:code`, so the screen stays on and your turn buzzes as in a
+  server game.
+- **Entry points.** "Play with bots" is on the sign-in page and "Play with
+  bots offline" is in the lobby. The offline page asks for a name (an
+  account's own name is taken as it is; a typed one follows the guest name
+  rules). It shows a hint when `navigator.onLine` is false, offers to resume
+  a game in progress, and lists "Offline games".
+- **Tests.**
+  - Unit specs cover the store, the transport (commands, save and restore,
+    history, leaving) and the room's offline gating.
+  - `e2e/tests/offline-bots.spec.ts` plays a whole game signed out with every
+    `/api`, `/socket.io` and other-site request refused, reloads mid-game,
+    checks the history, and asserts that no request reached the server.
+
 ## 3. Offline identity
 
 - **Signed-in users** keep their cached account in `localStorage`. The auth guard

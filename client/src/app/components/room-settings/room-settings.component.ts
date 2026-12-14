@@ -12,7 +12,7 @@ import {
   TURN_SECONDS_OPTIONS,
   TurnSeconds,
 } from '../../core/models';
-import { SocketService } from '../../core/socket.service';
+import { GameTransport } from '../../core/game-transport';
 import { IconComponent } from '../../ui/icon.component';
 import { SeriesChipComponent, canChangeSeries, seriesSettingLabel, seriesSettingOf } from '../series/series.component';
 import { ToastService } from '../../ui/toast.service';
@@ -126,7 +126,7 @@ let nextId = 0;
   `,
 })
 export class RoomSettingsComponent {
-  private readonly socket = inject(SocketService);
+  private readonly socket = inject(GameTransport);
   private readonly toasts = inject(ToastService);
 
   readonly roomCode = input.required<string>();

@@ -37,12 +37,12 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
         <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="howTo()">
           <svg icon="help"></svg>How to play
         </button>
-        @if (phase() === 'finished' && !auth.isGuest) {
+        @if (phase() === 'finished' && !auth.isGuest && !offline()) {
           <button type="button" class="menu__item js-menu-leaderboard" cdkMenuItem (cdkMenuItemTriggered)="leaderboard()">
             <svg icon="trophy"></svg>Leaderboard
           </button>
         }
-        @if (phase() === 'finished' && !auth.isGuest) {
+        @if (phase() === 'finished' && !auth.isGuest && !offline()) {
           <button type="button" class="menu__item js-menu-profile" cdkMenuItem (cdkMenuItemTriggered)="openProfile()">
             <svg icon="users"></svg>Your profile
           </button>
@@ -83,7 +83,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
                   aria-hidden="true" [checked]="haptics.enabled()" /></span>
           </button>
         }
-        @if (push.visible()) {
+        @if (push.visible() && !offline()) {
           <button type="button" class="menu__item js-menu-alerts" cdkMenuItemCheckbox
                   [cdkMenuItemChecked]="push.state() === 'on'" [cdkMenuItemDisabled]="!push.actionable()"
                   (cdkMenuItemTriggered)="push.toggle()">
@@ -117,12 +117,14 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
               <svg icon="user-x"></svg>Remove a player…
             </button>
           }
-          <button type="button" class="menu__item js-menu-tv" cdkMenuItem (cdkMenuItemTriggered)="showOnTv.emit()">
-            <svg icon="devices"></svg>{{ tvScreens() > 0 ? 'On TV (' + tvScreens() + ')…' : 'Show on TV…' }}
-          </button>
-          <button type="button" class="menu__item js-menu-make-host" cdkMenuItem (cdkMenuItemTriggered)="makeHost.emit()">
-            <svg icon="crown"></svg>Make someone else host…
-          </button>
+          @if (!offline()) {
+            <button type="button" class="menu__item js-menu-tv" cdkMenuItem (cdkMenuItemTriggered)="showOnTv.emit()">
+              <svg icon="devices"></svg>{{ tvScreens() > 0 ? 'On TV (' + tvScreens() + ')…' : 'Show on TV…' }}
+            </button>
+            <button type="button" class="menu__item js-menu-make-host" cdkMenuItem (cdkMenuItemTriggered)="makeHost.emit()">
+              <svg icon="crown"></svg>Make someone else host…
+            </button>
+          }
           @if (phase() === 'in_progress') {
             <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="endGame.emit()">
               <svg icon="stop"></svg>End game for everyone
@@ -192,6 +194,8 @@ export class RoomMenuComponent implements OnInit {
 
   /** False in a daily challenge room: nobody else can join. */
   readonly canInvite = input(true);
+  /** A game in this tab with bots: no leaderboard, profile, turn alerts, TV or host hand-over. */
+  readonly offline = input(false);
   readonly invite = output<void>();
   /** Host: TVs showing this room (a small 📺 on the menu button when any). */
   readonly tvScreens = input(0);

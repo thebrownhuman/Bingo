@@ -88,7 +88,9 @@ const CONFETTI = [
         <h1 id="over-heading" class="over__h" tabindex="-1" #heading>{{ headline() }}</h1>
         <p class="over__sub" [innerHTML]="subline()"></p>
         <ng-content select="[overExtra]" />
-        @if (practice() && !daily()) {
+        @if (offline()) {
+          <p class="sm muted js-practice">Offline game: kept on this device only, not in your history or stats.</p>
+        } @else if (practice() && !daily()) {
           <p class="sm muted js-practice">Practice game with a bot: not saved to anyone's history or stats.</p>
         }
       </section>
@@ -152,7 +154,7 @@ const CONFETTI = [
             <span>{{ (hostName() || 'The host') + (seriesWon() ? ' can start a new series.' : ' can start a new round.') }}</span>
           </p>
         }
-        <button type="button" class="btn btn--block js-lobby" (click)="backToLobby.emit()">{{ guest() ? 'Leave room' : 'Back to lobby' }}</button>
+        <button type="button" class="btn btn--block js-lobby" (click)="backToLobby.emit()">{{ guest() ? 'Leave room' : offline() ? 'Back to offline games' : 'Back to lobby' }}</button>
       </div>
     </main>
   `,
@@ -180,6 +182,8 @@ export class GameOverComponent implements AfterViewInit {
   readonly adminUserId = input<string | null>(null);
   /** A bot played: nothing is recorded. */
   readonly practice = input(false);
+  /** Played in this tab with no server: kept in the device's offline games only. */
+  readonly offline = input(false);
   /** Nobody hosts this room any more: no Play again for anyone. */
   readonly hostLeft = input(false);
   /** Every call of the game, to say which call the game ended on and who made it. */

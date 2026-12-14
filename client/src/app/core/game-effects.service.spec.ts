@@ -142,5 +142,46 @@ describe('GameEffectsService', () => {
     expect(roomCodeFromUrl('/room/AB12/')).toBe('AB12');
     expect(roomCodeFromUrl('/')).toBeNull();
     expect(roomCodeFromUrl('/rooms')).toBeNull();
+    expect(roomCodeFromUrl('/offline/room/7k4p')).toBe('7K4P');
+    expect(roomCodeFromUrl('/offline')).toBeNull();
+  });
+
+  describe('an offline game in this tab', () => {
+    let local: WritableSignal<PublicPartyState | null>;
+
+    function attach(): void {
+      local = signal<PublicPartyState | null>(null);
+      TestBed.inject(GameEffectsService).localGame.set({ state: local, meId: 'local-me' });
+      TestBed.tick();
+    }
+
+    function offlineParty(over: Partial<PublicPartyState>): PublicPartyState {
+      return party({ adminUserId: 'local-me', players: [player('local-me'), player('bot-1')], ...over });
+    }
+
+    it('keeps the screen on and buzzes your turn from the local game on its screen', () => {
+      setup('/offline/room/abcd');
+      attach();
+      local.set(offlineParty({ status: 'in_progress', currentTurnUserId: 'bot-1' }));
+      TestBed.tick();
+      expect(holding()).toBeTrue();
+      local.set(offlineParty({ status: 'in_progress', currentTurnUserId: 'local-me' }));
+      TestBed.tick();
+      expect(haptics.yourTurn).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores the socket room while an offline room is on screen', () => {
+      setup('/offline/room/abcd');
+      show({ status: 'in_progress' });
+      expect(holding()).toBeFalse();
+    });
+
+    it('ignores the local game on the server room screen', () => {
+      setup('/room/abcd');
+      attach();
+      local.set(offlineParty({ status: 'in_progress' }));
+      TestBed.tick();
+      expect(holding()).toBeFalse();
+    });
   });
 });
