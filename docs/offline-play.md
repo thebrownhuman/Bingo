@@ -356,6 +356,72 @@ Proposal: **offline games are unranked and do not sync to the server** by defaul
   CPU and battery with 7 open channels; the expected load is small (a few
   messages per call).
 
+### 5a What the hotspot PR built
+
+Branch `feature/lan-play`:
+
+- **The link.** `client/src/app/lan/` holds what the lab proved: `LanLink`
+  (one negotiated data channel, a ping every 2 s, stale after 6 s without a
+  pong, frames over 64 KiB dropped), the BL1O/BL1A signal codec and the QR
+  helper. The lab now imports them from there.
+- **The protocol** (`lan-protocol.ts`). A guest sends `hello {name, rejoin}`
+  and `do {id, op, arg}`, where `op` is one of a fixed list of room actions
+  (board, ready, start, call, restart, end, quit, leave, kick, settings) and
+  each argument is checked. The host sends `welcome {seat, token, room}`,
+  `state`, `notice`, `ack` and `bye {reason}`. Anything else is dropped.
+- **The host** (`LanHostTransport`) is the bots transport
+  (`LocalGameTransport`) plus phones. One instance serves all of `/offline`,
+  because the engine has one set of listeners.
+  - It runs each action as the seat of the link it came on, so a phone can't
+    act for another seat. Host-only actions are refused by the engine as for
+    any player who isn't host.
+  - After each change it sends each phone `toPublicState(party, seat)`: the
+    public players plus that phone's own board, never anyone else's.
+  - It saves the room as for bots, plus `bingo.lan.host.v1` with each seat's
+    token, so a reload of the host's page keeps every seat (each phone then
+    pairs again).
+  - Up to 7 phones. New seats only in setup; a phone that comes back with its
+    seat's token gets that seat at any time. Name clashes get a suffix from
+    the engine (`lan-` seats are account-style seats).
+- **Drops.** A closed or stale link marks the seat disconnected through the
+  engine's `handleDisconnect`, so the usual rules apply: in setup the seat
+  goes after 30 s; in a game it shows as Away and is auto-called. The host
+  touches each live seat every 2 s, so a restart doesn't drop a seat as idle.
+  A kicked or dropped phone gets a `bye` and goes back to pairing with the
+  reason.
+- **The guest** (`LanGuestTransport`, `/offline/join`) runs no engine. It
+  sends intents (8 s timeout), renders the state it is sent with the clock
+  offset from `serverNow`, and keeps `bingo.lan.guest.v1` (seat and token) to
+  rejoin. A guest whose page reloads lands back on pairing; once paired it
+  is in its own seat with its own board.
+- **Screens.** The offline page has "Play with friends nearby": *Host on
+  this phone* (`/offline/host`) and *Join a phone* (`/offline/join`). Both
+  list the steps (turn on the hotspot, join its Wi-Fi, pair).
+  - The host adds phones one at a time. Each slot shows a QR code and a code
+    to copy, then scans the reply.
+  - The first "Add a phone" asks for the camera, for scanning and so Chrome
+    puts real addresses in the codes (see "mDNS candidates").
+  - The game room is the same page. The host gets a Phones button where
+    others invite, and both sides get a strip when a link is lost, with a
+    button back to pairing. Leaving as host closes the room on every phone.
+- **God mode** stays off: nothing is uploaded or revealed.
+- **Tests.**
+  - Unit specs drive real `LanLink`s inside one browser:
+    - the protocol;
+    - the host: own view only, actions as own seat, a full game, drop and
+      rejoin, host reload, late phone refused, kick and leave;
+    - the guest: join, actions, lost link, rejoin, kicked, leaving.
+  - `e2e/tests/lan-play.spec.ts` plays a whole game between two contexts with
+    `/api` and `/socket.io` refused, and reloads the guest mid-game and
+    pairs it back into its seat.
+
+Not done yet:
+
+- Only the host's phone keeps the game in its offline history.
+- After a drop, the phone pairs again with the same two scans; nothing
+  reconnects by itself.
+- Not tested on real phones yet.
+
 ## 6. Platform limits
 
 | Topic | Android Chrome | iOS Safari |
@@ -450,6 +516,9 @@ offline-shell test does use `setOffline`, since it only needs HTTP blocked.
   `LanGuestTransport` on the lab's `LanLink` and codec. Also needed: seat
   re-pairing, the host snapshot, and up to 7 guests. Estimate: 3–4 days after
   phase 2.
+
+  Built on `feature/lan-play` (§5a). The owner skipped the two-phone check
+  and tests the finished flow on real phones instead.
 
   The main risks are networks that isolate clients (mitigation: a hotspot) and iOS
   suspending the page (mitigation: wake lock, re-pair). Neither blocks the
