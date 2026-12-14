@@ -27,6 +27,13 @@ describe('LAN game messages', () => {
         op: 'settings',
         arg: { turnSeconds: 15, botSpeed: undefined, series: undefined },
       });
+      // The board size goes along when sent, for the engine to check.
+      expect(parseToHost({ t: 'do', id: 6, op: 'settings', arg: { boardSize: 6 } })).toEqual({
+        t: 'do',
+        id: 6,
+        op: 'settings',
+        arg: { turnSeconds: undefined, botSpeed: undefined, series: undefined, boardSize: 6 },
+      });
     });
 
     it('drops actions a guest may never send, or with a bad argument', () => {

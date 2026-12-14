@@ -11,6 +11,7 @@ import {
   HostPickerData,
   hostBlock,
   gameStatus,
+  pipsFor,
   playerRows,
   stripLabel,
 } from './player-list.component';
@@ -48,6 +49,14 @@ describe('playerRows / gameStatus / stripLabel', () => {
 
   it('gives each presence its in-game status words', () => {
     expect(rows.map(gameStatus)).toEqual(['Calling now', 'Online', 'Reconnecting', 'Away · auto-calling', 'Quit · watching']);
+  });
+
+  it('counts lines against six on a 6x6 board, with a pip for each', () => {
+    const six = playerRows(players, { meId: 'me', adminUserId: 'host', currentTurnUserId: 'host', status: 'in_progress', linesToWin: 6 });
+    expect(six[0].toWin).toBe(6);
+    expect(stripLabel(six[0])).toBe('Alex Rivera, host. Calling now. 2 of 6 lines.');
+    expect(pipsFor(6)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(pipsFor(5)).toEqual([0, 1, 2, 3, 4]);
   });
 
   it('builds the strip button label', () => {

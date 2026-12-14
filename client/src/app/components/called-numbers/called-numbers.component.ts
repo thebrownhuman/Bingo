@@ -1,11 +1,12 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output, ViewEncapsulation } from '@angular/core';
 import { CallRecord, PublicPartyState, PublicPlayer } from '../../core/models';
-import { BOARD_SIZE } from '../../core/game-rules';
+import { BOARD_SIZE, boardSizeOf } from '../../core/game-rules';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { botTag } from '../shared/bots';
 
+/** Numbers in a 5x5 game; a 6x6 room has 36 (the room passes its own total). */
 const TOTAL = BOARD_SIZE * BOARD_SIZE;
 
 /** "Lena", "Bot 1 (easy bot)", or "you" for your own id; falls back for a player who has left the room. */
@@ -129,7 +130,7 @@ export interface CallsDialogData {
   selector: 'app-calls-dialog',
   imports: [DialogShellComponent],
   template: `
-    <app-dialog-shell closable [heading]="count() + ' of ' + total + ' called'">
+    <app-dialog-shell closable [heading]="count() + ' of ' + total() + ' called'">
       In call order, oldest first.
       <div dialogExtra class="calls-dialog">
         @if (data.summary?.(); as rules) {<p class="sm muted js-calls-rules">{{ rules }}</p>}
@@ -156,7 +157,10 @@ export interface CallsDialogData {
 export class CallsDialogComponent {
   protected readonly data = inject<CallsDialogData>(DIALOG_DATA);
   private readonly ref = inject(DialogRef);
-  readonly total = TOTAL;
+  readonly total = computed(() => {
+    const size = boardSizeOf(this.data.state()?.settings);
+    return size * size;
+  });
   readonly calls = computed(() => this.data.state()?.calls ?? []);
   readonly count = computed(() => this.calls().length);
   private readonly players = computed(() => this.data.state()?.players ?? []);

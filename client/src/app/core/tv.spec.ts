@@ -41,4 +41,10 @@ describe('oneLineAway', () => {
     expect(oneLineAway(state('in_progress'), player(4, true))).toBeFalse();
     expect(oneLineAway(state('finished'), player(4))).toBeFalse();
   });
+
+  it('is five of six lines on a 6x6 board', () => {
+    const six = { status: 'in_progress', settings: { turnSeconds: 30, botSpeed: 'normal', boardSize: 6 } } as TvState;
+    expect(oneLineAway(six, player(5))).toBeTrue();
+    expect(oneLineAway(six, player(4))).toBeFalse();
+  });
 });

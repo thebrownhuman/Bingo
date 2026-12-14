@@ -42,7 +42,7 @@ describe('RoomSettingsComponent', () => {
     expect(pressed('.js-turn')).toEqual(['60 s']);
     expect(pressed('.js-bots')).toEqual(['Relaxed']);
     const groups = Array.from(el.querySelectorAll('[role="group"]'));
-    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Turn time', 'Bot speed', 'Hints', 'Series']);
+    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Board', 'Turn time', 'Bot speed', 'Hints', 'Series']);
     expect(buttons('.js-hints').map((b) => b.textContent!.trim())).toEqual(['Off', '3 per game', 'Unlimited']);
     expect(pressed('.js-hints')).toEqual(['Off']);
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
@@ -101,6 +101,46 @@ describe('RoomSettingsComponent', () => {
     expect(el.querySelector('.js-turn-ro')!.textContent).toBe('90 seconds');
     expect(el.querySelector('.js-bots-ro')!.textContent).toBe('Fast');
     expect(el.textContent).toContain('Set by the host');
+  });
+
+  describe('board size', () => {
+    it('offers 5×5 and 6×6, 5×5 pressed when the room has no size set', () => {
+      render({ turnSeconds: 30, botSpeed: 'normal' }, true);
+      expect(buttons('.js-board').map((b) => b.textContent!.trim())).toEqual(['5×5', '6×6']);
+      expect(buttons('.js-board').map((b) => b.getAttribute('aria-label'))).toEqual(['5 by 5', '6 by 6']);
+      expect(pressed('.js-board')).toEqual(['5×5']);
+      expect(el.querySelector('.js-board-note')!.textContent).toContain('Numbers 1 to 25, 5 lines to win.');
+    });
+
+    it('shows 6×6 pressed with its rules, and sends the pick', () => {
+      render({ turnSeconds: 30, botSpeed: 'normal', boardSize: 6 }, true);
+      expect(pressed('.js-board')).toEqual(['6×6']);
+      expect(el.querySelector('.js-board-note')!.textContent).toContain('Numbers 1 to 36, 6 lines to win.');
+      buttons('.js-board')[1].click();
+      expect(socket.emitWithAck).not.toHaveBeenCalled();
+      buttons('.js-board')[0].click();
+      expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', boardSize: 5 });
+    });
+
+    it('tells everyone else the board and the lines to win', () => {
+      render({ turnSeconds: 30, botSpeed: 'normal', boardSize: 6 }, false);
+      expect(el.querySelector('.js-board-ro')!.textContent!.trim()).toBe('6×6 · 6 lines to win');
+      render({ turnSeconds: 30, botSpeed: 'normal' }, false);
+      expect(el.querySelector('.js-board-ro')!.textContent!.trim()).toBe('5×5 · 5 lines to win');
+    });
+
+    it('is left out of a daily challenge, which is always 5×5', () => {
+      for (const canEdit of [true, false]) {
+        fixture = TestBed.createComponent(RoomSettingsComponent);
+        fixture.componentRef.setInput('roomCode', 'ABCD');
+        fixture.componentRef.setInput('settings', { turnSeconds: 30, botSpeed: 'normal' });
+        fixture.componentRef.setInput('canEdit', canEdit);
+        fixture.componentRef.setInput('showBoard', false);
+        fixture.detectChanges();
+        el = fixture.nativeElement;
+        expect(el.querySelectorAll('.js-board, .js-board-ro').length).withContext(`canEdit ${canEdit}`).toBe(0);
+      }
+    });
   });
 
   it('gives each card its own ids so two on one page stay labelled', () => {
@@ -178,5 +218,7 @@ describe('room settings helpers', () => {
   it('sums them up in one line', () => {
     expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'normal' }, false)).toBe('30 s turns');
     expect(roomSettingsSummary({ turnSeconds: 90, botSpeed: 'relaxed' }, true)).toBe('90 s turns · Relaxed bots');
+    expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'normal', boardSize: 5 }, false)).toBe('30 s turns');
+    expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'fast', boardSize: 6 }, true)).toBe('6×6 · 6 lines to win · 30 s turns · Fast bots');
   });
 });

@@ -170,6 +170,35 @@ describe('GameRoomComponent', () => {
 
   const text = (sel: string) => el.querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 
+  describe('6x6 board', () => {
+    const SIX = Array.from({ length: 36 }, (_, i) => i + 1);
+    const settings = { turnSeconds: 30 as const, botSpeed: 'normal' as const, boardSize: 6 as const };
+
+    it('deals a 36-number board to arrange', () => {
+      render(state({ settings, yourLayout: Array(36).fill(null), players: [p({ userId: 'maya', displayName: 'Maya' }), p({ userId: 'me', displayName: 'Ben', ready: false })] }));
+      expect(el.querySelectorAll('.board--setup .cell').length).toBe(36);
+      expect(el.querySelector('.board--setup')!.classList).toContain('board--6');
+    });
+
+    it('shows the ready board as a 6-wide mini board', () => {
+      render(state({ settings, yourLayout: SIX }));
+      expect(el.querySelector('.mini')!.classList).toContain('mini--6');
+      expect(el.querySelectorAll('.mini i').length).toBe(36);
+    });
+
+    it('plays on six rows of six, with B-I-N-G-O-! and lines out of six', () => {
+      render(playing({ settings, yourLayout: SIX, calledNumbers: [1, 2, 3, 4, 5, 6], calls: calls([1, 2, 3, 4, 5, 6]) }));
+      const board = el.querySelector('.board[role="grid"]')!;
+      expect(board.classList).toContain('board--6');
+      expect(board.querySelectorAll('[role="row"]').length).toBe(6);
+      expect(board.querySelectorAll('.cell').length).toBe(36);
+      expect(board.querySelector('.strikes')!.getAttribute('viewBox')).toBe('0 0 6 6');
+      expect(board.querySelectorAll('.strikes line').length).toBe(1);
+      expect([...el.querySelectorAll('.board-head .letter')].map((l) => l.textContent).join('')).toBe('BINGO!');
+      expect(text('.board-head__lines')).toBe('0 of 6 lines');
+    });
+  });
+
   describe('setup', () => {
     it('joins the room when it has no state for it yet', () => {
       render(null);

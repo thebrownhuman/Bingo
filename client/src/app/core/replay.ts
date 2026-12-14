@@ -1,4 +1,4 @@
-import { BoardLine, LINES_TO_WIN, allLines, completedLines } from './game-rules';
+import { BoardLine, allLines, boardSizeOfLayout, completedLines, linesToWinFor } from './game-rules';
 import { CallRecord, YourReplay } from './models';
 
 /**
@@ -12,7 +12,15 @@ import { CallRecord, YourReplay } from './models';
  * that board can show five lines before the call that ended the game. Nothing
  * here claims five lines before that call: frames show four until then, and
  * the coach skips what the game's end would contradict.
+ *
+ * "Five lines" is the 5x5 rule; on a 6x6 board (36 cells) every rule here
+ * reads six instead: the size comes from the board's cell count.
  */
+
+/** Lines that win on this board: 5 on 5x5, 6 on 6x6. */
+function toWinOf(layout: readonly unknown[]): number {
+  return linesToWinFor(boardSizeOfLayout(layout));
+}
 
 /** One frame of the replay: the board once `callsMade` calls were made. */
 export interface ReplayStep {
@@ -47,10 +55,11 @@ export function replaySteps(replay: YourReplay, calls: readonly CallRecord[], wo
   const steps: ReplayStep[] = [];
   const start = replayStart(replay, calls);
   const layout = [...replay.initialLayout];
+  const toWin = toWinOf(layout);
   let previous: BoardLine[] = [];
   for (let k = start; k <= calls.length; k++) {
     const called = calls.slice(0, k).map((c) => c.number);
-    const cap = won && k === calls.length ? Infinity : LINES_TO_WIN - 1;
+    const cap = won && k === calls.length ? Infinity : toWin - 1;
     const lines = shownLines(completedLines(layout, called), previous, cap);
     const before = new Set(previous.map(lineKey));
     steps.push({
@@ -60,7 +69,7 @@ export function replaySteps(replay: YourReplay, calls: readonly CallRecord[], wo
       called,
       lines,
       newLines: k > start ? lines.filter((l) => !before.has(lineKey(l))) : [],
-      lineCount: Math.min(lines.length, LINES_TO_WIN),
+      lineCount: Math.min(lines.length, toWin),
     });
     previous = lines;
   }
@@ -113,11 +122,12 @@ export function missedLines(input: CoachInput): MissedLine[] {
   const missed: MissedLine[] = [];
   const start = replayStart(input.replay, input.calls);
   const layout = input.replay.initialLayout;
+  const toWin = toWinOf(layout);
   input.calls.forEach((call, i) => {
     if (call.byUserId !== input.meId || i < start) return;
     const before = input.calls.slice(0, i).map((c) => c.number);
     const base = lineCount(layout, before);
-    if (base >= LINES_TO_WIN) return;
+    if (base >= toWin) return;
     if (lineCount(layout, [...before, call.number]) > base) return;
     const calledSet = new Set(before);
     let best: { n: number; gain: number } | null = null;
@@ -154,7 +164,7 @@ export function shortfall(input: CoachInput): Shortfall | null {
   if (layout.some((n) => n === null)) return null;
   const called = input.calls.map((c) => c.number);
   const lines = lineCount(layout, called);
-  if (lines >= LINES_TO_WIN) return null;
+  if (lines >= toWinOf(layout)) return null;
   // Before the replay's start the board is unknown: lines already there count from it.
   const start = replayStart(input.replay, input.calls);
   let reachedOnCall = lines > 0 ? start : 0;
@@ -165,7 +175,7 @@ export function shortfall(input: CoachInput): Shortfall | null {
     }
   }
   const calledSet = new Set(called);
-  const open = allLines()
+  const open = allLines(boardSizeOfLayout(layout))
     .map((line) => line.cells.map((i) => layout[i] as number).filter((n) => !calledSet.has(n)).sort((a, b) => a - b))
     .filter((o) => o.length > 0);
   if (!open.length) return null;
@@ -179,20 +189,28 @@ export function shortfall(input: CoachInput): Shortfall | null {
   return { lines, reachedOnCall, needed, anyOf: anyOf && needed.length > 1, hadTurnAfter };
 }
 
-/** The 12 lines as cell sets, and every way to pick 5 of them (792), worked out once. */
-const LINE_CELLS = allLines().map((l) => l.cells);
-const FIVE_LINE_SETS: number[][] = (() => {
+/**
+ * Every way to pick the winning lines, as the cells they cover: 5 of the 12
+ * on 5x5 (792), 6 of the 14 on 6x6 (3003). Worked out once per size.
+ */
+const WIN_LINE_SETS = new Map<number, number[][]>();
+function winLineSets(size: 5 | 6): number[][] {
+  const cached = WIN_LINE_SETS.get(size);
+  if (cached) return cached;
+  const lineCells = allLines(size).map((l) => l.cells);
+  const toWin = linesToWinFor(size);
   const sets: number[][] = [];
   const pick = (start: number, chosen: number[]) => {
-    if (chosen.length === LINES_TO_WIN) {
-      sets.push([...new Set(chosen.flatMap((l) => LINE_CELLS[l]))]);
+    if (chosen.length === toWin) {
+      sets.push([...new Set(chosen.flatMap((l) => lineCells[l]))]);
       return;
     }
-    for (let l = start; l < LINE_CELLS.length; l++) pick(l + 1, [...chosen, l]);
+    for (let l = start; l < lineCells.length; l++) pick(l + 1, [...chosen, l]);
   };
   pick(0, []);
+  WIN_LINE_SETS.set(size, sets);
   return sets;
-})();
+}
 
 /**
  * The fewest calls this game could have taken you to five lines, had you
@@ -207,16 +225,17 @@ export function fastestFinish(input: CoachInput): number | null {
   // A replay that starts mid-game has no starting board to work from.
   if (replayStart(input.replay, input.calls) > 0) return null;
   const layout = input.replay.initialLayout;
-  if (layout.length !== 25 || layout.some((n) => n === null)) return null;
+  if ((layout.length !== 25 && layout.length !== 36) || layout.some((n) => n === null)) return null;
   const beforeLast = input.calls.slice(0, -1).map((c) => c.number);
-  if (input.calls.length && lineCount(layout, beforeLast) >= LINES_TO_WIN) return null;
+  if (input.calls.length && lineCount(layout, beforeLast) >= toWinOf(layout)) return null;
+  const winSets = winLineSets(boardSizeOfLayout(layout));
   const theirs = new Set<number>();
   let myTurns = 0;
   for (let k = 1; k <= input.calls.length; k++) {
     const call = input.calls[k - 1];
     if (call.byUserId === input.meId) myTurns++;
     else theirs.add(call.number);
-    for (const cells of FIVE_LINE_SETS) {
+    for (const cells of winSets) {
       let need = 0;
       for (const c of cells) if (!theirs.has(layout[c] as number)) need++;
       if (need <= myTurns) return k;
@@ -233,10 +252,10 @@ export function fastestFinish(input: CoachInput): number | null {
 function finishedOnCall(input: CoachInput): number | null {
   if (!input.iWon || !input.calls.length) return null;
   const called = input.calls.map((c) => c.number);
-  return lineCount(input.replay.initialLayout, called) >= LINES_TO_WIN ? input.calls.length : null;
+  return lineCount(input.replay.initialLayout, called) >= toWinOf(input.replay.initialLayout) ? input.calls.length : null;
 }
 
-const LINE_WORDS = ['no lines', 'a line', 'two lines', 'three lines', 'four lines', 'five lines'];
+const LINE_WORDS = ['no lines', 'a line', 'two lines', 'three lines', 'four lines', 'five lines', 'six lines'];
 
 /** "17", "9 and 17", "4, 9 and 17" (or "or") */
 function listNumbers(ns: number[], word: 'and' | 'or' = 'and'): string {
@@ -284,7 +303,7 @@ export function coachTips(input: CoachInput): string[] {
     if (short.lines === 0) {
       tips.push(`You finished without a line. Your nearest line needed ${numbers}.`);
     } else {
-      const next = short.lines === LINES_TO_WIN - 1 ? 'Your last line' : 'Your next line';
+      const next = short.lines === toWinOf(input.replay.initialLayout) - 1 ? 'Your last line' : 'Your next line';
       const had = short.lines === 1 ? '1 line' : `${short.lines} lines`;
       tips.push(`You had ${had} after call ${short.reachedOnCall}. ${next} needed ${numbers}${never}.`);
     }
