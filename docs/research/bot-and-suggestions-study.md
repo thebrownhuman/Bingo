@@ -480,7 +480,7 @@ Implementation plan, in order:
 
 Run times on this machine (24-26 threads): baseline 132 s, ceiling 681 s,
 layout 115 s, budget 98 s, god6 77 s, god5 1202 s, ref-x20 282 s. In total
-about 287,000 games were simulated:
+about 265,000 games were simulated:
 
 | experiment | games |
 |---|---:|
