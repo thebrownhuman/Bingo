@@ -1,4 +1,7 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { I18nService } from '../i18n/i18n.service';
+import { hindiNumber } from '../i18n/hindi-numbers';
+import { Lang } from '../i18n/types';
 import { BROWSER_WINDOW, readStored, writeStored } from './browser-window';
 
 const VOICE_KEY = 'bingo-party-voice';
@@ -25,11 +28,15 @@ const GESTURES = ['touchend', 'click', 'keydown'] as const;
  *   gesture, so the first tap anywhere speaks a silent utterance. This is
  *   armed even while Voice is off, so turning it on mid-game still works.
  * - Prefers an English voice at a natural rate.
+ * - In Hindi it speaks the number as Hindi words ("सत्रह") with a `hi-IN`
+ *   voice. A device with no Hindi voice keeps speaking English digits, and
+ *   `hindiMissing` lets the room menu say so once.
  */
 @Injectable({ providedIn: 'root' })
 export class VoiceService {
   private readonly browser = inject(BROWSER_WINDOW);
   private readonly speech: Speech | null = speechOf(this.browser);
+  private readonly i18n = inject(I18nService);
 
   /** Whether this browser can speak at all. */
   readonly supported = this.speech !== null;
@@ -38,10 +45,21 @@ export class VoiceService {
   /** The player's choice (off until they turn it on). */
   readonly enabled = this._enabled.asReadonly();
 
-  private voice: SpeechSynthesisVoice | null = null;
+  private readonly voices: Partial<Record<Lang, SpeechSynthesisVoice>> = {};
+  private readonly hindiVoices = signal(0);
+  /** Hindi is on but this device has no Hindi voice: calls are spoken in English. */
+  readonly hindiMissing = computed(() => this.supported && this.i18n.lang() === 'hi' && this.hindiVoices() === 0);
 
   constructor() {
-    if (this.supported) this.unlockOnFirstGesture();
+    if (!this.supported) return;
+    this.unlockOnFirstGesture();
+    this.countHindiVoices();
+    try {
+      // Chrome lists its voices late.
+      this.speech?.synth.addEventListener?.('voiceschanged', () => this.countHindiVoices());
+    } catch {
+      /* no event support: the count taken above stands */
+    }
   }
 
   toggle(): void {
@@ -59,8 +77,9 @@ export class VoiceService {
     if (!this.speech || !this._enabled()) return;
     try {
       this.speech.synth.cancel();
-      const utterance = new this.speech.Utterance(String(n));
-      const voice = this.pickVoice();
+      const hindi = this.i18n.lang() === 'hi' ? this.pickVoice('hi') : null;
+      const voice = hindi ?? this.pickVoice('en');
+      const utterance = new this.speech.Utterance(hindi ? hindiNumber(n) : String(n));
       if (voice) utterance.voice = voice;
       utterance.lang = voice?.lang ?? 'en-US';
       utterance.rate = 1;
@@ -81,20 +100,28 @@ export class VoiceService {
   }
 
   /**
-   * An English voice, the browser's default one if that is English, else a
-   * local (offline) one, else any. Voices can load late (Chrome), so this
-   * looks again until it finds one.
+   * A voice for this language: the browser's default one if it speaks it, else
+   * a local (offline) one, else any. Voices can load late (Chrome), so a
+   * missing voice is looked for again on the next call.
    */
-  private pickVoice(): SpeechSynthesisVoice | null {
-    if (this.voice) return this.voice;
-    const english = (this.speech?.synth.getVoices() ?? []).filter((v) => /^en([-_]|$)/i.test(v.lang));
-    this.voice =
-      english.find((v) => v.default) ??
-      english.find((v) => v.localService && /^en[-_]US$/i.test(v.lang)) ??
-      english.find((v) => v.localService) ??
-      english[0] ??
-      null;
-    return this.voice;
+  private pickVoice(lang: Lang): SpeechSynthesisVoice | null {
+    const known = this.voices[lang];
+    if (known) return known;
+    const all = this.speech?.synth.getVoices() ?? [];
+    const own = all.filter((v) => (lang === 'hi' ? /^hi([-_]|$)/i : /^en([-_]|$)/i).test(v.lang));
+    const home = lang === 'hi' ? /^hi[-_]IN$/i : /^en[-_]US$/i;
+    const found =
+      own.find((v) => v.default) ?? own.find((v) => v.localService && home.test(v.lang)) ?? own.find((v) => v.localService) ?? own[0];
+    if (found) this.voices[lang] = found;
+    return found ?? null;
+  }
+
+  private countHindiVoices(): void {
+    try {
+      this.hindiVoices.set((this.speech?.synth.getVoices() ?? []).filter((v) => /^hi([-_]|$)/i.test(v.lang)).length);
+    } catch {
+      /* speech blocked: no Hindi voice to count */
+    }
   }
 
   /** Speaks one silent utterance inside the first tap/click/key, which unlocks speech on iPhone. */

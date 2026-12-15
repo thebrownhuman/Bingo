@@ -93,4 +93,38 @@ describe('VoiceService', () => {
       svc.stop();
     }).not.toThrow();
   });
+
+  describe('in Hindi', () => {
+    const HINDI = { 'bingo-party-voice': '1', 'bingo-party-lang': 'hi' };
+    const hi = { name: 'Lekha', lang: 'hi-IN', default: false, localService: true };
+    const en = { name: 'Samantha', lang: 'en-US', default: true, localService: true };
+
+    it('speaks the number as Hindi words with a hi-IN voice', () => {
+      const { svc, browser } = setup({ speech: { voices: [en, hi] }, storage: HINDI });
+      svc.sayNumber(17);
+      expect(browser.speech!.log).toEqual(['cancel', 'speak:सत्रह']);
+      expect(browser.speech!.spoken[0].voice).toBe(hi as SpeechSynthesisVoice);
+      expect(browser.speech!.spoken[0].lang).toBe('hi-IN');
+      expect(svc.hindiMissing()).toBeFalse();
+    });
+
+    it('falls back to English digits when the device has no Hindi voice, and says so', () => {
+      const { svc, browser } = setup({ speech: { voices: [en] }, storage: HINDI });
+      svc.sayNumber(17);
+      expect(browser.speech!.log).toEqual(['cancel', 'speak:17']);
+      expect(browser.speech!.spoken[0].lang).toBe('en-US');
+      expect(svc.hindiMissing()).toBeTrue();
+    });
+
+    it('stays quiet when voice is off', () => {
+      const { svc, browser } = setup({ speech: { voices: [hi] }, storage: { 'bingo-party-lang': 'hi' } });
+      svc.sayNumber(17);
+      expect(browser.speech!.log).toEqual([]);
+    });
+
+    it('never reports a missing Hindi voice in English', () => {
+      const { svc } = setup({ speech: { voices: [en] }, storage: VOICE_ON });
+      expect(svc.hindiMissing()).toBeFalse();
+    });
+  });
 });

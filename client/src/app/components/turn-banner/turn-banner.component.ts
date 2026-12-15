@@ -1,9 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, input, ViewEncapsulation } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, ViewEncapsulation } from '@angular/core';
 import { PublicPlayer } from '../../core/models';
 import { presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { botTag } from '../shared/bots';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
 
 /** Under this many seconds your own turn turns red and the timer pulses (DESIGN 6). */
 export const HURRY_SECONDS = 6;
@@ -20,10 +22,10 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
  */
 @Component({
   selector: 'app-turn-banner',
-  imports: [AvatarComponent, IconComponent],
+  imports: [TPipe, AvatarComponent, IconComponent],
   host: { style: 'display:contents' },
   template: `
-    <section class="turn turn--{{ cssKind() }}" [class.turn--speed]="speed()" [class.turn--last]="lastSeconds()" aria-label="Turn">
+    <section class="turn turn--{{ cssKind() }}" [class.turn--speed]="speed()" [class.turn--last]="lastSeconds()" [attr.aria-label]="'turn.label' | t">
       @if (showAvatar() && player(); as p) {
         <app-avatar [name]="p.displayName" [seat]="seat()" [avatar]="p.avatar" [away]="kind() === 'auto'" [badges]="avatarBadges()" />
       }
@@ -40,7 +42,7 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
         }
         @default {
           @if (seconds() !== null) {
-            <div class="timer" [style.--p]="fraction()" role="timer" [attr.aria-label]="seconds() + ' seconds left'">
+            <div class="timer" [style.--p]="fraction()" role="timer" [attr.aria-label]="'turn.secLeft' | t: { n: seconds() }">
               <span aria-hidden="true">{{ seconds() }}</span>
             </div>
           }
@@ -90,6 +92,7 @@ export type TurnKind = 'you' | 'hurry' | 'pending' | 'them' | 'drop' | 'auto' | 
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TurnBannerComponent {
+  private readonly i18n = inject(I18nService);
   readonly isMyTurn = input(false);
   /** The player whose turn it is (null before the first turn, or when paused). */
   readonly player = input<PublicPlayer | null>(null);
@@ -155,61 +158,65 @@ export class TurnBannerComponent {
     return k === 'auto' ? ['away'] : k === 'drop' ? ['recon'] : [];
   });
 
-  private readonly name = computed(() => this.player()?.displayName ?? 'Someone');
+  private readonly name = computed(() => this.player()?.displayName ?? this.i18n.t('turn.someone'));
 
   readonly heading = computed(() => {
+    const t = (key: Parameters<I18nService['t']>[0], params?: Parameters<I18nService['t']>[1]) => this.i18n.t(key, params);
     switch (this.kind()) {
       case 'paused':
-        return 'Game paused';
+        return t('turn.paused');
       case 'pending':
-        return `Calling ${this.pendingNumber()}…`;
+        return t('turn.calling', { n: this.pendingNumber() });
       case 'you':
       case 'hurry':
-        return 'Your turn';
+        return t('turn.your');
       case 'auto':
-        return `${this.name()} is away`;
+        return t('turn.away', { name: this.name() });
       default:
-        return this.player() ? `${this.name()}'s turn` : 'Waiting…';
+        return this.player() ? t('turn.theirs', { name: this.name() }) : t('turn.waiting');
     }
   });
 
   readonly sub = computed(() => {
+    const t = (key: Parameters<I18nService['t']>[0], params?: Parameters<I18nService['t']>[1]) => this.i18n.t(key, params);
     switch (this.kind()) {
       case 'paused':
-        return 'No players are online. It picks up when one comes back.';
+        return t('turn.pausedSub');
       case 'pending':
-        return 'Sending it to the table.';
+        return t('turn.pendingSub');
       case 'hurry':
-        return `${this.seconds()} ${this.seconds() === 1 ? 'second' : 'seconds'}, then we pick one for you.`;
+        return this.i18n.tn('turn.hurry', this.seconds() ?? 0);
       case 'you':
-        return 'Tap an open number to call it.';
+        return t('turn.you');
       case 'auto':
-        return 'Calling a number for them…';
+        return t('turn.autoSub');
       case 'drop':
-        return `${this.name()} lost connection. Their ${this.totalSeconds()} s still count.`;
+        return t('turn.drop', { name: this.name(), n: this.totalSeconds() });
       default: {
-        if (this.offline()) return "You'll see their call once you're back.";
-        const bot = botTag(this.player());
-        return bot ? `${bot}. Wait for its call.` : 'Wait for their call.';
+        if (this.offline()) return t('turn.offline');
+        const bot = botTag(this.player(), this.i18n.lang());
+        return bot ? t('turn.botWait', { bot }) : t('turn.wait');
       }
     }
   });
 
   /** Changes only when the turn (or its kind) changes, never every second. */
   readonly announcement = computed(() => {
+    const t = (key: Parameters<I18nService['t']>[0], params?: Parameters<I18nService['t']>[1]) => this.i18n.t(key, params);
     switch (this.kind()) {
       case 'paused':
-        return 'Game paused. No players are online.';
+        return t('turn.aPaused');
       case 'you':
       case 'hurry':
-        return 'Your turn. Tap a number.';
+        return t('turn.aYou');
       case 'pending':
         return '';
       case 'auto':
-        return `${this.name()} is away. Calling a number for them.`;
+        return t('turn.aAway', { name: this.name() });
       default: {
-        const bot = botTag(this.player());
-        return this.player() ? `${this.name()}'s turn${bot ? ` (${bot.toLowerCase()})` : ''}.` : '';
+        const bot = botTag(this.player(), this.i18n.lang());
+        if (!this.player()) return '';
+        return bot ? t('turn.aTheirsBot', { name: this.name(), bot: bot.toLowerCase() }) : t('turn.aTheirs', { name: this.name() });
       }
     }
   });

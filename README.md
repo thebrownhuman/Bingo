@@ -247,6 +247,14 @@ versions with a toast instead of reloading mid-game. Sounds, Voice and Vibration
 in the room menu; Voice starts off. Installing needs
 HTTPS (or `localhost`). Details, limits and how it is built: [docs/PHONE-APP.md](docs/PHONE-APP.md).
 
+## Languages
+
+The app is in **English** and **हिन्दी**. Switch on the login page, in the lobby or in the room
+menu; the choice is kept on the device and sets `<html lang>`. With Hindi on, called numbers are
+spoken with a `hi-IN` voice and Hindi number words when the device has one (otherwise English,
+with a note in the room menu). Texts the server sends stay English and the app translates the
+ones it knows. How it works and how to add a string: [docs/i18n.md](docs/i18n.md).
+
 ## Local development
 
 **Backend** (Node 22+):
@@ -333,10 +341,12 @@ lobby runs. Each page is audited 3 times with phone emulation, and
 `lighthouserc.json` asserts on the median:
 
 - performance ≥ 0.8, accessibility and best practices = 1, LCP ≤ 2.5 s, CLS ≤ 0.1;
-- transfer budgets: login script ≤ 540 kB and total ≤ 655 kB, lobby script ≤
-  570 kB and total ≤ 700 kB. nginx serves the files uncompressed, so these are raw
-  sizes, about 5% above today's. If a change really needs more, raise the budget
-  in the same PR so the growth shows up in review.
+- transfer budgets: login script ≤ 900 kB and total ≤ 1030 kB, lobby script ≤
+  950 kB and total ≤ 1100 kB. nginx serves the files uncompressed, so these are raw
+  sizes, about 5% above today's. The Hindi catalogue (English and Hindi side by
+  side, about 1,500 messages) added roughly 300 kB raw to the initial bundle; Cloudflare
+  compresses it to about a fifth of that. Loading Hindi lazily would win most of it back.
+  If a change really needs more, raise the budget in the same PR so the growth shows up in review.
 
 The HTML and JSON reports are uploaded as the run's `lighthouse-reports`
 artifact; nothing is sent to a public report server. To run it locally (needs

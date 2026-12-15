@@ -7,15 +7,21 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['minute', 60],
 ];
 
-const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+import { Lang } from '../../i18n/types';
+import { translate } from '../../i18n/translate';
+
+const formats: Record<Lang, Intl.RelativeTimeFormat> = {
+  en: new Intl.RelativeTimeFormat('en', { numeric: 'auto' }),
+  hi: new Intl.RelativeTimeFormat('hi', { numeric: 'auto' }),
+};
 
 /** "just now", "5 minutes ago", "yesterday", "last week", "3 months ago". */
-export function timeAgo(iso: string, now = Date.now()): string {
+export function timeAgo(iso: string, now = Date.now(), lang: Lang = 'en'): string {
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return '';
   const seconds = Math.round((then - now) / 1000);
   for (const [unit, size] of UNITS) {
-    if (Math.abs(seconds) >= size) return format.format(Math.round(seconds / size), unit);
+    if (Math.abs(seconds) >= size) return formats[lang].format(Math.round(seconds / size), unit);
   }
-  return 'just now';
+  return translate(lang, 'common.justNow');
 }

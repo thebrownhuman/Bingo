@@ -1,5 +1,7 @@
 import { BoardLine, allLines, boardSizeOfLayout, completedLines, linesToWinFor } from './game-rules';
 import { CallRecord, YourReplay } from './models';
+import { listWithIn, translate, translatePlural } from '../i18n/translate';
+import { Lang } from '../i18n/types';
 
 /**
  * "How it ended": a step-by-step replay of your own board through the calls,
@@ -98,6 +100,8 @@ export interface CoachInput {
   meId: string;
   /** You are one of the winners. */
   iWon: boolean;
+  /** Language of the tips; English when missing. */
+  lang?: Lang;
 }
 
 /** A call of yours that finished no line while another number would have. */
@@ -255,12 +259,11 @@ function finishedOnCall(input: CoachInput): number | null {
   return lineCount(input.replay.initialLayout, called) >= toWinOf(input.replay.initialLayout) ? input.calls.length : null;
 }
 
-const LINE_WORDS = ['no lines', 'a line', 'two lines', 'three lines', 'four lines', 'five lines', 'six lines'];
+const LINE_WORD_KEYS = ['coach.w0', 'coach.w1', 'coach.w2', 'coach.w3', 'coach.w4', 'coach.w5', 'coach.w6'] as const;
 
 /** "17", "9 and 17", "4, 9 and 17" (or "or") */
-function listNumbers(ns: number[], word: 'and' | 'or' = 'and'): string {
-  if (ns.length <= 1) return String(ns[0] ?? '');
-  return `${ns.slice(0, -1).join(', ')} ${word} ${ns[ns.length - 1]}`;
+function listNumbers(lang: Lang, ns: number[], word: 'and' | 'or' = 'and'): string {
+  return listWithIn(lang, ns.map(String), word);
 }
 
 /**
@@ -270,6 +273,8 @@ function listNumbers(ns: number[], word: 'and' | 'or' = 'and'): string {
  */
 export function coachTips(input: CoachInput): string[] {
   const tips: string[] = [];
+  const lang = input.lang ?? 'en';
+  const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate(lang, key, params);
   const missed = missedLines(input);
   const fastest = fastestFinish(input);
   const finished = finishedOnCall(input);
@@ -277,42 +282,40 @@ export function coachTips(input: CoachInput): string[] {
   if (input.iWon && missed.length === 0) {
     tips.push(
       fastest !== null && finished !== null && fastest >= finished
-        ? 'Nice game: no wasted calls, and you finished as fast as your board allowed.'
-        : 'Nice game: none of your calls missed a line you could have finished.',
+        ? t('coach.nice1')
+        : t('coach.nice2'),
     );
   }
 
   if (missed.length) {
     // The miss that cost the most; the earliest of those.
     const worst = missed.reduce((a, b) => (b.lines > a.lines ? b : a));
-    const what = worst.lines > 1 ? `${LINE_WORDS[worst.lines]}` : 'a line';
-    tips.push(
-      worst.auto
-        ? `On call ${worst.callNo} your time ran out and ${worst.called} was called for you. ${worst.better} would have completed ${what}.`
-        : `On call ${worst.callNo} you called ${worst.called}. ${worst.better} would have completed ${what}.`,
-    );
+    const what = t(LINE_WORD_KEYS[Math.min(worst.lines, 6)] ?? 'coach.w1');
+    const params = { call: worst.callNo, called: worst.called, better: worst.better, what };
+    tips.push(t(worst.auto ? 'coach.missAuto' : 'coach.miss', params));
   }
 
   const short = shortfall(input);
   if (short) {
-    const numbers = short.anyOf ? `one of ${listNumbers(short.needed, 'or')}` : listNumbers(short.needed);
+    const numbers = short.anyOf ? t('coach.oneOf', { list: listNumbers(lang, short.needed, 'or') }) : listNumbers(lang, short.needed);
     // Only a line one number short gets "never called": a longer one simply wasn't reached.
     let never = '';
-    if (short.anyOf) never = short.hadTurnAfter ? ', none of which you called' : ', none of which was called';
-    else if (short.needed.length === 1) never = short.hadTurnAfter ? ', which you never called' : ', which was never called';
+    if (short.anyOf) never = t(short.hadTurnAfter ? 'coach.noneYou' : 'coach.none');
+    else if (short.needed.length === 1) never = t(short.hadTurnAfter ? 'coach.neverYou' : 'coach.never');
     if (short.lines === 0) {
-      tips.push(`You finished without a line. Your nearest line needed ${numbers}.`);
+      tips.push(t('coach.noLine', { numbers }));
     } else {
-      const next = short.lines === toWinOf(input.replay.initialLayout) - 1 ? 'Your last line' : 'Your next line';
-      const had = short.lines === 1 ? '1 line' : `${short.lines} lines`;
-      tips.push(`You had ${had} after call ${short.reachedOnCall}. ${next} needed ${numbers}${never}.`);
+      const last = short.lines === toWinOf(input.replay.initialLayout) - 1;
+      tips.push(
+        translatePlural(lang, last ? 'coach.hadLast' : 'coach.hadNext', short.lines, { call: short.reachedOnCall, numbers, never }),
+      );
     }
   }
 
   const took = finished ?? input.calls.length;
   if (fastest !== null && fastest < took) {
-    const yours = finished !== null ? ` You took ${finished}.` : '';
-    tips.push(`Fastest you could have finished: ${fastest} calls, with everyone else's calls the same.${yours}`);
+    const yours = finished !== null ? ` ${t('coach.took', { n: finished })}` : '';
+    tips.push(t('coach.fastest', { n: fastest, yours }));
   }
 
   return tips.slice(0, 3);

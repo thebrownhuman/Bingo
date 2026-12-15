@@ -9,6 +9,8 @@ import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
 import { scanFor } from '../qr-scanner/open-qr-scanner';
 import { TvHostService } from './tv-host.service';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe, TnPipe } from '../../i18n/t.pipe';
 
 export interface TvPairData {
   roomCode: string;
@@ -20,7 +22,7 @@ export interface TvPairData {
  */
 @Component({
   selector: 'app-tv-pair-dialog',
-  imports: [DialogShellComponent, FieldComponent, FieldInputDirective, FormsModule, IconComponent],
+  imports: [TPipe, TnPipe, DialogShellComponent, FieldComponent, FieldInputDirective, FormsModule, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     .tvp{display:flex;flex-direction:column;gap:var(--s-3)}
@@ -29,23 +31,23 @@ export interface TvPairData {
     .tvp__row{display:flex;gap:var(--s-2);align-items:flex-end}.tvp__row app-field{flex:1}
   `,
   template: `
-    <app-dialog-shell closable heading="Show on TV" icon="devices">
-      On the TV or big screen, open <span class="tvp__url">{{ tvUrl }}</span> — then scan its code here.
+    <app-dialog-shell closable [heading]="'tvp.title' | t" icon="devices">
+      {{ 'tvp.openBefore' | t }} <span class="tvp__url">{{ tvUrl }}</span> {{ 'tvp.openAfter' | t }}
       <div dialogExtra class="tvp">
         @if (screens() > 0) {
-          <p class="tvp__on js-tv-on" role="status">📺 Showing on {{ screens() }} {{ screens() === 1 ? 'TV' : 'TVs' }}</p>
+          <p class="tvp__on js-tv-on" role="status">📺 {{ 'tvp.showing' | tn: screens() }}</p>
         }
-        <button type="button" class="btn btn--primary js-tv-scan" (click)="scan()" [disabled]="busy()"><svg icon="qr"></svg>Scan the TV's code</button>
+        <button type="button" class="btn btn--primary js-tv-scan" (click)="scan()" [disabled]="busy()"><svg icon="qr"></svg>{{ 'tvp.scan' | t }}</button>
         <form class="tvp__row" (ngSubmit)="pairTyped()">
-          <app-field label="Or type the code on the TV" [error]="error()">
+          <app-field [label]="'tvp.typeCode' | t" [error]="error()">
             <input #codeInput fieldInput class="js-tv-code-input" name="tvCode" maxlength="9" autocapitalize="characters" autocomplete="off"
                    spellcheck="false" [(ngModel)]="typed" />
           </app-field>
-          <button type="submit" class="btn js-tv-pair" [disabled]="busy()">Pair</button>
+          <button type="submit" class="btn js-tv-pair" [disabled]="busy()">{{ 'tvp.pair' | t }}</button>
         </form>
       </div>
       @if (screens() > 0) {
-        <button dialogAction type="button" class="btn btn--danger js-tv-stop" (click)="stop()" [disabled]="busy()">Stop showing on TV</button>
+        <button dialogAction type="button" class="btn btn--danger js-tv-stop" (click)="stop()" [disabled]="busy()">{{ 'tvp.stop' | t }}</button>
       }
     </app-dialog-shell>
   `,
@@ -56,6 +58,7 @@ export class TvPairDialogComponent {
   private readonly host = inject(TvHostService);
   private readonly dialogs = inject(AppDialog);
   private readonly toasts = inject(ToastService);
+  private readonly i18n = inject(I18nService);
   private readonly codeInput = viewChild<ElementRef<HTMLInputElement>>('codeInput');
 
   private readonly doc = inject(DOCUMENT);
@@ -71,13 +74,13 @@ export class TvPairDialogComponent {
 
   protected async scan(): Promise<void> {
     const outcome = await scanFor(this.dialogs, {
-      heading: 'Scan the TV',
-      intro: 'Scan the QR code on the TV to show this room there.',
-      prompt: 'Point your camera at the QR code on the TV.',
+      heading: this.i18n.t('tvp.scanTitle'),
+      intro: this.i18n.t('tvp.scanIntro'),
+      prompt: this.i18n.t('tvp.scanPrompt'),
       accept: (value) => parseTvScan(value, this.doc.baseURI) !== null,
-      rejected: "That's not a Bingo TV code. Point at the QR code on the TV.",
-      insteadLabel: 'Type the code instead',
-      instead: 'type the TV code instead',
+      rejected: this.i18n.t('tvp.rejected'),
+      insteadLabel: this.i18n.t('qr.typeInstead'),
+      instead: this.i18n.t('tvp.insteadTv'),
     });
     const code = typeof outcome === 'object' ? parseTvScan(outcome.scanned, this.doc.baseURI) : null;
     if (code) await this.pair(code);
@@ -87,7 +90,7 @@ export class TvPairDialogComponent {
   protected async pairTyped(): Promise<void> {
     const code = normalizeTvCode(this.typed);
     if (!code) {
-      this.error.set('Type the 8 letters and numbers shown on the TV.');
+      this.error.set(this.i18n.t('tvp.typeHint'));
       return;
     }
     await this.pair(code);
@@ -98,9 +101,9 @@ export class TvPairDialogComponent {
     const ack = await this.host.unpair(this.data.roomCode);
     this.busy.set(false);
     if (ack.ok) {
-      this.toasts.info('Stopped showing on TV', { icon: 'devices' });
+      this.toasts.info(this.i18n.t('tvp.stopped'), { icon: 'devices' });
       this.ref.close();
-    } else this.error.set(ack.error ?? "Couldn't stop showing on TV.");
+    } else this.error.set(this.i18n.tr(ack.error ?? "Couldn't stop showing on TV."));
   }
 
   private async pair(code: string): Promise<void> {
@@ -109,9 +112,9 @@ export class TvPairDialogComponent {
     const ack = await this.host.pair(this.data.roomCode, code);
     this.busy.set(false);
     if (ack.ok) {
-      this.toasts.success('Showing on TV', { icon: 'devices' });
+      this.toasts.success(this.i18n.t('tvp.shown'), { icon: 'devices' });
       this.ref.close();
-    } else this.error.set(ack.error ?? "That TV code didn't work.");
+    } else this.error.set(this.i18n.tr(ack.error ?? "That TV code didn't work."));
   }
 }
 

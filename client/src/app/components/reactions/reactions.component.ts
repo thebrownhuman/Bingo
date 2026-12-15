@@ -6,8 +6,20 @@ import { AuthService } from '../../core/auth.service';
 import { SocketService } from '../../core/socket.service';
 import { REACTIONS, ReactionId, ReactionThrottle, reactionGlyph, toReaction } from '../../core/reactions';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
+import { I18nService } from '../../i18n/i18n.service';
+import { MessageKey } from '../../i18n/messages';
+import { TPipe } from '../../i18n/t.pipe';
 
 /** How long a reaction floats before it is gone; matches the CSS animation. */
+const REACTION_KEYS: Record<ReactionId, MessageKey> = {
+  clap: 'rx.clap',
+  laugh: 'rx.laugh',
+  wow: 'rx.wow',
+  fire: 'rx.fire',
+  party: 'rx.party',
+  cry: 'rx.cry',
+};
+
 export const REACTION_SHOW_MS = 2_000;
 /** Most reactions on screen at once: a new one past this drops the oldest. */
 export const MAX_FLOATING = 6;
@@ -32,7 +44,7 @@ export interface FloatingReaction {
  */
 @Component({
   selector: 'app-reactions',
-  imports: [CdkMenuTrigger, CdkMenu, CdkMenuItem],
+  imports: [TPipe, CdkMenuTrigger, CdkMenu, CdkMenuItem],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   host: { class: 'rx' },
@@ -45,14 +57,14 @@ export interface FloatingReaction {
       }
     </div>
     @if (canReact()) {
-      <button type="button" class="icon-btn rx-open js-react" aria-label="Send a reaction" [disabled]="!socket.connected()"
+      <button type="button" class="icon-btn rx-open js-react" [attr.aria-label]="'rx.send' | t" [disabled]="!socket.connected()"
               [cdkMenuTriggerFor]="tray" [cdkMenuPosition]="positions" (cdkMenuClosed)="closeGuard.markClosed()">
         <span class="rx-open__e" aria-hidden="true">😀</span>
       </button>
       <ng-template #tray>
-        <div class="menu rx-tray" cdkMenu aria-label="Send a reaction">
+        <div class="menu rx-tray" cdkMenu [attr.aria-label]="'rx.send' | t">
           @for (r of reactions; track r.id) {
-            <button type="button" class="rx-btn" cdkMenuItem [attr.data-reaction]="r.id" [attr.aria-label]="'React with ' + r.label"
+            <button type="button" class="rx-btn" cdkMenuItem [attr.data-reaction]="r.id" [attr.aria-label]="'rx.with' | t: { label: labelOf(r.id) }"
                     [disabled]="!socket.connected()" [cdkMenuItemDisabled]="!socket.connected()"
                     (cdkMenuItemTriggered)="send(r.id)">{{ r.glyph }}</button>
           }
@@ -91,6 +103,7 @@ export class ReactionsComponent {
 
   /** A tap that picks an emoji can come back as a click on the board under the tray. */
   protected readonly closeGuard = inject(OverlayCloseGuard);
+  private readonly i18n = inject(I18nService);
 
   readonly reactions = REACTIONS;
   /** Below the button, right edges aligned; flips above when there's no room. */
@@ -127,6 +140,10 @@ export class ReactionsComponent {
     });
   }
 
+  protected labelOf(id: ReactionId): string {
+    return this.i18n.t(REACTION_KEYS[id]);
+  }
+
   send(emoji: ReactionId): void {
     if (!this.canReact() || !this.throttle.tryTake()) return;
     // Fire and forget, and only while connected, so a tap isn't buffered and
@@ -137,7 +154,7 @@ export class ReactionsComponent {
     // drops never looks sent: after a reload this throttle starts full while
     // the server's bucket may not be. The broadcast echo is skipped in `receive`.
     live.emit('party:react', { roomCode: this.roomCode(), emoji }, (ack?: { ok?: boolean }) => {
-      if (ack?.ok) this.show(reactionGlyph(emoji), 'You', true);
+      if (ack?.ok) this.show(reactionGlyph(emoji), this.i18n.t('common.you'), true);
     });
   }
 

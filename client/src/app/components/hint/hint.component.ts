@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, ViewEncapsulation, computed, inject
 import { SocketService } from '../../core/socket.service';
 import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
 
 /** A fair hint, from the server, for this player alone. */
 export interface Hint {
@@ -18,14 +20,14 @@ export interface Hint {
  */
 @Component({
   selector: 'app-hint',
-  imports: [IconComponent],
+  imports: [TPipe, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   host: { class: 'hint' },
   template: `
     <button type="button" class="btn btn--sm hint-btn js-hint" [attr.aria-label]="label()" [disabled]="disabled() || busy() || left() === 0"
             (click)="ask()">
-      <svg icon="help" class="ic--sm" />Hint@if (left() !== null) {<span class="hint-left num js-hint-left">{{ left() }}</span>}
+      <svg icon="help" class="ic--sm" />{{ 'hint.button' | t }}@if (left() !== null) {<span class="hint-left num js-hint-left">{{ left() }}</span>}
     </button>
   `,
   styles: `
@@ -39,6 +41,7 @@ export interface Hint {
 export class HintComponent {
   private readonly socket = inject(SocketService);
   private readonly toasts = inject(ToastService);
+  private readonly i18n = inject(I18nService);
 
   readonly roomCode = input.required<string>();
   /** Hints left this game, or null for unlimited. */
@@ -50,9 +53,9 @@ export class HintComponent {
   protected readonly busy = signal(false);
   protected readonly label = computed(() => {
     const left = this.left();
-    if (left === null) return 'Get a hint';
-    if (left === 0) return 'No hints left this game';
-    return `Get a hint, ${left} left`;
+    if (left === null) return this.i18n.t('hint.get');
+    if (left === 0) return this.i18n.t('hint.none');
+    return this.i18n.t('hint.getLeft', { n: left });
   });
 
   async ask(): Promise<void> {
@@ -63,7 +66,7 @@ export class HintComponent {
       if (ack.ok && typeof ack['number'] === 'number' && typeof ack['reason'] === 'string') {
         this.hint.emit({ number: ack['number'], reason: ack['reason'] });
       } else {
-        this.toasts.error(ack.error ?? 'No hint this time. Try again.');
+        this.toasts.error(this.i18n.tr(ack.error ?? 'No hint this time. Try again.'));
       }
     } finally {
       this.busy.set(false);

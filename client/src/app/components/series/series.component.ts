@@ -1,8 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { PublicPlayer, PublicSeries, PublicSeriesScore, SeriesSetting, TeamId } from '../../core/models';
 import { teamName } from '../../core/teams';
 import { IconComponent } from '../../ui/icon.component';
-import { joinNames } from '../shared/names';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe, TnPipe } from '../../i18n/t.pipe';
+import { listWithIn, translate } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
 
 /** The host's choice as the setting value: 'off', 'bo3' or 'bo5'. */
 export function seriesSettingOf(series: PublicSeries | null | undefined): SeriesSetting {
@@ -10,10 +13,8 @@ export function seriesSettingOf(series: PublicSeries | null | undefined): Series
   return series.bestOf === 3 ? 'bo3' : 'bo5';
 }
 
-const SETTING_LABELS: Record<SeriesSetting, string> = { off: 'Off', bo3: 'Best of 3', bo5: 'Best of 5' };
-
-export function seriesSettingLabel(setting: SeriesSetting): string {
-  return SETTING_LABELS[setting] ?? setting;
+export function seriesSettingLabel(setting: SeriesSetting, lang: Lang = 'en'): string {
+  return translate(lang, setting === 'off' ? 'common.off' : setting === 'bo3' ? 'ser.bo3' : 'ser.bo5');
 }
 
 export function isSeriesOver(series: PublicSeries | null | undefined): boolean {
@@ -25,8 +26,8 @@ export function canChangeSeries(series: PublicSeries | null | undefined): boolea
   return !series || series.games === 0 || isSeriesOver(series);
 }
 
-function nameOf(row: PublicSeriesScore, meId: string | null): string {
-  return row.userId === meId ? 'You' : row.displayName;
+function nameOf(row: PublicSeriesScore, meId: string | null, lang: Lang = 'en'): string {
+  return row.userId === meId ? translate(lang, 'common.you') : row.displayName;
 }
 
 /**
@@ -34,8 +35,8 @@ function nameOf(row: PublicSeriesScore, meId: string | null): string {
  * waits for the end). More than two players can stretch a series past its
  * length: "Game 4 · best of 3".
  */
-export function seriesGameLine(series: PublicSeries): string {
-  return series.games <= series.bestOf ? `Game ${series.games} of ${series.bestOf}` : `Game ${series.games} · best of ${series.bestOf}`;
+export function seriesGameLine(series: PublicSeries, lang: Lang = 'en'): string {
+  return translate(lang, series.games <= series.bestOf ? 'ser.gameOf' : 'ser.gameBest', { n: series.games, of: series.bestOf });
 }
 
 /** Most games won first; on a tie, players still in the room before those who left. Otherwise as sent. */
@@ -56,28 +57,29 @@ function finalScore(series: PublicSeries): string {
  * "Ann wins the series 3–1", "You win the series 2–0", "Ann and Ben share the series 2–1". Empty while it runs.
  * Teams mode (`players` with teams): champions who are all on one team win it as that team, "Red team wins the series 2–0".
  */
-export function seriesWinLine(series: PublicSeries | null | undefined, meId: string | null, players: readonly PublicPlayer[] = []): string {
+export function seriesWinLine(series: PublicSeries | null | undefined, meId: string | null, players: readonly PublicPlayer[] = [], lang: Lang = 'en'): string {
   if (!series || !isSeriesOver(series)) return '';
   const champs = series.scores.filter((r) => series.championUserIds.includes(r.userId));
-  const names = champs.map((r) => nameOf(r, meId)).sort((a, b) => Number(b === 'You') - Number(a === 'You'));
+  const names = [...champs].sort((a, b) => Number(b.userId === meId) - Number(a.userId === meId)).map((r) => nameOf(r, meId, lang));
   const score = finalScore(series);
   const teams = new Set(champs.map((r) => players.find((p) => p.userId === r.userId)?.team ?? null));
   const [team] = [...teams];
-  if (champs.length > 1 && teams.size === 1 && team) return `${teamName(team)} team wins the series ${score}`;
-  if (names.length > 1) return `${joinNames(names).replace(/ & ([^&]*)$/, ' and $1')} share the series ${score}`;
-  return `${names[0]} ${names[0] === 'You' ? 'win' : 'wins'} the series ${score}`;
+  if (champs.length > 1 && teams.size === 1 && team) return translate(lang, 'ser.teamWins', { team: teamName(team, lang), score });
+  if (names.length > 1) return translate(lang, 'ser.share', { names: listWithIn(lang, names, 'and'), score });
+  return translate(lang, champs[0].userId === meId ? 'ser.youWin' : 'ser.wins', { name: names[0], score });
 }
 
 /**
  * Screen-reader text for the score: "Best of 3 series, first to 2 wins. Ann 2, Ben 1, Cat 0 (left)."
  * plus the result once the series is won.
  */
-export function seriesLabel(series: PublicSeries, meId: string | null): string {
-  const rows = series.scores.map((r) => `${nameOf(r, meId)} ${r.points}${r.left ? ' (left)' : ''}`);
-  const head = `Best of ${series.bestOf} series, first to ${series.target} wins.`;
-  const score = rows.length ? ` ${rows.join(', ')}.` : ' No games yet.';
-  const won = seriesWinLine(series, meId);
-  return `${head}${score}${won ? ` ${won.replace(/(\d)–(\d)/, '$1 to $2')}.` : ''}`;
+export function seriesLabel(series: PublicSeries, meId: string | null, lang: Lang = 'en'): string {
+  const left = translate(lang, 'ser.leftParen');
+  const rows = series.scores.map((r) => `${nameOf(r, meId, lang)} ${r.points}${r.left ? ` ${left}` : ''}`);
+  const head = translate(lang, 'ser.label', { of: series.bestOf, target: series.target });
+  const score = rows.length ? ` ${rows.join(', ')}.` : ` ${translate(lang, 'ser.noGames')}`;
+  const won = seriesWinLine(series, meId, [], lang);
+  return `${head}${score}${won ? ` ${lang === 'hi' ? won : won.replace(/(\d)–(\d)/, '$1 to $2')}.` : ''}`;
 }
 
 /**
@@ -87,23 +89,23 @@ export function seriesLabel(series: PublicSeries, meId: string | null): string {
  */
 @Component({
   selector: 'app-series-table',
-  imports: [IconComponent],
+  imports: [IconComponent, TPipe, TnPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <table class="sr-table">
       <caption class="vh">{{ caption() }}</caption>
-      <thead class="vh"><tr><th scope="col">Player</th><th scope="col">Wins</th></tr></thead>
+      <thead class="vh"><tr><th scope="col">{{ 'pdlg.player' | t }}</th><th scope="col">{{ 'pf.wins' | t }}</th></tr></thead>
       <tbody>
         @for (r of rows(); track r.userId) {
           <tr class="js-series-row" [class.is-left]="r.left" [class.is-me]="r.userId === meId()" [class.is-champ]="isChamp(r)">
             <th scope="row">
               <span class="sr-table__n">{{ r.displayName }}</span>
-              @if (isChamp(r)) {&ngsp;<span class="chip chip--champ js-champ"><svg icon="crown" />Champion</span>}
-              @if (r.userId === meId()) {&ngsp;<span class="chip chip--you">You</span>}
+              @if (isChamp(r)) {&ngsp;<span class="chip chip--champ js-champ"><svg icon="crown" />{{ 'ser.champion' | t }}</span>}
+              @if (r.userId === meId()) {&ngsp;<span class="chip chip--you">{{ 'common.you' | t }}</span>}
               @if (teamOf(r); as t) {&ngsp;<span class="chip chip--team js-team-chip" [attr.data-team]="t">{{ teamLabel(t) }}</span>}
-              @if (r.left) {&ngsp;<span class="sr-table__left">left</span>}
+              @if (r.left) {&ngsp;<span class="sr-table__left">{{ 'ser.left' | t }}</span>}
             </th>
-            <td class="num">{{ r.points }}<small class="sr-table__w"> {{ r.points === 1 ? 'win' : 'wins' }}</small></td>
+            <td class="num">{{ r.points }}<small class="sr-table__w"> {{ 'ser.winUnit' | tn: r.points }}</small></td>
           </tr>
         }
       </tbody>
@@ -126,13 +128,16 @@ export class SeriesTableComponent {
   readonly meId = input<string | null>(null);
   /** The room's players: in teams mode each row wears its team. */
   readonly players = input<readonly PublicPlayer[]>([]);
-  protected readonly teamLabel = teamName;
+  private readonly i18n = inject(I18nService);
+  protected teamLabel(t: TeamId): string {
+    return teamName(t, this.i18n.lang());
+  }
 
   teamOf(r: PublicSeriesScore): TeamId | null {
     return this.players().find((p) => p.userId === r.userId)?.team ?? null;
   }
 
-  readonly caption = computed(() => `Best of ${this.series().bestOf} series score, first to ${this.series().target} wins`);
+  readonly caption = computed(() => this.i18n.t('ser.caption', { of: this.series().bestOf, target: this.series().target }));
   readonly rows = computed(() => seriesStandings(this.series()));
 
   isChamp(r: PublicSeriesScore): boolean {

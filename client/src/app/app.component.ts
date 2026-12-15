@@ -10,6 +10,7 @@ import type { ConflictChoice, RemovalChoice } from './core/session-dialogs.compo
 import { AppDialog } from './ui/app-dialog.service';
 import { ToastHostComponent } from './ui/toast-host.component';
 import { ToastService } from './ui/toast.service';
+import { I18nService } from './i18n/i18n.service';
 
 @Component({
   selector: 'app-root',
@@ -24,6 +25,7 @@ export class AppComponent {
   private dialogs = inject(AppDialog);
   private pendingTasks = inject(PendingTasks);
   private toasts = inject(ToastService);
+  private i18n = inject(I18nService);
   private injector = inject(Injector);
 
   private conflictRef: DialogRef<ConflictChoice> | null = null;
@@ -65,11 +67,11 @@ export class AppComponent {
           if (this.socket.removed() !== removal) return;
           // A guest's pass ends with the room they were in: say why on its join screen.
           if (guest) {
-            this.endGuestSession(m.guestRemovalMessage(removal));
+            this.endGuestSession(m.guestRemovalMessage(removal, this.i18n.lang()));
             return;
           }
           // The host closed the party: nothing to rejoin, so a toast in the lobby says it.
-          if (m.toastRemoval(removal, this.toasts)) {
+          if (m.toastRemoval(removal, this.toasts, this.i18n.lang())) {
             this.socket.acknowledgeRemoved();
             return;
           }

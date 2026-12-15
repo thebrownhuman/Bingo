@@ -4,6 +4,8 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from './auth.service';
 import { serverUrl } from './server.config';
 import { BotLevel } from './models';
+import { Lang } from '../i18n/types';
+import { translate, translatePlural } from '../i18n/translate';
 
 /**
  * The daily challenge: everyone plays the same seeded game against the same
@@ -74,33 +76,34 @@ export class DailyService {
 }
 
 /** "Won in 17", "Lost", "Left", "Playing": what a ranked attempt came to. */
-export function outcomeLabel(outcome: DailyOutcome, calls: number | null): string {
+export function outcomeLabel(outcome: DailyOutcome, calls: number | null, lang: Lang = 'en'): string {
   switch (outcome) {
     case 'won':
-      return `Won in ${calls}`;
+      return translate(lang, 'daily.wonIn', { n: calls ?? '' });
     case 'lost':
-      return 'Lost';
+      return translate(lang, 'daily.lost');
     case 'left':
-      return 'Left';
+      return translate(lang, 'daily.left');
     default:
-      return 'Playing';
+      return translate(lang, 'daily.playing');
   }
 }
 
 /** The plain-text share line: "Bingo Daily #42: won in 17 calls 🔥5". */
-export function dailyShareLine(number: number, outcome: DailyOutcome, calls: number | null, streak: number): string {
-  const result = outcome === 'won' ? `won in ${calls} ${calls === 1 ? 'call' : 'calls'}` : outcome === 'left' ? 'left early' : 'lost';
-  return `Bingo Daily #${number}: ${result}${streak > 0 ? ` 🔥${streak}` : ''}`;
+export function dailyShareLine(number: number, outcome: DailyOutcome, calls: number | null, streak: number, lang: Lang = 'en'): string {
+  const result =
+    outcome === 'won' ? translatePlural(lang, 'daily.shareWon', calls ?? 0) : translate(lang, outcome === 'left' ? 'daily.shareLeft' : 'daily.shareLost');
+  return `${translate(lang, 'daily.shareHead', { number })}: ${result}${streak > 0 ? ` 🔥${streak}` : ''}`;
 }
 
 /** "5h 03m" / "12m 09s" / "45s" until the next daily. */
-export function countdownLabel(ms: number): string {
+export function countdownLabel(ms: number, lang: Lang = 'en'): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
-  if (h > 0) return `${h}h ${pad(m)}m`;
-  if (m > 0) return `${m}m ${pad(s)}s`;
-  return `${s}s`;
+  if (h > 0) return translate(lang, 'daily.hm', { h, m: pad(m) });
+  if (m > 0) return translate(lang, 'daily.ms', { m, s: pad(s) });
+  return translate(lang, 'daily.s', { s });
 }

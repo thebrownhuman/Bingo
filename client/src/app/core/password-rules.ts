@@ -1,4 +1,7 @@
 /** Mirrors server/src/auth/passwordRules.ts: the server re-checks, this just gives instant feedback. */
+import { translate } from '../i18n/translate';
+import { Lang } from '../i18n/types';
+
 export const PASSWORD_MIN_LENGTH = 10;
 /** bcrypt only reads the first 72 bytes of a password. */
 export const PASSWORD_MAX_BYTES = 72;
@@ -18,9 +21,9 @@ export function passwordBytes(password: string): number {
 }
 
 /** The live checklist under a new-password field. */
-export function passwordChecks(password: string): { label: string; ok: boolean }[] {
+export function passwordChecks(password: string, lang: Lang = 'en'): { label: string; ok: boolean }[] {
   return [
-    { label: `At least ${PASSWORD_MIN_LENGTH} characters`, ok: password.length >= PASSWORD_MIN_LENGTH },
-    { label: `No more than ${PASSWORD_MAX_BYTES} bytes`, ok: password.length > 0 && passwordBytes(password) <= PASSWORD_MAX_BYTES },
+    { label: translate(lang, 'pr.min', { n: PASSWORD_MIN_LENGTH }), ok: password.length >= PASSWORD_MIN_LENGTH },
+    { label: translate(lang, 'pr.max', { n: PASSWORD_MAX_BYTES }), ok: password.length > 0 && passwordBytes(password) <= PASSWORD_MAX_BYTES },
   ];
 }

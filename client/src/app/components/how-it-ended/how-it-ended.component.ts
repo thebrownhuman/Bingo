@@ -7,7 +7,9 @@ import { AppDialog } from '../../ui/app-dialog.service';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { nameFor } from '../called-numbers/called-numbers.component';
-import { joinNames } from '../shared/names';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe, TnPipe } from '../../i18n/t.pipe';
+import { joinNamesIn, translate, translatePlural } from '../../i18n/translate';
 import { otherTeam, teamName, winningTeams } from '../../core/teams';
 
 export interface HowItEndedData {
@@ -39,7 +41,7 @@ export const REPLAY_FRAME_MS = 1_200;
  */
 @Component({
   selector: 'app-how-it-ended',
-  imports: [DialogShellComponent, IconComponent],
+  imports: [TPipe, TnPipe, DialogShellComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(keydown)': 'onKey($event)' },
   styles: `
@@ -65,10 +67,10 @@ export const REPLAY_FRAME_MS = 1_200;
     .hie__coach-h{font:700 var(--fs-md)/1.2 var(--font-display);margin:4px 0 0}
   `,
   template: `
-    <app-dialog-shell class="dialog--full" wide closable heading="How it ended">
+    <app-dialog-shell class="dialog--full" wide closable [heading]="'hie.title' | t">
       <div class="hie">
         @if (start > 0) {
-          <p class="notice js-resumed"><svg icon="info" /><span>Replay starts where the game resumed after a server update.</span></p>
+          <p class="notice js-resumed"><svg icon="info" /><span>{{ 'hie.resumed' | t }}</span></p>
         }
         <p class="hie__step">
           <b class="js-step">{{ stepTitle() }}</b>
@@ -96,8 +98,8 @@ export const REPLAY_FRAME_MS = 1_200;
           <span class="letters" [class.letters--6]="size === 6" aria-hidden="true">
             @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < step().lineCount">{{ l }}</span>}
           </span>
-          <span class="js-lines"><b>{{ step().lineCount }}</b> of {{ linesToWin }} lines</span>
-          @if (step().newLines.length) {<span class="hie__new js-new-line">{{ step().newLines.length > 1 ? step().newLines.length + ' lines done!' : 'Line done!' }}</span>}
+          <span class="js-lines"><b>{{ step().lineCount }}</b> {{ 'hie.ofLines' | t: { max: linesToWin } }}</span>
+          @if (step().newLines.length) {<span class="hie__new js-new-line">{{ 'hie.newLine' | tn: step().newLines.length }}</span>}
         </p>
 
         @if (isLast() && endText()) {
@@ -108,13 +110,13 @@ export const REPLAY_FRAME_MS = 1_200;
         <p class="vh" aria-live="polite">{{ announcement() }}</p>
 
         <div class="hie__ctl">
-          <button type="button" class="icon-btn js-prev" aria-label="Previous call" [disabled]="index() === 0" (click)="prev()">
+          <button type="button" class="icon-btn js-prev" [attr.aria-label]="'hie.prev' | t" [disabled]="index() === 0" (click)="prev()">
             <svg icon="back" />
           </button>
           <button type="button" class="btn btn--sm hie__play js-play" [attr.aria-pressed]="playing()" (click)="togglePlay()">
-            @if (playing()) {<svg icon="pause" />Pause} @else {Play}
+            @if (playing()) {<svg icon="pause" />{{ 'hie.pause' | t }}} @else { {{ 'hie.play' | t }} }
           </button>
-          <button type="button" class="icon-btn js-next" aria-label="Next call" [disabled]="isLast()" (click)="next()">
+          <button type="button" class="icon-btn js-next" [attr.aria-label]="'hie.next' | t" [disabled]="isLast()" (click)="next()">
             <svg icon="arrow" />
           </button>
         </div>
@@ -125,13 +127,13 @@ export const REPLAY_FRAME_MS = 1_200;
           [max]="lastIndex()"
           step="1"
           [value]="index()"
-          aria-label="Call"
+          [attr.aria-label]="'hie.call' | t"
           [attr.aria-valuetext]="stepTitle()"
           (input)="seek($event)"
         />
 
         @if (tips().length) {
-          <h3 class="hie__coach-h">Coach</h3>
+          <h3 class="hie__coach-h">{{ 'hie.coach' | t }}</h3>
           <ul class="hie__coach js-coach">
             @for (t of tips(); track $index) {<li>{{ t }}</li>}
           </ul>
@@ -142,6 +144,7 @@ export const REPLAY_FRAME_MS = 1_200;
 })
 export class HowItEndedComponent {
   protected readonly data = inject<HowItEndedData>(DIALOG_DATA);
+  private readonly i18n = inject(I18nService);
   private readonly replay: YourReplay = this.data.replay ?? { initialLayout: [...this.data.yourLayout] };
   /** 5 or 6, from your board: a 6x6 board has 36 cells. */
   readonly size = boardSizeOfLayout(this.replay.initialLayout);
@@ -164,7 +167,7 @@ export class HowItEndedComponent {
   readonly isLast = computed(() => this.index() === this.lastIndex());
   readonly tips = computed(() =>
     this.data.meId
-      ? coachTips({ replay: this.replay, calls: this.data.calls, meId: this.data.meId, iWon: this.iWon })
+      ? coachTips({ replay: this.replay, calls: this.data.calls, meId: this.data.meId, iWon: this.iWon, lang: this.i18n.lang() })
       : [],
   );
 
@@ -182,52 +185,69 @@ export class HowItEndedComponent {
 
   readonly stepTitle = computed(() => {
     const k = this.step().callsMade;
-    if (k === 0) return 'Your board at the start';
-    if (k === this.start) return `Resumed after call ${k}`;
-    return `Call ${k} of ${this.data.calls.length}`;
+    const lang = this.i18n.lang();
+    if (k === 0) return translate(lang, 'hie.atStart');
+    if (k === this.start) return translate(lang, 'hie.resumedAfter', { k });
+    return translate(lang, 'hie.callOf', { k, n: this.data.calls.length });
   });
 
   /** "<b>12</b> by Ann" / "<b>12</b>, auto-called for Ben". Trusted markup: names are escaped. */
   readonly callText = computed(() => {
     const call = this.step().call;
-    if (!call) return this.start > 0 ? `${this.start} calls already made` : 'Before the first call';
-    const who = escapeHtml(nameFor(this.data.players, call.byUserId, this.data.meId));
-    return call.auto ? `<b>${call.number}</b>, auto-called for ${who}` : `<b>${call.number}</b> by ${who}`;
+    const lang = this.i18n.lang();
+    if (!call) return this.start > 0 ? translatePlural(lang, 'hie.already', this.start) : translate(lang, 'hie.before');
+    const mine = call.byUserId === this.data.meId;
+    const by = escapeHtml(nameFor(this.data.players, call.byUserId, this.data.meId, undefined, lang));
+    const n = `<b>${call.number}</b>`;
+    return translate(lang, call.auto ? (mine ? 'go.autoYou' : 'go.autoFor') : mine ? 'go.byYou' : 'go.by', { n, by });
   });
 
   /** On the last frame: who got BINGO on it. */
   readonly endText = computed(() => {
     const ids = this.finisherIds;
+    const lang = this.i18n.lang();
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate(lang, key, params);
     const teams = winningTeams(this.data.players, this.data.winnerUserIds);
     if (!ids.length) {
       // Won by default: the other team (or everyone else) left before anyone finished.
-      if (teams.length === 1) return `The ${teamName(otherTeam(teams[0]))} team left, so ${teamName(teams[0])} wins.`;
+      if (teams.length === 1) return t('hie.teamLeft', { lost: teamName(otherTeam(teams[0]), lang), won: teamName(teams[0], lang) });
       const last = this.data.winnerUserIds[0];
-      if (last) return `${nameFor(this.data.players, last, this.data.meId, 'You')} ${last === this.data.meId ? 'were' : 'was'} the last player left.`;
-      return `Nobody finished ${this.linesToWin === 6 ? 'six' : 'five'} lines.`;
+      if (last) {
+        return last === this.data.meId
+          ? t('hie.lastYou')
+          : t('go.lastLeft', { name: nameFor(this.data.players, last, this.data.meId, undefined, lang) });
+      }
+      const words = lang === 'hi' ? ['पाँच', 'छह'] : ['five', 'six'];
+      return t('go.nobody', { n: this.linesToWin === 6 ? words[1] : words[0] });
     }
-    const names = ids.map((id) => nameFor(this.data.players, id, this.data.meId, 'You'));
-    names.sort((a, b) => Number(b === 'You') - Number(a === 'You'));
+    const you = t('common.you');
+    const names = ids.map((id) => nameFor(this.data.players, id, this.data.meId, you, lang));
+    names.sort((a, b) => Number(b === you) - Number(a === you));
     const last = this.data.calls.at(-1);
-    const on = last ? ` Last call: ${last.number}.` : '';
-    if (teams.length === 1) return `${joinNames(names)} got BINGO for the ${teamName(teams[0])} team.${on}`;
-    if (teams.length > 1) return `${joinNames(names)} got BINGO on the same call: a draw.${on}`;
-    return ids.length > 1 ? `${joinNames(names)} got BINGO together.${on}` : `${names[0]} got BINGO.${on}`;
+    const on = last ? ` ${t('hie.lastCall', { n: last.number })}` : '';
+    const list = joinNamesIn(lang, names);
+    if (teams.length === 1) return t('go.teamGot', { names: list, team: teamName(teams[0], lang) }) + on;
+    if (teams.length > 1) return t('hie.draw', { names: list }) + on;
+    return (ids.length > 1 ? t('go.gotTogether', { names: list }) : t(names[0] === you ? 'go.gotYou' : 'go.got', { name: names[0] })) + on;
   });
 
   readonly boardLabel = computed(() => {
     const s = this.step();
     const marked = [...s.called].filter((n) => s.layout.includes(n)).sort((a, b) => a - b);
-    const lines = `${s.lineCount} of ${this.linesToWin} lines`;
-    return marked.length ? `Your board: ${lines}. Marked: ${marked.join(', ')}.` : `Your board: ${lines}. Nothing marked yet.`;
+    const lang = this.i18n.lang();
+    const lines = translate(lang, 'pl.linesOf', { n: s.lineCount, max: this.linesToWin });
+    return marked.length
+      ? translate(lang, 'hie.boardMarked', { lines, list: marked.join(', ') })
+      : translate(lang, 'hie.boardNone', { lines });
   });
 
   readonly announcement = computed(() => {
     const s = this.step();
     const parts = [this.stepTitle()];
     if (s.call) parts.push(this.callText().replace(/<\/?b>/g, ''));
-    parts.push(`${s.lineCount} of ${this.linesToWin} lines`);
-    if (s.newLines.length) parts.push(s.newLines.length > 1 ? `${s.newLines.length} lines done` : 'line done');
+    const lang = this.i18n.lang();
+    parts.push(translate(lang, 'pl.linesOf', { n: s.lineCount, max: this.linesToWin }));
+    if (s.newLines.length) parts.push(translatePlural(lang, 'hie.doneA11y', s.newLines.length));
     if (this.isLast() && this.endText()) parts.push(this.endText());
     return parts.join('. ') + '.';
   });

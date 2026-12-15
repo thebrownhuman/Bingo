@@ -24,6 +24,9 @@
         mode = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       }
       document.documentElement.setAttribute('data-theme', mode);
+      var lang = null;
+      try { lang = localStorage.getItem('bingo-party-lang'); } catch (e) {}
+      if (lang === 'hi') document.documentElement.lang = 'hi';
     })();
   </script>
 </head>

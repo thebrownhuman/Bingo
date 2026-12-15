@@ -49,7 +49,7 @@ describe('playerRows / gameStatus / stripLabel', () => {
   });
 
   it('gives each presence its in-game status words', () => {
-    expect(rows.map(gameStatus)).toEqual(['Calling now', 'Online', 'Reconnecting', 'Away · auto-calling', 'Quit · watching']);
+    expect(rows.map((r) => gameStatus(r))).toEqual(['Calling now', 'Online', 'Reconnecting', 'Away · auto-calling', 'Quit · watching']);
   });
 
   it('counts lines against six on a 6x6 board, with a pip for each', () => {

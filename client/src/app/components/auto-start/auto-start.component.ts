@@ -4,6 +4,10 @@ import { turnRemainingMs } from '../../core/socket-utils';
 import { ButtonComponent } from '../../ui/button.component';
 import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
+import { Lang } from '../../i18n/types';
+import { translate, translatePlural } from '../../i18n/translate';
 
 /** The server's countdown length (server AUTO_START_MS): a full ring. */
 const FULL_COUNTDOWN_MS = 5_000;
@@ -16,9 +20,9 @@ export function countdownSeconds(ms: number): number {
 }
 
 /** Read once when the countdown appears, so a screen reader hears it a single time. */
-export function countdownAnnouncement(seconds: number, isHost: boolean): string {
-  const base = `Everyone's ready. The game starts in ${seconds} second${seconds === 1 ? '' : 's'}.`;
-  return isHost ? `${base} Press Wait to hold it.` : base;
+export function countdownAnnouncement(seconds: number, isHost: boolean, lang: Lang = 'en'): string {
+  const base = translatePlural(lang, 'as.announce', seconds);
+  return isHost ? `${base} ${translate(lang, 'as.hostHint')}` : base;
 }
 
 /**
@@ -29,7 +33,7 @@ export function countdownAnnouncement(seconds: number, isHost: boolean): string 
  */
 @Component({
   selector: 'app-auto-start',
-  imports: [ButtonComponent, IconComponent],
+  imports: [TPipe, ButtonComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="as js-auto-start" [class.as--host]="isHost()">
@@ -45,13 +49,13 @@ export function countdownAnnouncement(seconds: number, isHost: boolean): string 
       </div>
       @if (isHost()) {
         <button type="button" class="btn btn--primary as__now js-start-now" [busy]="busy()" (click)="startNow.emit()">
-          <svg icon="arrow" />Start now
+          <svg icon="arrow" />{{ 'as.startNow' | t }}
         </button>
-        <button type="button" class="btn as__wait js-wait" [busy]="holding()" (click)="hold()">Wait</button>
+        <button type="button" class="btn as__wait js-wait" [busy]="holding()" (click)="hold()">{{ 'as.wait' | t }}</button>
       } @else {
         <p class="as__text" aria-hidden="true">
-          <b class="js-auto-start-text">Starting in {{ seconds() }}…</b>
-          <span class="sm muted">Everyone's ready</span>
+          <b class="js-auto-start-text">{{ 'as.startingIn' | t: { n: seconds() } }}</b>
+          <span class="sm muted">{{ 'room.everyoneReady' | t }}</span>
         </p>
       }
       <p class="vh js-auto-start-live" role="status" aria-live="polite">{{ announcement() }}</p>
@@ -93,6 +97,7 @@ export class AutoStartComponent {
 
   private readonly socket = inject(GameTransport);
   private readonly toasts = inject(ToastService);
+  private readonly i18n = inject(I18nService);
 
   private readonly now = signal(Date.now());
   /** Local-clock deadline, worked out once per server deadline. */
@@ -124,7 +129,7 @@ export class AutoStartComponent {
     });
     this.timer = setInterval(() => this.now.set(Date.now()), 200);
     // An empty live region first, filled a moment later: read out once.
-    this.announceTimer = setTimeout(() => this.announcement.set(countdownAnnouncement(this.seconds(), this.isHost())), 100);
+    this.announceTimer = setTimeout(() => this.announcement.set(countdownAnnouncement(this.seconds(), this.isHost(), this.i18n.lang())), 100);
     inject(DestroyRef).onDestroy(() => {
       if (this.timer) clearInterval(this.timer);
       if (this.announceTimer) clearTimeout(this.announceTimer);
@@ -136,6 +141,6 @@ export class AutoStartComponent {
     this.holding.set(true);
     const ack = await this.socket.holdAutoStart(this.roomCode());
     this.holding.set(false);
-    if (!ack.ok) this.toasts.error(ack.error ?? 'Could not hold the countdown.');
+    if (!ack.ok) this.toasts.error(this.i18n.tr(ack.error ?? 'Could not hold the countdown.'));
   }
 }

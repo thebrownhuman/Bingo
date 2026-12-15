@@ -20,13 +20,16 @@ import { DailyResultsComponent } from '../daily/daily-results.component';
 import { LINES_TO_WIN, completedLines, presenceOf } from '../../core/game-rules';
 
 const LINE_COUNT_WORDS: Record<number, string> = { 5: 'five', 6: 'six' };
-const LINE_ORDINALS: Record<number, string> = { 5: 'fifth', 6: 'sixth' };
+const LINE_COUNT_WORDS_HI: Record<number, string> = { 5: 'पाँच', 6: 'छह' };
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
-import { joinNames } from '../shared/names';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
+import { joinNamesIn, listWithIn, translate, translatePlural } from '../../i18n/translate';
 import { botTag } from '../shared/bots';
 import { SeriesTableComponent, isSeriesOver, seriesGameLine, seriesLabel, seriesWinLine } from '../series/series.component';
-import { otherTeam, teamName, winningTeams } from '../../core/teams';
+import { otherTeam, teamName, teamTag, winningTeams } from '../../core/teams';
+import { TeamId } from '../../core/models';
 
 export interface Standing {
   player: PublicPlayer;
@@ -61,7 +64,7 @@ const CONFETTI = [
 /** End-of-game screen: winners, final standings, Play again (host) and Back to lobby. */
 @Component({
   selector: 'app-game-over',
-  imports: [NgTemplateOutlet, RouterLink, AvatarComponent, IconComponent, SeriesTableComponent, DailyResultsComponent],
+  imports: [TPipe, NgTemplateOutlet, RouterLink, AvatarComponent, IconComponent, SeriesTableComponent, DailyResultsComponent],
   host: { style: 'display:contents' },
   template: `
     <main class="main over" [class.over--still]="!burstDrawn" aria-labelledby="over-heading">
@@ -87,7 +90,7 @@ const CONFETTI = [
           <span class="stamp js-stamp" [attr.data-team]="winTeams().length === 1 ? winTeams()[0] : null">{{ stamp() }}</span>
         }
         @if (nearMiss()) {
-          <span class="so-close js-so-close" [class.so-close--shake]="effects.motion()">So close!</span>
+          <span class="so-close js-so-close" [class.so-close--shake]="effects.motion()">{{ 'go.soClose' | t }}</span>
         }
         <h1 id="over-heading" class="over__h" tabindex="-1" #heading>{{ headline() }}</h1>
         <p class="over__sub" [innerHTML]="subline()"></p>
@@ -96,9 +99,9 @@ const CONFETTI = [
           <p class="sm muted over__series js-series-next">{{ next }}</p>
         }
         @if (offline()) {
-          <p class="sm muted js-practice">Offline game: kept on this device only, not in your history or stats.</p>
+          <p class="sm muted js-practice">{{ 'go.offlineNote' | t }}</p>
         } @else if (practice() && !daily()) {
-          <p class="sm muted js-practice">Practice game with a bot: not saved to anyone's history or stats.</p>
+          <p class="sm muted js-practice">{{ 'go.practiceNote' | t }}</p>
         }
       </section>
 
@@ -112,18 +115,18 @@ const CONFETTI = [
         </section>
       }
 
-      <ol class="card stand" aria-label="Final standings">
+      <ol class="card stand" [attr.aria-label]="'go.standings' | t">
         @for (s of standings(); track s.player.userId) {
           <li [class.me]="s.isMe">
             <span class="rk num">{{ s.rank }}</span>
             @if (canOpenProfile(s)) {
-              <a class="stand__who js-standing-profile" [routerLink]="['/profile', s.player.userId]" [attr.aria-label]="'Profile of ' + s.player.displayName">
+              <a class="stand__who js-standing-profile" [routerLink]="['/profile', s.player.userId]" [attr.aria-label]="'go.profileOf' | t: { name: s.player.displayName }">
                 <ng-container *ngTemplateOutlet="who; context: { $implicit: s }" />
               </a>
             } @else {
               <ng-container *ngTemplateOutlet="who; context: { $implicit: s }" />
             }
-            @if (s.isWinner) {<span class="win">Winner</span>}
+            @if (s.isWinner) {<span class="win">{{ 'go.winner' | t }}</span>}
           </li>
         }
       </ol>
@@ -131,8 +134,8 @@ const CONFETTI = [
         <app-avatar size="sm" [name]="s.player.displayName" [seat]="s.seat" [avatar]="s.player.avatar" [away]="s.player.quit || s.player.away" />
         <span class="nm">
           {{ s.player.displayName }}
-          @if (s.isMe) {<span class="chip chip--you">You</span>}
-          @if (s.isGuest) {<span class="chip chip--guest">Guest</span>}
+          @if (s.isMe) {<span class="chip chip--you">{{ 'pl.you' | t }}</span>}
+          @if (s.isGuest) {<span class="chip chip--guest">{{ 'pl.guest' | t }}</span>}
           @if (s.bot) {<span class="chip chip--bot">{{ s.bot }}</span>}
           @if (s.player.team) {<span class="chip chip--team js-team-chip" [attr.data-team]="s.player.team">{{ teamLabel(s.player.team) }}</span>}
           <small>{{ s.detail }}</small>
@@ -151,15 +154,15 @@ const CONFETTI = [
           </button>
         } @else if (hostLeft()) {
           <p class="notice js-host-left" role="status">
-            <svg icon="info" /><span>The host left, so this room has no next round. Leave when you're done.</span>
+            <svg icon="info" /><span>{{ 'go.hostLeft' | t }}</span>
           </p>
         } @else {
           <p class="notice" role="status">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span>{{ (hostName() || 'The host') + (seriesWon() ? ' can start a new series.' : ' can start a new round.') }}</span>
+            <span>{{ (seriesWon() ? 'go.hostNewSeries' : 'go.hostNewRound') | t: { host: hostName() || i18n.t('room.theHost') } }}</span>
           </p>
         }
-        <button type="button" class="btn btn--block js-lobby" (click)="backToLobby.emit()">{{ guest() ? 'Leave room' : offline() ? 'Back to offline games' : 'Back to lobby' }}</button>
+        <button type="button" class="btn btn--block js-lobby" (click)="backToLobby.emit()">{{ (guest() ? 'go.leaveRoom' : offline() ? 'go.backOffline' : 'go.backLobby') | t }}</button>
       </div>
     </main>
   `,
@@ -222,6 +225,7 @@ export class GameOverComponent implements AfterViewInit {
   private readonly burst = viewChild<ElementRef<HTMLCanvasElement>>('burst');
   private readonly bursts = inject(ConfettiService);
   protected readonly effects = inject(EffectsSettingsService);
+  protected readonly i18n = inject(I18nService);
   /** The canvas burst plays (Effects on Full, motion allowed); otherwise the still confetti shows, unless Effects is Off. */
   protected readonly burstDrawn = this.bursts.canBurst();
   private stopBurst: (() => void) | null = null;
@@ -242,12 +246,15 @@ export class GameOverComponent implements AfterViewInit {
   });
   /** Teams mode: the winning team, or both for a draw. Empty outside teams. */
   readonly winTeams = computed(() => (this.teams() ? winningTeams(this.players(), this.winnerUserIds()) : []));
-  protected readonly teamLabel = teamName;
+  protected teamLabel(team: TeamId): string {
+    return teamName(team, this.i18n.lang());
+  }
   readonly stamp = computed(() => {
     const teams = this.winTeams();
-    if (teams.length === 1) return `Bingo · ${teamName(teams[0])} team`;
-    if (teams.length > 1) return 'Bingo · draw';
-    return this.winners().length > 1 ? 'Bingo · co-winners' : 'Bingo';
+    const lang = this.i18n.lang();
+    if (teams.length === 1) return translate(lang, 'go.stampTeam', { team: teamTag(teams[0], lang) });
+    if (teams.length > 1) return translate(lang, 'go.stampDraw');
+    return translate(lang, this.winners().length > 1 ? 'go.stampCo' : 'go.stamp');
   });
 
   readonly me = computed(() => this.players().find((p) => p.userId === this.meId()) ?? null);
@@ -264,12 +271,12 @@ export class GameOverComponent implements AfterViewInit {
   });
   readonly seriesWon = computed(() => isSeriesOver(this.series()));
   /** "Ann wins the series 3–1" once this game decided it. */
-  readonly winLine = computed(() => seriesWinLine(this.series(), this.meId(), this.players()));
-  readonly againLabel = computed(() => (this.seriesWon() ? 'New series' : 'Play again'));
+  readonly winLine = computed(() => seriesWinLine(this.series(), this.meId(), this.players(), this.i18n.lang()));
+  readonly againLabel = computed(() => this.i18n.t(this.seriesWon() ? 'go.newSeries' : 'go.playAgain'));
   /** Read out once with the series result: every player's wins. */
   readonly seriesStatus = computed(() => {
     const s = this.series();
-    return s ? seriesLabel(s, this.meId()) : '';
+    return s ? seriesLabel(s, this.meId(), this.i18n.lang()) : '';
   });
   /**
    * Mid-series, one small line under the result instead of a running score:
@@ -278,22 +285,24 @@ export class GameOverComponent implements AfterViewInit {
   readonly seriesNext = computed(() => {
     const s = this.series();
     if (!s || this.seriesWon() || s.games < 1) return '';
-    const line = seriesGameLine(s);
-    return this.hostLeft() ? line : `${line} · next game starts soon`;
+    const line = seriesGameLine(s, this.i18n.lang());
+    return this.hostLeft() ? line : `${line} · ${this.i18n.t('go.nextSoon')}`;
   });
   readonly hostName = computed(() => this.players().find((p) => p.userId === this.adminUserId())?.displayName ?? '');
 
   readonly headline = computed(() => {
     const winners = this.winners();
-    if (!winners.length) return 'Game over';
+    const lang = this.i18n.lang();
+    if (!winners.length) return translate(lang, 'go.gameOver');
     const teams = this.winTeams();
-    if (teams.length === 1) return `${teamName(teams[0])} team wins!`;
-    if (teams.length > 1) return "It's a draw!";
-    if (this.iWon() && winners.length === 1) return 'You win!';
-    const names = winners.map((w) => (w.userId === this.meId() ? 'You' : w.displayName));
+    if (teams.length === 1) return translate(lang, 'go.teamWins', { team: teamTag(teams[0], lang) });
+    if (teams.length > 1) return translate(lang, 'go.draw');
+    if (this.iWon() && winners.length === 1) return translate(lang, 'go.youWin');
+    const you = translate(lang, 'common.you');
+    const names = winners.map((w) => (w.userId === this.meId() ? you : w.displayName));
     // Keep "You" first: "You & Priya win".
-    names.sort((a, b) => Number(b === 'You') - Number(a === 'You'));
-    return winners.length > 1 ? `${joinNames(names)} win` : `${names[0]} wins`;
+    names.sort((a, b) => Number(b === you) - Number(a === you));
+    return winners.length > 1 ? translate(lang, 'go.winMany', { names: joinNamesIn(lang, names) }) : translate(lang, 'go.winOne', { name: names[0] });
   });
 
   /**
@@ -307,16 +316,24 @@ export class GameOverComponent implements AfterViewInit {
   readonly subline = computed(() => {
     const winners = this.winners();
     const toWin = this.linesToWin();
-    if (!winners.length) return `Nobody finished ${LINE_COUNT_WORDS[toWin] ?? toWin} lines.`;
+    const lang = this.i18n.lang();
+    if (!winners.length) {
+      const words = lang === 'hi' ? LINE_COUNT_WORDS_HI : LINE_COUNT_WORDS;
+      return translate(lang, 'go.nobody', { n: words[toWin] ?? toWin });
+    }
     if (this.winTeams().length) return this.teamSubline();
     // Won by default: everyone else quit before anyone finished the last line.
     if (winners.every((w) => (w.linesCompleted ?? 0) < toWin)) {
-      return this.iWon() ? 'Everyone else left, so the game is yours.' : `${escapeHtml(winners[0].displayName)} was the last player left.`;
+      return this.iWon() ? translate(lang, 'go.leftYours') : translate(lang, 'go.lastLeft', { name: escapeHtml(winners[0].displayName) });
     }
     const meId = this.meId();
-    const names = winners.map((w) => (w.userId === meId ? 'You' : escapeHtml(w.displayName)));
-    names.sort((a, b) => Number(b === 'You') - Number(a === 'You'));
-    const who = winners.length > 1 ? `${listWith(names, 'and')} got BINGO together.` : `${names[0]} got BINGO.`;
+    const you = translate(lang, 'common.you');
+    const names = winners.map((w) => (w.userId === meId ? you : escapeHtml(w.displayName)));
+    names.sort((a, b) => Number(b === you) - Number(a === you));
+    const who =
+      winners.length > 1
+        ? translate(lang, 'go.gotTogether', { names: listWithIn(lang, names, 'and') })
+        : translate(lang, names[0] === you ? 'go.gotYou' : 'go.got', { name: names[0] });
     return [who, this.lastCallText(), this.myShortfall()].filter(Boolean).join(' ');
   });
 
@@ -327,20 +344,26 @@ export class GameOverComponent implements AfterViewInit {
   private teamSubline(): string {
     const teams = this.winTeams();
     const finishers = this.finishers();
+    const lang = this.i18n.lang();
     if (!finishers.length) {
       const lost = teams.length === 1 ? otherTeam(teams[0]) : null;
-      return lost ? `The ${teamName(lost)} team left, so the game goes to ${teamName(teams[0])}.` : 'The other team left.';
+      return lost
+        ? translate(lang, 'go.teamLeft', { lost: teamName(lost, lang), won: teamName(teams[0], lang) })
+        : translate(lang, 'go.otherLeft');
     }
     const meId = this.meId();
-    const nameOf = (p: PublicPlayer) => (p.userId === meId ? 'You' : escapeHtml(p.displayName));
-    const youFirst = (a: string, b: string) => Number(b === 'You') - Number(a === 'You');
+    const you = translate(lang, 'common.you');
+    const nameOf = (p: PublicPlayer) => (p.userId === meId ? you : escapeHtml(p.displayName));
+    const youFirst = (a: string, b: string) => Number(b === you) - Number(a === you);
     let who: string;
     if (teams.length === 1) {
       const names = finishers.map(nameOf).sort(youFirst);
-      who = `${listWith(names, 'and')} got BINGO for the ${teamName(teams[0])} team.`;
+      who = translate(lang, 'go.teamGot', { names: listWithIn(lang, names, 'and'), team: teamName(teams[0], lang) });
     } else {
-      const names = finishers.map((p) => `${nameOf(p)} (${p.team ? teamName(p.team) : ''})`).sort((a, b) => youFirst(a.split(' ')[0], b.split(' ')[0]));
-      who = `${listWith(names, 'and')} got BINGO on the same call.`;
+      const names = finishers
+        .map((p) => `${nameOf(p)} (${p.team ? teamName(p.team, lang) : ''})`)
+        .sort((a, b) => youFirst(a.split(' ')[0], b.split(' ')[0]));
+      who = translate(lang, 'go.sameCall', { names: listWithIn(lang, names, 'and') });
     }
     return [who, this.lastCallText(), this.myShortfall()].filter(Boolean).join(' ');
   }
@@ -350,12 +373,14 @@ export class GameOverComponent implements AfterViewInit {
     const calls = this.calls();
     const last = calls.at(-1);
     if (!last) return '';
-    const by =
-      last.byUserId === this.meId()
-        ? 'you'
-        : escapeHtml(this.players().find((p) => p.userId === last.byUserId)?.displayName ?? 'someone who left');
-    const what = last.auto ? `<b>${last.number}</b>, auto-called for ${by}` : `<b>${last.number}</b> by ${by}`;
-    return `Last call: ${what} (call ${calls.length}).`;
+    const lang = this.i18n.lang();
+    const mine = last.byUserId === this.meId();
+    const name = escapeHtml(this.players().find((p) => p.userId === last.byUserId)?.displayName ?? translate(lang, 'go.someoneLeft'));
+    const n = `<b>${last.number}</b>`;
+    const what = last.auto
+      ? translate(lang, mine ? 'go.autoYou' : 'go.autoFor', { n, by: name })
+      : translate(lang, mine ? 'go.byYou' : 'go.by', { n, by: name });
+    return translate(lang, 'go.lastCall', { what, n: calls.length });
   }
 
   /** "You had 4 of 5 lines: 17 would have made your fifth." for a player still in who didn't win. */
@@ -364,17 +389,19 @@ export class GameOverComponent implements AfterViewInit {
     if (!me || me.quit || this.iWon()) return '';
     const toWin = this.linesToWin();
     const lines = Math.min(me.linesCompleted ?? 0, toWin);
-    const had = `You had ${lines} of ${toWin} lines`;
+    const lang = this.i18n.lang();
+    const had = translate(lang, 'go.had', { n: lines, max: toWin });
     const layout = this.yourLayout();
     const called = this.calledNumbers();
-    if (lines !== toWin - 1 || !layout.length) return `${had}.`;
+    if (lines !== toWin - 1 || !layout.length) return had;
     const calledSet = new Set(called);
     const finishing = layout
       .filter((n): n is number => n !== null && !calledSet.has(n))
       .filter((n) => completedLines(layout, [...called, n]).length >= toWin)
       .sort((a, b) => a - b);
-    if (!finishing.length) return `${had}.`;
-    return `${had}: ${listWith(finishing.map(String), 'or')} would have made your ${LINE_ORDINALS[toWin] ?? `${toWin}th`}.`;
+    if (!finishing.length) return had;
+    const ord = lang === 'hi' || toWin === 5 || toWin === 6 ? translate(lang, toWin === 5 ? 'go.ord5' : toWin === 6 ? 'go.ord6' : 'go.ordN', { n: toWin }) : `${toWin}th`;
+    return translate(lang, 'go.hadFinish', { n: lines, max: toWin, numbers: listWithIn(lang, finishing.map(String), 'or'), ord });
   }
 
   readonly standings = computed<Standing[]>(() => {
@@ -396,10 +423,11 @@ export class GameOverComponent implements AfterViewInit {
         prev && prev.linesCompleted === p.linesCompleted && winnerIds.has(prev.userId) === winnerIds.has(p.userId);
       if (!tied) rank = i + 1;
       const toWin = this.linesToWin();
-      const lines = `${Math.min(p.linesCompleted ?? 0, toWin)} of ${toWin} lines`;
-      const note = p.quit ? ' · quit' : presenceOf(p) === 'away' ? ' · away' : '';
+      const lang = this.i18n.lang();
+      const lines = translate(lang, 'pl.linesOf', { n: Math.min(p.linesCompleted ?? 0, toWin), max: toWin });
+      const note = p.quit ? ` · ${translate(lang, 'go.quit')}` : presenceOf(p) === 'away' ? ` · ${translate(lang, 'go.away')}` : '';
       const used = p.hintsUsed ?? 0;
-      const hints = used > 0 ? ` · used ${used} ${used === 1 ? 'hint' : 'hints'}` : '';
+      const hints = used > 0 ? ` · ${translatePlural(lang, 'go.usedHints', used)}` : '';
       return {
         player: p,
         seat: seats.get(p.userId) ?? 0,
@@ -407,7 +435,7 @@ export class GameOverComponent implements AfterViewInit {
         isWinner: winnerIds.has(p.userId),
         isMe: p.userId === me,
         isGuest: p.guest === true,
-        bot: botTag(p),
+        bot: botTag(p, this.i18n.lang()),
         detail: lines + note + hints,
       };
     });
@@ -428,12 +456,6 @@ export class GameOverComponent implements AfterViewInit {
   protected canOpenProfile(s: Standing): boolean {
     return !this.viewerIsGuest && !s.isGuest && !s.bot;
   }
-}
-
-/** ["A","B","C"] -> "A, B and C" (or "or"). */
-function listWith(items: string[], word: 'and' | 'or'): string {
-  if (items.length <= 1) return items[0] ?? '';
-  return `${items.slice(0, -1).join(', ')} ${word} ${items[items.length - 1]}`;
 }
 
 function escapeHtml(s: string): string {

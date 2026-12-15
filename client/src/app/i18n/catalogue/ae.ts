@@ -1,0 +1,25 @@
+import { Message } from '../types';
+
+export const avatarEditorMessages = {
+  'ae.title': { en: 'Your avatar', hi: 'आपका अवतार' },
+  'ae.everyone': { en: 'Everyone in your games sees this.', hi: 'आपके गेम में सब इसे देखते हैं।' },
+  'ae.type': { en: 'Avatar type', hi: 'अवतार का प्रकार' },
+  'ae.photo': { en: 'Photo', hi: 'फ़ोटो' },
+  'ae.useEmoji': { en: 'Use this emoji', hi: 'यह इमोजी इस्तेमाल करें' },
+  'ae.crop': { en: 'Photo crop. Drag or use the arrow keys to move it.', hi: 'फ़ोटो क्रॉप। इसे हिलाने के लिए खींचें या एरो कीज़ इस्तेमाल करें।' },
+  'ae.zoom': { en: 'Zoom', hi: 'ज़ूम' },
+  'ae.another': { en: 'Choose another', hi: 'दूसरी चुनें' },
+  'ae.usePhoto': { en: 'Use this photo', hi: 'यह फ़ोटो इस्तेमाल करें' },
+  'ae.cropHelp': { en: 'A square crop of your photo, shown small. It’s visible to everyone you play with.', hi: 'आपकी फ़ोटो का चौकोर टुकड़ा, छोटा करके दिखेगा। आपके साथ खेलने वाले सब इसे देख सकते हैं।' },
+  'ae.choose': { en: 'Choose a photo', hi: 'फ़ोटो चुनें' },
+  'ae.take': { en: 'Take a photo', hi: 'फ़ोटो खींचें' },
+  'ae.remove': { en: 'Remove photo', hi: 'फ़ोटो हटाएँ' },
+  'srv.ae.big': { en: 'That photo is too big. Try a smaller one.', hi: 'वह फ़ोटो बहुत बड़ी है। कोई छोटी आज़माएँ।' },
+  'srv.ae.type': { en: 'That file isn’t a photo we can use. Try a JPEG, PNG or WebP.', hi: 'वह फ़ाइल ऐसी फ़ोटो नहीं है जो हम इस्तेमाल कर सकें। JPEG, PNG या WebP आज़माएँ।' },
+  'srv.ae.many': { en: 'Too many uploads for now. Try again in a while.', hi: 'अभी बहुत अपलोड हो चुके हैं। थोड़ी देर बाद फिर कोशिश करें।' },
+  'srv.ae.save': { en: 'Could not save your avatar.', hi: 'आपका अवतार सेव नहीं हो सका।' },
+  'srv.ae.pick': { en: 'Pick a photo (JPEG, PNG, WebP or HEIC).', hi: 'फ़ोटो चुनें (JPEG, PNG, WebP या HEIC)।' },
+  'srv.ae.bigOpen': { en: 'That photo is too big to open here.', hi: 'वह फ़ोटो यहाँ खोलने के लिए बहुत बड़ी है।' },
+  'srv.ae.open': { en: 'Couldn’t open that photo. Try another one.', hi: 'वह फ़ोटो खुल नहीं सकी। कोई और आज़माएँ।' },
+  'srv.ae.crop': { en: 'This browser can’t crop photos.', hi: 'यह ब्राउज़र फ़ोटो क्रॉप नहीं कर सकता।' },
+} satisfies Record<string, Message>;

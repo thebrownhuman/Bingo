@@ -3,7 +3,7 @@ import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, OnInit, inject, input, output } from '@angular/core';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
-import { EFFECTS_LEVELS, EffectsLevel, EffectsSettingsService } from '../../core/effects-settings.service';
+import { EFFECTS_LEVELS, EffectsSettingsService } from '../../core/effects-settings.service';
 import { HapticsService } from '../../core/haptics.service';
 import { PartyStatus } from '../../core/models';
 import { PushAlertsService } from '../../core/push-alerts.service';
@@ -13,6 +13,10 @@ import { VoiceService } from '../../core/voice.service';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { IconComponent } from '../../ui/icon.component';
+import { MessageKey } from '../../i18n/messages';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
+import { LANGS, LANG_NAMES } from '../../i18n/types';
 import { openHowToPlay } from '../how-to-play/how-to-play.component';
 
 /**
@@ -24,46 +28,55 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
  */
 @Component({
   selector: 'app-room-menu',
-  imports: [CdkMenuTrigger, CdkMenu, CdkMenuGroup, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuItemRadio, IconComponent],
+  imports: [TPipe, CdkMenuTrigger, CdkMenu, CdkMenuGroup, CdkMenuItem, CdkMenuItemCheckbox, CdkMenuItemRadio, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <button type="button" class="icon-btn menu-trigger" aria-label="Room menu" [cdkMenuTriggerFor]="menu"
+    <button type="button" class="icon-btn menu-trigger" [attr.aria-label]="'menu.room' | t" [cdkMenuTriggerFor]="menu"
             [cdkMenuPosition]="positions" (cdkMenuClosed)="closeGuard.markClosed()">
       <svg icon="more"></svg>
       @if (tvScreens() > 0) { <span class="menu-tv js-tv-chip" aria-hidden="true">📺</span> }
     </button>
     <ng-template #menu>
-      <div class="menu" cdkMenu aria-label="Room menu">
+      <div class="menu" cdkMenu [attr.aria-label]="'menu.room' | t">
         <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="howTo()">
-          <svg icon="help"></svg>How to play
+          <svg icon="help"></svg>{{ 'common.howToPlay' | t }}
         </button>
         @if (phase() === 'finished' && !auth.isGuest && !offline()) {
           <button type="button" class="menu__item js-menu-leaderboard" cdkMenuItem (cdkMenuItemTriggered)="leaderboard()">
-            <svg icon="trophy"></svg>Leaderboard
+            <svg icon="trophy"></svg>{{ 'menu.leaderboard' | t }}
           </button>
         }
         @if (phase() === 'finished' && !auth.isGuest && !offline()) {
           <button type="button" class="menu__item js-menu-profile" cdkMenuItem (cdkMenuItemTriggered)="openProfile()">
-            <svg icon="users"></svg>Your profile
+            <svg icon="users"></svg>{{ 'menu.profile' | t }}
           </button>
         }
         @if (phase() === 'setup' && canInvite()) {
           <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="invite.emit()">
-            <svg icon="qr"></svg>Show QR code
+            <svg icon="qr"></svg>{{ 'room.showQr' | t }}
           </button>
         }
         <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="!sound.muted()"
                 (cdkMenuItemTriggered)="sound.toggleMute()">
           <svg icon="sound"></svg>
-          <span class="switch"><span>Sounds</span><input type="checkbox" role="presentation" tabindex="-1"
+          <span class="switch"><span>{{ 'menu.sounds' | t }}</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="!sound.muted()" /></span>
         </button>
         <div class="fx" cdkMenuGroup role="group" aria-labelledby="fx-label">
-          <p class="fx__l" id="fx-label"><svg icon="bolt"></svg>Effects</p>
+          <p class="fx__l" id="fx-label"><svg icon="bolt"></svg>{{ 'menu.effects' | t }}</p>
           <div class="fx__seg">
             @for (l of fxLevels; track l) {
               <button type="button" class="fx__b js-fx-{{ l }}" cdkMenuItemRadio [cdkMenuItemChecked]="effects.level() === l"
-                      (cdkMenuItemTriggered)="effects.setLevel(l)">{{ fxLabel[l] }}</button>
+                      (cdkMenuItemTriggered)="effects.setLevel(l)">{{ fxKey[l] | t }}</button>
+            }
+          </div>
+        </div>
+        <div class="fx js-lang-group" cdkMenuGroup role="group" aria-labelledby="lang-label">
+          <p class="fx__l" id="lang-label"><svg icon="info"></svg>{{ 'menu.language' | t }}</p>
+          <div class="fx__seg fx__seg--2">
+            @for (l of langs; track l.code) {
+              <button type="button" class="fx__b js-lang-{{ l.code }}" [attr.lang]="l.code" cdkMenuItemRadio [cdkMenuItemChecked]="i18n.lang() === l.code"
+                      (cdkMenuItemTriggered)="i18n.setLang(l.code)">{{ l.label }}</button>
             }
           </div>
         </div>
@@ -71,7 +84,9 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="voice.enabled()"
                   (cdkMenuItemTriggered)="voice.toggle()">
             <svg icon="voice"></svg>
-            <span class="switch"><span>Voice</span><input type="checkbox" role="presentation" tabindex="-1"
+            <span class="switch"><span class="alerts">{{ 'menu.voice' | t }}
+              @if (voice.hindiMissing()) {<small class="alerts__hint js-hindi-voice-hint" role="status">{{ 'menu.noHindiVoice' | t }}</small>}
+              </span><input type="checkbox" role="presentation" tabindex="-1"
                   aria-hidden="true" [checked]="voice.enabled()" /></span>
           </button>
         }
@@ -79,7 +94,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="haptics.enabled()"
                   (cdkMenuItemTriggered)="haptics.toggle()">
             <svg icon="vibrate"></svg>
-            <span class="switch"><span>Vibration</span><input type="checkbox" role="presentation" tabindex="-1"
+            <span class="switch"><span>{{ 'menu.vibration' | t }}</span><input type="checkbox" role="presentation" tabindex="-1"
                   aria-hidden="true" [checked]="haptics.enabled()" /></span>
           </button>
         }
@@ -88,7 +103,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
                   [cdkMenuItemChecked]="push.state() === 'on'" [cdkMenuItemDisabled]="!push.actionable()"
                   (cdkMenuItemTriggered)="push.toggle()">
             <svg icon="bell"></svg>
-            <span class="switch"><span class="alerts">Turn alerts
+            <span class="switch"><span class="alerts">{{ 'menu.alerts' | t }}
               @if (pushHint(); as hint) {<small class="alerts__hint" role="status">{{ hint }}</small>}
               </span>
               @if (push.actionable() || push.state() === 'busy') {
@@ -101,49 +116,49 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
         <button type="button" class="menu__item" cdkMenuItemCheckbox [cdkMenuItemChecked]="theme.mode() === 'dark'"
                 (cdkMenuItemTriggered)="theme.toggle()">
           <svg icon="moon"></svg>
-          <span class="switch"><span>Dark mode</span><input type="checkbox" role="presentation" tabindex="-1"
+          <span class="switch"><span>{{ 'menu.dark' | t }}</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="theme.mode() === 'dark'" /></span>
         </button>
         @if (isHost()) {
           <div class="menu__sep" role="separator"></div>
-          <p class="menu__label eyebrow" aria-hidden="true">Host</p>
+          <p class="menu__label eyebrow" aria-hidden="true">{{ 'pl.host' | t }}</p>
           @if (canAddBot()) {
             <button type="button" class="menu__item js-menu-add-bot" cdkMenuItem (cdkMenuItemTriggered)="addBot.emit()">
-              <svg icon="bolt"></svg>Add a bot…
+              <svg icon="bolt"></svg>{{ 'menu.addBot' | t }}
             </button>
           }
           @if (phase() !== 'finished') {
             <button type="button" class="menu__item" cdkMenuItem (cdkMenuItemTriggered)="removePlayer.emit()">
-              <svg icon="user-x"></svg>Remove a player…
+              <svg icon="user-x"></svg>{{ 'menu.removePlayer' | t }}
             </button>
           }
           @if (!offline()) {
             <button type="button" class="menu__item js-menu-tv" cdkMenuItem (cdkMenuItemTriggered)="showOnTv.emit()">
-              <svg icon="devices"></svg>{{ tvScreens() > 0 ? 'On TV (' + tvScreens() + ')…' : 'Show on TV…' }}
+              <svg icon="devices"></svg>{{ tvScreens() > 0 ? i18n.t('menu.onTv', { n: tvScreens() }) : i18n.t('menu.showTv') }}
             </button>
             <button type="button" class="menu__item js-menu-make-host" cdkMenuItem (cdkMenuItemTriggered)="makeHost.emit()">
-              <svg icon="crown"></svg>Make someone else host…
+              <svg icon="crown"></svg>{{ 'menu.makeHost' | t }}
             </button>
           }
           @if (phase() === 'in_progress') {
             <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="endGame.emit()">
-              <svg icon="stop"></svg>End game for everyone
+              <svg icon="stop"></svg>{{ 'menu.endGame' | t }}
             </button>
           }
           <button type="button" class="menu__item menu__item--danger js-menu-close-party" cdkMenuItem (cdkMenuItemTriggered)="closeParty.emit()">
-            <svg icon="x"></svg>Close party
+            <svg icon="x"></svg>{{ 'room.closeLabel' | t }}
           </button>
         }
         @if (phase() === 'in_progress' && !hasQuit()) {
           <div class="menu__sep" role="separator"></div>
           <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="quit.emit()">
-            <svg icon="door"></svg>Quit this game
+            <svg icon="door"></svg>{{ 'menu.quit' | t }}
           </button>
         }
         @if (phase() !== 'in_progress') {
           <div class="menu__sep" role="separator"></div>
           <button type="button" class="menu__item menu__item--danger" cdkMenuItem (cdkMenuItemTriggered)="leave.emit()">
-            <svg icon="door"></svg>Leave party
+            <svg icon="door"></svg>{{ 'room.leaveParty' | t }}
           </button>
         }
       </div>
@@ -157,6 +172,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
     .fx__l{display:flex;align-items:center;gap:12px;min-height:36px;margin:0;font-weight:600;font-size:var(--fs-md)}
     .fx__seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:3px;border-radius:12px;background:var(--inset);border:var(--bw-line) solid var(--line)}
     .fx__b{min-height:40px;padding:0 6px;border:0;border-radius:9px;background:none;font-weight:600;font-size:var(--fs-sm);color:var(--ink)}
+    .fx__seg--2{grid-template-columns:repeat(2,1fr)}
     .fx__b[aria-checked="true"]{background:var(--paper);box-shadow:var(--lift-1);outline:var(--bw-line) solid var(--edge)}
     .fx__b:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
     .alerts__hint{font-weight:500;font-size:var(--fs-xs);line-height:1.3;color:var(--ink-2)}
@@ -173,7 +189,9 @@ export class RoomMenuComponent implements OnInit {
   /** Full / Reduced / Off for the tension effects (Sounds stays its own switch). */
   protected readonly effects = inject(EffectsSettingsService);
   protected readonly fxLevels = EFFECTS_LEVELS;
-  protected readonly fxLabel: Record<EffectsLevel, string> = { full: 'Full', reduced: 'Reduced', off: 'Off' };
+  protected readonly i18n = inject(I18nService);
+  protected readonly fxKey: Record<string, MessageKey> = { full: 'menu.fx.full', reduced: 'menu.fx.reduced', off: 'menu.fx.off' };
+  protected readonly langs = LANGS.map((code) => ({ code, label: LANG_NAMES[code] }));
   /** Opt-in push alerts: shown only for accounts on a server with push keys. */
   protected readonly push = inject(PushAlertsService);
   private readonly dialogs = inject(AppDialog);
@@ -226,13 +244,15 @@ export class RoomMenuComponent implements OnInit {
   protected pushHint(): string | null {
     switch (this.push.state()) {
       case 'unsupported':
-        return "This browser can't show alerts.";
+        return this.i18n.t('menu.alertsUnsupported');
       case 'ios-install':
-        return 'On iPhone, add the app to your Home Screen first (iOS 16.4 or later).';
+        return this.i18n.t('menu.alertsIos');
       case 'blocked':
-        return 'Blocked in your browser settings. Allow notifications for this site to turn on.';
-      case 'off':
-        return this.push.error() ?? 'When it\'s your turn and the app is in the background.';
+        return this.i18n.t('menu.alertsBlocked');
+      case 'off': {
+        const error = this.push.error();
+        return error ? this.i18n.tr(error) : this.i18n.t('menu.alertsWhen');
+      }
       default:
         return null;
     }

@@ -17,6 +17,8 @@ import { ButtonComponent } from '../../ui/button.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { EmojiChoice, EmojiPickerComponent } from './emoji-picker.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 import {
   CropState,
   MAX_ZOOM,
@@ -54,28 +56,28 @@ export function uploadErrorMessage(err: unknown): string {
  */
 @Component({
   selector: 'app-avatar-editor',
-  imports: [AvatarComponent, ButtonComponent, DialogShellComponent, EmojiPickerComponent, IconComponent],
+  imports: [TPipe, TrPipe, AvatarComponent, ButtonComponent, DialogShellComponent, EmojiPickerComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-dialog-shell closable heading="Your avatar">
+    <app-dialog-shell closable [heading]="'ae.title' | t">
       <div class="ae__preview">
         <app-avatar size="lg" [name]="name" [avatar]="preview()" />
-        <p class="sm muted">Everyone in your games sees this.</p>
+        <p class="sm muted">{{ 'ae.everyone' | t }}</p>
       </div>
       <div dialogExtra class="stack ae">
-        <div class="seg" role="tablist" aria-label="Avatar type">
-          <button type="button" role="tab" class="js-tab-emoji" [attr.aria-selected]="tab() === 'emoji'" (click)="tab.set('emoji')">Emoji</button>
-          <button type="button" role="tab" class="js-tab-photo" [attr.aria-selected]="tab() === 'photo'" (click)="tab.set('photo')">Photo</button>
+        <div class="seg" role="tablist" [attr.aria-label]="'ae.type' | t">
+          <button type="button" role="tab" class="js-tab-emoji" [attr.aria-selected]="tab() === 'emoji'" (click)="tab.set('emoji')">{{ 'ep.emoji' | t }}</button>
+          <button type="button" role="tab" class="js-tab-photo" [attr.aria-selected]="tab() === 'photo'" (click)="tab.set('photo')">{{ 'ae.photo' | t }}</button>
         </div>
 
         @if (error(); as e) {
-          <p class="notice notice--error js-avatar-error" role="alert"><svg icon="alert" /><span>{{ e }}</span></p>
+          <p class="notice notice--error js-avatar-error" role="alert"><svg icon="alert" /><span>{{ e | tr }}</span></p>
         }
 
         @if (tab() === 'emoji') {
           <app-emoji-picker name="mine" [value]="emoji()" (changed)="emoji.set($event)" />
           <button type="button" class="btn btn--primary btn--block js-save-emoji" [busy]="busy()" (click)="saveEmoji()">
-            <svg icon="check" />Use this emoji
+            <svg icon="check" />{{ 'ae.useEmoji' | t }}
           </button>
         } @else {
           <input #file type="file" class="vh js-photo-file" accept="image/*" (change)="picked($event)" tabindex="-1" aria-hidden="true" />
@@ -83,32 +85,32 @@ export function uploadErrorMessage(err: unknown): string {
           @if (hasImage()) {
             <div class="ae__crop">
               <canvas #cropCanvas class="ae__canvas js-crop" [attr.width]="view" [attr.height]="view" tabindex="0"
-                      role="img" aria-label="Photo crop. Drag or use the arrow keys to move it."
+                      role="img" [attr.aria-label]="'ae.crop' | t"
                       (pointerdown)="dragStart($event)" (pointermove)="dragMove($event)" (pointerup)="dragEnd($event)"
                       (pointercancel)="dragEnd($event)" (wheel)="wheel($event)" (keydown)="key($event)"></canvas>
               <label class="ae__zoom">
                 <svg icon="minus" />
-                <input type="range" class="js-zoom" aria-label="Zoom" [min]="minZoom" [max]="maxZoom" step="0.01"
+                <input type="range" class="js-zoom" [attr.aria-label]="'ae.zoom' | t" [min]="minZoom" [max]="maxZoom" step="0.01"
                        [value]="crop().zoom" (input)="zoomTo(+$any($event.target).value)" />
                 <svg icon="plus" />
               </label>
             </div>
             <div class="row ae__row">
-              <button type="button" class="btn btn--ghost" (click)="file.click()">Choose another</button>
+              <button type="button" class="btn btn--ghost" (click)="file.click()">{{ 'ae.another' | t }}</button>
               <button type="button" class="btn btn--primary js-save-photo" [busy]="busy()" (click)="savePhoto()">
-                <svg icon="check" />Use this photo
+                <svg icon="check" />{{ 'ae.usePhoto' | t }}
               </button>
             </div>
           } @else {
-            <p class="sm muted">A square crop of your photo, shown small. It’s visible to everyone you play with.</p>
+            <p class="sm muted">{{ 'ae.cropHelp' | t }}</p>
             <div class="row ae__row">
-              <button type="button" class="btn js-pick-photo" (click)="file.click()">Choose a photo</button>
-              <button type="button" class="btn btn--ghost" (click)="camera.click()">Take a photo</button>
+              <button type="button" class="btn js-pick-photo" (click)="file.click()">{{ 'ae.choose' | t }}</button>
+              <button type="button" class="btn btn--ghost" (click)="camera.click()">{{ 'ae.take' | t }}</button>
             </div>
           }
           @if (current()?.photoUrl) {
             <button type="button" class="btn btn--ghost btn--block js-remove-photo" [busy]="busy()" (click)="removePhoto()">
-              <svg icon="x" />Remove photo
+              <svg icon="x" />{{ 'ae.remove' | t }}
             </button>
           }
         }

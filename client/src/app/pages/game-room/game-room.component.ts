@@ -43,7 +43,7 @@ import { HowItEndedButtonComponent } from '../../components/how-it-ended/how-it-
 import { InviteActions, RoomInviteComponent } from '../../components/room-invite/room-invite.component';
 import { RoomMenuComponent } from '../../components/room-menu/room-menu.component';
 import { AutoStartComponent } from '../../components/auto-start/auto-start.component';
-import { BLIND_NOTE, RoomSettingsComponent, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
+import { RoomSettingsComponent, blindNoteIn, roomSettingsOf, roomSettingsSummary } from '../../components/room-settings/room-settings.component';
 import { ReactionsComponent } from '../../components/reactions/reactions.component';
 import { TvHostService } from '../../components/tv-pair/tv-host.service';
 import { openTvPairDialog } from '../../components/tv-pair/tv-pair-dialog.component';
@@ -54,7 +54,9 @@ import { Hint, HintComponent } from '../../components/hint/hint.component';
 import { EdgeEffects } from '../../components/edge-effects/edge-effects';
 import { GameFxComponent } from '../../components/edge-effects/game-fx.component';
 import { BROWSER_WINDOW } from '../../core/browser-window';
-import { joinNames } from '../../components/shared/names';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
+import { hasMessage, listWithIn } from '../../i18n/translate';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { ToastService } from '../../ui/toast.service';
@@ -102,14 +104,11 @@ function stampTilt(n: number): string {
   return `${((n * 37) % 29) - 14}deg`;
 }
 
-/** "14", "14 and 5", "14, 5 and 9" */
-function andList(items: string[]): string {
-  return joinNames(items).replace(/ & ([^&]*)$/, ' and $1');
-}
-
 @Component({
   selector: 'app-game-room',
   imports: [
+    TPipe,
+    TrPipe,
     AutoStartComponent,
     BoardSetupComponent,
     PlayerListComponent,
@@ -224,28 +223,28 @@ function andList(items: string[]): string {
     @if (state(); as s) {
       <header class="topbar topbar--room" [class.topbar--setup]="s.status === 'setup'" [class.topbar--back]="s.status === 'setup' && !isGuest()" [class.topbar--game]="s.status === 'in_progress'">
         @if (s.status === 'setup' && !isGuest()) {
-          <button type="button" class="icon-btn icon-btn--plain" aria-label="Back to lobby, you stay in the room" (click)="backToLobby()">
+          <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'room.backLobby' | t" (click)="backToLobby()">
             <svg icon="back" />
           </button>
         }
-        <div class="room-id"><span class="eyebrow">Room</span><b>{{ s.roomCode }}</b></div>
-        @if (speed()) {<span class="speedtag js-speed-badge" role="img" aria-label="Speed room: 10 second turns"><svg icon="bolt" class="ic--sm" /><span class="speedtag__t">Speed</span></span>}
+        <div class="room-id"><span class="eyebrow">{{ 'room.room' | t }}</span><b>{{ s.roomCode }}</b></div>
+        @if (speed()) {<span class="speedtag js-speed-badge" role="img" [attr.aria-label]="'room.speedAria' | t"><svg icon="bolt" class="ic--sm" /><span class="speedtag__t">{{ 'rs.speedWord' | t }}</span></span>}
         @if (s.settings?.blind) {
-          <span class="room-blind js-blind-badge" [title]="blindNote" [attr.aria-label]="'Blind mode. ' + blindNote"><svg icon="eye" class="ic--sm" /><span class="room-blind__t">Blind</span></span>
+          <span class="room-blind js-blind-badge" [title]="blindNote()" [attr.aria-label]="'room.blindAria' | t: { note: blindNote() }"><svg icon="eye" class="ic--sm" /><span class="room-blind__t">{{ 'rs.blindWord' | t }}</span></span>
         }
         <span class="spacer"></span>
         @if (s.status === 'setup') {
-          <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' of ' + s.maxPlayers + ' seats filled'" (click)="openPlayers()">
+          <button type="button" class="pill" [attr.aria-label]="'room.playersSeats' | t: { n: s.players.length, max: s.maxPlayers }" (click)="openPlayers()">
             <svg icon="users" />{{ s.players.length }}/{{ s.maxPlayers }}
           </button>
           @if (!s.daily && !offline) {
-            <button type="button" class="icon-btn" aria-label="Invite players" (click)="openInvite()"><svg icon="share" /></button>
+            <button type="button" class="icon-btn" [attr.aria-label]="'room.invitePlayers' | t" (click)="openInvite()"><svg icon="share" /></button>
           }
           @if (lanHost()) {
-            <button type="button" class="icon-btn js-lan-phones" aria-label="Add phones" (click)="openLanPairing()"><svg icon="devices" /></button>
+            <button type="button" class="icon-btn js-lan-phones" [attr.aria-label]="'room.addPhones' | t" (click)="openLanPairing()"><svg icon="devices" /></button>
           }
         } @else {
-          <button type="button" class="pill" [attr.aria-label]="'Players: ' + s.players.length + ' players'" (click)="openPlayers()">
+          <button type="button" class="pill" [attr.aria-label]="'room.playersN' | t: { n: s.players.length }" (click)="openPlayers()">
             <svg icon="users" />{{ s.players.length }}
           </button>
         }
@@ -273,8 +272,8 @@ function andList(items: string[]): string {
       @if (!offline) {<app-connection-banner [inGame]="s.status === 'in_progress' && !hasQuit()" />}
       @if (lan?.problem(); as problem) {
         <p class="notice notice--error room__lan js-lan-problem" role="alert">
-          <svg icon="wifi-off" /><span>{{ problem }}</span>
-          <button type="button" class="btn btn--sm js-lan-fix" (click)="openLanPairing()">{{ lan!.role === 'host' ? 'Phones' : 'Scan again' }}</button>
+          <svg icon="wifi-off" /><span>{{ problem | tr }}</span>
+          <button type="button" class="btn btn--sm js-lan-fix" (click)="openLanPairing()">{{ (lan!.role === 'host' ? 'room.phones' : 'room.scanAgain') | t }}</button>
         </p>
       }
 
@@ -283,20 +282,20 @@ function andList(items: string[]): string {
           @if (me()?.ready) {
             <main class="main room">
               <section class="room__head">
-                @if (s.daily; as d) {<p class="eyebrow js-daily-room">Daily #{{ d.number }} · {{ d.ranked ? 'Ranked' : 'Practice' }}</p>}
+                @if (s.daily; as d) {<p class="eyebrow js-daily-room">{{ 'room.dailyTag' | t: { n: d.number } }} · {{ (d.ranked ? 'room.ranked' : 'room.practice') | t }}</p>}
                 <h1 class="h1">{{ roomHeading() }}</h1>
                 <p class="muted">{{ roomSub() }}</p>
                 @if (s.players.length >= minPlayers) {
-                  <app-progress [value]="readyCount()" [max]="s.players.length" label="Players ready" />
+                  <app-progress [value]="readyCount()" [max]="s.players.length" [label]="'room.playersReady' | t" />
                 }
               </section>
               <section class="card" aria-labelledby="room-players-h">
                 <div class="card__head">
-                  <h2 class="card__title" id="room-players-h">Players</h2>
-                  <span class="chip">{{ s.players.length }} of {{ s.maxPlayers }} seats</span>
+                  <h2 class="card__title" id="room-players-h">{{ 'room.players' | t }}</h2>
+                  <span class="chip">{{ 'room.seats' | t: { n: s.players.length, max: s.maxPlayers } }}</span>
                 </div>
                 @if (canAddBot()) {
-                  <button type="button" class="btn btn--sm room__addbot js-add-bot" [disabled]="busy()" (click)="addBot()"><svg icon="plus" />Add bot</button>
+                  <button type="button" class="btn btn--sm room__addbot js-add-bot" [disabled]="busy()" (click)="addBot()"><svg icon="plus" />{{ 'room.addBot' | t }}</button>
                 }
                 @if (canInviteOnline()) {<app-invite-online [roomCode]="s.roomCode" />}
                 <app-player-list
@@ -320,11 +319,11 @@ function andList(items: string[]): string {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
                   <div class="grow">
-                    <p class="eyebrow">Invite</p>
+                    <p class="eyebrow">{{ 'room.invite' | t }}</p>
                     <p class="room__code">{{ s.roomCode }}</p>
                   </div>
-                  <button type="button" class="btn btn--sm" (click)="invite.copyLink(s.roomCode)"><svg icon="copy" />Copy link</button>
-                  <button type="button" class="icon-btn" aria-label="Show QR code" (click)="openInvite()"><svg icon="qr" /></button>
+                  <button type="button" class="btn btn--sm" (click)="invite.copyLink(s.roomCode)"><svg icon="copy" />{{ 'room.copyLink' | t }}</button>
+                  <button type="button" class="icon-btn" [attr.aria-label]="'room.showQr' | t" (click)="openInvite()"><svg icon="qr" /></button>
                 </div>
               </section>
               }
@@ -338,11 +337,11 @@ function andList(items: string[]): string {
                 } @else {
                   <p class="notice" role="status">
                     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span class="js-wait-note">{{ teamGap() ? 'Waiting for ' + hostName() + ' to put someone on the ' + teamGap() + ' team.' : s.autoStartHeld ? hostName() + ' will start the game.' : 'The game starts by itself once everyone is ready.' }}</span>
+                    <span class="js-wait-note">{{ waitNote() }}</span>
                   </p>
                 }
-                <button type="button" class="btn btn--ghost room__rearrange-m js-rearrange" (click)="confirmUnready()"><svg icon="shuffle" />Rearrange my board</button>
-                <button type="button" class="btn btn--ghost btn--danger-text js-leave" (click)="confirmLeave()">Leave party</button>
+                <button type="button" class="btn btn--ghost room__rearrange-m js-rearrange" (click)="confirmUnready()"><svg icon="shuffle" />{{ 'room.rearrangeMine' | t }}</button>
+                <button type="button" class="btn btn--ghost btn--danger-text js-leave" (click)="confirmLeave()">{{ 'room.leaveParty' | t }}</button>
               </div>
               <aside class="room__side">
                 @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
@@ -352,9 +351,9 @@ function andList(items: string[]): string {
                       @for (n of s.yourLayout; track $index) {<i>{{ n }}</i>}
                     </div>
                     <div class="stack room__mine-t">
-                      <h2 class="h3" id="mine-h">Your board is set</h2>
-                      <p class="sm muted">Locked in until the game starts.</p>
-                      <button type="button" class="btn btn--ghost" (click)="confirmUnready()">Rearrange</button>
+                      <h2 class="h3" id="mine-h">{{ 'room.boardSet' | t }}</h2>
+                      <p class="sm muted">{{ 'room.locked' | t }}</p>
+                      <button type="button" class="btn btn--ghost" (click)="confirmUnready()">{{ 'room.rearrange' | t }}</button>
                     </div>
                   </div>
                 </section>
@@ -365,7 +364,7 @@ function andList(items: string[]): string {
               <app-board-setup [initialLayout]="s.yourLayout" [size]="boardSize()" [busy]="busy()" (ready)="submitReady($event)" />
               @if (canInviteOnline()) {
                 <!-- Phones: the side column is hidden while arranging, so the host can call people in from here. -->
-                <section class="card card--flat card--tight setup__invite-m" aria-label="Invite players">
+                <section class="card card--flat card--tight setup__invite-m" [attr.aria-label]="'room.invitePlayers' | t">
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
@@ -373,11 +372,11 @@ function andList(items: string[]): string {
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
-                    <h2 class="card__title" id="ready-h">Who's ready</h2>
-                    <span class="chip">{{ readyCount() }} of {{ s.players.length }}</span>
+                    <h2 class="card__title" id="ready-h">{{ 'room.whoReady' | t }}</h2>
+                    <span class="chip">{{ 'pf.badgeCount' | t: { n: readyCount(), max: s.players.length } }}</span>
                   </div>
                   @if (canAddBot()) {
-                    <button type="button" class="btn btn--sm room__addbot js-add-bot" [disabled]="busy()" (click)="addBot()"><svg icon="plus" />Add bot</button>
+                    <button type="button" class="btn btn--sm room__addbot js-add-bot" [disabled]="busy()" (click)="addBot()"><svg icon="plus" />{{ 'room.addBot' | t }}</button>
                   }
                   @if (canInviteOnline()) {<app-invite-online [roomCode]="s.roomCode" />}
                   <app-player-list
@@ -419,29 +418,29 @@ function andList(items: string[]): string {
               <app-called-numbers [calls]="s.calls" [players]="s.players" [meId]="meId()" [total]="boardSize() * boardSize()" (showAll)="openCalls()" />
               @if (hasQuit()) {
                 <p class="notice game__quit" role="status">
-                  <svg icon="eye" /><span>You quit this game, so you're watching.<span class="game__quit-more"> It ends with a winner{{ s.hostLeft ? '' : ' or when the host ends it' }}.</span></span>
+                  <svg icon="eye" /><span>{{ 'room.quitWatching' | t }}<span class="game__quit-more"> {{ (s.hostLeft ? 'room.endsWinner' : 'room.endsWinnerHost') | t }}</span></span>
                 </p>
               } @else if (isHost()) {
                 <div class="game__host">
-                  <button type="button" class="btn btn--sm" (click)="openPlayers()"><svg icon="user-x" />Remove a player</button>
-                  <button type="button" class="btn btn--danger btn--sm js-end" (click)="confirmEndGame()"><svg icon="stop" />End game</button>
+                  <button type="button" class="btn btn--sm" (click)="openPlayers()"><svg icon="user-x" />{{ 'room.removePlayer' | t }}</button>
+                  <button type="button" class="btn btn--danger btn--sm js-end" (click)="confirmEndGame()"><svg icon="stop" />{{ 'room.endGame' | t }}</button>
                 </div>
               }
             </div>
             <div class="game__play">
               <div class="board-head" [class.is-frozen]="frozen()">
-                <span class="board-head__t">Your board</span>
+                <span class="board-head__t">{{ 'room.yourBoard' | t }}</span>
                 <div class="letters" [class.letters--6]="boardSize() === 6" role="img" [attr.aria-label]="lettersLabel()">
                   @for (l of letters(); track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
                 </div>
-                <span class="board-head__lines" [class.vh]="godOn() || !!godAction() || !!activeHint()"><b>{{ myLines() }}</b> of {{ linesToWin() }} lines</span>
+                <span class="board-head__lines" [class.vh]="godOn() || !!godAction() || !!activeHint()"><b>{{ myLines() }}</b> {{ 'room.ofLines' | t: { max: linesToWin() } }}</span>
                 @if (!activeHint()) {
                   @if (godAction(); as act) {
                     <p class="gm-hint gm-act js-gm-act" role="status">{{ act.text }}</p>
-                    @if (act.swap) {<button type="button" class="btn btn--sm gm-act__btn js-gm-swap" [disabled]="frozen()" (click)="swapSuggested($event)">Swap</button>}
-                  } @else if (godOn()) {<p class="gm-hint" role="status">Tap two numbers to swap</p>}
+                    @if (act.swap) {<button type="button" class="btn btn--sm gm-act__btn js-gm-swap" [disabled]="frozen()" (click)="swapSuggested($event)">{{ 'room.swapBtn' | t }}</button>}
+                  } @else if (godOn()) {<p class="gm-hint" role="status">{{ 'room.tapSwap' | t }}</p>}
                 }
-                @if (activeHint(); as h) {<p class="hint-note js-hint-note" aria-hidden="true" [title]="h.reason"><strong>Try {{ h.number }}</strong> · {{ h.reason }}</p>}
+                @if (activeHint(); as h) {<p class="hint-note js-hint-note" aria-hidden="true" [title]="h.reason | tr"><strong>{{ 'room.try' | t: { n: h.number } }}</strong> · {{ h.reason | tr }}</p>}
                 <p class="vh js-hint-sr" role="status">{{ hintSpoken() }}</p>
                 @if (canHint()) {<app-hint [roomCode]="s.roomCode" [left]="hintsLeft()" [disabled]="frozen() || pendingNumber() !== null" (hint)="onHint($event)" />}
                 @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null"
@@ -450,7 +449,7 @@ function andList(items: string[]): string {
                   [swapLog]="s.yourSwapLog ?? []" [calledNumbers]="s.calledNumbers" />}
               </div>
               <section class="board-wrap" [class.is-frozen]="frozen()" [class.fx-one-away]="!!fx.oneAway()"
-                       [attr.data-one-away]="fx.oneAway() ? 'true' : 'false'" aria-label="Your board">
+                       [attr.data-one-away]="fx.oneAway() ? 'true' : 'false'" [attr.aria-label]="'room.yourBoard' | t">
                 <div class="board" [class.board--6]="gameRows().length === 6" role="grid" [attr.aria-label]="boardLabel()">
                   @for (row of gameRows(); track $index) {
                     <div role="row">
@@ -545,11 +544,11 @@ function andList(items: string[]): string {
       }
     } @else {
       <header class="topbar topbar--room">
-        <div class="room-id"><span class="eyebrow">Room</span><b>{{ roomCode }}</b></div>
+        <div class="room-id"><span class="eyebrow">{{ 'room.room' | t }}</span><b>{{ roomCode }}</b></div>
       </header>
       @if (!offline) {<app-connection-banner />}
       <main class="main" aria-busy="true">
-        <p class="notice" role="status"><span class="spin" aria-hidden="true"></span><span>Joining room {{ roomCode }}…</span></p>
+        <p class="notice" role="status"><span class="spin" aria-hidden="true"></span><span>{{ 'room.joining' | t: { code: roomCode } }}</span></p>
       </main>
     }
   `,
@@ -563,6 +562,7 @@ export class GameRoomComponent implements OnInit {
   private readonly dialogs = inject(AppDialog);
   private readonly closeGuard = inject(OverlayCloseGuard);
   private readonly toasts = inject(ToastService);
+  protected readonly i18n = inject(I18nService);
   protected readonly invite = inject(InviteActions);
   readonly auth = inject(AuthService);
   /** The server's socket, or the offline engine in this tab (see GameTransport). */
@@ -583,10 +583,10 @@ export class GameRoomComponent implements OnInit {
   readonly turnSeconds = computed(() => turnSecondsOf(roomSettingsOf(this.state())));
   /** A Speed room: 10 s turns, fast bots, the last 3 seconds stand out. */
   readonly speed = computed(() => isSpeed(this.state()?.settings));
-  protected readonly blindNote = BLIND_NOTE;
+  protected readonly blindNote = computed(() => blindNoteIn(this.i18n.lang()));
   readonly settingsSummary = computed(() => {
     const s = this.state();
-    return roomSettingsSummary(roomSettingsOf(s), !!s?.players.some((p) => p.bot));
+    return roomSettingsSummary(roomSettingsOf(s), !!s?.players.some((p) => p.bot), this.i18n.lang());
   });
   readonly minPlayers = MIN_PLAYERS;
   /** The room's board: 5x5 (5 lines win) or 6x6 (6 lines win). */
@@ -618,7 +618,7 @@ export class GameRoomComponent implements OnInit {
   readonly me = computed(() => this.state()?.players.find((p) => p.userId === this.meId()));
   readonly hasQuit = computed(() => this.me()?.quit ?? false);
   readonly hostName = computed(
-    () => this.state()?.players.find((p) => p.userId === this.state()?.adminUserId)?.displayName ?? 'The host',
+    () => this.state()?.players.find((p) => p.userId === this.state()?.adminUserId)?.displayName ?? this.i18n.t('room.theHost'),
   );
   readonly isMyTurn = computed(() => {
     const s = this.state();
@@ -661,13 +661,18 @@ export class GameRoomComponent implements OnInit {
     const layout = this.state()?.yourLayout ?? [];
     if (sug?.swap && this.godOn()) {
       const { a, b, left, wins } = sug.swap;
-      const after = left > 1 ? ` · ${left} swaps left` : wins ? ' · completes your board' : '';
-      return { text: `Swap ${layout[a]} ⇄ ${layout[b]}${after}`, swap: { a, b } };
+      const x = layout[a];
+      const y = layout[b];
+      const text = left > 1
+        ? this.i18n.t('room.godSwapLeft', { a: x, b: y, n: left })
+        : wins ? this.i18n.t('room.godSwapWins', { a: x, b: y }) : this.i18n.t('room.godSwap', { a: x, b: y });
+      return { text, swap: { a, b } };
     }
     if (sug?.best != null) {
-      const pct = sug.winPercent !== undefined ? ` · ${sug.winPercent}%` : '';
-      const gain = sug.winPercent !== undefined && sug.gainPercent ? ` · +${sug.gainPercent}` : '';
-      return { text: `Call ${sug.best}${pct}${gain}`, swap: null };
+      const n = sug.best;
+      if (sug.winPercent === undefined) return { text: this.i18n.t('room.godCall', { n }), swap: null };
+      const pct = sug.winPercent;
+      return { text: sug.gainPercent ? this.i18n.t('room.godCallGain', { n, pct, gain: sug.gainPercent }) : this.i18n.t('room.godCallPct', { n, pct }), swap: null };
     }
     return null;
   });
@@ -698,7 +703,7 @@ export class GameRoomComponent implements OnInit {
   });
   readonly hintSpoken = computed(() => {
     const h = this.activeHint();
-    return h ? `Hint: call ${h.number}. It ${h.reason}.` : '';
+    return h ? this.i18n.t('room.hintSpoken', { n: h.number, reason: this.i18n.tr(h.reason) }) : '';
   });
 
   onHint(hint: Hint): void {
@@ -715,35 +720,42 @@ export class GameRoomComponent implements OnInit {
     const s = this.state();
     if (s?.teams !== true) return '';
     const team = emptyTeam(s.players);
-    return team ? teamName(team) : '';
+    return team ? teamName(team, this.i18n.lang()) : '';
+  });
+  /** What a guest sees under the room card while the host hasn't started. */
+  readonly waitNote = computed(() => {
+    if (this.teamGap()) return this.i18n.t('room.waitTeam', { host: this.hostName(), team: this.teamGap() });
+    return this.state()?.autoStartHeld ? this.i18n.t('room.hostStarts', { host: this.hostName() }) : this.i18n.t('room.autoStarts');
   });
   /** Game rules: at least two players, all of them ready, and in teams mode a player on each team. */
   readonly canStart = computed(() => this.allReady() && (this.state()?.players.length ?? 0) >= MIN_PLAYERS && !this.teamGap());
   readonly startLabel = computed(() => {
     const players = this.state()?.players ?? [];
     const missing = MIN_PLAYERS - players.length;
-    if (missing > 0) return `Need ${missing} more player${missing === 1 ? '' : 's'}`;
-    if (this.teamGap()) return `${this.teamGap()} team needs a player`;
+    if (missing > 0) return this.i18n.tn('room.needMore', missing);
+    if (this.teamGap()) return this.i18n.t('room.teamNeeds', { team: this.teamGap() });
     const waiting = players.filter((p) => !p.ready).map((p) => p.displayName);
-    if (waiting.length === 0) return 'Start game';
-    return waiting.length > 2 ? `Waiting on ${waiting.length} players` : `Waiting on ${andList(waiting)}`;
+    if (waiting.length === 0) return this.i18n.t('room.startGame');
+    return waiting.length > 2
+      ? this.i18n.t('room.waitingN', { n: waiting.length })
+      : this.i18n.t('room.waitingOn', { names: listWithIn(this.i18n.lang(), waiting, 'and') });
   });
   readonly roomHeading = computed(() => {
     const s = this.state();
     const count = s?.players.length ?? 0;
-    if (count < MIN_PLAYERS) return 'Invite your friends';
-    if (s?.autoStartAt) return "Everyone's ready";
-    if (s && count >= s.maxPlayers && this.allReady()) return "Everyone's in";
-    return !this.isHost() && s?.autoStartHeld ? `Waiting for ${this.hostName()} to start` : 'Waiting for boards';
+    if (count < MIN_PLAYERS) return this.i18n.t('room.inviteFriends');
+    if (s?.autoStartAt) return this.i18n.t('room.everyoneReady');
+    if (s && count >= s.maxPlayers && this.allReady()) return this.i18n.t('room.everyoneIn');
+    return !this.isHost() && s?.autoStartHeld ? this.i18n.t('room.waitingHost', { host: this.hostName() }) : this.i18n.t('room.waitingBoards');
   });
   readonly roomSub = computed(() => {
     const s = this.state();
     if (!s) return '';
     const count = s.players.length;
-    if (count < MIN_PLAYERS) return 'You need at least one more player to start.';
-    if (s.autoStartAt) return 'The game starts in a few seconds.';
-    if (count >= s.maxPlayers && this.allReady()) return `${count} of ${s.maxPlayers} seats filled, all ready.`;
-    return `${this.readyCount()} of ${count} players ready.${this.isHost() ? '' : " You're ready."}`;
+    if (count < MIN_PLAYERS) return this.i18n.t('room.needOne');
+    if (s.autoStartAt) return this.i18n.t('room.startsSoon');
+    if (count >= s.maxPlayers && this.allReady()) return this.i18n.t('room.allSeats', { n: count, max: s.maxPlayers });
+    return this.i18n.t(this.isHost() ? 'room.readyOf' : 'room.readyOfYou', { ready: this.readyCount(), n: count });
   });
 
   /** My board in play, cell by cell. */
@@ -766,26 +778,26 @@ export class GameRoomComponent implements OnInit {
       let label: string;
       if (called.has(number)) {
         kind = 'hit';
-        label = `${number}, called`;
+        label = this.i18n.t('room.cellCalled', { n: number });
       } else if (pending === number) {
         kind = 'pending';
-        label = `Calling ${number}`;
+        label = this.i18n.t('room.cellCalling', { n: number });
       } else if (canCall) {
         kind = 'open';
-        label = `Call ${number}`;
+        label = this.i18n.t('room.cellCall', { n: number });
       } else {
         kind = 'plain';
-        label = `${number}, not called`;
+        label = this.i18n.t('room.cellNotCalled', { n: number });
       }
       const picked = pickedIndex === index;
       if (swapping) {
-        label = picked ? `${number}, picked to swap` : pickedIndex === null ? `Pick ${number} to swap` : `Swap with ${number}`;
+        label = this.i18n.t(picked ? 'room.cellPicked' : pickedIndex === null ? 'room.cellPick' : 'room.cellSwap', { n: number });
       }
       const uncalled = kind !== 'hit';
       const tip = uncalled && suggestion?.best === number;
       const shun = uncalled && !tip && avoid.has(number);
       const hint = uncalled && hinted === number;
-      if (hint && !swapping) label += ', the hint';
+      if (hint && !swapping) label += this.i18n.t('room.cellHint');
       return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun, swapTip: swapTip.includes(index), hint };
     });
   });
@@ -802,16 +814,16 @@ export class GameRoomComponent implements OnInit {
   readonly lettersLabel = computed(() => {
     const n = this.myLines();
     const of = this.linesToWin();
-    return n ? `${n} of ${of} lines: ${this.letters().slice(0, n).join(', ')}` : `0 of ${of} lines`;
+    return n ? this.i18n.t('room.lettersLabel', { n, of, letters: this.letters().slice(0, n).join(', ') }) : this.i18n.t('room.lettersZero', { of });
   });
   readonly boardLabel = computed(() => {
     const n = this.myLines();
     let tail = '';
-    if (!this.transport.connected()) tail = ' Reconnecting, so the board is frozen.';
-    else if (this.paused()) tail = ' Game paused.';
-    else if (this.pendingNumber() !== null) tail = ` Calling ${this.pendingNumber()}.`;
-    else if (this.isMyTurn() && !this.hasQuit()) tail = ' Your turn: pick a number.';
-    return `Your board. ${n} ${n === 1 ? 'line' : 'lines'} done.${tail}`;
+    if (!this.transport.connected()) tail = ` ${this.i18n.t('room.tailFrozen')}`;
+    else if (this.paused()) tail = ` ${this.i18n.t('room.tailPaused')}`;
+    else if (this.pendingNumber() !== null) tail = ` ${this.i18n.t('room.tailCalling', { n: this.pendingNumber() })}`;
+    else if (this.isMyTurn() && !this.hasQuit()) tail = ` ${this.i18n.t('room.tailTurn')}`;
+    return `${this.i18n.tn('room.boardLines', n)}${tail}`;
   });
 
   /** Ticks every second while the countdown is on screen, driving the ring. */
@@ -892,7 +904,7 @@ export class GameRoomComponent implements OnInit {
       untracked(() => {
         this.transport.acknowledgeNotice();
         if (notice.roomCode === this.roomCode) {
-          this.noticeToast = this.toasts.info('Room update', { icon: 'info', detail: notice.message });
+          this.noticeToast = this.toasts.info(this.i18n.t('room.update'), { icon: 'info', detail: this.i18n.tr(notice.message) });
         }
       });
     });
@@ -907,11 +919,11 @@ export class GameRoomComponent implements OnInit {
         const [first] = earned.badges;
         // No action button: a toast with one stays until dismissed, over the game-over card.
         if (earned.badges.length === 1) {
-          this.toasts.success(`${first.icon} New badge: ${first.name}`, { icon: 'trophy', detail: 'Added to your profile.' });
+          this.toasts.success(this.i18n.t('room.newBadge', { icon: first.icon, name: this.badgeName(first) }), { icon: 'trophy', detail: this.i18n.t('room.addedProfile') });
         } else {
-          this.toasts.success(`${earned.badges.length} new badges`, {
+          this.toasts.success(this.i18n.t('room.newBadges', { n: earned.badges.length }), {
             icon: 'trophy',
-            detail: earned.badges.map((b) => `${b.icon} ${b.name}`).join(' · '),
+            detail: earned.badges.map((b) => `${b.icon} ${this.badgeName(b)}`).join(' · '),
           });
         }
       });
@@ -941,6 +953,12 @@ export class GameRoomComponent implements OnInit {
         }
       });
     }
+  }
+
+  /** A badge's name: Hindi has its own for every badge the server knows. */
+  private badgeName(b: { id: string; name: string }): string {
+    const key = `badge.${b.id}.name`;
+    return this.i18n.lang() === 'hi' && hasMessage(key) ? this.i18n.t(key) : b.name;
   }
 
   private startTick(): void {
@@ -1029,14 +1047,14 @@ export class GameRoomComponent implements OnInit {
 
     const mine = fresh.filter((c) => c.byUserId === myId);
     if (mine.length && (prev.meAway || mine.length > 1)) {
-      this.toasts.success('Welcome back', {
+      this.toasts.success(this.i18n.t('room.welcomeBack'), {
         icon: 'check',
-        detail: `While you were away we called ${andList(mine.map((c) => String(c.number)))} for you.`,
+        detail: this.i18n.t('room.whileAway', { numbers: listWithIn(this.i18n.lang(), mine.map((c) => String(c.number)), 'and') }),
       });
       return;
     }
     if (mine.length) {
-      this.toasts.warn(`We called ${mine[0].number} for you`, { icon: 'bolt', detail: `Your ${this.turnSeconds()} seconds ran out.` });
+      this.toasts.warn(this.i18n.t('room.weCalled', { n: mine[0].number }), { icon: 'bolt', detail: this.i18n.t('room.yourRanOut', { s: this.turnSeconds() }) });
       return;
     }
     // Others: live single calls only; a burst after our own reconnect is old news.
@@ -1046,9 +1064,9 @@ export class GameRoomComponent implements OnInit {
     if (!player) return;
     const detail =
       presenceOf(player) === 'away'
-        ? `${player.displayName} is away. Their turn was called for them.`
-        : `${player.displayName}'s ${this.turnSeconds()} seconds ran out.`;
-    this.toasts.warn(`Auto-called ${call.number} for ${player.displayName}`, { icon: 'bolt', detail });
+        ? this.i18n.t('room.theyAway', { name: player.displayName })
+        : this.i18n.t('room.theirRanOut', { name: player.displayName, s: this.turnSeconds() });
+    this.toasts.warn(this.i18n.t('room.autoCalled', { n: call.number, name: player.displayName }), { icon: 'bolt', detail });
   }
 
   private announceHost(state: PublicPartyState): void {
@@ -1058,42 +1076,33 @@ export class GameRoomComponent implements OnInit {
     if (state.hostLeft) {
       // The host who left knows why; everyone else hears it.
       if (prev.adminUserId === this.meId()) return;
-      const name = prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? 'The host';
-      const detail =
-        state.status === 'in_progress'
-          ? 'Nobody else can host, so the game plays on to the end. There is no next round in this room.'
-          : 'Nobody else can host, so there is no next round in this room.';
-      this.toasts.info(`${name} left the game`, { icon: 'info', detail });
+      const name = prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? this.i18n.t('room.theHost');
+      const detail = this.i18n.t(state.status === 'in_progress' ? 'room.noHostPlay' : 'room.noHostNext');
+      this.toasts.info(this.i18n.t('room.leftGame', { name }), { icon: 'info', detail });
       return;
     }
     const oldHost = state.players.find((p) => p.userId === prev.adminUserId);
-    const oldName = oldHost?.displayName ?? prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? 'The host';
-    const can =
-      state.status === 'in_progress'
-        ? 'You can end the game or remove players.'
-        : state.status === 'setup'
-          ? 'You start the game when everyone is ready.'
-          : 'You can start the next round.';
+    const oldName = oldHost?.displayName ?? prev.players.find((p) => p.userId === prev.adminUserId)?.displayName ?? this.i18n.t('room.theHost');
+    const can = this.i18n.t(
+      state.status === 'in_progress' ? 'room.canEnd' : state.status === 'setup' ? 'room.canStart' : 'room.canNext',
+    );
     if (oldHost && !oldHost.quit && presenceOf(oldHost) === 'connected') {
       // Handed over on purpose ("Make host"): the server's notice already told
       // the room. The new host gets one toast that also says what they can do.
       if (state.adminUserId !== this.meId()) return;
       if (this.noticeToast !== null) this.toasts.dismiss(this.noticeToast);
-      this.toasts.info("You're the host now", { icon: 'crown', detail: `${oldName} made you the host. ${can}` });
+      this.toasts.info(this.i18n.t('room.youHost'), { icon: 'crown', detail: this.i18n.t('room.madeYou', { name: oldName, can }) });
       return;
     }
-    const why = !oldHost
-      ? `${oldName} left the room.`
-      : oldHost.quit
-        ? `${oldName} quit the game.`
-        : presenceOf(oldHost) === 'away'
-          ? `${oldName} went away.`
-          : `${oldName} lost connection.`;
+    const why = this.i18n.t(
+      !oldHost ? 'room.whyLeft' : oldHost.quit ? 'room.whyQuit' : presenceOf(oldHost) === 'away' ? 'room.whyAway' : 'room.whyLost',
+      { name: oldName },
+    );
     if (state.adminUserId === this.meId()) {
-      this.toasts.info("You're the host now", { icon: 'crown', detail: `${why} ${can}` });
+      this.toasts.info(this.i18n.t('room.youHost'), { icon: 'crown', detail: `${why} ${can}` });
     } else {
       const newHost = state.players.find((p) => p.userId === state.adminUserId);
-      this.toasts.info(`${newHost?.displayName ?? 'Someone else'} is the host now`, { icon: 'crown', detail: why });
+      this.toasts.info(this.i18n.t('room.isHostNow', { name: newHost?.displayName ?? this.i18n.t('room.someoneElse') }), { icon: 'crown', detail: why });
     }
   }
 
@@ -1102,14 +1111,14 @@ export class GameRoomComponent implements OnInit {
     if (roomCode !== this.roomCode) return;
     // The host chose this; a short note is enough for them.
     if (byUserId === this.meId()) {
-      this.toasts.info('Game ended', { icon: 'stop', detail: 'No winner this time. Arrange a new board to play again.' });
+      this.toasts.info(this.i18n.t('room.gameEnded'), { icon: 'stop', detail: this.i18n.t('room.noWinnerAgain') });
       return;
     }
-    const name = this.state()?.players.find((p) => p.userId === byUserId)?.displayName ?? 'The host';
+    const name = this.state()?.players.find((p) => p.userId === byUserId)?.displayName ?? this.i18n.t('room.theHost');
     void this.dialogs.confirm({
-      title: `${name} ended the game`,
-      body: 'No winner this time. Boards were cleared, so arrange a new one and tap Ready.',
-      confirmLabel: 'Arrange my board',
+      title: this.i18n.t('room.endedBy', { name }),
+      body: this.i18n.t('room.noWinnerCleared'),
+      confirmLabel: this.i18n.t('room.arrangeMine'),
       cancelLabel: null,
       icon: 'info',
       quiet: true,
@@ -1117,7 +1126,7 @@ export class GameRoomComponent implements OnInit {
   }
 
   private showError(message: string): void {
-    this.toasts.error(message);
+    this.toasts.error(this.i18n.tr(message));
   }
 
   submitReady(layout: (number | null)[]): Promise<void> {
@@ -1239,12 +1248,12 @@ export class GameRoomComponent implements OnInit {
         if (!code) return;
         this.tvHost.pendingCode.set(null);
         if (!host) {
-          this.toasts.warn('Only the host can show the room on a TV', { icon: 'devices' });
+          this.toasts.warn(this.i18n.t('room.tvHostOnly'), { icon: 'devices' });
           return;
         }
         void this.tvHost.pair(s.roomCode, code).then((ack) => {
-          if (ack.ok) this.toasts.success('Showing on TV', { icon: 'devices' });
-          else this.toasts.warn("Couldn't show the room on the TV", { icon: 'devices', detail: ack.error });
+          if (ack.ok) this.toasts.success(this.i18n.t('room.tvShowing'), { icon: 'devices' });
+          else this.toasts.warn(this.i18n.t('room.tvFailed'), { icon: 'devices', detail: this.i18n.tr(ack.error) });
         });
       });
     });
@@ -1309,16 +1318,16 @@ export class GameRoomComponent implements OnInit {
   async confirmMakeHost(userId: string): Promise<void> {
     const player = this.state()?.players.find((p) => p.userId === userId);
     if (!player || !this.isHost()) return;
-    const block = hostBlock(player);
+    const block = hostBlock(player, this.i18n.lang());
     if (block) {
-      this.showError(`${player.displayName} can't be the host: ${block.toLowerCase()}.`);
+      this.toasts.error(this.i18n.t('room.cantHost', { name: player.displayName, why: block.toLowerCase() }));
       return;
     }
     const name = player.displayName;
     const ok = await this.dialogs.confirm({
-      title: `Make ${name} the host?`,
-      body: "You'll stay in the room as a player.",
-      confirmLabel: `Make ${name} host`,
+      title: this.i18n.t('room.makeTitle', { name }),
+      body: this.i18n.t('room.makeBody'),
+      confirmLabel: this.i18n.t('room.makeLabel', { name }),
       icon: 'crown',
       confirmIcon: 'crown',
     });
@@ -1336,10 +1345,10 @@ export class GameRoomComponent implements OnInit {
    */
   async confirmCloseParty(): Promise<void> {
     const ok = await this.dialogs.confirm({
-      title: 'Close the party for everyone?',
-      body: 'This ends the game and the room.',
-      confirmLabel: 'Close party',
-      cancelLabel: 'Keep it open',
+      title: this.i18n.t('room.closeTitle'),
+      body: this.i18n.t('room.closeBody'),
+      confirmLabel: this.i18n.t('room.closeLabel'),
+      cancelLabel: this.i18n.t('room.keepOpen'),
       icon: 'x',
       confirmIcon: 'x',
       destructive: true,
@@ -1353,7 +1362,7 @@ export class GameRoomComponent implements OnInit {
         return;
       }
       this.transport.leaveRoomLocally(code);
-      this.toasts.info('You closed the party', { icon: 'x', detail: `Room ${code} is gone for everyone.` });
+      this.toasts.info(this.i18n.t('room.youClosed'), { icon: 'x', detail: this.i18n.t('room.isGone', { code }) });
       this.router.navigate([this.home]);
     });
   }
@@ -1361,14 +1370,10 @@ export class GameRoomComponent implements OnInit {
   /** Leaves before the game starts: no loss recorded. */
   async confirmLeave(): Promise<void> {
     const ok = await this.dialogs.confirm({
-      title: `Leave room ${this.roomCode}?`,
-      body: this.lanHost()
-        ? 'This phone runs the game, so the room closes on every phone.'
-        : this.isHost()
-        ? "You'll be removed from this party. Someone else will take over as host."
-        : "You'll be removed from this party.",
-      confirmLabel: 'Leave party',
-      cancelLabel: 'Stay',
+      title: this.i18n.t('room.leaveTitle', { code: this.roomCode }),
+      body: this.i18n.t(this.lanHost() ? 'room.leaveLan' : this.isHost() ? 'room.leaveHost' : 'room.leaveBody'),
+      confirmLabel: this.i18n.t('room.leaveParty'),
+      cancelLabel: this.i18n.t('room.stay'),
       icon: 'door',
       confirmIcon: 'door',
       destructive: true,
@@ -1387,10 +1392,10 @@ export class GameRoomComponent implements OnInit {
   /** Quitting counts as a loss and drops you out of the turn order; the game goes on without you. */
   async confirmQuit(): Promise<void> {
     const ok = await this.dialogs.confirm({
-      title: 'Quit this game?',
-      body: "You'll count as having lost. Everyone else keeps playing without you. (Locking your phone doesn't do this: you just show as Away.)",
-      confirmLabel: 'Quit game',
-      cancelLabel: 'Keep playing',
+      title: this.i18n.t('room.quitTitle'),
+      body: this.i18n.t('room.quitBody'),
+      confirmLabel: this.i18n.t('room.quitLabel'),
+      cancelLabel: this.i18n.t('room.keepPlaying'),
       icon: 'door',
       confirmIcon: 'door',
       destructive: true,
@@ -1418,11 +1423,9 @@ export class GameRoomComponent implements OnInit {
     const inGame = s.status === 'in_progress';
     // A bot in setup has nothing to lose: no confirm. Add it back any time.
     const ok = (player.bot && !inGame) || await this.dialogs.confirm({
-      title: inGame ? `Remove ${name} from this game?` : `Remove ${name}?`,
-      body: inGame
-        ? `${name} counts as having lost this game. Everyone else keeps playing.`
-        : `${name} goes back to the lobby and leaves this party.`,
-      confirmLabel: `Remove ${name}`,
+      title: this.i18n.t(inGame ? 'room.removeGameTitle' : 'room.removeTitle', { name }),
+      body: this.i18n.t(inGame ? 'room.removeGameBody' : 'room.removeBody', { name }),
+      confirmLabel: this.i18n.t('room.removeLabel', { name }),
       icon: 'user-x',
       confirmIcon: 'user-x',
       destructive: true,
@@ -1438,9 +1441,9 @@ export class GameRoomComponent implements OnInit {
   async addBot(): Promise<void> {
     const { pickBotLevel } = await import('../../components/bot-level/bot-level-dialog.component');
     const level = await pickBotLevel(this.dialogs, {
-      heading: 'Add a bot',
-      body: 'A bot takes a seat and plays like anyone else, from what everyone can see. Games with a bot are practice: nothing is saved.',
-      confirmLabel: 'Add bot',
+      heading: this.i18n.t('room.addBotTitle'),
+      body: this.i18n.t('room.addBotBody'),
+      confirmLabel: this.i18n.t('room.addBot'),
     });
     if (!level) return;
     await this.withBusy(async () => {
@@ -1452,10 +1455,10 @@ export class GameRoomComponent implements OnInit {
   /** Host only: back to room setup with no winner and nothing saved. */
   async confirmEndGame(): Promise<void> {
     const ok = await this.dialogs.confirm({
-      title: 'End the game for everyone?',
-      body: "No one wins and this game isn't saved. Boards are cleared and everyone goes back to room setup. Players who are offline or away leave the room.",
-      confirmLabel: 'End game',
-      cancelLabel: 'Keep playing',
+      title: this.i18n.t('room.endTitle'),
+      body: this.i18n.t('room.endBody'),
+      confirmLabel: this.i18n.t('room.endGame'),
+      cancelLabel: this.i18n.t('room.keepPlaying'),
       icon: 'stop',
       confirmIcon: 'stop',
       destructive: true,
@@ -1477,10 +1480,10 @@ export class GameRoomComponent implements OnInit {
       if (!ack.ok) return this.showError(ack.error ?? 'Could not go back to rearranging.');
     }
     const ok = await this.dialogs.confirm({
-      title: 'Go back and rearrange?',
-      body: "You'll be marked not ready and can reshuffle your board.",
-      confirmLabel: 'Go back',
-      cancelLabel: 'Stay ready',
+      title: this.i18n.t('room.rearrTitle'),
+      body: this.i18n.t('room.rearrBody'),
+      confirmLabel: this.i18n.t('room.goBack'),
+      cancelLabel: this.i18n.t('room.stayReady'),
       icon: 'shuffle',
     });
     if (!ok) {

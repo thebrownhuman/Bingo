@@ -6,6 +6,8 @@ import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { BOARD_SIZE, cellPosition, moveFocus, swapCells, tapCell } from './board-arrange';
 import { BoardSize } from '../../core/models';
 import { boardRows } from '../../core/game-rules';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
 
 function shuffle<T>(items: T[]): T[] {
   const result = [...items];
@@ -29,17 +31,17 @@ function randomFullLayout(size: number = BOARD_SIZE): number[] {
  */
 @Component({
   selector: 'app-board-setup',
-  imports: [CdkDropList, CdkDrag, ButtonComponent, IconComponent],
+  imports: [TPipe, CdkDropList, CdkDrag, ButtonComponent, IconComponent],
   host: { style: 'display:contents' },
   template: `
     <div class="setup__head">
-      <h1 class="h2">Arrange your board</h1>
-      <p class="muted sm" id="arrange-help">Tap two numbers to swap them, or drag one onto another.</p>
+      <h1 class="h2">{{ 'bs.title' | t }}</h1>
+      <p class="muted sm" id="arrange-help">{{ 'bs.help' | t }}</p>
     </div>
     @if (selectedValue() !== null) {
       <div class="swapbar" role="status">
-        <span class="grow">Swap <b class="swapbar__n">{{ selectedValue() }}</b> with…</span>
-        <button type="button" class="btn btn--ghost" (click)="clearSelection()">Cancel</button>
+        <span class="grow">{{ 'bs.swapBefore' | t }} <b class="swapbar__n">{{ selectedValue() }}</b> {{ 'bs.swapAfter' | t }}</span>
+        <button type="button" class="btn btn--ghost" (click)="clearSelection()">{{ 'common.cancel' | t }}</button>
       </div>
     }
     <section class="board-wrap">
@@ -48,7 +50,7 @@ function randomFullLayout(size: number = BOARD_SIZE): number[] {
         [class.board--6]="size === 6"
         [class.has-selection]="selected() !== null"
         role="grid"
-        aria-label="Your board, arrange mode"
+        [attr.aria-label]="'bs.aria' | t"
         aria-describedby="arrange-help"
         cdkDropList
         cdkDropListSortingDisabled
@@ -84,14 +86,14 @@ function randomFullLayout(size: number = BOARD_SIZE): number[] {
       <p class="vh" aria-live="polite">{{ announcement() }}</p>
     </section>
     <div class="setup__tools">
-      <button type="button" class="btn btn--sm" (click)="randomize()"><svg icon="shuffle" />Shuffle</button>
-      <span class="sm muted js-numbers">Numbers 1 to {{ size * size }}, each once.</span>
+      <button type="button" class="btn btn--sm" (click)="randomize()"><svg icon="shuffle" />{{ 'bs.shuffle' | t }}</button>
+      <span class="sm muted js-numbers">{{ 'bs.numbers' | t: { n: size * size } }}</span>
     </div>
     <div class="setup__acts">
       <button type="button" class="btn btn--primary btn--block" [busy]="busy" (click)="confirmReady()">
-        <svg icon="check" />I'm ready
+        <svg icon="check" />{{ 'bs.ready' | t }}
       </button>
-      <p class="field__hint">You can rearrange until the game starts.</p>
+      <p class="field__hint">{{ 'bs.hint' | t }}</p>
     </div>
   `,
 })
@@ -122,6 +124,7 @@ export class BoardSetupComponent implements OnInit, OnChanges {
   announcement = signal('');
   private host: ElementRef<HTMLElement> = inject(ElementRef);
   private readonly closeGuard = inject(OverlayCloseGuard);
+  private readonly i18n = inject(I18nService);
 
   ngOnInit(): void {
     const n = this.size * this.size;
@@ -140,23 +143,23 @@ export class BoardSetupComponent implements OnInit, OnChanges {
     this.cells.set(randomFullLayout(this.size));
     this.selected.set(null);
     this.focusIndex.set(0);
-    this.announcement.set(`The board is now ${this.size} by ${this.size}`);
+    this.announcement.set(this.i18n.t('bs.nowSize', { n: this.size }));
   }
 
   randomize(): void {
     this.cells.set(randomFullLayout(this.size));
     this.selected.set(null);
-    this.announcement.set('Board shuffled');
+    this.announcement.set(this.i18n.t('bs.shuffled'));
   }
 
   clearSelection(): void {
     this.selected.set(null);
-    this.announcement.set('Selection cleared');
+    this.announcement.set(this.i18n.t('bs.cleared'));
   }
 
   cellLabel(value: number, index: number): string {
-    const state = index === this.selected() ? ', selected' : '';
-    return `Number ${value}, ${cellPosition(index, this.size)}${state}`;
+    const key = index === this.selected() ? 'bs.cellSelected' : 'bs.cell';
+    return this.i18n.t(key, { value, pos: cellPosition(index, this.size, this.i18n.lang()) });
   }
 
   /** Pointer or keyboard click on a cell; drops the ghost of a tap that just closed an overlay. */
@@ -172,11 +175,11 @@ export class BoardSetupComponent implements OnInit, OnChanges {
     this.selected.set(result.selected);
     this.focusIndex.set(index);
     if (result.swapped) {
-      this.announcement.set(`Swapped ${result.swapped[0]} and ${result.swapped[1]}`);
+      this.announcement.set(this.i18n.t('bs.swapped', { a: result.swapped[0], b: result.swapped[1] }));
     } else if (result.selected !== null) {
-      this.announcement.set(`${result.cells[index]} selected. Choose a number to swap with.`);
+      this.announcement.set(this.i18n.t('bs.selected', { n: result.cells[index] }));
     } else {
-      this.announcement.set('Selection cleared');
+      this.announcement.set(this.i18n.t('bs.cleared'));
     }
   }
 
@@ -198,7 +201,7 @@ export class BoardSetupComponent implements OnInit, OnChanges {
     this.selected.set(null);
     this.dragSourceIndex.set(index);
     this.dragOverIndex.set(null);
-    this.announcement.set(`Moving ${this.cells()[index]}. Drop it on another number to swap.`);
+    this.announcement.set(this.i18n.t('bs.moving', { n: this.cells()[index] }));
   }
 
   /** The preview ignores the pointer, so the element under it is the board cell (or the source's placeholder). */
@@ -226,7 +229,7 @@ export class BoardSetupComponent implements OnInit, OnChanges {
     const b = cells[to];
     this.cells.set(swapCells(cells, from, to));
     this.focusIndex.set(to);
-    this.announcement.set(`Swapped ${a} and ${b}`);
+    this.announcement.set(this.i18n.t('bs.swapped', { a, b }));
   }
 
   confirmReady(): void {

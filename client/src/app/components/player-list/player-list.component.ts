@@ -1,7 +1,11 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, Signal, computed, inject, input, output, ViewEncapsulation } from '@angular/core';
 import { PartyStatus, PublicPartyState, PublicPlayer, TEAM_IDS, TeamId } from '../../core/models';
-import { otherTeam, teamName } from '../../core/teams';
+import { otherTeam, teamName, teamTag } from '../../core/teams';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe, TnPipe } from '../../i18n/t.pipe';
+import { translate, translatePlural } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
 import { LINES_TO_WIN, Presence, boardSizeOf, linesToWinFor, presenceOf } from '../../core/game-rules';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
@@ -42,7 +46,7 @@ export function groupByTeam(rows: PlayerRow[]): PlayerGroup[] {
 
 export function playerRows(
   players: readonly PublicPlayer[],
-  opts: { meId: string | null; adminUserId: string | null; currentTurnUserId: string | null; status: PartyStatus; linesToWin?: number },
+  opts: { meId: string | null; adminUserId: string | null; currentTurnUserId: string | null; status: PartyStatus; linesToWin?: number; lang?: Lang },
 ): PlayerRow[] {
   const inGame = opts.status === 'in_progress';
   const toWin = opts.linesToWin ?? LINES_TO_WIN;
@@ -52,7 +56,7 @@ export function playerRows(
     isMe: p.userId === opts.meId,
     isHost: p.userId === opts.adminUserId,
     isGuest: p.guest === true,
-    bot: botTag(p),
+    bot: botTag(p, opts.lang),
     isTurn: inGame && !p.quit && p.userId === opts.currentTurnUserId,
     presence: presenceOf(p),
     quit: p.quit,
@@ -63,33 +67,35 @@ export function playerRows(
 }
 
 /** In-game status words, shared by the strip, its labels and the players dialog. */
-export function gameStatus(r: PlayerRow): string {
-  if (r.quit) return 'Quit · watching';
-  if (r.presence === 'away') return 'Away · auto-calling';
-  if (r.presence === 'dropped') return 'Reconnecting';
-  return r.isTurn ? 'Calling now' : 'Online';
+export function gameStatus(r: PlayerRow, lang: Lang = 'en'): string {
+  if (r.quit) return translate(lang, 'pl.quitWatching');
+  if (r.presence === 'away') return translate(lang, 'pl.awayAuto');
+  if (r.presence === 'dropped') return translate(lang, 'pl.reconnecting');
+  return translate(lang, r.isTurn ? 'pl.callingNow' : 'pl.online');
 }
 
-export function stripLabel(r: PlayerRow): string {
-  const who = r.isMe ? `${r.player.displayName} (you)` : r.player.displayName;
-  const team = r.team ? `, ${teamName(r.team)} team` : '';
-  return `${who}${r.isHost ? ', host' : ''}${r.isGuest ? ', guest' : ''}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}${team}. ${gameStatus(r)}. ${linesLabel(r)}.`;
+export function stripLabel(r: PlayerRow, lang: Lang = 'en'): string {
+  const who = r.isMe ? translate(lang, 'pl.nameYou', { name: r.player.displayName }) : r.player.displayName;
+  const team = r.team ? `, ${teamTag(r.team, lang)}` : '';
+  const host = r.isHost ? `, ${translate(lang, 'pl.hostWord')}` : '';
+  const guest = r.isGuest ? `, ${translate(lang, 'pl.guestWord')}` : '';
+  return `${who}${host}${guest}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}${team}. ${gameStatus(r, lang)}. ${linesLabel(r, lang)}.`;
 }
 
 /** "3 of 5 lines", or "Lines hidden until the end" in a Blind game. */
-export function linesLabel(r: Pick<PlayerRow, 'lines' | 'toWin'>): string {
-  return r.lines === null ? 'Lines hidden until the end' : `${r.lines} of ${r.toWin} lines`;
+export function linesLabel(r: Pick<PlayerRow, 'lines' | 'toWin'>, lang: Lang = 'en'): string {
+  return r.lines === null ? translate(lang, 'pl.linesHidden') : translate(lang, 'pl.linesOf', { n: r.lines, max: r.toWin });
 }
 
 /**
  * Why this player can't take over as host, or null when they can. Mirrors
  * the server's rule: an account player who is still in the game and here.
  */
-export function hostBlock(p: PublicPlayer): string | null {
-  if (p.guest) return "Guests can't host";
-  if (p.bot) return "Bots can't host";
-  if (p.quit) return 'Left the game';
-  return presenceOf(p) === 'connected' ? null : 'Away right now';
+export function hostBlock(p: PublicPlayer, lang: Lang = 'en'): string | null {
+  if (p.guest) return translate(lang, 'pl.noGuestHost');
+  if (p.bot) return translate(lang, 'pl.noBotHost');
+  if (p.quit) return translate(lang, 'pl.leftGame');
+  return presenceOf(p) === 'connected' ? null : translate(lang, 'pl.awayNow');
 }
 
 const PIPS: Record<number, readonly number[]> = {};
@@ -112,16 +118,16 @@ export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | 
  */
 @Component({
   selector: 'app-player-list',
-  imports: [AvatarComponent, IconComponent],
+  imports: [TPipe, TnPipe, AvatarComponent, IconComponent],
   template: `
     <ul class="plist" [class.plist--setup]="inSetup()">
       @for (g of groups(); track g.team) {
       @if (g.team; as t) {
         <li class="plist__team js-team-head" [attr.data-team]="t">
-          <span class="plist__swatch" aria-hidden="true"></span>{{ teamLabel(t) }} team · {{ g.rows.length }}
+          <span class="plist__swatch" aria-hidden="true"></span>{{ teamTagOf(t) }} · {{ g.rows.length }}
         </li>
         @if (!g.rows.length) {
-          <li class="prow prow--team-empty js-team-empty"><span class="prow__s">Nobody on this team yet.{{ showTeamMove() ? ' Move someone here to start.' : '' }}</span></li>
+          <li class="prow prow--team-empty js-team-empty"><span class="prow__s">{{ 'pl.teamEmpty' | t }}{{ showTeamMove() ? ' ' + i18n.t('pl.teamEmptyMove') : '' }}</span></li>
         }
       }
       @for (r of g.rows; track r.player.userId) {
@@ -130,35 +136,35 @@ export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | 
           <div class="prow__t">
             <span class="prow__n">
               {{ r.player.displayName }}
-              @if (r.isMe) {<span class="chip chip--you">You</span>}
-              @if (isChampion(r)) {<span class="chip chip--champ js-champ"><svg icon="crown" />Champion</span>}
-              @if (r.isHost && inSetup()) {<span class="chip chip--host"><svg icon="crown" />Host</span>}
-              @if (r.isGuest) {<span class="chip chip--guest">Guest</span>}
+              @if (r.isMe) {<span class="chip chip--you">{{ 'pl.you' | t }}</span>}
+              @if (isChampion(r)) {<span class="chip chip--champ js-champ"><svg icon="crown" />{{ 'pl.champion' | t }}</span>}
+              @if (r.isHost && inSetup()) {<span class="chip chip--host"><svg icon="crown" />{{ 'pl.host' | t }}</span>}
+              @if (r.isGuest) {<span class="chip chip--guest">{{ 'pl.guest' | t }}</span>}
               @if (r.bot) {<span class="chip chip--bot">{{ r.bot }}</span>}
               @if (r.team) {<span class="chip chip--team js-team-chip" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span>}
             </span>
             <span class="prow__s" [class.prow__s--ready]="inSetup() && !(r.presence === 'dropped' && !r.quit)">
               @if (r.presence === 'dropped' && !r.quit) {
-                <span class="spin" aria-hidden="true"></span>Reconnecting…
+                <span class="spin" aria-hidden="true"></span>{{ 'pl.reconnectingDots' | t }}
               } @else if (inSetup()) {
-                {{ r.player.ready ? 'Board set' : 'Arranging their board…' }}
+                {{ (r.player.ready ? 'pl.boardSet' : 'pl.arrangingTheirs') | t }}
               } @else if (r.quit) {
-                Quit · watching
+                {{ 'pl.quitWatching' | t }}
               } @else if (r.presence === 'away') {
-                <span class="chip chip--away"><svg icon="wifi-off" />Away</span> turns auto-called
+                <span class="chip chip--away"><svg icon="wifi-off" />{{ 'pl.away' | t }}</span> {{ 'pl.turnsAuto' | t }}
               } @else {
-                Online{{ r.isTurn ? ' · calling now' : '' }}
+                {{ (r.isTurn ? 'pl.onlineTurn' : 'pl.online') | t }}
               }
             </span>
           </div>
           @if (inSetup()) {
             @if (r.player.ready) {
-              <span class="chip chip--ready prow__state"><svg icon="check" />Ready</span>
+              <span class="chip chip--ready prow__state"><svg icon="check" />{{ 'pl.ready' | t }}</span>
             } @else {
-              <span class="chip prow__state">Arranging</span>
+              <span class="chip prow__state">{{ 'pl.arranging' | t }}</span>
             }
           } @else {
-            <span class="row pips-wrap" [class.js-lines-hidden]="r.lines === null" [attr.aria-label]="linesLabel(r)">
+            <span class="row pips-wrap" [class.js-lines-hidden]="r.lines === null" [attr.aria-label]="linesText(r)">
               @if (r.lines === null) {<b class="pips__q" aria-hidden="true">?</b>}
               <span class="pips" [class.pips--hidden]="r.lines === null" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < (r.lines ?? 0)"></i>}</span>
             </span>
@@ -168,17 +174,17 @@ export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | 
               type="button"
               class="btn btn--sm prow__move js-team-move"
               [attr.data-to]="other(t)"
-              [attr.aria-label]="'Move ' + r.player.displayName + ' to the ' + teamLabel(other(t)) + ' team'"
+              [attr.aria-label]="'pl.moveTo' | t: { name: r.player.displayName, team: teamLabel(other(t)) }"
               (click)="moveTeam.emit({ userId: r.player.userId, team: other(t) })"
             >
               <svg icon="arrow" class="ic--sm" />{{ teamLabel(other(t)) }}
             </button>
           }
-          @if (showMakeHost() && !r.isMe && !hostBlock(r.player)) {
+          @if (showMakeHost() && !r.isMe && !blockOf(r.player)) {
             <button
               type="button"
               class="icon-btn icon-btn--plain js-make-host"
-              [attr.aria-label]="'Make ' + r.player.displayName + ' the host'"
+              [attr.aria-label]="'pl.makeHostAria' | t: { name: r.player.displayName }"
               (click)="makeHost.emit(r.player.userId)"
             >
               <svg icon="crown" />
@@ -188,7 +194,7 @@ export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | 
             <button
               type="button"
               class="icon-btn icon-btn--plain icon-btn--danger js-kick"
-              [attr.aria-label]="'Remove ' + r.player.displayName + (inSetup() ? ' from the party' : ' from this game')"
+              [attr.aria-label]="(inSetup() ? 'pl.removeParty' : 'pl.removeGame') | t: { name: r.player.displayName }"
               (click)="kick.emit(r.player.userId)"
             >
               <svg icon="user-x" />
@@ -201,9 +207,9 @@ export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | 
         <li class="prow prow--open">
           <span class="seat" aria-hidden="true"><svg icon="plus" /></span>
           <div class="prow__t">
-            <span class="prow__n prow__n--open">{{ openSeats() }} open {{ openSeats() === 1 ? 'seat' : 'seats' }}</span>
+            <span class="prow__n prow__n--open">{{ 'pl.openSeats' | tn: openSeats() }}</span>
           </div>
-          <button type="button" class="btn btn--sm" (click)="invite.emit()"><svg icon="share" />Invite</button>
+          <button type="button" class="btn btn--sm" (click)="invite.emit()"><svg icon="share" />{{ 'pl.invite' | t }}</button>
         </li>
       }
     </ul>
@@ -262,10 +268,20 @@ export class PlayerListComponent {
   readonly showTeamMove = input(false);
   readonly moveTeam = output<{ userId: string; team: TeamId }>();
   readonly pips = pipsFor;
-  protected readonly linesLabel = linesLabel;
-  protected readonly hostBlock = hostBlock;
-  protected readonly teamLabel = teamName;
+  protected readonly i18n = inject(I18nService);
   protected readonly other = otherTeam;
+  protected linesText(r: PlayerRow): string {
+    return linesLabel(r, this.i18n.lang());
+  }
+  protected blockOf(p: PublicPlayer): string | null {
+    return hostBlock(p, this.i18n.lang());
+  }
+  protected teamLabel(t: TeamId): string {
+    return teamName(t, this.i18n.lang());
+  }
+  protected teamTagOf(t: TeamId): string {
+    return teamTag(t, this.i18n.lang());
+  }
 
   readonly inSetup = computed(() => this.status() === 'setup');
   readonly openSeats = computed(() => Math.max(0, this.maxPlayers() - this.players().length));
@@ -276,6 +292,7 @@ export class PlayerListComponent {
       currentTurnUserId: this.currentTurnUserId(),
       status: this.status(),
       linesToWin: this.linesToWin(),
+      lang: this.i18n.lang(),
     }),
   );
   readonly groups = computed(() => groupByTeam(this.rows()));
@@ -297,18 +314,18 @@ export class PlayerListComponent {
 /** In-game strip of players; any tap opens the players dialog. */
 @Component({
   selector: 'app-players-strip',
-  imports: [AvatarComponent],
+  imports: [TPipe, AvatarComponent],
   host: { style: 'display:contents' },
   template: `
-    <ul class="players" aria-label="Players">
-      <li class="players__title eyebrow">Players · {{ rows().length }}</li>
+    <ul class="players" [attr.aria-label]="'pl.players' | t">
+      <li class="players__title eyebrow">{{ 'pl.playersN' | t: { n: rows().length } }}</li>
       @if (teamBoards() > 0) {
         <li>
           <button type="button" class="pl pl--team js-team-boards" [attr.data-team]="myTeam()" [attr.aria-label]="teamBoardsLabel()" (click)="openTeam.emit()">
             <span class="pl__team-ic" aria-hidden="true"><svg icon="eye" /></span>
             <span class="pl__t">
-              <span class="pl__n">Team</span>
-              <span class="pl__s">See your teammates' boards</span>
+              <span class="pl__n">{{ 'pl.team' | t }}</span>
+              <span class="pl__s">{{ 'pl.seeTeammates' | t }}</span>
             </span>
           </button>
         </li>
@@ -326,13 +343,13 @@ export class PlayerListComponent {
               [badges]="badges(r)"
             />
             <span class="pl__t">
-              <span class="pl__n">@if (r.team) {<i class="pl__dot" [attr.data-team]="r.team" aria-hidden="true"></i>}{{ r.isMe ? 'You' : r.player.displayName }}</span>
-              <span class="pl__s" [class.js-lines-hidden]="r.lines === null">{{ status(r) }} · {{ r.lines ?? '?' }} of {{ r.toWin }}</span>
+              <span class="pl__n">@if (r.team) {<i class="pl__dot" [attr.data-team]="r.team" aria-hidden="true"></i>}{{ r.isMe ? i18n.t('pl.you') : r.player.displayName }}</span>
+              <span class="pl__s" [class.js-lines-hidden]="r.lines === null">{{ status(r) }} · {{ 'pf.badgeCount' | t: { n: r.lines ?? '?', max: r.toWin } }}</span>
               <span class="pips" [class.pips--hidden]="r.lines === null" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < (r.lines ?? 0)"></i>}</span>
               @if (r.quit) {
-                <span class="chip">Quit</span>
+                <span class="chip">{{ 'pl.quit' | t }}</span>
               } @else if (r.presence === 'away') {
-                <span class="chip chip--away">Away</span>
+                <span class="chip chip--away">{{ 'pl.away' | t }}</span>
               }
             </span>
           </button>
@@ -394,10 +411,12 @@ export class PlayersStripComponent {
   /** My team, for the Team button's colour. */
   readonly myTeam = input<TeamId | null>(null);
   readonly openTeam = output<void>();
+  protected readonly i18n = inject(I18nService);
   protected readonly teamBoardsLabel = computed(() => {
+    const lang = this.i18n.lang();
     const team = this.myTeam();
     const n = this.teamBoards();
-    return `See your ${team ? teamName(team) + ' ' : ''}team's ${n === 1 ? 'board' : `${n} boards`}`;
+    return translatePlural(lang, 'pl.seeBoard', n, { team: team ? teamTag(team, lang) : translate(lang, 'pl.teamWord') });
   });
   readonly pips = pipsFor;
 
@@ -408,11 +427,12 @@ export class PlayersStripComponent {
       currentTurnUserId: this.currentTurnUserId(),
       status: 'in_progress',
       linesToWin: this.linesToWin(),
+      lang: this.i18n.lang(),
     }),
   );
 
-  label = stripLabel;
-  status = gameStatus;
+  label = (r: PlayerRow): string => stripLabel(r, this.i18n.lang());
+  status = (r: PlayerRow): string => gameStatus(r, this.i18n.lang());
 
   badges(r: PlayerRow): AvatarBadge[] {
     if (r.quit) return [];
@@ -435,9 +455,9 @@ export interface PlayersDialogData {
 /** "Players · N" dialog from the strip (and the host's "Remove a player…"). */
 @Component({
   selector: 'app-players-dialog',
-  imports: [DialogShellComponent, PlayerListComponent, IconComponent],
+  imports: [TPipe, DialogShellComponent, PlayerListComponent, IconComponent],
   template: `
-    <app-dialog-shell closable [heading]="'Players · ' + (state()?.players?.length ?? 0)">
+    <app-dialog-shell closable [heading]="'pl.playersN' | t: { n: state()?.players?.length ?? 0 }">
       <div dialogExtra class="players-dialog">
         @if (state(); as s) {
           <app-player-list
@@ -457,11 +477,10 @@ export interface PlayersDialogData {
           />
         }
         <p class="notice sm">
-          <svg icon="info" /><span>Lost connection? Players get 30 seconds to come back. After that they show as Away: they keep their board,
-            their turns are called for them, and they can still win.</span>
+          <svg icon="info" /><span>{{ 'pl.lostConn' | t }}</span>
         </p>
       </div>
-      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Done</button>
+      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">{{ 'pl.done' | t }}</button>
     </app-dialog-shell>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -485,11 +504,11 @@ export interface HostPickerData {
  */
 @Component({
   selector: 'app-host-picker-dialog',
-  imports: [DialogShellComponent, AvatarComponent, IconComponent],
+  imports: [TPipe, DialogShellComponent, AvatarComponent, IconComponent],
   template: `
-    <app-dialog-shell closable heading="Make someone else host">
+    <app-dialog-shell closable [heading]="'pl.pickHost' | t">
       <div dialogExtra class="players-dialog">
-        <p class="sm muted">The new host can start games, change settings, remove players, end the game and close the party. You stay in the room as a player.</p>
+        <p class="sm muted">{{ 'pl.pickBody' | t }}</p>
         <ul class="plist">
           @for (r of rows(); track r.player.userId) {
             <li class="prow">
@@ -499,15 +518,15 @@ export interface HostPickerData {
                 @if (r.block) {<span class="prow__s js-host-block">{{ r.block }}</span>}
               </div>
               @if (!r.block) {
-                <button type="button" class="btn btn--sm js-pick-host" (click)="data.pick(r.player.userId)"><svg icon="crown" />Make host</button>
+                <button type="button" class="btn btn--sm js-pick-host" (click)="data.pick(r.player.userId)"><svg icon="crown" />{{ 'pl.makeHost' | t }}</button>
               }
             </li>
           } @empty {
-            <li class="prow"><span class="prow__s">Nobody else is in the room yet.</span></li>
+            <li class="prow"><span class="prow__s">{{ 'pl.nobodyElse' | t }}</span></li>
           }
         </ul>
       </div>
-      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Cancel</button>
+      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">{{ 'common.cancel' | t }}</button>
     </app-dialog-shell>
   `,
   styles: `
@@ -525,9 +544,10 @@ export interface HostPickerData {
 export class HostPickerDialogComponent {
   protected readonly data = inject<HostPickerData>(DIALOG_DATA);
   protected readonly ref = inject(DialogRef);
+  protected readonly i18n = inject(I18nService);
   protected readonly rows = computed(() =>
     (this.data.state()?.players ?? [])
-      .map((player, seat) => ({ player, seat, block: hostBlock(player) }))
+      .map((player, seat) => ({ player, seat, block: hostBlock(player, this.i18n.lang()) }))
       .filter((r) => r.player.userId !== this.data.meId),
   );
 }

@@ -2,6 +2,7 @@ import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } f
 import { SwUpdate } from '@angular/service-worker';
 import { BROWSER_WINDOW } from './browser-window';
 import { SocketService } from './socket.service';
+import { I18nService } from '../i18n/i18n.service';
 import { ToastService } from '../ui/toast.service';
 
 /** How often, at most, coming back to the app looks for a new version. */
@@ -20,6 +21,7 @@ export const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 export class AppUpdateService {
   private readonly updates = inject(SwUpdate);
   private readonly toasts = inject(ToastService);
+  private readonly i18n = inject(I18nService);
   private readonly socket = inject(SocketService);
   private readonly browser = inject(BROWSER_WINDOW);
 
@@ -72,10 +74,10 @@ export class AppUpdateService {
 
   private showToast(): void {
     if (this.toastId !== null) return;
-    this.toastId = this.toasts.info('New version available', {
+    this.toastId = this.toasts.info(this.i18n.t('upd.title'), {
       icon: 'refresh',
-      detail: 'Tap Reload to update.',
-      action: { label: 'Reload', run: () => this.reload() },
+      detail: this.i18n.t('upd.detail'),
+      action: { label: this.i18n.t('upd.reload'), run: () => this.reload() },
     });
   }
 

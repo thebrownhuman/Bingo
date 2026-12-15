@@ -22,18 +22,24 @@ import { ButtonComponent } from '../../ui/button.component';
 import { ChipComponent } from '../../ui/chip.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { isSpeed } from '../../core/game-rules';
+import { MessageKey, PluralKey } from '../../i18n/messages';
+import { MessageParams } from '../../i18n/types';
 import { IconComponent } from '../../ui/icon.component';
 import { GameListComponent, GameStatsComponent } from './game-stats.component';
 import { DailyCardComponent } from '../../components/daily/daily-card.component';
 import { GameNightCardComponent } from '../../components/gamenight/gamenight-card.component';
+import { LangSwitchComponent } from '../../i18n/lang-switch.component';
 import { ProfileDialogComponent, ProfileResult, apiErrorMessage } from './profile-dialog.component';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
+import { I18nService } from '../../i18n/i18n.service';
 
 /** Seats a new party starts with on the stepper. */
 export const DEFAULT_SEATS = 6;
 
 @Component({
   selector: 'app-lobby',
-  imports: [
+  imports: [TPipe, TrPipe, 
+    LangSwitchComponent,
     FormsModule,
     PasswordRulesComponent,
     AvatarComponent,
@@ -56,17 +62,18 @@ export const DEFAULT_SEATS = 6;
     <header class="topbar">
       <div class="brand"><span class="brandmark" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span></span><span>Bingo Party</span></div>
       <span class="spacer"></span>
-      <button type="button" class="icon-btn icon-btn--plain js-leaderboard" aria-label="Leaderboard" (click)="openLeaderboard()">
+      <app-lang-switch />
+      <button type="button" class="icon-btn icon-btn--plain js-leaderboard" [attr.aria-label]="'lobby.leaderboard' | t" (click)="openLeaderboard()">
         <svg icon="trophy" />
       </button>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="How to play" aria-haspopup="dialog" (click)="howToPlay()">
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.howToPlay' | t" aria-haspopup="dialog" (click)="howToPlay()">
         <svg icon="help" />
       </button>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="Switch light or dark theme"
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.theme' | t"
               [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
         <svg icon="moon" />
       </button>
-      <button type="button" class="icon-btn icon-btn--plain js-profile" aria-label="Your profile" (click)="openMyProfile()">
+      <button type="button" class="icon-btn icon-btn--plain js-profile" [attr.aria-label]="'lobby.yourProfile' | t" (click)="openMyProfile()">
         <app-avatar size="sm" [name]="displayName" [avatar]="myAvatar()" />
       </button>
     </header>
@@ -74,8 +81,8 @@ export const DEFAULT_SEATS = 6;
 
     <main class="main lobby">
       <div class="lobby__hello">
-        <p class="eyebrow">Signed in as {{ displayName }}</p>
-        <h1 class="h1">Ready for a game?</h1>
+        <p class="eyebrow">{{ 'lobby.signedInAs' | t: { name: displayName } }}</p>
+        <h1 class="h1">{{ 'lobby.ready' | t }}</h1>
       </div>
 
       @if (returnRoom(); as r) {
@@ -95,52 +102,52 @@ export const DEFAULT_SEATS = 6;
       <app-gamenight-card [disabled]="inParty()" />
 
       <section class="card lobby__create" aria-labelledby="ch">
-        <h2 class="card__title" id="ch">Host a party</h2>
-        <p class="card__sub">You get a room code to share. Friends join with the code or link.</p>
+        <h2 class="card__title" id="ch">{{ 'lobby.host' | t }}</h2>
+        <p class="card__sub">{{ 'lobby.hostSub' | t }}</p>
         <div class="seats">
           <div class="seats__t">
-            <span class="field__label" id="seats-l">Seats</span>
-            <span class="field__hint" id="seats-h">{{ minSeats }} to {{ maxSeats }}. Can't change once the room is open.</span>
+            <span class="field__label" id="seats-l">{{ 'lobby.seats' | t }}</span>
+            <span class="field__hint" id="seats-h">{{ 'lobby.seatsHint' | t: { min: minSeats, max: maxSeats } }}</span>
           </div>
           <div class="stepper" role="group" aria-labelledby="seats-l" aria-describedby="seats-h">
-            <button type="button" class="js-fewer" aria-label="Fewer seats" [disabled]="seats() <= minSeats || inParty()" (click)="stepSeats(-1)">
+            <button type="button" class="js-fewer" [attr.aria-label]="'lobby.fewerSeats' | t" [disabled]="seats() <= minSeats || inParty()" (click)="stepSeats(-1)">
               <svg icon="minus" />
             </button>
             <output class="num" aria-live="polite">{{ seats() }}</output>
-            <button type="button" class="js-more" aria-label="More seats" [disabled]="seats() >= maxSeats || inParty()" (click)="stepSeats(1)">
+            <button type="button" class="js-more" [attr.aria-label]="'lobby.moreSeats' | t" [disabled]="seats() >= maxSeats || inParty()" (click)="stepSeats(1)">
               <svg icon="plus" />
             </button>
           </div>
         </div>
         <button type="button" class="btn btn--primary btn--block js-create" [busy]="busy() === 'create'"
                 [disabled]="inParty()" [attr.aria-describedby]="inParty() ? 'leave-h' : null" (click)="createParty()">
-          <svg icon="plus" />Create party
+          <svg icon="plus" />{{ 'lobby.create' | t }}
         </button>
         <button type="button" class="btn btn--ghost btn--block js-practice" [busy]="busy() === 'practice'"
                 [disabled]="inParty()" (click)="practice()">
-          <svg icon="bolt" />Practice vs bot
+          <svg icon="bolt" />{{ 'lobby.practice' | t }}
         </button>
         <button type="button" class="btn btn--ghost btn--block js-offline" (click)="playOffline()">
-          <svg icon="users" />Play with bots offline
+          <svg icon="users" />{{ 'lobby.offline' | t }}
         </button>
         @if (inParty()) {
-          <p class="field__hint" id="leave-h">Leave room {{ socket.liveRoomCode() }} before you host or join another.</p>
+          <p class="field__hint" id="leave-h">{{ 'lobby.leaveFirst' | t: { code: socket.liveRoomCode() } }}</p>
         }
         @if (createError()) {
-          <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ createError() }}</p>
+          <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ createError() | tr }}</p>
         }
       </section>
 
       <form class="card lobby__join" aria-labelledby="jh" (ngSubmit)="joinParty()" novalidate>
-        <h2 class="card__title" id="jh">Join a party</h2>
-        <p class="card__sub">Type the 4-character code from the host's screen.</p>
-        <app-field label="Room code" [error]="joinError()">
+        <h2 class="card__title" id="jh">{{ 'lobby.join' | t }}</h2>
+        <p class="card__sub">{{ 'lobby.joinSub' | t }}</p>
+        <app-field [label]="'login.roomCode' | t" [error]="joinError() | tr">
           <input #joinCode fieldInput class="field__input--code" name="code" maxlength="4" autocapitalize="characters" autocomplete="off"
                  autocorrect="off" spellcheck="false" enterkeyhint="go" [disabled]="inParty()"
                  [ngModel]="roomCodeInput()" (ngModelChange)="roomCodeInput.set($event.toUpperCase())" />
         </app-field>
-        <button type="submit" class="btn btn--block js-join" [busy]="busy() === 'join'" [disabled]="inParty()"><svg icon="arrow" />Join</button>
-        <button type="button" class="btn btn--block js-scan" [disabled]="inParty()" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
+        <button type="submit" class="btn btn--block js-join" [busy]="busy() === 'join'" [disabled]="inParty()"><svg icon="arrow" />{{ 'lobby.joinBtn' | t }}</button>
+        <button type="button" class="btn btn--block js-scan" [disabled]="inParty()" (click)="scanToJoin()"><svg icon="qr" />{{ 'login.scan' | t }}</button>
       </form>
 
       <app-install-app />
@@ -149,21 +156,21 @@ export const DEFAULT_SEATS = 6;
         @if (p.gamesPlayed > 0) {
           <section class="card card--flat lobby__stats" aria-labelledby="gs">
             <div class="card__head">
-              <h2 class="eyebrow" id="gs">Your games</h2>
-              <button type="button" class="btn btn--ghost js-profile-card" (click)="openMyProfile()">Profile</button>
+              <h2 class="eyebrow" id="gs">{{ 'lobby.yourGames' | t }}</h2>
+              <button type="button" class="btn btn--ghost js-profile-card" (click)="openMyProfile()">{{ 'lobby.profile' | t }}</button>
             </div>
             <app-game-stats [profile]="p" />
             <app-game-list [games]="p.games" [limit]="3" />
             <button type="button" class="btn btn--ghost btn--block js-leaderboard-card" (click)="openLeaderboard()">
-              <svg icon="trophy" />See the leaderboard
+              <svg icon="trophy" />{{ 'lobby.seeLeaderboard' | t }}
             </button>
           </section>
         } @else {
           <section class="card card--flat">
             <div class="empty">
               <div class="empty__art" aria-hidden="true"><span></span><span></span><span></span></div>
-              <h2 class="h3">No games yet</h2>
-              <p class="muted sm">Host a party or join one with a code.<br />Your wins and history show up here.</p>
+              <h2 class="h3">{{ 'lobby.noGames' | t }}</h2>
+              <p class="muted sm">{{ 'lobby.noGamesSub1' | t }}<br />{{ 'lobby.noGamesSub2' | t }}</p>
             </div>
           </section>
         }
@@ -173,15 +180,15 @@ export const DEFAULT_SEATS = 6;
         <section class="card lobby__admin" aria-labelledby="ah">
           <div class="card__head">
             <div>
-              <p class="eyebrow">Admin</p>
-              <h2 class="card__title" id="ah">Manage players</h2>
+              <p class="eyebrow">{{ 'lobby.admin' | t }}</p>
+              <h2 class="card__title" id="ah">{{ 'lobby.manage' | t }}</h2>
             </div>
             @if (!adding()) {
-              <button type="button" class="btn btn--sm js-add" (click)="startAdd()"><svg icon="plus" />Add player</button>
+              <button type="button" class="btn btn--sm js-add" (click)="startAdd()"><svg icon="plus" />{{ 'lobby.addPlayer' | t }}</button>
             }
           </div>
           @if (adminError()) {
-            <p class="notice notice--error" role="alert"><svg icon="alert" /><span>{{ adminError() }}</span></p>
+            <p class="notice notice--error" role="alert"><svg icon="alert" /><span>{{ adminError() | tr }}</span></p>
           }
           @if (managedUsers().length) {
             <ul class="plist">
@@ -190,34 +197,34 @@ export const DEFAULT_SEATS = 6;
                   <app-avatar [name]="u.displayName" [seat]="i" />
                   <div class="prow__t">
                     <span class="prow__n">{{ u.displayName }}
-                      @if (u.role !== 'player') {<app-chip>{{ u.role === 'super_admin' ? 'Super admin' : 'Admin' }}</app-chip>}
+                      @if (u.role !== 'player') {<app-chip>{{ (u.role === 'super_admin' ? 'lobby.superAdmin' : 'lobby.admin') | t }}</app-chip>}
                     </span>
-                    <span class="prow__s">{{ resetUserId() === u.id ? 'Resetting password' : u.username }}</span>
+                    <span class="prow__s">{{ resetUserId() === u.id ? ('lobby.resetting' | t) : u.username }}</span>
                     @if (u.role === 'player' && resetUserId() !== u.id) {
-                      <label class="switch prow__god"><span>God mode</span>
-                        <input type="checkbox" role="switch" class="js-god-mode-toggle" [attr.aria-label]="'God mode for ' + u.displayName"
+                      <label class="switch prow__god"><span>{{ 'lobby.godMode' | t }}</span>
+                        <input type="checkbox" role="switch" class="js-god-mode-toggle" [attr.aria-label]="'lobby.godModeFor' | t: { name: u.displayName }"
                                [checked]="!!u.godMode" [disabled]="!!adminBusy()" (change)="setGodMode(u, $event)" />
                       </label>
                     }
                   </div>
                   @if (u.role === 'player' && resetUserId() !== u.id) {
-                    <button type="button" class="btn btn--sm" [disabled]="!!adminBusy()" (click)="openReset(u.id)">Reset password</button>
-                    <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'Delete ' + u.displayName + '\\'s account'"
+                    <button type="button" class="btn btn--sm" [disabled]="!!adminBusy()" (click)="openReset(u.id)">{{ 'lobby.resetPassword' | t }}</button>
+                    <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'lobby.deleteAria' | t: { name: u.displayName }"
                             [disabled]="!!adminBusy()" (click)="deletePlayer(u)">
                       <svg icon="user-x" />
                     </button>
                   }
                   @if (resetUserId() === u.id) {
                     <form class="stack prow__form" (ngSubmit)="submitReset(u.id)" novalidate>
-                      <app-field [label]="'New password for ' + u.displayName" [revealable]="true" [error]="resetError()"
+                      <app-field [label]="'lobby.newPasswordFor' | t: { name: u.displayName }" [revealable]="true" [error]="resetError() | tr"
                                  [count]="resetPassword() ? bytesLabel(resetPassword()) : ''">
                         <input fieldInput type="password" name="reset" autocomplete="new-password"
                                [ngModel]="resetPassword()" (ngModelChange)="resetPassword.set($event)" />
                         <app-password-rules fieldExtra [password]="resetPassword()" />
                       </app-field>
                       <div class="row">
-                        <button type="submit" class="btn btn--primary btn--sm" [busy]="adminBusy() === 'reset'">Save password</button>
-                        <button type="button" class="btn btn--ghost" (click)="cancelReset()">Cancel</button>
+                        <button type="submit" class="btn btn--primary btn--sm" [busy]="adminBusy() === 'reset'">{{ 'lobby.savePassword' | t }}</button>
+                        <button type="button" class="btn btn--ghost" (click)="cancelReset()">{{ 'common.cancel' | t }}</button>
                       </div>
                     </form>
                   }
@@ -225,25 +232,25 @@ export const DEFAULT_SEATS = 6;
               }
             </ul>
           } @else if (!adminError()) {
-            <p class="sm muted">No player accounts yet. Add one to get started.</p>
+            <p class="sm muted">{{ 'lobby.noAccounts' | t }}</p>
           }
           @if (adding()) {
             <form class="stack lobby__add" aria-labelledby="add-h" (ngSubmit)="addPlayer()" novalidate>
-              <h3 class="h3" id="add-h">Add a player</h3>
-              <app-field label="Display name">
+              <h3 class="h3" id="add-h">{{ 'lobby.addAPlayer' | t }}</h3>
+              <app-field [label]="'lobby.displayName' | t">
                 <input fieldInput name="displayName" autocomplete="off" [(ngModel)]="newDisplayName" />
               </app-field>
-              <app-field label="Username">
+              <app-field [label]="'login.username' | t">
                 <input fieldInput name="username" autocomplete="off" autocapitalize="none" spellcheck="false" [(ngModel)]="newUsername" />
               </app-field>
-              <app-field label="Password" [revealable]="true" [error]="addError()" [count]="newPassword() ? bytesLabel(newPassword()) : ''">
+              <app-field [label]="'login.password' | t" [revealable]="true" [error]="addError() | tr" [count]="newPassword() ? bytesLabel(newPassword()) : ''">
                 <input fieldInput type="password" name="password" autocomplete="new-password"
                        [ngModel]="newPassword()" (ngModelChange)="newPassword.set($event)" />
                 <app-password-rules fieldExtra [password]="newPassword()" />
               </app-field>
               <div class="row">
-                <button type="submit" class="btn btn--primary btn--sm" [busy]="adminBusy() === 'add'">Create account</button>
-                <button type="button" class="btn btn--ghost" (click)="cancelAdd()">Cancel</button>
+                <button type="submit" class="btn btn--primary btn--sm" [busy]="adminBusy() === 'add'">{{ 'lobby.createAccount' | t }}</button>
+                <button type="button" class="btn btn--ghost" (click)="cancelAdd()">{{ 'common.cancel' | t }}</button>
               </div>
             </form>
           }
@@ -265,6 +272,7 @@ export class LobbyComponent implements OnInit {
   private readonly flash = inject(FlashService);
   private readonly dialogs = inject(AppDialog);
   private readonly toasts = inject(ToastService);
+  private readonly i18n = inject(I18nService);
 
   readonly minSeats = MIN_PLAYERS;
   readonly maxSeats = MAX_PLAYERS;
@@ -304,27 +312,30 @@ export class LobbyComponent implements OnInit {
     const live = this.socket.liveRoomCode();
     const state = this.socket.state();
     const me = state?.players.find((p) => p.userId === this.auth.user?.userId);
+    const t = (key: MessageKey, params?: MessageParams) => this.i18n.t(key, params);
+    const tn = (key: PluralKey, n: number) => this.i18n.tn(key, n);
+    const speed = (settings: Parameters<typeof isSpeed>[0]) => (isSpeed(settings) ? ` · ${t('lobby.speed')}` : '');
     if (live) {
       const s = state?.roomCode === live ? state : null;
       if (s?.status === 'in_progress') {
-        return { code: live, title: `You're still in room ${live}`, detail: `Game in progress · ${s.players.length} players${isSpeed(s.settings) ? ' · Speed' : ''}`, action: 'Return to the game' };
+        return { code: live, title: t('lobby.stillIn', { code: live }), detail: `${tn('lobby.inProgress', s.players.length)}${speed(s.settings)}`, action: t('lobby.returnGame') };
       }
       if (s?.status === 'setup') {
         return {
           code: live,
-          title: `You're still in room ${live}`,
-          detail: `Getting ready · ${s.players.length} of ${s.maxPlayers} seats${isSpeed(s.settings) ? ' · Speed' : ''}`,
-          action: 'Return to the room',
+          title: t('lobby.stillIn', { code: live }),
+          detail: `${t('lobby.gettingReady', { n: s.players.length, max: s.maxPlayers })}${speed(s.settings)}`,
+          action: t('lobby.returnRoom'),
         };
       }
-      return { code: live, title: `You're still in room ${live}`, detail: 'Your party is still going.', action: 'Return to the room' };
+      return { code: live, title: t('lobby.stillIn', { code: live }), detail: t('lobby.stillGoing'), action: t('lobby.returnRoom') };
     }
     if (state?.status === 'finished' && me && !me.quit) {
       return {
         code: state.roomCode,
-        title: `Your game in ${state.roomCode} finished`,
-        detail: 'See the results or play another round.',
-        action: 'See results',
+        title: t('lobby.finished', { code: state.roomCode }),
+        detail: t('lobby.finishedSub'),
+        action: t('lobby.seeResults'),
       };
     }
     return null;
@@ -354,7 +365,7 @@ export class LobbyComponent implements OnInit {
   }
 
   bytesLabel(password: string): string {
-    return `${passwordBytes(password)} / ${PASSWORD_MAX_BYTES} bytes`;
+    return this.i18n.t('lobby.bytes', { n: passwordBytes(password), max: PASSWORD_MAX_BYTES });
   }
 
   private async loadProfile(): Promise<void> {
@@ -406,9 +417,9 @@ export class LobbyComponent implements OnInit {
     if (this.busy() || this.inParty()) return;
     const { pickBotLevel } = await import('../../components/bot-level/bot-level-dialog.component');
     const level = await pickBotLevel(this.dialogs, {
-      heading: 'Practice vs bot',
-      body: 'Play a game against a bot in a room of your own. Practice games are not saved to your history or stats.',
-      confirmLabel: 'Start practice',
+      heading: this.i18n.t('lobby.practice'),
+      body: this.i18n.t('lobby.practiceBody'),
+      confirmLabel: this.i18n.t('lobby.startPractice'),
     });
     if (!level || this.busy() || this.inParty()) return;
     this.busy.set('practice');
@@ -452,7 +463,7 @@ export class LobbyComponent implements OnInit {
   async scanToJoin(): Promise<void> {
     const outcome = await openQrScanner(this.dialogs);
     if (outcome === 'type') this.joinCodeInput()?.nativeElement.focus();
-    else if (outcome === 'unavailable') this.toasts.warn("Couldn't open the scanner", { detail: 'Type the room code instead.' });
+    else if (outcome === 'unavailable') this.toasts.warn(this.i18n.t('lobby.scannerFailed'), { detail: this.i18n.t('lobby.scannerFailedSub') });
   }
 
   /** Jumps back into the party this account is in, without re-entering a room code. */
@@ -508,7 +519,7 @@ export class LobbyComponent implements OnInit {
     try {
       await this.admin.createPlayer(username, password, displayName);
       this.cancelAdd();
-      this.toasts.success(`Added ${displayName}`, { icon: 'check', detail: `They sign in as ${username}, then choose their own password.` });
+      this.toasts.success(this.i18n.t('lobby.added', { name: displayName }), { icon: 'check', detail: this.i18n.t('lobby.addedSub', { username }) });
       await this.refreshUsers();
     } catch (err) {
       this.addError.set(apiErrorMessage(err, 'Could not create account.'));
@@ -541,9 +552,9 @@ export class LobbyComponent implements OnInit {
   async deletePlayer(user: ManagedUser): Promise<void> {
     if (this.adminBusy()) return;
     const ok = await this.dialogs.confirm({
-      title: `Delete ${user.displayName}'s account?`,
-      body: `${user.displayName} won't be able to sign in any more. Their past games stay in other players' history.`,
-      confirmLabel: 'Delete account',
+      title: this.i18n.t('lobby.deleteTitle', { name: user.displayName }),
+      body: this.i18n.t('lobby.deleteBody', { name: user.displayName }),
+      confirmLabel: this.i18n.t('lobby.deleteConfirm'),
       icon: 'user-x',
       confirmIcon: 'user-x',
       destructive: true,
@@ -585,9 +596,9 @@ export class LobbyComponent implements OnInit {
     this.resetError.set(null);
     try {
       await this.admin.changePlayerPassword(userId, this.resetPassword());
-      const name = this.managedUsers().find((u) => u.id === userId)?.displayName ?? 'the player';
+      const name = this.managedUsers().find((u) => u.id === userId)?.displayName ?? this.i18n.t('lobby.thePlayer');
       this.cancelReset();
-      this.toasts.success('Password changed', { icon: 'key', detail: `Tell ${name} their new password. They choose their own at next sign-in.` });
+      this.toasts.success(this.i18n.t('lobby.pwChanged'), { icon: 'key', detail: this.i18n.t('lobby.pwChangedSub', { name }) });
     } catch (err) {
       this.resetError.set(apiErrorMessage(err, 'Could not change password.'));
     } finally {
