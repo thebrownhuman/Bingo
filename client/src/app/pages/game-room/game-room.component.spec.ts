@@ -1193,6 +1193,46 @@ describe('GameRoomComponent', () => {
         expect(openMenu().querySelector('.gm-tip')?.textContent?.trim()).toBe('Try 14');
       });
 
+      it('lead with one action above the board: the call, its win chance and its lead over the next best', () => {
+        render(suggesting({ yourSuggestion: { best: 14, avoid: [3, 9], winPercent: 63, gainPercent: 12 } }));
+        expect(text('.js-gm-act')).toBe('Call 14 · 63% · +12');
+        expect(el.querySelector('.board-head__lines')!.classList).toContain('vh');
+        expect(el.querySelector('.js-gm-swap')).toBeNull();
+        expect(openMenu().querySelector('.gm-tip')?.textContent?.trim()).toBe('Try 14 · 63% · +12');
+      });
+
+      it('name no chance or lead when the server does not know them', () => {
+        render(suggesting());
+        expect(text('.js-gm-act')).toBe('Call 14');
+        update(suggesting({ currentTurnUserId: 'maya' }));
+        expect(el.querySelector('.js-gm-act')).toBeNull();
+      });
+
+      it('off my turn with God mode on: the swap to make, one at a time, with a one-tap button', async () => {
+        render(holder(true, { currentTurnUserId: 'maya', yourSuggestion: { best: null, avoid: [], swap: { a: 4, b: 20, left: 3, wins: true } } }));
+        expect(cells().filter((c) => c.classList.contains('is-swap-tip')).map((c) => c.textContent!.trim())).toEqual(['5', '21']);
+        expect(text('.js-gm-act')).toBe('Swap 5 ⇄ 21 · 3 swaps left');
+        expect(el.querySelector('.cell.is-tip, .cell.is-avoid')).toBeNull();
+        el.querySelector<HTMLButtonElement>('.js-gm-swap')!.click();
+        expect(socket.live!.emit).toHaveBeenCalledOnceWith('party:swap', { roomCode: '7K4P', a: 4, b: 20 }, jasmine.any(Function));
+        socket.live!.acks[0](null, { ok: true });
+        await settle();
+        expect(toasts.error).not.toHaveBeenCalled();
+        update(holder(true, { currentTurnUserId: 'maya', yourSuggestion: { best: null, avoid: [], swap: { a: 7, b: 9, left: 1, wins: true } } }));
+        expect(text('.js-gm-act')).toBe('Swap 8 ⇄ 10 · completes your board');
+        expect(openMenu().querySelector('.gm-tip')?.textContent?.trim()).toBe('Swap the marked pair');
+      });
+
+      it('a staging swap says no more than the pair', () => {
+        render(holder(true, { yourSuggestion: { best: 14, avoid: [], swap: { a: 4, b: 20, left: 1, wins: false } } }));
+        expect(text('.js-gm-act')).toBe('Swap 5 ⇄ 21');
+      });
+
+      it('off my turn with God mode off: no swap, no action', () => {
+        render(holder(false, { currentTurnUserId: 'maya', yourSuggestion: { best: null, avoid: [], swap: { a: 4, b: 20, left: 2, wins: true } } }));
+        expect(el.querySelector('.cell.is-swap-tip, .js-gm-act, .js-gm-swap')).toBeNull();
+      });
+
       it('leave no trace for a player without God mode, even if a state carried one', () => {
         render(playing({ yourSuggestion: { best: 14, avoid: [3] } }));
         expect(el.querySelector('app-god-mode')).toBeNull();
