@@ -26,7 +26,7 @@ import { InviteActions, QrSvg } from '../../components/room-invite/room-invite.c
 import { AvatarComponent } from '../../ui/avatar.component';
 import { I18nService } from '../../i18n/i18n.service';
 import { LangSwitchComponent } from '../../i18n/lang-switch.component';
-import { TPipe, TnPipe, TrPipe } from '../../i18n/t.pipe';
+import { TPipe } from '../../i18n/t.pipe';
 import { joinNamesIn } from '../../i18n/translate';
 import { MessageKey } from '../../i18n/messages';
 import { TvSocketService } from './tv-socket.service';
@@ -66,7 +66,7 @@ const END_MESSAGES: Record<string, MessageKey> = {
  */
 @Component({
   selector: 'app-tv',
-  imports: [TPipe, TnPipe, TrPipe, LangSwitchComponent, AvatarComponent],
+  imports: [TPipe, LangSwitchComponent, AvatarComponent],
   providers: [TvSocketService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,

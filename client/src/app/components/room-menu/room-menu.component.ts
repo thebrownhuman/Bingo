@@ -13,6 +13,7 @@ import { VoiceService } from '../../core/voice.service';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { IconComponent } from '../../ui/icon.component';
+import { MessageKey } from '../../i18n/messages';
 import { I18nService } from '../../i18n/i18n.service';
 import { TPipe } from '../../i18n/t.pipe';
 import { LANGS, LANG_NAMES } from '../../i18n/types';
@@ -66,7 +67,7 @@ import { openHowToPlay } from '../how-to-play/how-to-play.component';
           <div class="fx__seg">
             @for (l of fxLevels; track l) {
               <button type="button" class="fx__b js-fx-{{ l }}" cdkMenuItemRadio [cdkMenuItemChecked]="effects.level() === l"
-                      (cdkMenuItemTriggered)="effects.setLevel(l)">{{ ('menu.fx.' + l) | t }}</button>
+                      (cdkMenuItemTriggered)="effects.setLevel(l)">{{ fxKey[l] | t }}</button>
             }
           </div>
         </div>
@@ -189,6 +190,7 @@ export class RoomMenuComponent implements OnInit {
   protected readonly effects = inject(EffectsSettingsService);
   protected readonly fxLevels = EFFECTS_LEVELS;
   protected readonly i18n = inject(I18nService);
+  protected readonly fxKey: Record<string, MessageKey> = { full: 'menu.fx.full', reduced: 'menu.fx.reduced', off: 'menu.fx.off' };
   protected readonly langs = LANGS.map((code) => ({ code, label: LANG_NAMES[code] }));
   /** Opt-in push alerts: shown only for accounts on a server with push keys. */
   protected readonly push = inject(PushAlertsService);

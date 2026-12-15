@@ -55,7 +55,7 @@ import { EdgeEffects } from '../../components/edge-effects/edge-effects';
 import { GameFxComponent } from '../../components/edge-effects/game-fx.component';
 import { BROWSER_WINDOW } from '../../core/browser-window';
 import { I18nService } from '../../i18n/i18n.service';
-import { TPipe, TnPipe, TrPipe } from '../../i18n/t.pipe';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 import { hasMessage, listWithIn } from '../../i18n/translate';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
@@ -108,7 +108,6 @@ function stampTilt(n: number): string {
   selector: 'app-game-room',
   imports: [
     TPipe,
-    TnPipe,
     TrPipe,
     AutoStartComponent,
     BoardSetupComponent,
@@ -1395,7 +1394,7 @@ export class GameRoomComponent implements OnInit {
   async addBot(): Promise<void> {
     const { pickBotLevel } = await import('../../components/bot-level/bot-level-dialog.component');
     const level = await pickBotLevel(this.dialogs, {
-      heading: this.i18n.t('room.addBot'),
+      heading: this.i18n.t('room.addBotTitle'),
       body: this.i18n.t('room.addBotBody'),
       confirmLabel: this.i18n.t('room.addBot'),
     });

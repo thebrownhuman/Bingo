@@ -64,7 +64,7 @@ import { loadHistory, loadOfflinePlayer, OfflineGameRecord, saveOfflineName } fr
 
       <form class="card auth__form" aria-labelledby="offline-h" (ngSubmit)="start()" novalidate>
         <h2 class="card__title" id="offline-h">{{ 'login.bots' | t }}</h2>
-        <app-field [label]="'gj.name' | t" [hint]="hint" [error]="nameError()">
+        <app-field [label]="'gj.name' | t" [hint]="hint()" [error]="nameError()">
           <input fieldInput name="displayName" [(ngModel)]="name" autocomplete="nickname" autocapitalize="words"
                  spellcheck="false" [attr.maxlength]="maxLength" />
         </app-field>

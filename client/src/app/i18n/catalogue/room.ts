@@ -17,6 +17,7 @@ export const roomMessages = {
   'room.playersReady': { en: 'Players ready', hi: 'तैयार खिलाड़ी' },
   'room.players': { en: 'Players', hi: 'खिलाड़ी' },
   'room.seats': { en: '{n} of {max} seats', hi: '{max} में से {n} सीटें' },
+  'room.addBotTitle': { en: 'Add a bot', hi: 'बॉट जोड़ें' },
   'room.addBot': { en: 'Add bot', hi: 'बॉट जोड़ें' },
   'room.invite': { en: 'Invite', hi: 'बुलाएँ' },
   'room.copyLink': { en: 'Copy link', hi: 'लिंक कॉपी करें' },
