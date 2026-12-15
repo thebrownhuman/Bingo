@@ -79,6 +79,8 @@ export class SocketService implements GameTransport {
   readonly badgesEarned = signal<BadgesEarned | null>(null);
   /** The latest `invite:received` payload, unchecked; the app shell hands it to the lazy invite pop-up. */
   readonly invite = signal<unknown>(null);
+  /** The latest `gamenight:changed` payload, unchecked; the lobby's game night card narrows it (`toGameNightEvent`). */
+  readonly gameNightEvent = signal<unknown>(null);
 
   /** The room whose state we want (joined, created or resumed). See `shouldAcceptState`. */
   private activeRoomCode: string | null = null;
@@ -175,6 +177,7 @@ export class SocketService implements GameTransport {
       this.notice.set({ roomCode: payload.roomCode.toUpperCase(), message: payload.message });
     });
     socket.on('invite:received', (payload: unknown) => this.invite.set(payload ?? null));
+    socket.on('gamenight:changed', (payload: unknown) => this.gameNightEvent.set(payload ?? null));
     socket.on('profile:badges', (payload: unknown) => {
       const earned = toBadgesEarned(payload);
       if (earned) this.badgesEarned.set(earned);
@@ -427,6 +430,13 @@ export class SocketService implements GameTransport {
   /** Today's daily challenge: a new room with the day's three bots, left in setup. Ranked on your first one of the day. */
   async startDaily() {
     const ack = await this.emitWithAck('party:daily', {});
+    if (ack.ok && typeof ack['roomCode'] === 'string') this.setActiveRoom(ack['roomCode']);
+    return ack;
+  }
+
+  /** A game night's host opening its room at the start time: a new room with the night's saved settings, Yes and Maybe invited. */
+  async openGameNight(id: string) {
+    const ack = await this.emitWithAck('gamenight:open', { id });
     if (ack.ok && typeof ack['roomCode'] === 'string') this.setActiveRoom(ack['roomCode']);
     return ack;
   }

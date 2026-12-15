@@ -25,6 +25,7 @@ import { isSpeed } from '../../core/game-rules';
 import { IconComponent } from '../../ui/icon.component';
 import { GameListComponent, GameStatsComponent } from './game-stats.component';
 import { DailyCardComponent } from '../../components/daily/daily-card.component';
+import { GameNightCardComponent } from '../../components/gamenight/gamenight-card.component';
 import { ProfileDialogComponent, ProfileResult, apiErrorMessage } from './profile-dialog.component';
 
 /** Seats a new party starts with on the stepper. */
@@ -46,6 +47,7 @@ export const DEFAULT_SEATS = 6;
     InstallAppComponent,
     ConnectionBannerComponent,
     DailyCardComponent,
+    GameNightCardComponent,
   ],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -90,6 +92,7 @@ export const DEFAULT_SEATS = 6;
       }
 
       <app-daily-card [disabled]="inParty()" />
+      <app-gamenight-card [disabled]="inParty()" />
 
       <section class="card lobby__create" aria-labelledby="ch">
         <h2 class="card__title" id="ch">Host a party</h2>
