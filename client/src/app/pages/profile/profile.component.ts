@@ -122,9 +122,13 @@ export function percent(rate: number): string {
           <div class="pf__tile"><b class="num">{{ p.stats.coWins }}</b><span>Co-wins</span></div>
           <div class="pf__tile"><b class="num">{{ p.stats.currentStreak }}</b><span>Streak now</span></div>
           <div class="pf__tile"><b class="num">{{ p.stats.bestStreak }}</b><span>Best streak</span></div>
-          <div class="pf__tile pf__tile--wide">
+          <div class="pf__tile pf__tile--fast js-fastest-5">
             <b class="num">{{ p.stats.fastestWin ?? '—' }}</b>
-            <span>{{ p.stats.fastestWin ? 'Calls in fastest BINGO' : 'Fastest BINGO: no win yet' }}</span>
+            <span>{{ p.stats.fastestWin ? 'Calls in fastest 5x5 BINGO' : 'Fastest 5x5 BINGO: no win yet' }}</span>
+          </div>
+          <div class="pf__tile pf__tile--fast js-fastest-6">
+            <b class="num">{{ p.stats.fastestWin6 ?? '—' }}</b>
+            <span>{{ p.stats.fastestWin6 ? 'Calls in fastest 6x6 BINGO' : 'Fastest 6x6 BINGO: no win yet' }}</span>
           </div>
         </section>
 
@@ -229,7 +233,8 @@ export function percent(rate: number): string {
     .pf__vs-cap{grid-column:1 / -1;text-align:center;font-size:var(--fs-sm);color:var(--ink-2)}
     .pf__vs-series{margin-top:-4px;font-weight:700;color:var(--ink)}
     .pf__acts{flex-wrap:wrap;gap:var(--s-2)}
-    .pf__stats{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-2)}
+    .pf__stats{display:grid;grid-template-columns:repeat(6,1fr);gap:var(--s-2)}
+    .pf__stats>.pf__tile{grid-column:span 2}
     .pf__tile{display:flex;flex-direction:column;justify-content:center;gap:2px;min-height:76px;padding:var(--s-3);
       border-radius:var(--r-md);background:var(--paper);border:var(--bw-edge) solid var(--edge);box-shadow:var(--lift-1)}
     .pf__tile b{font:700 26px/1 var(--font-display)}
@@ -240,7 +245,8 @@ export function percent(rate: number): string {
     .pf__tile--b span{color:inherit;opacity:.85}
     .pf__tile--c{background:var(--red);color:var(--on-red)}
     .pf__tile--c span{color:inherit;opacity:.85}
-    .pf__tile--wide{grid-column:1 / -1;flex-direction:row;align-items:center;gap:var(--s-3);min-height:60px}
+    /* The two fastest wins (5x5, 6x6) share the last row: half each. */
+    .pf__stats>.pf__tile--fast{grid-column:span 3;flex-direction:row;align-items:center;gap:var(--s-3);min-height:60px}
     .pf__card{gap:var(--s-3)}
     .pf__head{display:flex;align-items:center;justify-content:space-between;gap:var(--s-2)}
     .pf__badges{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:var(--s-2)}
@@ -273,11 +279,14 @@ export function percent(rate: number): string {
     .pf__wait{min-height:200px;display:grid;place-items:center}
     @media (min-width:600px){
       .pf__stats{grid-template-columns:repeat(4,1fr)}
-      .pf__tile--wide{grid-column:span 1;flex-direction:column;align-items:flex-start;gap:2px;min-height:76px}
+      .pf__stats>.pf__tile,.pf__stats>.pf__tile--fast{grid-column:span 1}
+      .pf__stats>.pf__tile--fast{flex-direction:column;align-items:flex-start;gap:2px;min-height:76px}
       .pf__bots{grid-template-columns:repeat(4,1fr)}
     }
     @media (max-width:360px){
       .pf__stats{grid-template-columns:repeat(2,1fr)}
+      .pf__stats>.pf__tile,.pf__stats>.pf__tile--fast{grid-column:span 1}
+      .pf__stats>.pf__tile--fast{flex-direction:column;align-items:flex-start;gap:2px;min-height:76px}
       .pf__tile b{font-size:22px}
       .pf__badges{grid-template-columns:repeat(2,1fr)}
       .pf__vs-n{font-size:28px;padding:2px 8px}

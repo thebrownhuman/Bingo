@@ -65,8 +65,14 @@ export interface PlayerTotals {
   coWins: number;
   currentStreak: number;
   bestStreak: number;
-  /** Fewest calls in a win, or null before the first win that recorded it. */
+  /** Fewest calls in a 5x5 win, or null before the first one. (The name predates 6x6.) */
   fastestWin: number | null;
+  /**
+   * Fewest calls in a 6x6 win, or null before the first one. Missing in
+   * totals saved before it existed: those are split by size on load (see
+   * normalizeTotals in profile/stats.ts).
+   */
+  fastestWin6?: number | null;
   comebacks: number;
   /** Games that ended between midnight and 5 am, and between 5 and 8 am (see profile/stats.ts for the time zone). */
   nightGames: number;
@@ -656,7 +662,8 @@ export interface PublicSeries {
  * While a teams game runs (and on its results screen) each player's own
  * state carries `yourTeammates`: their teammates' boards as of the last
  * call (a God mode swap since the last call stays hidden, like the public
- * line counts). Never an opponent's board, never to a bot.
+ * line counts). Never an opponent's board. A bot seat gets its teammates'
+ * boards too, like a person in that seat (team-aware bots).
  *
  * Blind mode (`settings.blind: true`, left out when off): the host turns it
  * on or off in setup like the other settings, `party:settings`

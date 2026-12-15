@@ -39,10 +39,15 @@
  * suggestion); results are cached per room, so a push that changes nothing
  * (same calls, turn, boards) costs one key build.
  *
- * A 6x6 board (36 cells: past the search's 32-bit cell masks) gets this
- * engine directly, on the holder's thread: it still finds every immediate
- * win, co-win and number that hands someone the win, but shows no win
- * chance and plans no swaps. The holder can still swap cells by hand.
+ * Both board sizes go to the search (its cell sets are two words, so a
+ * 6x6 board gets the win chance and swap plans too). This engine reads the
+ * size from the holder's board.
+ *
+ * Teams: the holder's teammates are on the holder's side. A number that
+ * finishes a teammate's board is a win for the holder (alone, or a co-win
+ * if the other team finishes on it too), only the other team's boards count
+ * as threats, and the potential of the side is its best board's. Both
+ * engines get each seat's `teammate` flag from `seatsOf`.
  */
 import { GRID_SIZE, NUMBERS_MIN, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
 import { BotView, CallEntry, Level, chooseCall, seededRng } from '../bot/bot.strategy';
@@ -57,7 +62,7 @@ export interface Suggestion {
   avoid: number[];
   /** The holder's chance to win after calling `best`, 0-100, when known well enough to show. */
   winPercent?: number;
-  /** Two of the holder's own cells (0-24) to swap first, and how many swaps the plan takes in all (5x5 only). */
+  /** Two of the holder's own cells (0-24, or 0-35 on 6x6) to swap first, and how many swaps the plan takes in all. */
   swap?: { a: number; b: number; left: number };
 }
 
@@ -67,6 +72,8 @@ export interface SuggestSeat {
   layout: readonly (number | null)[];
   /** Bot level for a bot seat, null for a person. */
   bot: BotLevel | null;
+  /** On the holder's team, in a teams game. */
+  teammate?: boolean;
 }
 
 export interface SuggestInput {
@@ -124,6 +131,8 @@ const OTHER_OPPONENTS_WEIGHT = 0.2;
 interface Board {
   g: Geo;
   userId: string;
+  /** The holder or one of the holder's teammates. */
+  ally: boolean;
   bot: BotLevel | null;
   layout: readonly (number | null)[];
   /** number -> cell, -1 when absent. */
@@ -132,7 +141,7 @@ interface Board {
   done: number;
 }
 
-function makeBoard(g: Geo, seat: SuggestSeat, called: readonly number[]): Board {
+function makeBoard(g: Geo, seat: SuggestSeat, called: readonly number[], ally: boolean): Board {
   const pos = new Int8Array(g.max + 1).fill(-1);
   seat.layout.forEach((n, cell) => {
     if (n !== null && n >= NUMBERS_MIN && n <= g.max && cell < g.cellLines.length) pos[n] = cell;
@@ -144,7 +153,7 @@ function makeBoard(g: Geo, seat: SuggestSeat, called: readonly number[]): Board 
   }
   let done = 0;
   for (let l = 0; l < g.lineCount; l++) if (marks[l] === g.size) done++;
-  return { g, userId: seat.userId, bot: seat.bot, layout: seat.layout, pos, marks, done };
+  return { g, userId: seat.userId, ally, bot: seat.bot, layout: seat.layout, pos, marks, done };
 }
 
 /** Lines `n` would complete on this board. */
@@ -187,8 +196,8 @@ function potential(board: Board): number {
   return value;
 }
 
-/** The holder's potential against the field's: the strongest opponent counts most. */
-function positionValue(holder: Board, opponents: readonly Board[]): number {
+/** The holder's side's potential (its best board's) against the field's: the strongest opponent counts most. */
+function positionValue(team: readonly Board[], opponents: readonly Board[]): number {
   let strongest = 0;
   let total = 0;
   for (const o of opponents) {
@@ -197,7 +206,9 @@ function positionValue(holder: Board, opponents: readonly Board[]): number {
     if (p > strongest) strongest = p;
   }
   const others = opponents.length > 1 ? (total - strongest) / (opponents.length - 1) : 0;
-  return potential(holder) - STRONGEST_OPPONENT_WEIGHT * strongest - OTHER_OPPONENTS_WEIGHT * others;
+  let mine = -Infinity;
+  for (const b of team) mine = Math.max(mine, potential(b));
+  return mine - STRONGEST_OPPONENT_WEIGHT * strongest - OTHER_OPPONENTS_WEIGHT * others;
 }
 
 /** A person's likely call: the best number for their own board (a win, then lines, then progress), lowest on ties. */
@@ -220,6 +231,8 @@ function greedyCall(board: Board, uncalled: readonly number[]): number {
 interface Sim {
   boards: Board[];
   holder: Board;
+  /** The holder and the holder's teammates. */
+  team: Board[];
   opponents: Board[];
   called: number[];
   calledSet: Uint8Array;
@@ -256,7 +269,8 @@ function modelCall(sim: Sim, board: Board, uncalled: readonly number[]): number 
     yourLayout: board.layout,
     calledNumbers: sim.called,
     calls: sim.calls,
-    players: sim.boards.map((b) => ({ userId: b.userId, linesCompleted: b.done, quit: false })),
+    players: sim.boards.map((b) => ({ userId: b.userId, linesCompleted: b.done, quit: false, team: teamOf(sim, b) })),
+    ...(teamOf(sim, board) ? { yourTeammates: sim.boards.filter((b) => b !== board && teamOf(sim, b) === teamOf(sim, board)).map((b) => ({ userId: b.userId, layout: b.layout })) } : {}),
   };
   try {
     return chooseCall(view, board.userId, level, seededRng(sim.rngSeed + sim.called.length));
@@ -265,10 +279,20 @@ function modelCall(sim: Sim, board: Board, uncalled: readonly number[]): number 
   }
 }
 
-/** Winners among all boards right now: 'solo' (the holder alone), 'co', 'loss' (others only) or null. */
+/**
+ * Each board's side, as the bots' view names it, in a teams game ('red' for
+ * the holder's side, 'blue' for the others), or null outside teams. The
+ * names are the simulation's own: only "same side or not" matters.
+ */
+function teamOf(sim: Sim, board: Board): 'red' | 'blue' | null {
+  if (sim.team.length === 1) return null;
+  return board.ally ? 'red' : 'blue';
+}
+
+/** Winners among all boards right now: 'solo' (the holder's side alone), 'co', 'loss' (others only) or null. */
 function outcome(sim: Sim): 'solo' | 'co' | 'loss' | null {
   const toWin = sim.holder.g.linesToWin;
-  const holderWon = sim.holder.done >= toWin;
+  const holderWon = sim.team.some((b) => b.done >= toWin);
   const otherWon = sim.opponents.some((o) => o.done >= toWin);
   if (holderWon) return otherWon ? 'co' : 'solo';
   return otherWon ? 'loss' : null;
@@ -305,10 +329,10 @@ function lookahead(sim: Sim, order: readonly Board[], outOfTime: () => boolean):
     if (value !== null) break;
   }
   if (value === null) {
-    value = positionValue(sim.holder, sim.opponents);
+    value = positionValue(sim.team, sim.opponents);
     let waiting = 0;
     for (const m of uncalledOf(sim)) {
-      if (!wins(sim.holder, m)) continue;
+      if (!sim.team.some((b) => wins(b, m))) continue;
       const shared = sim.opponents.some((o) => wins(o, m));
       waiting = Math.max(waiting, shared ? CO_WIN_WAITING : WIN_WAITING);
       if (waiting === WIN_WAITING) break;
@@ -327,14 +351,15 @@ export function computeSuggestion(input: SuggestInput, now: () => number = () =>
   if (holderIndex < 0) return { best: null, avoid: [] };
   // Everyone plays the room's size: the holder's board says which.
   const g = geoFor(boardSizeOfCells(input.seats[holderIndex].layout.length) ?? GRID_SIZE);
-  const boards = input.seats.map((s) => makeBoard(g, s, called));
+  const boards = input.seats.map((s, i) => makeBoard(g, s, called, i === holderIndex || s.teammate === true));
   const holder = boards[holderIndex];
-  const opponents = boards.filter((b) => b !== holder);
+  const team = boards.filter((b) => b.ally);
+  const opponents = boards.filter((b) => !b.ally);
   // The players after the holder, in the order they call.
   const order = [...boards.slice(holderIndex + 1), ...boards.slice(0, holderIndex)];
   const calledSet = new Uint8Array(g.max + 1);
   for (const n of called) calledSet[n] = 1;
-  const sim: Sim = { boards, holder, opponents, called: [...called], calledSet, calls: input.calls.map((c) => ({ ...c })), rngSeed: called.length * 7919 + 1 };
+  const sim: Sim = { boards, holder, team, opponents, called: [...called], calledSet, calls: input.calls.map((c) => ({ ...c })), rngSeed: called.length * 7919 + 1 };
 
   const candidates = uncalledOf(sim);
   if (candidates.length === 0) return { best: null, avoid: [] };
@@ -348,7 +373,7 @@ export function computeSuggestion(input: SuggestInput, now: () => number = () =>
   }
   const scored: Scored[] = candidates.map((n) => {
     const holderGain = gainOf(holder, n);
-    const holderWins = wins(holder, n);
+    const holderWins = team.some((b) => wins(b, n));
     let linesGiven = 0;
     let otherWins = false;
     for (const o of opponents) {
@@ -360,7 +385,7 @@ export function computeSuggestion(input: SuggestInput, now: () => number = () =>
     else if (otherWins) score = HANDS_WIN;
     else {
       push(sim, n, holder.userId);
-      score = positionValue(holder, opponents);
+      score = positionValue(team, opponents);
       pop(sim);
     }
     return { n, score, handsWin: otherWins && !holderWins, linesGiven, holderGain };
@@ -465,12 +490,14 @@ export async function settleSuggestions(): Promise<void> {
 const EMPTY: Suggestion = { best: null, avoid: [] };
 
 /** Players still in the game, in turn order. */
-function seatsOf(party: PartyState): SuggestSeat[] {
+function seatsOf(party: PartyState, holderId: string): SuggestSeat[] {
   const seats: SuggestSeat[] = [];
+  const holderTeam = party.teams === true ? party.players.get(holderId)?.team : undefined;
   for (const id of party.turnOrder) {
     const p = party.players.get(id);
     if (!p || p.quit) continue;
-    seats.push({ userId: p.userId, layout: p.layout, bot: p.bot ? p.bot.level : null });
+    const teammate = holderTeam !== undefined && p.userId !== holderId && p.team === holderTeam;
+    seats.push({ userId: p.userId, layout: p.layout, bot: p.bot ? p.bot.level : null, ...(teammate ? { teammate } : {}) });
   }
   return seats;
 }
@@ -482,14 +509,14 @@ function seatsOf(party: PartyState): SuggestSeat[] {
  */
 function keyOf(party: PartyState, holderId: string, seats: readonly SuggestSeat[], swaps: boolean): string {
   let key = `${holderId}|${swaps ? 's' : '-'}|${party.calls.map((c) => c.number).join(',')}|${party.currentTurnIndex}`;
-  for (const s of seats) key += `|${s.userId}:${s.layout.join(',')}`;
+  for (const s of seats) key += `|${s.userId}${s.teammate ? '+' : ''}:${s.layout.join(',')}`;
   return key;
 }
 
 function searchInputOf(holderId: string, seats: readonly SuggestSeat[], party: PartyState, swaps: boolean): SearchInput {
   return {
     holderId,
-    seats: seats.map((s) => ({ userId: s.userId, layout: s.layout, model: s.bot ?? 'human' })),
+    seats: seats.map((s) => ({ userId: s.userId, layout: s.layout, model: s.bot ?? 'human', ...(s.teammate ? { teammate: true } : {}) })),
     calls: party.calls.map((c) => ({ number: c.number, byUserId: c.byUserId, auto: c.auto })),
     swaps,
   };
@@ -526,7 +553,7 @@ export function suggestionFor(party: PartyState, holderId: string): Suggestion {
     return copy(EMPTY);
   }
   const swaps = party.players.get(holderId)?.godModeOn === true;
-  const seats = seatsOf(party);
+  const seats = seatsOf(party, holderId);
   const key = keyOf(party, holderId, seats, swaps);
   let perRoom = cache.get(party);
   if (!perRoom) {
@@ -536,13 +563,6 @@ export function suggestionFor(party: PartyState, holderId: string): Suggestion {
   const room = perRoom;
   const hit = room.get(holderId);
   if (hit && hit.key === key) return copy(hit.value ?? EMPTY);
-
-  if (party.players.get(holderId)?.layout.length !== GRID_SIZE * GRID_SIZE) {
-    // 6x6: the search's cell masks are 32 bits, so the simple engine answers, at once.
-    const value = computeSuggestion({ holderId, seats, calls: party.calls });
-    room.set(holderId, { key, value });
-    return copy(value);
-  }
 
   const input = searchInputOf(holderId, seats, party, swaps);
   const instant = decisive(input);

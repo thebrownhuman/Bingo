@@ -463,31 +463,64 @@ describe('6x6 boards', () => {
     expect(s.best).toBeLessThanOrEqual(36);
   });
 
-  it('suggestionFor answers a 6x6 game at once with the simple engine: no search, no win chance, no swap', () => {
-    const runner = vi.fn<SearchRunner>();
+  it('suggestionFor searches a 6x6 game on the runner too: a win chance, numbers 1-36, swap cells 0-35', async () => {
+    const runner = vi.fn<SearchRunner>(async (input) => searchSuggestion(input, { budgetMs: Infinity, maxRollouts: 300 }));
     setSearchRunner(runner);
     try {
-      const player = (userId: string, layout: number[]): PlayerState =>
-        ({ userId, displayName: userId, layout, quit: false, bot: null, godModeOn: true }) as unknown as PlayerState;
-      const room = (called: number[]): PartyState =>
+      const player = (userId: string, layout: number[], godModeOn = false): PlayerState =>
+        ({ userId, displayName: userId, layout, quit: false, bot: null, godModeOn }) as unknown as PlayerState;
+      const room = (called: number[], godModeOn = false, other = shuffleWith(ID36, seededRng(3))): PartyState =>
         ({
           roomCode: 'SIX6',
-          players: new Map([['h', player('h', [...ID36])], ['o', player('o', shuffleWith(ID36, seededRng(3)))]]),
+          players: new Map([['h', player('h', [...ID36], godModeOn)], ['o', player('o', other)]]),
           turnOrder: ['h', 'o'],
           currentTurnIndex: 0,
           calledNumbers: called,
           calls: calls(called, ['h', 'o']).map((c, i) => ({ ...c, at: i })),
           status: 'in_progress',
         }) as unknown as PartyState;
-      expect(suggestionFor(room(CALLED36), 'h').best).toBe(26);
-      const early = suggestionFor(room([3, 11, 19, 30]), 'h');
-      expect(early.best).not.toBeNull();
-      expect([3, 11, 19, 30]).not.toContain(early.best);
-      expect(early.best!).toBeLessThanOrEqual(36);
-      expect(early.winPercent).toBeUndefined();
-      expect(early.swap).toBeUndefined();
+      expect(suggestionFor(room(CALLED36), 'h')).toEqual({ best: 26, avoid: [], winPercent: 100 });
       expect(runner).not.toHaveBeenCalled();
+      // Late enough for the exact endgame: a win chance.
+      const late = room(ID36.filter((n) => ![26, 27, 28, 29, 30, 32, 33, 34, 35, 36, 6, 12, 18].includes(n)).slice(0, 22));
+      expect(suggestionFor(late, 'h')).toEqual({ best: null, avoid: [] });
+      await settleSuggestions();
+      const s = suggestionFor(late, 'h');
+      expect(runner).toHaveBeenCalledTimes(1);
+      expect(s.best! >= 1 && s.best! <= 36).toBe(true);
+      expect(s.winPercent).toEqual(expect.any(Number));
+      // A swap tip with God mode on, in cells 0-35: the same board across the table, so 26 wins only together.
+      const tip = suggestionFor(room([...CALLED36, 36], true, [...ID36]), 'h');
+      expect(tip.swap).toEqual({ a: expect.any(Number), b: expect.any(Number), left: 1 });
+      for (const c of [tip.swap!.a, tip.swap!.b]) expect(c >= 0 && c <= 35).toBe(true);
     } finally {
+      await settleSuggestions();
+      setSearchRunner(null);
+    }
+  });
+
+  it('a teams game: the holder\'s teammate is flagged for the search, an opponent is not', async () => {
+    const runner = vi.fn<SearchRunner>(async (input) => searchSuggestion(input, { budgetMs: Infinity, maxRollouts: 100 }));
+    setSearchRunner(runner);
+    try {
+      const player = (userId: string, team: 'red' | 'blue'): PlayerState =>
+        ({ userId, displayName: userId, layout: shuffleWith(ID36, seededRng(userId.charCodeAt(0))), quit: false, bot: null, team }) as unknown as PlayerState;
+      const room = {
+        roomCode: 'TEAM',
+        teams: true,
+        players: new Map([['h', player('h', 'red')], ['o', player('o', 'blue')], ['m', player('m', 'red')], ['p', player('p', 'blue')]]),
+        turnOrder: ['h', 'o', 'm', 'p'],
+        currentTurnIndex: 0,
+        calledNumbers: [3, 11, 19, 30],
+        calls: calls([3, 11, 19, 30], ['h', 'o', 'm', 'p']).map((c, i) => ({ ...c, at: i })),
+        status: 'in_progress',
+      } as unknown as PartyState;
+      suggestionFor(room, 'h');
+      await settleSuggestions();
+      const seats = runner.mock.calls[0][0].seats;
+      expect(seats.filter((s) => s.teammate).map((s) => s.userId)).toEqual(['m']);
+    } finally {
+      await settleSuggestions();
       setSearchRunner(null);
     }
   });

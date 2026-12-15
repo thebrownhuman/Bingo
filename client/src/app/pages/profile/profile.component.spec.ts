@@ -104,6 +104,29 @@ describe('ProfileComponent', () => {
     expect(TestBed.inject(ProfileService).myAvatar()).toEqual({ emoji: '🦊', color: 'coral', photoUrl: null });
   });
 
+  it('shows the fastest win on each board size', async () => {
+    const fixture = render('ava');
+    http!.expectOne((r) => r.url.endsWith('/api/profile/ava')).flush(profile({ stats: { ...profile().stats, fastestWin6: 25 } }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('.js-fastest-5')!.textContent).toContain('17');
+    expect(el.querySelector('.js-fastest-5')!.textContent).toContain('Calls in fastest 5x5 BINGO');
+    expect(el.querySelector('.js-fastest-6')!.textContent).toContain('25');
+    expect(el.querySelector('.js-fastest-6')!.textContent).toContain('Calls in fastest 6x6 BINGO');
+  });
+
+  it('says there is no win yet on a size without one (an older server sends no 6x6 fastest win)', async () => {
+    const fixture = render('ava');
+    http!.expectOne((r) => r.url.endsWith('/api/profile/ava')).flush(profile({ stats: { ...profile().stats, fastestWin: null } }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el2: HTMLElement = fixture.nativeElement;
+    expect(el2.querySelector('.js-fastest-5')!.textContent).toContain('Fastest 5x5 BINGO: no win yet');
+    expect(el2.querySelector('.js-fastest-6')!.textContent).toContain('—');
+    expect(el2.querySelector('.js-fastest-6')!.textContent).toContain('Fastest 6x6 BINGO: no win yet');
+  });
+
   it('marks a Blind mode game in recent games', async () => {
     const fixture = render('ava');
     const g = { playedAt: new Date().toISOString(), won: false, coWin: false, quit: false, calls: null, lines: 3, opponents: ['Ben'], winners: ['Ben'] };

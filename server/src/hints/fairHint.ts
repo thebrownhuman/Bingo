@@ -3,10 +3,17 @@
  * what that player can see. Pure functions, no engine imports, no I/O.
  *
  * Fairness holds by construction: `HintView` is the whole input, and it has
- * room for the holder's own board, the call log and each player's public
- * line count, nothing else. No other board can reach this code (an object
- * literal with an extra field does not type-check, and `hintViewOf` in
- * hints.ts copies only these fields).
+ * room for the holder's own board, the call log, each player's public line
+ * count and team, and, in a teams game, the holder's teammates' boards as
+ * the holder sees them on screen (as of the last call), nothing else. No
+ * opponent's board can reach this code (an object literal with an extra
+ * field does not type-check, and `hintViewOf` in hints.ts copies only these
+ * fields).
+ *
+ * In a teams game the pick is team-aware like the bot: a number that
+ * finishes a teammate's board wins for the team, and a teammate is no
+ * threat. In a Blind teams game the counts are what the holder sees (their
+ * own and their teammates'), as on screen.
  *
  * The pick is the `lethal` bot's (bot/bot.lethal.ts), the strongest fair
  * caller we have: it reads exactly the same public view, samples opponent
@@ -20,7 +27,7 @@
 import { boardLines, boardSizeOfCells, boardSpec, isFullBoard } from '../game/board.util';
 import { BotView, CallEntry, chooseCall, uncalledNumbers } from '../bot/bot.strategy';
 import { seededRng } from '../bot/bot.rng';
-import type { PublicPlayer } from '../types';
+import type { PublicPlayer, TeamId, TeammateBoard } from '../types';
 
 /** Everything a hint may depend on. */
 export interface HintView {
@@ -29,8 +36,10 @@ export interface HintView {
   readonly layout: readonly (number | null)[];
   /** Every call so far, oldest first. */
   readonly calls: readonly CallEntry[];
-  /** Every seat's public line count, holder included. */
-  readonly players: readonly Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'>[];
+  /** Every seat's public line count, holder included, and its team in a teams game. */
+  readonly players: readonly (Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'> & { readonly team?: TeamId | null })[];
+  /** Teams only: the holder's teammates' boards, as on the holder's screen (as of the last call). */
+  readonly teammates?: readonly Readonly<TeammateBoard>[];
 }
 
 export interface Hint {
@@ -65,7 +74,9 @@ export function hintSeed(view: HintView): number {
   add(view.holderId);
   add(view.layout.join(','));
   for (const c of view.calls) add(`${c.number}:${c.byUserId}`);
-  for (const p of view.players) add(`${p.userId}:${p.linesCompleted}:${p.quit ? 1 : 0}`);
+  for (const p of view.players) add(`${p.userId}:${p.linesCompleted}:${p.quit ? 1 : 0}${p.team ? `:${p.team}` : ''}`);
+  // Outside teams nothing is added, so those seeds (and hints) are as before.
+  for (const t of view.teammates ?? []) add(`${t.userId}=${t.layout.join(',')}`);
   return h >>> 0;
 }
 
@@ -85,7 +96,13 @@ export function fairHint(view: HintView, opts: HintOptions = {}): Hint | null {
   const calledNumbers = view.calls.map((c) => c.number);
   const left = uncalledNumbers(calledNumbers, size);
   if (left.length === 0) return null;
-  const botView: BotView = { yourLayout: view.layout as readonly number[], calledNumbers, calls: view.calls, players: view.players };
+  const botView: BotView = {
+    yourLayout: view.layout as readonly number[],
+    calledNumbers,
+    calls: view.calls,
+    players: view.players,
+    ...(view.teammates ? { yourTeammates: view.teammates } : {}),
+  };
   const pick = chooseCall(botView, view.holderId, 'lethal', seededRng(hintSeed(view)), {
     budgetMs: opts.budgetMs ?? HINT_BUDGET_MS,
     maxSamples: opts.maxSamples,

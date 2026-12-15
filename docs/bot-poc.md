@@ -67,10 +67,11 @@ board 63% at 4 players, 100% vs 26% at 8.
 `chooseCall` only reads the public view (see "Information boundary" below),
 never returns a called number, and throws only when nothing is left to call.
 
-### Information boundary: the bot never sees another board
+### Information boundary: the bot never sees an opponent's board
 
 A bot plays like a real player: it knows its own board and what everyone can
-see on screen, nothing else. This is enforced by types and by the data path,
+see on screen (in Teams, its teammates' boards too, as a person in that seat
+sees them), nothing else. This is enforced by types and by the data path,
 not by convention.
 
 - **Type.** The strategy's only input is `BotView`, a structural subset of
@@ -79,7 +80,12 @@ not by convention.
   `players` as `Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'>`.
   `PublicPlayer` has no `layout` field, so there is nowhere to put an
   opponent's board; `PartyState` (with `players: Map<…, PlayerState>`) does
-  not fit `BotView` and fails to compile.
+  not fit `BotView` and fails to compile. In a teams game the view also
+  carries each player's `team` and `yourTeammates`: the engine's
+  `teammateBoards`, the seat's teammates' boards as of the last call (a God
+  mode swap since then never shows), the same thing a person in the seat
+  sees. A board listed for anyone but a teammate is ignored
+  (`teammateLayouts`). See [Teams](#teams).
 - **Data path.** `BotSeat.snapshot()` returns `BotPublicState`, defined as
   `PublicPartyState & { yourLayout }`. The in-process seat acts through
   engine methods, but what it hands the agent is

@@ -221,7 +221,7 @@ describe('GET /api/profile/:userId', () => {
     expect(reply.status).toBe(200);
     const p = reply.body;
     expect(p.you).toBe(false);
-    expect(p.stats).toMatchObject({ games: 1, wins: 1, winRate: 1, currentStreak: 1, bestStreak: 1, fastestWin: 16 });
+    expect(p.stats).toMatchObject({ games: 1, wins: 1, winRate: 1, currentStreak: 1, bestStreak: 1, fastestWin: 16, fastestWin6: null });
     expect(p.stats.bots.lethal).toEqual({ games: 0, wins: 0 });
     const earned = p.badges.filter((b: { earnedAt: number | null }) => b.earnedAt !== null).map((b: { id: string }) => b.id);
     expect(earned).toEqual(expect.arrayContaining(['first-bingo', 'speedster', 'perfect-card']));

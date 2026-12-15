@@ -9,12 +9,14 @@ export interface Task {
   mode: HolderMode;
   seeds: number[];
   search: SearchOptions;
+  /** Board size (default 5). */
+  size?: 5 | 6;
 }
 
 parentPort!.on('message', (task: Task) => {
   const opponents = GOD_TABLES[task.table].opponents;
   const games = task.seeds.map((seed) => {
-    const r = simulateGodGame(opponents, task.mode, seed, { search: task.search, log: true });
+    const r = simulateGodGame(opponents, task.mode, seed, { search: task.search, log: true, size: task.size });
     return { seed, won: r.won, solo: r.solo, share: r.share, calls: r.calls, swaps: r.swaps, decisions: r.decisions };
   });
   parentPort!.postMessage({ id: task.id, games });

@@ -75,10 +75,23 @@
  * endgame programme needs neither: its states are subsets of the numbers
  * left (at most DP_MAX_LEFT bits), and each line is the subset of those
  * it still needs.
+ *
+ * Teams. In a teams game the team wins when any of its boards finishes, and
+ * the seat sees its teammates' boards (`yourTeammates`, like a person in the
+ * seat). So the teammates leave the race: they are not sampled and not
+ * feared (nor are their patterned boards), and their boards join ours. A
+ * number that finishes a teammate's board wins at once; the opening sums the
+ * soft-min over every team board (a board nearer to finishing weighs more
+ * by itself); the endgame programme ends a line of play as soon as any team
+ * board holds the winning lines (each teammate line is again the subset of
+ * the numbers left it needs). Teammates' own calls are still chance nodes
+ * by their label model. In a Blind game nothing changes here: teammates'
+ * counts are visible anyway, and opponents' are handled as above.
  */
 import { GRID_SIZE, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
 import type { BoardSize } from '../types';
 import { Rng } from './bot.rng';
+import { teammateLayouts, teammatesOf } from './bot.strategy';
 import type { BotView } from './bot.strategy';
 
 /** Cells 0..LO_BITS-1 go in a set's `lo` word, the rest (6x6 only) in `hi`. */
@@ -350,6 +363,8 @@ function markCell(g: Geo, marks: Int8Array, done: number, cell: number): number 
 
 interface Seat {
   userId: string;
+  /** On our team (a teams game): not a rival, its board (if we see it) is one of ours. */
+  mate: boolean;
   /** Their public line count; null in a Blind game, where the sampled boards can't be checked against it. */
   linesCompleted: number | null;
   label: LabelModel;
@@ -368,6 +383,8 @@ interface Game {
   /** Uncalled numbers, ascending. */
   remaining: readonly number[];
   patternPos: readonly Int8Array[];
+  /** Our teammates' boards we can see, as number -> cell (a teams game; empty otherwise). */
+  matePos: readonly Int8Array[];
 }
 
 /**
@@ -406,9 +423,29 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
   }
   for (const n of remaining) if (linesIn(g, myLo | loBit(myPos[n]), myHi | hiBit(myPos[n])) >= g.linesToWin) return n;
 
+  // A teams game: our teammates' boards are ours too, and any of them finishing wins.
+  const mates = new Set(teammatesOf(view, selfId));
+  const matePos = (mates.size > 0 ? teammateLayouts(view, selfId) : []).map((layout) => {
+    const pos = new Int8Array(NN).fill(-1);
+    layout.forEach((n, c) => (pos[n] = c));
+    return pos;
+  });
+  for (const pos of matePos) {
+    let lo = 0;
+    let hi = 0;
+    for (const n of view.calledNumbers) {
+      lo |= loBit(pos[n]);
+      hi |= hiBit(pos[n]);
+    }
+    for (const n of remaining) if (linesIn(g, lo | loBit(pos[n]), hi | hiBit(pos[n])) >= g.linesToWin) return n;
+  }
+
   const seats: Seat[] = view.players
     .filter((p) => p.userId !== selfId && !p.quit)
-    .map((p) => ({ userId: p.userId, linesCompleted: p.linesCompleted, label: fitLabelModel(g, view, p.userId), patterns: patterns?.beliefs.get(p.userId) }));
+    .map((p) => {
+      const mate = mates.has(p.userId);
+      return { userId: p.userId, mate, linesCompleted: p.linesCompleted, label: fitLabelModel(g, view, p.userId), patterns: mate ? undefined : patterns?.beliefs.get(p.userId) };
+    });
   // Calling order after us: whoever called longest ago goes next.
   const lastCall = new Map<string, number>();
   view.calls.forEach((c, i) => lastCall.set(c.byUserId, i));
@@ -422,7 +459,7 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
     board.forEach((n, c) => (pos[n] = c));
     return pos;
   });
-  const game: Game = { g, view, seats, rot, c0: view.calledNumbers.length, remaining, patternPos };
+  const game: Game = { g, view, seats, rot, c0: view.calledNumbers.length, remaining, patternPos, matePos };
   const threat = patternThreat(game);
 
   let values: Float64Array;
@@ -493,16 +530,31 @@ function patternThreat(game: Game): { win: Float64Array; lines: Float64Array } {
  * soft-min).
  */
 function openingScores(game: Game, myLo: number, myHi: number, myPos: Int8Array): Float64Array {
-  const { g, remaining, seats } = game;
+  const { g, remaining, seats, matePos, view } = game;
   const { pw, comboLo, comboHi } = g;
   const comboValue = new Float64Array(comboLo.length);
   for (let i = 0; i < comboValue.length; i++) comboValue[i] = pw[popcount(comboLo[i] & ~myLo) + popcount(comboHi[i] & ~myHi)];
+  // Teams: the same closeness on each teammate's board, added in.
+  const mateValues = matePos.map((pos) => {
+    let lo = 0;
+    let hi = 0;
+    for (const n of view.calledNumbers) {
+      lo |= loBit(pos[n]);
+      hi |= hiBit(pos[n]);
+    }
+    const v = new Float64Array(comboLo.length);
+    for (let i = 0; i < v.length; i++) v[i] = pw[popcount(comboLo[i] & ~lo) + popcount(comboHi[i] & ~hi)];
+    return v;
+  });
   const left = remaining.length;
   const out = new Float64Array(left);
   const uniformKeep = Math.pow(1 - 1 / left, seats.length);
   for (let i = 0; i < left; i++) {
     let s = 0;
     for (const id of g.cellCombos[myPos[remaining[i]]]) s += comboValue[id];
+    mateValues.forEach((v, m) => {
+      for (const id of g.cellCombos[matePos[m][remaining[i]]]) s += v[id];
+    });
     let keep = 1;
     for (const seat of seats) keep *= 1 - seat.label.table[left * g.nn + i];
     out[i] = (s * keep) / uniformKeep;
@@ -521,13 +573,15 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
   const { cells: CELLS, nn: NN, nl: NL } = g;
   const H = g.max + 2;
   const V = new Float64Array(H);
-  if (seats.length === 0) {
+  // Teammates are no rivals: only the other team's finish times count.
+  const rivals = seats.filter((s) => !s.mate).length;
+  if (rivals === 0) {
     // Nobody left to race: sooner is simply better.
     for (let t = 0; t < H; t++) V[t] = 1 - t / H;
     return V;
   }
   const P = seats.length + 1;
-  const perSeat = Math.max(1, Math.min(maxSamples ?? Infinity, Math.max(OPP_SAMPLES_MIN, Math.floor(OPP_SAMPLES_TOTAL / seats.length))));
+  const perSeat = Math.max(1, Math.min(maxSamples ?? Infinity, Math.max(OPP_SAMPLES_MIN, Math.floor(OPP_SAMPLES_TOTAL / rivals))));
   const survive = new Float64Array(H).fill(1);
   const surviveOrTie = new Float64Array(H).fill(1);
   const pos = new Int8Array(NN);
@@ -543,6 +597,7 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
   const seatOf = new Map(seats.map((s, i) => [s.userId, i + 1]));
 
   seats.forEach((seat, si) => {
+    if (seat.mate) return;
     const b = si + 1;
     hist.fill(0);
     const patternTotal = seat.patterns ? seat.patterns.reduce((a, w) => a + w, 0) : 0;
@@ -653,16 +708,23 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
  * board size.
  */
 function endgameValues(game: Game, myPos: Int8Array, V: Float64Array): Float64Array {
-  const { g, remaining, seats, rot, c0 } = game;
+  const { g, remaining, seats, rot, c0, matePos } = game;
   const k = remaining.length;
   const P = seats.length + 1;
   const size = 1 << k;
-  const indexOfCell = new Int8Array(g.cells).fill(-1);
-  for (let i = 0; i < k; i++) indexOfCell[myPos[remaining[i]]] = i;
-  const need = new Int32Array(g.nl);
-  g.lineCells.forEach((line, l) => {
-    for (const c of line) if (indexOfCell[c] >= 0) need[l] |= 1 << indexOfCell[c];
+  // Per team board (ours first, then each teammate's we see): the numbers left each line needs.
+  const boards = [myPos, ...matePos];
+  const needs = boards.map((pos) => {
+    const indexOfCell = new Int8Array(g.cells).fill(-1);
+    for (let i = 0; i < k; i++) indexOfCell[pos[remaining[i]]] = i;
+    const need = new Int32Array(g.nl);
+    g.lineCells.forEach((line, l) => {
+      for (const c of line) if (indexOfCell[c] >= 0) need[l] |= 1 << indexOfCell[c];
+    });
+    return need;
   });
+  const need = needs[0];
+  const mateNeeds = needs.slice(1);
   const nl = g.nl;
   const toWin = g.linesToWin;
   const marked = new Uint8Array(size);
@@ -674,6 +736,12 @@ function endgameValues(game: Game, myPos: Int8Array, V: Float64Array): Float64Ar
     const t = c0 + marked[s];
     let lines = 0;
     for (let l = 0; l < nl; l++) if ((s & need[l]) === need[l]) lines++;
+    for (let m = 0; m < mateNeeds.length && lines < toWin; m++) {
+      const mn = mateNeeds[m];
+      let ml = 0;
+      for (let l = 0; l < nl; l++) if ((s & mn[l]) === mn[l]) ml++;
+      if (ml >= toWin) lines = ml;
+    }
     if (lines >= toWin) {
       val[s] = V[t];
       continue;

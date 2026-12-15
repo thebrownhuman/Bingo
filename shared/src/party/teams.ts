@@ -177,11 +177,13 @@ export function boardAtLastCall(player: PlayerState, callsMade: number): (number
 /**
  * The boards `viewerId` may see besides their own: their teammates', in a
  * teams game that has started (in progress or finished). Empty for anyone
- * else, for a bot, and in setup. Never an opponent's.
+ * else and in setup. Never an opponent's. A bot seat gets them too, exactly
+ * as a person in that seat would (as of the last call): team-aware bots and
+ * hints play for the team from them (bot.strategy.ts, bot.lethal.ts).
  */
 export function teammateBoards(party: PartyState, viewerId: string): TeammateBoard[] {
   const viewer = party.players.get(viewerId);
-  if (party.teams !== true || party.status === 'setup' || !viewer || viewer.bot !== null || !viewer.team) return [];
+  if (party.teams !== true || party.status === 'setup' || !viewer || !viewer.team) return [];
   return [...party.players.values()]
     .filter((p) => p.userId !== viewerId && p.team === viewer.team)
     .map((p) => ({ userId: p.userId, layout: boardAtLastCall(p, party.calls.length) }));
