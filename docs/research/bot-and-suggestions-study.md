@@ -443,9 +443,17 @@ modes-polish branch lands):
 "Lethal v2". Measured gains: +12.5 / +20.9 at 5x5 / 6x6 4p vs 3 hard, +4.0 /
 +14.7 at 8p vs 7 hard, +5.4 / +6.9 at the 4p mixed tables, +9 at Teams 1p+2b.
 Nothing moved at the 2p and people tables. Lethal now matches `ref` at the
-multi-bot ceiling tables. Still open: 4p vs 3 lazy, where the pattern
-posterior does not detect typed-in-order players. L5 was not folded in (not
-free). L2 run pending.
+multi-bot ceiling tables. Phone p95 is about 48 ms (desktop x4). L5 was not
+folded in (not free).
+
+L2: with badges on both sides the 6x6 gain shrank to +2.5 ± 2.2 for 'anti'
+vs hard (3000 games) and 0 vs lethal, so 'edge' stays (no re-tune).
+
+Still open: 4p vs 3 lazy (Lethal about 3%, `ref` 25%). Hard's pattern
+posterior does fire (0.9+ by call 8-12), and counting those seats like bots
+for the per-candidate curves gained nothing (+0.2 ± 1.4). The gap is in what
+Lethal does with that knowledge, most likely in the opening (`ref` gains
++14 from the opening alone), not in detection.
 
 ### God mode suggestions
 

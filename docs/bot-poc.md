@@ -684,17 +684,32 @@ before. The one gap left is 4p vs 3 lazy (ref +23.7 ± 3.1). ref is told
 which seats are lazy, and lethal must infer it from calls with hard's
 pattern posterior, which does not catch them. That is a follow-up.
 
-**6x6 layout one-on-one (L2):** `exp=layout1v1` (auto = 'edge' vs exploit,
-random, anti; 3000 games, 5x5 and 6x6 vs hard and vs lethal) was still
-running at commit time. 'edge' is unchanged until that run shows a
-significant gain.
+**Layout one-on-one (L2)**, `exp=layout1v1`, 3000 paired games. Lethal's
+board against one other bot is 'edge' (auto), compared with the other
+layouts:
+
+| table | edge (auto) | Δ exploit | Δ random | Δ anti |
+|---|---:|---:|---:|---:|
+| 5x5 2p vs hard | 57.3 ± 1.5 | -5.9 ± 1.8 | +0.9 ± 2.2 | +3.5 ± 2.2 |
+| 5x5 2p vs lethal | 49.8 ± 1.5 | -5.6 ± 2.0 | +2.9 ± 2.2 | +1.4 ± 2.2 |
+| 6x6 2p vs hard | 55.7 ± 1.5 | -7.7 ± 1.7 | +1.1 ± 2.3 | +2.5 ± 2.2 |
+| 6x6 2p vs lethal | 50.2 ± 1.6 | -7.9 ± 2.1 | +0.3 ± 2.3 | +0.8 ± 2.3 |
+
+The study's +5 to +7 on 6x6 was measured before the badges, when the rival
+bot did not know lethal's board style. With both seats reading badges, the
+best alternative ('anti') is +2.5 ± 2.2 on 6x6 vs hard, which is borderline,
+and nothing vs lethal. So 'edge' stays. 'anti' at 5x5 vs hard (+3.5 ± 2.2)
+is worth a look, but against people it has not been measured, so it is left
+as a follow-up.
 
 **Cost.** Same sample count as before; the per-candidate work only runs
-with 2+ rival bots. Over all 45 tables, in the same loaded run (16 workers
-next to another benchmark), per decision: p50 5.0 / p95 35.2 / p99 49.5 ms,
-against 5.0 / 32.9 / 45.0 for the old lethal. The 20 ms budget caps the
-sampling as before. A clean single-thread phone estimate (desktop x4) is
-still to do.
+with 2+ rival bots. Single thread on an idle machine, over the 9 bot-heavy
+tables (2p/4p/8p vs hard on both sizes plus the 3 mixed tables, 60 games
+each), per decision: p50 3.5 / p95 11.9 / p99 17.8 / max 25.0 ms, against
+3.3 / 9.1 / 13.1 / 21.7 without badges. A phone at about 4x slower comes to
+roughly p95 48 ms, p99 71 ms and max 100 ms, well under the fast pace's
+320 ms minimum wait. The 20 ms wall-clock budget still caps the sampling on
+a slow device.
 
 
 ## 3. Elastic pool: one brain, many games
