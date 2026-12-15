@@ -12,6 +12,7 @@
     "load": "npm run build && node scripts/load/run.js",
     "bot:bench": "ts-node --transpile-only scripts/bot/bench.ts",
     "bot:demo": "ts-node --transpile-only scripts/bot/demo.ts",
+    "bot:study": "ts-node --transpile-only scripts/bot/study.ts",
     "god:bench": "ts-node --transpile-only scripts/god/bench.ts",
     "hints:bench": "ts-node --transpile-only scripts/god/bench.ts modes=none,greedy,hint pairs=hint-greedy,hint-none",
     "god:probe": "ts-node --transpile-only scripts/god/probe.ts",
