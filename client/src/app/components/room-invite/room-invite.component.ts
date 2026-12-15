@@ -5,6 +5,8 @@ import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
 import { AppDialog } from '../../ui/app-dialog.service';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
 
 /** Quiet-zone modules around the QR code: the 4 the QR spec asks for, all white (the card adds padding too). */
 const QR_MARGIN = 4;
@@ -21,6 +23,7 @@ export interface QrSvg {
 export class InviteActions {
   private readonly doc = inject(DOCUMENT);
   private readonly toasts = inject(ToastService);
+  private readonly i18n = inject(I18nService);
   private readonly nav: ShareNavigator = (this.doc.defaultView?.navigator ?? {}) as ShareNavigator;
 
   link(code: string): string {
@@ -30,19 +33,19 @@ export class InviteActions {
   async copyLink(code: string): Promise<void> {
     const link = this.link(code);
     const ok = await copyText(link, this.nav, this.doc);
-    if (ok) this.toasts.success('Invite link copied');
-    else this.toasts.warn("Couldn't copy the link", { detail: link });
+    if (ok) this.toasts.success(this.i18n.t('inv.copied'));
+    else this.toasts.warn(this.i18n.t('inv.copyFail'), { detail: link });
   }
 
   async share(code: string): Promise<void> {
     const link = this.link(code);
     const result = await shareOrCopy(
-      { title: 'Join my Bingo party', text: `Join my Bingo party — room ${code}`, url: link },
+      { title: this.i18n.t('inv.shareTitle'), text: this.i18n.t('inv.shareText', { code }), url: link },
       this.nav,
       this.doc,
     );
-    if (result === 'copied') this.toasts.success('Invite link copied');
-    else if (result === 'failed') this.toasts.warn("Couldn't share", { detail: `Send this link: ${link}` });
+    if (result === 'copied') this.toasts.success(this.i18n.t('inv.copied'));
+    else if (result === 'failed') this.toasts.warn(this.i18n.t('inv.shareFail'), { detail: this.i18n.t('inv.sendLink', { link }) });
   }
 
   /** The QR encoder loads on first use, keeping it out of the main bundle. Null if it can't be drawn. */
@@ -72,15 +75,16 @@ export class InviteActions {
 /** Draws the join-link QR as crisp SVG; always dark on white so scanners get the contrast in both themes. */
 @Component({
   selector: 'app-invite-qr',
+  imports: [TPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (qr(); as q) {
       <div class="qr js-qr" [class.qr--lg]="large()" [attr.data-qr-text]="link()">
-        <svg [attr.viewBox]="q.viewBox" role="img" [attr.aria-label]="'QR code for the invite link to room ' + code()"
+        <svg [attr.viewBox]="q.viewBox" role="img" [attr.aria-label]="'inv.qrLabel' | t: { code: code() }"
              shape-rendering="crispEdges"><path [attr.d]="q.path" /></svg>
       </div>
     } @else if (failed()) {
-      <p class="sm muted">Couldn't draw the QR code. Share the link instead.</p>
+      <p class="sm muted">{{ 'inv.qrFail' | t }}</p>
     }
   `,
   host: { style: 'display:contents' },
@@ -109,9 +113,10 @@ export class InviteQrComponent {
 /** Big room code: one tile per character, read out as separate characters. */
 @Component({
   selector: 'app-room-code',
+  imports: [TPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="code" [class.code--lg]="large()" role="img" [attr.aria-label]="'Room code ' + spaced()">
+    <div class="code" [class.code--lg]="large()" role="img" [attr.aria-label]="'inv.codeLabel' | t: { code: spaced() }">
       @for (ch of chars(); track $index) {<span>{{ ch }}</span>}
     </div>
   `,
@@ -127,21 +132,21 @@ export class RoomCodeComponent {
 /** Side card while players gather (wide screens): code, link, copy/share and the QR. */
 @Component({
   selector: 'app-room-invite',
-  imports: [IconComponent, InviteQrComponent, RoomCodeComponent],
+  imports: [TPipe, IconComponent, InviteQrComponent, RoomCodeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="card invite" aria-labelledby="invite-h">
-      <h2 class="card__title" id="invite-h">Invite friends</h2>
-      <p class="card__sub">Share the code or link, or let friends scan the QR.</p>
+      <h2 class="card__title" id="invite-h">{{ 'inv.title' | t }}</h2>
+      <p class="card__sub">{{ 'inv.sub' | t }}</p>
       <app-room-code [code]="code()" />
       <div class="field">
-        <label class="field__label" for="invite-link">Invite link</label>
+        <label class="field__label" for="invite-link">{{ 'inv.link' | t }}</label>
         <input class="field__input" id="invite-link" type="text" [value]="link()" readonly (focus)="select($event)" />
       </div>
       <div class="invite-acts">
-        <button type="button" class="btn btn--sm" (click)="invite.copyLink(code())"><svg icon="copy"></svg>Copy link</button>
-        <button type="button" class="btn btn--sm" (click)="invite.share(code())"><svg icon="share"></svg>Share</button>
-        <button type="button" class="btn btn--sm invite-acts__wide js-show-qr" (click)="invite.openDialog(dialogs, code())"><svg icon="qr"></svg>Show QR</button>
+        <button type="button" class="btn btn--sm" (click)="invite.copyLink(code())"><svg icon="copy"></svg>{{ 'room.copyLink' | t }}</button>
+        <button type="button" class="btn btn--sm" (click)="invite.share(code())"><svg icon="share"></svg>{{ 'common.share' | t }}</button>
+        <button type="button" class="btn btn--sm invite-acts__wide js-show-qr" (click)="invite.openDialog(dialogs, code())"><svg icon="qr"></svg>{{ 'inv.showQr' | t }}</button>
       </div>
       <app-invite-qr [code]="code()" />
     </section>
@@ -167,14 +172,14 @@ export class RoomInviteComponent {
  */
 @Component({
   selector: 'app-invite-dialog',
-  imports: [DialogShellComponent, IconComponent, InviteQrComponent, RoomCodeComponent],
+  imports: [TPipe, DialogShellComponent, IconComponent, InviteQrComponent, RoomCodeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-dialog-shell center closable [heading]="'Invite to ' + code">
-      Share the code or link, or let friends scan the QR.
+    <app-dialog-shell center closable [heading]="'inv.inviteTo' | t: { code }">
+      {{ 'inv.sub' | t }}
       <div dialogExtra class="invite-dialog__qr js-invite-dialog"><app-invite-qr [code]="code" large /><app-room-code [code]="code" large /></div>
-      <button dialogAction type="button" class="btn" (click)="invite.copyLink(code)"><svg icon="copy"></svg>Copy link</button>
-      <button dialogAction type="button" class="btn btn--primary" (click)="invite.share(code)"><svg icon="share"></svg>Share</button>
+      <button dialogAction type="button" class="btn" (click)="invite.copyLink(code)"><svg icon="copy"></svg>{{ 'room.copyLink' | t }}</button>
+      <button dialogAction type="button" class="btn btn--primary" (click)="invite.share(code)"><svg icon="share"></svg>{{ 'common.share' | t }}</button>
     </app-dialog-shell>
   `,
 })

@@ -7,10 +7,13 @@ import { IconComponent } from '../../ui/icon.component';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { ToastService } from '../../ui/toast.service';
 import { GodModeBridge } from './god-mode.bridge';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
 
 /** How long to wait for the server to answer a toggle or a swap. */
 export const GOD_MODE_ACK_MS = 5_000;
 const FAILED = 'That did not work. Try again.';
+const OFFLINE = "You're offline.";
 
 let logIds = 0;
 
@@ -35,32 +38,32 @@ interface Ack {
  */
 @Component({
   selector: 'app-god-mode',
-  imports: [CdkMenuTrigger, CdkMenu, CdkMenuItemCheckbox, IconComponent],
+  imports: [TPipe, CdkMenuTrigger, CdkMenu, CdkMenuItemCheckbox, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   host: { class: 'gm' },
   template: `
-    <button type="button" class="icon-btn icon-btn--plain gm-btn js-game-options" aria-label="Game options"
+    <button type="button" class="icon-btn icon-btn--plain gm-btn js-game-options" [attr.aria-label]="'gm.options' | t"
             [cdkMenuTriggerFor]="menu" [cdkMenuPosition]="positions" (cdkMenuClosed)="closeGuard.markClosed()">
       <svg icon="more"></svg>
     </button>
     <ng-template #menu>
-      <div class="menu" cdkMenu aria-label="Game options">
+      <div class="menu" cdkMenu [attr.aria-label]="'gm.options' | t">
         <button type="button" class="menu__item js-god-mode" cdkMenuItemCheckbox [cdkMenuItemChecked]="on()"
                 [cdkMenuItemDisabled]="busy()" (cdkMenuItemTriggered)="toggle()">
           <svg icon="bolt"></svg>
-          <span class="switch"><span>God mode</span><input type="checkbox" role="presentation" tabindex="-1"
+          <span class="switch"><span>{{ 'gm.god' | t }}</span><input type="checkbox" role="presentation" tabindex="-1"
                 aria-hidden="true" [checked]="on()" /></span>
         </button>
         <button type="button" class="menu__item js-god-suggest" cdkMenuItemCheckbox [cdkMenuItemChecked]="suggest()"
                 [cdkMenuItemDisabled]="busy()" (cdkMenuItemTriggered)="toggleSuggest()">
           <svg icon="eye"></svg>
-          <span class="switch"><span>Suggestions@if (suggest() && tipText(); as text) {<small class="gm-tip">{{ text }}</small>}</span>
+          <span class="switch"><span>{{ 'gm.suggest' | t }}@if (suggest() && tipText(); as text) {<small class="gm-tip">{{ text }}</small>}</span>
             <input type="checkbox" role="presentation" tabindex="-1" aria-hidden="true" [checked]="suggest()" /></span>
         </button>
         @if (swapLines().length) {
           <div class="gm-log js-swap-log" role="group" [attr.aria-labelledby]="logId">
-            <p class="gm-log__h" [id]="logId">Your swaps</p>
+            <p class="gm-log__h" [id]="logId">{{ 'gm.swaps' | t }}</p>
             <ol class="gm-log__list" role="list">
               @for (line of swapLines(); track $index) {<li>{{ line }}</li>}
             </ol>
@@ -107,7 +110,10 @@ export class GodModeComponent {
     const called = this.calledNumbers();
     return this.swapLog()
       .map(({ numbers: [x, y], afterCalls }) => {
-        const when = afterCalls === 0 ? 'before the first call' : `after call ${afterCalls}${called[afterCalls - 1] !== undefined ? ` (${called[afterCalls - 1]})` : ''}`;
+        const last = called[afterCalls - 1];
+        const when = afterCalls === 0
+          ? this.i18n.t('gm.beforeFirst')
+          : last !== undefined ? this.i18n.t('gm.afterCallN', { n: afterCalls, num: last }) : this.i18n.t('gm.afterCall', { n: afterCalls });
         return `${x} ⇄ ${y}, ${when}`;
       })
       .reverse();
@@ -115,13 +121,14 @@ export class GodModeComponent {
 
   /** What the menu says under Suggestions, or null for nothing. */
   readonly tipText = computed(() => {
-    if (this.swapTip()) return 'Swap the marked pair';
+    if (this.swapTip()) return this.i18n.t('gm.swapPair');
     const tip = this.tip();
     if (tip === null) return null;
     const pct = this.winPercent();
-    return pct === null ? `Try ${tip}` : `Try ${tip} · ${pct}%`;
+    return pct === null ? this.i18n.t('gm.try', { n: tip }) : this.i18n.t('gm.tryPct', { n: tip, pct });
   });
 
+  private readonly i18n = inject(I18nService);
   private readonly socket = inject(SocketService);
   private readonly bridge = inject(GodModeBridge);
   private readonly toasts = inject(ToastService);
@@ -153,7 +160,7 @@ export class GodModeComponent {
     this.busy.set(true);
     const ack = await this.send('party:godMode', { roomCode: this.roomCode(), on: !this.on() });
     this.busy.set(false);
-    if (!ack.ok) this.toasts.error(ack.error ?? FAILED);
+    if (!ack.ok) this.toasts.error(this.i18n.tr(ack.error ?? FAILED));
   }
 
   async toggleSuggest(): Promise<void> {
@@ -161,7 +168,7 @@ export class GodModeComponent {
     this.busy.set(true);
     const ack = await this.send('party:godSuggest', { roomCode: this.roomCode(), on: !this.suggest() });
     this.busy.set(false);
-    if (!ack.ok) this.toasts.error(ack.error ?? FAILED);
+    if (!ack.ok) this.toasts.error(this.i18n.tr(ack.error ?? FAILED));
   }
 
   /** A tap on your own board while it is on: the first picks, the second swaps. */
@@ -177,13 +184,13 @@ export class GodModeComponent {
     this.swapping = true;
     const ack = await this.send('party:swap', { roomCode: this.roomCode(), a: first, b: index });
     this.swapping = false;
-    if (!ack.ok) this.toasts.error(ack.error ?? FAILED);
+    if (!ack.ok) this.toasts.error(this.i18n.tr(ack.error ?? FAILED));
   }
 
   /** Sends on the live socket, never buffered for a later reconnect; resolves with the server's ack. */
   private send(event: string, payload: object): Promise<Ack> {
     const live = this.socket.raw();
-    if (!live?.connected) return Promise.resolve({ ok: false, error: "You're offline." });
+    if (!live?.connected) return Promise.resolve({ ok: false, error: OFFLINE });
     return new Promise((resolve) => {
       live.timeout(GOD_MODE_ACK_MS).emit(event, payload, (err: unknown, ack?: Ack) => resolve(err || !ack ? { ok: false } : ack));
     });

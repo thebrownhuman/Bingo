@@ -5,23 +5,34 @@ import { BOARD_SIZE, boardSizeOf } from '../../core/game-rules';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { botTag } from '../shared/bots';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
+import { translate } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
 
 /** Numbers in a 5x5 game; a 6x6 room has 36 (the room passes its own total). */
 const TOTAL = BOARD_SIZE * BOARD_SIZE;
 
 /** "Lena", "Bot 1 (easy bot)", or "you" for your own id; falls back for a player who has left the room. */
-export function nameFor(players: readonly PublicPlayer[], userId: string, meId: string | null, you = 'you'): string {
-  if (userId === meId) return you;
+export function nameFor(players: readonly PublicPlayer[], userId: string, meId: string | null, you?: string, lang: Lang = 'en'): string {
+  if (userId === meId) return you ?? translate(lang, 'ca.you');
   const player = players.find((p) => p.userId === userId);
-  if (!player) return 'a player who left';
-  const bot = botTag(player);
+  if (!player) return translate(lang, 'ca.left');
+  const bot = botTag(player, lang);
   return bot ? `${player.displayName} (${bot.toLowerCase()})` : player.displayName;
 }
 
 /** "16 called by Lena" / "16 auto-called for Theo" / "16 called by you". */
-export function describeCall(call: CallRecord, players: readonly PublicPlayer[], meId: string | null): string {
-  const who = nameFor(players, call.byUserId, meId);
-  return call.auto ? `${call.number} auto-called for ${who}` : `${call.number} called by ${who}`;
+export function describeCall(call: CallRecord, players: readonly PublicPlayer[], meId: string | null, lang: Lang = 'en'): string {
+  return `${call.number} ${callPhrase(call, players, meId, lang)}`;
+}
+
+/** "called by Lena" / "auto-called for Theo" / "called by you". */
+export function callPhrase(call: CallRecord, players: readonly PublicPlayer[], meId: string | null, lang: Lang = 'en'): string {
+  const mine = call.byUserId === meId;
+  const who = mine ? '' : nameFor(players, call.byUserId, meId, undefined, lang);
+  const key = call.auto ? (mine ? 'ca.autoYou' : 'ca.autoFor') : mine ? 'ca.byYou' : 'ca.by';
+  return translate(lang, key, { who });
 }
 
 /**
@@ -30,10 +41,10 @@ export function describeCall(call: CallRecord, players: readonly PublicPlayer[],
  */
 @Component({
   selector: 'app-called-numbers',
-  imports: [IconComponent],
+  imports: [IconComponent, TPipe],
   host: { style: 'display:contents' },
   template: `
-    <section class="called" aria-label="Called numbers">
+    <section class="called" [attr.aria-label]="'ca.label' | t">
       @for (c of latestList(); track c.at) {
         <div class="ball" [class.ball--auto]="c.auto" aria-hidden="true">{{ c.number }}</div>
       } @empty {
@@ -43,23 +54,23 @@ export function describeCall(call: CallRecord, players: readonly PublicPlayer[],
         @if (latest(); as c) {
           <p class="called__by">
             @if (c.auto) {<svg icon="bolt" class="ic--xs" />}
-            <span><b>{{ c.number }}</b> {{ c.auto ? 'auto-called for' : 'called by' }} {{ who(c) }}</span>
+            <span><b>{{ c.number }}</b> {{ phrase(c) }}</span>
           </p>
         } @else {
-          <p class="called__by"><span>No numbers called yet</span></p>
+          <p class="called__by"><span>{{ 'ca.none' | t }}</span></p>
         }
         @if (history().length) {
-          <ol class="hist" aria-label="Earlier calls, newest first">
+          <ol class="hist" [attr.aria-label]="'ca.earlier' | t">
             @for (c of history(); track c.at) {
               <li class="num" [class.is-auto]="c.auto">{{ c.number }}</li>
             }
           </ol>
         }
       </div>
-      <button type="button" class="called__n num" [attr.aria-label]="count() + ' of ' + total() + ' called. Show all calls'" (click)="showAll.emit()">
-        {{ count() }}<small>of {{ total() }}</small>
+      <button type="button" class="called__n num" [attr.aria-label]="'ca.showAll' | t: { n: count(), max: total() }" (click)="showAll.emit()">
+        {{ count() }}<small>{{ 'ca.of' | t: { max: total() } }}</small>
       </button>
-      <button type="button" class="btn btn--sm game__calls-all" (click)="showAll.emit()"><svg icon="list" />All calls</button>
+      <button type="button" class="btn btn--sm game__calls-all" (click)="showAll.emit()"><svg icon="list" />{{ 'ca.allCalls' | t }}</button>
     </section>
     <p class="vh" role="status" aria-live="polite">{{ announcement() }}</p>
   `,
@@ -97,6 +108,7 @@ export class CalledNumbersComponent {
   readonly meId = input<string | null>(null);
   readonly total = input(TOTAL);
   readonly showAll = output<void>();
+  private readonly i18n = inject(I18nService);
 
   readonly latest = computed<CallRecord | null>(() => this.calls().at(-1) ?? null);
   /** Single-item list so the @for re-creates the ball (and replays its pop) on every new number. */
@@ -110,11 +122,12 @@ export class CalledNumbersComponent {
   readonly announcement = computed(() => {
     const c = this.latest();
     if (!c) return '';
-    return `${describeCall(c, this.players(), this.meId())}. ${this.count()} of ${this.total()} called.`;
+    const lang = this.i18n.lang();
+    return `${describeCall(c, this.players(), this.meId(), lang)}. ${translate(lang, 'ca.countOf', { n: this.count(), max: this.total() })}.`;
   });
 
-  who(call: CallRecord): string {
-    return nameFor(this.players(), call.byUserId, this.meId());
+  phrase(call: CallRecord): string {
+    return callPhrase(call, this.players(), this.meId(), this.i18n.lang());
   }
 }
 
@@ -128,10 +141,10 @@ export interface CallsDialogData {
 /** Full call history, oldest first, live while open. */
 @Component({
   selector: 'app-calls-dialog',
-  imports: [DialogShellComponent],
+  imports: [DialogShellComponent, TPipe],
   template: `
-    <app-dialog-shell closable [heading]="count() + ' of ' + total() + ' called'">
-      In call order, oldest first.
+    <app-dialog-shell closable [heading]="'ca.countOf' | t: { n: count(), max: total() }">
+      {{ 'ca.order' | t }}
       <div dialogExtra class="calls-dialog">
         @if (data.summary?.(); as rules) {<p class="sm muted js-calls-rules">{{ rules }}</p>}
         @if (calls().length) {
@@ -143,13 +156,13 @@ export interface CallsDialogData {
             }
           </ol>
           <div class="legend" aria-hidden="true">
-            <span><i class="m"></i>You called</span><span><i></i>Others</span><span><i class="a"></i>Auto-called</span>
+            <span><i class="m"></i>{{ 'ca.youCalled' | t }}</span><span><i></i>{{ 'ca.others' | t }}</span><span><i class="a"></i>{{ 'ca.autoCalled' | t }}</span>
           </div>
         } @else {
-          <p class="muted">No numbers called yet.</p>
+          <p class="muted">{{ 'ca.noneYet' | t }}</p>
         }
       </div>
-      <button dialogAction type="button" class="btn btn--block" (click)="close()">Close</button>
+      <button dialogAction type="button" class="btn btn--block" (click)="close()">{{ 'common.close' | t }}</button>
     </app-dialog-shell>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -157,6 +170,7 @@ export interface CallsDialogData {
 export class CallsDialogComponent {
   protected readonly data = inject<CallsDialogData>(DIALOG_DATA);
   private readonly ref = inject(DialogRef);
+  private readonly i18n = inject(I18nService);
   readonly total = computed(() => {
     const size = boardSizeOf(this.data.state()?.settings);
     return size * size;
@@ -166,11 +180,12 @@ export class CallsDialogComponent {
   private readonly players = computed(() => this.data.state()?.players ?? []);
 
   label(call: CallRecord, index: number): string {
-    return `${index + 1}. ${describeCall(call, this.players(), this.data.meId)}`;
+    return `${index + 1}. ${describeCall(call, this.players(), this.data.meId, this.i18n.lang())}`;
   }
 
   shortName(call: CallRecord): string {
-    return nameFor(this.players(), call.byUserId, this.data.meId, 'You');
+    const lang = this.i18n.lang();
+    return nameFor(this.players(), call.byUserId, this.data.meId, translate(lang, 'common.you'), lang);
   }
 
   close(): void {

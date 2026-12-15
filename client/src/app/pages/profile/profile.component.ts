@@ -14,35 +14,40 @@ import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { SpinnerComponent } from '../../ui/spinner.component';
 import { SignInMethodsComponent } from './sign-in-methods.component';
+import { LangSwitchComponent } from '../../i18n/lang-switch.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { hasMessage, localeOf, translate } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 
 const BOT_ORDER: BotLevel[] = ['easy', 'normal', 'hard', 'lethal'];
 
 /** "Mar 2026", or null. */
-export function monthYear(ms: number | null): string | null {
+export function monthYear(ms: number | null, lang: Lang = 'en'): string | null {
   if (ms === null || !Number.isFinite(ms) || ms <= 0) return null;
-  return new Date(ms).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  return new Date(ms).toLocaleDateString(localeOf(lang), { month: 'short', year: 'numeric' });
 }
 
 /** "Today", "Yesterday", "3 days ago", else a short date. */
-export function whenPlayed(iso: string, now = Date.now()): string {
+export function whenPlayed(iso: string, now = Date.now(), lang: Lang = 'en'): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return '';
   const day = (ms: number) => Math.floor(ms / 86_400_000);
   const offset = new Date().getTimezoneOffset() * 60_000;
   const diff = day(now - offset) - day(t - offset);
-  if (diff <= 0) return 'Today';
-  if (diff === 1) return 'Yesterday';
-  if (diff < 7) return `${diff} days ago`;
-  return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  if (diff <= 0) return translate(lang, 'pf.today');
+  if (diff === 1) return translate(lang, 'pf.yesterday');
+  if (diff < 7) return translate(lang, 'pf.daysAgo', { n: diff });
+  return new Date(t).toLocaleDateString(localeOf(lang), { day: 'numeric', month: 'short' });
 }
 
 /** One line for a recent game: "Won in 18 calls", "Shared the win", "3 of 5 lines" ("3 of 6 lines" on 6x6). */
-export function gameResult(g: ProfileRecentGame): string {
-  if (g.quit) return 'Left early';
-  if (g.won && g.coWin) return g.calls ? `Shared the win · ${g.calls} calls` : 'Shared the win';
-  if (g.won) return g.calls ? `Won in ${g.calls} calls` : 'Won';
-  if (g.lines !== null) return `${g.lines} of ${g.boardSize === 6 ? 6 : 5} lines`;
-  return 'Lost';
+export function gameResult(g: ProfileRecentGame, lang: Lang = 'en'): string {
+  if (g.quit) return translate(lang, 'pf.leftEarly');
+  if (g.won && g.coWin) return g.calls ? translate(lang, 'pf.sharedCalls', { n: g.calls }) : translate(lang, 'pf.shared');
+  if (g.won) return g.calls ? translate(lang, 'pf.wonCalls', { n: g.calls }) : translate(lang, 'pf.wonWord');
+  if (g.lines !== null) return translate(lang, 'pf.linesOf', { n: g.lines, max: g.boardSize === 6 ? 6 : 5 });
+  return translate(lang, 'pf.lostWord');
 }
 
 export function percent(rate: number): string {
@@ -57,17 +62,18 @@ export function percent(rate: number): string {
  */
 @Component({
   selector: 'app-profile',
-  imports: [RouterLink, AvatarComponent, IconComponent, SpinnerComponent, SignInMethodsComponent],
+  imports: [TPipe, TrPipe, LangSwitchComponent, RouterLink, AvatarComponent, IconComponent, SpinnerComponent, SignInMethodsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { style: 'display:contents' },
   template: `
     <header class="topbar topbar--back">
-      <button type="button" class="icon-btn icon-btn--plain js-back" aria-label="Back" (click)="back()">
+      <button type="button" class="icon-btn icon-btn--plain js-back" [attr.aria-label]="'common.back' | t" (click)="back()">
         <svg icon="back" />
       </button>
-      <div class="brand">Profile</div>
+      <div class="brand">{{ 'lobby.profile' | t }}</div>
       <span class="spacer"></span>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="Switch light or dark theme"
+      <app-lang-switch />
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.theme' | t"
               [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
         <svg icon="moon" />
       </button>
@@ -78,23 +84,23 @@ export function percent(rate: number): string {
         <section class="card pf__hero" aria-labelledby="pf-name">
           <div class="pf__who">
             @if (p.you) {
-              <button type="button" class="pf__av js-edit-avatar" aria-label="Change your avatar" aria-haspopup="dialog" (click)="editAvatar()">
+              <button type="button" class="pf__av js-edit-avatar" [attr.aria-label]="'pf.changeYourAvatar' | t" aria-haspopup="dialog" (click)="editAvatar()">
                 <app-avatar size="lg" [name]="p.displayName" [avatar]="p.avatar" />
-                <span class="pf__pen" aria-hidden="true">Edit</span>
+                <span class="pf__pen" aria-hidden="true">{{ 'pf.edit' | t }}</span>
               </button>
             } @else {
               <app-avatar size="lg" [name]="p.displayName" [avatar]="p.avatar" />
             }
             <div class="pf__id">
-              <p class="eyebrow">{{ p.you ? 'You' : 'Player' }}</p>
+              <p class="eyebrow">{{ (p.you ? 'common.you' : 'pdlg.player') | t }}</p>
               <h1 class="h2 pf__name js-profile-name" id="pf-name">{{ p.displayName }}</h1>
-              @if (since(); as s) {<p class="sm muted">Playing since {{ s }}</p>}
+              @if (since(); as s) {<p class="sm muted">{{ 'pf.since' | t: { date: s } }}</p>}
             </div>
           </div>
           @if (p.versus; as v) {
             <div class="pf__vs js-versus" [class.pf__vs--you]="v.wins > v.losses" [class.pf__vs--them]="v.losses > v.wins">
               <span class="pf__vs-side">
-                <span class="pf__vs-k">You</span>
+                <span class="pf__vs-k">{{ 'common.you' | t }}</span>
                 <b class="num pf__vs-n">{{ v.wins }}</b>
               </span>
               <span class="pf__vs-mid" aria-hidden="true">–</span>
@@ -110,39 +116,39 @@ export function percent(rate: number): string {
           }
           @if (p.you) {
             <div class="row pf__acts">
-              <button type="button" class="btn btn--ghost btn--sm js-edit-avatar-btn" aria-haspopup="dialog" (click)="editAvatar()">Change avatar</button>
-              <button type="button" class="btn btn--ghost btn--sm js-account" aria-haspopup="dialog" (click)="account()"><svg icon="key" />Account</button>
+              <button type="button" class="btn btn--ghost btn--sm js-edit-avatar-btn" aria-haspopup="dialog" (click)="editAvatar()">{{ 'pf.changeAvatar' | t }}</button>
+              <button type="button" class="btn btn--ghost btn--sm js-account" aria-haspopup="dialog" (click)="account()"><svg icon="key" />{{ 'pf.account' | t }}</button>
             </div>
           }
         </section>
 
-        <section class="pf__stats" aria-label="Stats">
-          <div class="pf__tile pf__tile--a"><b class="num">{{ p.stats.games }}</b><span>Games</span></div>
-          <div class="pf__tile pf__tile--b"><b class="num">{{ p.stats.wins }}</b><span>Wins</span></div>
-          <div class="pf__tile pf__tile--c"><b class="num">{{ winRate() }}</b><span>Win rate</span></div>
-          <div class="pf__tile"><b class="num">{{ p.stats.coWins }}</b><span>Co-wins</span></div>
-          <div class="pf__tile"><b class="num">{{ p.stats.currentStreak }}</b><span>Streak now</span></div>
-          <div class="pf__tile"><b class="num">{{ p.stats.bestStreak }}</b><span>Best streak</span></div>
+        <section class="pf__stats" [attr.aria-label]="'pf.stats' | t">
+          <div class="pf__tile pf__tile--a"><b class="num">{{ p.stats.games }}</b><span>{{ 'pf.games' | t }}</span></div>
+          <div class="pf__tile pf__tile--b"><b class="num">{{ p.stats.wins }}</b><span>{{ 'pf.wins' | t }}</span></div>
+          <div class="pf__tile pf__tile--c"><b class="num">{{ winRate() }}</b><span>{{ 'stats.winRate' | t }}</span></div>
+          <div class="pf__tile"><b class="num">{{ p.stats.coWins }}</b><span>{{ 'pf.coWins' | t }}</span></div>
+          <div class="pf__tile"><b class="num">{{ p.stats.currentStreak }}</b><span>{{ 'pf.streakNow' | t }}</span></div>
+          <div class="pf__tile"><b class="num">{{ p.stats.bestStreak }}</b><span>{{ 'pf.bestStreak' | t }}</span></div>
           <div class="pf__tile pf__tile--fast js-fastest-5">
             <b class="num">{{ p.stats.fastestWin ?? '—' }}</b>
-            <span>{{ p.stats.fastestWin ? 'Calls in fastest 5x5 BINGO' : 'Fastest 5x5 BINGO: no win yet' }}</span>
+            <span>{{ (p.stats.fastestWin ? 'pf.fast5' : 'pf.fast5None') | t }}</span>
           </div>
           <div class="pf__tile pf__tile--fast js-fastest-6">
             <b class="num">{{ p.stats.fastestWin6 ?? '—' }}</b>
-            <span>{{ p.stats.fastestWin6 ? 'Calls in fastest 6x6 BINGO' : 'Fastest 6x6 BINGO: no win yet' }}</span>
+            <span>{{ (p.stats.fastestWin6 ? 'pf.fast6' : 'pf.fast6None') | t }}</span>
           </div>
         </section>
 
         <section class="card pf__card" aria-labelledby="pf-badges">
           <div class="pf__head">
-            <h2 class="card__title" id="pf-badges">Badges</h2>
-            <span class="chip js-badge-count">{{ earnedCount() }} of {{ p.badges.length }}</span>
+            <h2 class="card__title" id="pf-badges">{{ 'pf.badges' | t }}</h2>
+            <span class="chip js-badge-count">{{ 'pf.badgeCount' | t: { n: earnedCount(), max: p.badges.length } }}</span>
           </div>
           <ul class="pf__badges">
             @for (b of p.badges; track b.id) {
               <li class="pf__badge js-badge" [class.is-locked]="b.earnedAt === null" [attr.data-badge]="b.id">
                 <span class="pf__bi" aria-hidden="true">{{ b.earnedAt === null ? '🔒' : b.icon }}</span>
-                <span class="pf__bn">{{ b.name }}</span>
+                <span class="pf__bn">{{ badgeName(b) }}</span>
                 <span class="pf__bh">{{ badgeLine(b) }}</span>
               </li>
             }
@@ -151,11 +157,11 @@ export function percent(rate: number): string {
 
         @if (botRows().length) {
           <section class="card pf__card" aria-labelledby="pf-bots">
-            <h2 class="card__title" id="pf-bots">Against bots</h2>
-            <p class="sm muted">Practice games. They don’t count toward wins or the leaderboard.</p>
+            <h2 class="card__title" id="pf-bots">{{ 'pf.againstBots' | t }}</h2>
+            <p class="sm muted">{{ 'pf.botsSub' | t }}</p>
             <ul class="pf__bots">
               @for (b of botRows(); track b.level) {
-                <li class="pf__bot"><span>{{ b.label }}</span><b class="num">{{ b.wins }}–{{ b.games - b.wins }}</b></li>
+                <li class="pf__bot"><span>{{ b.labelKey | t }}</span><b class="num">{{ b.wins }}–{{ b.games - b.wins }}</b></li>
               }
             </ul>
           </section>
@@ -163,7 +169,7 @@ export function percent(rate: number): string {
 
         @if (p.rivals.length) {
           <section class="card pf__card" aria-labelledby="pf-rivals">
-            <h2 class="card__title" id="pf-rivals">{{ p.you ? 'Your rivals' : 'Rivals' }}</h2>
+            <h2 class="card__title" id="pf-rivals">{{ (p.you ? 'pf.yourRivals' : 'pf.rivals') | t }}</h2>
             <ul class="pf__rivals">
               @for (r of p.rivals; track r.userId; let i = $index) {
                 <li>
@@ -181,7 +187,7 @@ export function percent(rate: number): string {
         }
 
         <section class="card pf__card" aria-labelledby="pf-recent">
-          <h2 class="card__title" id="pf-recent">Recent games</h2>
+          <h2 class="card__title" id="pf-recent">{{ 'pf.recent' | t }}</h2>
           @if (p.recent.length) {
             <ul class="pf__games">
               @for (g of p.recent; track $index) {
@@ -189,14 +195,14 @@ export function percent(rate: number): string {
                   <span class="pf__gm" aria-hidden="true">{{ g.won ? (g.coWin ? '🤝' : '🏆') : g.quit ? '🚪' : '🎲' }}</span>
                   <span class="pf__gt">
                     <b>{{ result(g) }}</b>
-                    <small>{{ g.opponents.length ? 'vs ' + g.opponents.join(', ') : 'Solo' }}@if (g.blind) {<span class="js-game-blind"> · Blind</span>}</small>
+                    <small>{{ g.opponents.length ? ('pf.vs' | t: { names: g.opponents.join(', ') }) : ('pf.solo' | t) }}@if (g.blind) {<span class="js-game-blind"> · {{ 'gn.blind' | t }}</span>}</small>
                   </span>
                   <span class="pf__gd sm muted">{{ when(g.playedAt) }}</span>
                 </li>
               }
             </ul>
           } @else {
-            <p class="sm muted">No games yet.</p>
+            <p class="sm muted">{{ 'pf.noGames' | t }}</p>
           }
         </section>
 
@@ -205,11 +211,11 @@ export function percent(rate: number): string {
         }
       } @else if (error(); as e) {
         <section class="card pf__card">
-          <p class="notice notice--error js-profile-error" role="alert"><svg icon="alert" /><span>{{ e }}</span></p>
-          <button type="button" class="btn btn--ghost" (click)="back()">Back</button>
+          <p class="notice notice--error js-profile-error" role="alert"><svg icon="alert" /><span>{{ e | tr }}</span></p>
+          <button type="button" class="btn btn--ghost" (click)="back()">{{ 'common.back' | t }}</button>
         </section>
       } @else {
-        <section class="card pf__card pf__wait"><app-spinner label="Loading the profile" /></section>
+        <section class="card pf__card pf__wait"><app-spinner [label]="'pf.loading' | t" /></section>
       }
     </main>
   `,
@@ -306,11 +312,12 @@ export class ProfileComponent {
   private readonly dialogs = inject(AppDialog);
   private readonly auth = inject(AuthService);
   private readonly socket = inject(SocketService);
+  private readonly i18n = inject(I18nService);
 
   readonly profile = signal<Profile | null>(null);
   readonly error = signal<string | null>(null);
 
-  readonly since = computed(() => monthYear(this.profile()?.memberSince ?? null));
+  readonly since = computed(() => monthYear(this.profile()?.memberSince ?? null, this.i18n.lang()));
   readonly winRate = computed(() => percent(this.profile()?.stats.winRate ?? 0));
   readonly earnedCount = computed(() => this.profile()?.badges.filter((b) => b.earnedAt !== null).length ?? 0);
   readonly botRows = computed(() => {
@@ -318,7 +325,7 @@ export class ProfileComponent {
     if (!bots) return [];
     return BOT_ORDER.filter((l) => (bots[l]?.games ?? 0) > 0).map((level) => ({
       level,
-      label: BOT_LEVELS.find((c) => c.level === level)?.label ?? level,
+      labelKey: BOT_LEVELS.find((c) => c.level === level)!.labelKey,
       games: bots[level].games,
       wins: bots[level].wins,
     }));
@@ -329,18 +336,18 @@ export class ProfileComponent {
     const s = p?.seriesVersus;
     if (!p || !s || s.series < 1) return null;
     const score = `${Math.max(s.wins, s.losses)}–${Math.min(s.wins, s.losses)}`;
-    if (s.wins > s.losses) return `Series: you lead ${score}`;
-    if (s.losses > s.wins) return `Series: ${p.displayName} leads ${score}`;
-    return `Series: all square ${score}`;
+    if (s.wins > s.losses) return this.i18n.t('pf.seriesYou', { score });
+    if (s.losses > s.wins) return this.i18n.t('pf.seriesThem', { name: p.displayName, score });
+    return this.i18n.t('pf.seriesTie', { score });
   });
   readonly versusLine = computed(() => {
     const p = this.profile();
     const v = p?.versus;
     if (!p || !v) return '';
-    const games = `${v.games} ${v.games === 1 ? 'game' : 'games'} together`;
-    if (v.wins > v.losses) return `You lead · ${games}`;
-    if (v.losses > v.wins) return `${p.displayName} leads · ${games}`;
-    return `All square · ${games}`;
+    const games = this.i18n.tn('pf.together', v.games);
+    if (v.wins > v.losses) return this.i18n.t('pf.youLead', { games });
+    if (v.losses > v.wins) return this.i18n.t('pf.theyLead', { name: p.displayName, games });
+    return this.i18n.t('pf.square', { games });
   });
 
   constructor() {
@@ -367,16 +374,28 @@ export class ProfileComponent {
   }
 
   protected result(g: ProfileRecentGame): string {
-    return gameResult(g);
+    return gameResult(g, this.i18n.lang());
   }
 
   protected when(iso: string): string {
-    return whenPlayed(iso);
+    return whenPlayed(iso, Date.now(), this.i18n.lang());
+  }
+
+  /** The server names badges in English; Hindi has its own by id (an unknown id keeps the server's text). */
+  protected badgeName(b: ProfileBadge): string {
+    const key = `badge.${b.id}.name`;
+    return this.i18n.lang() === 'hi' && hasMessage(key) ? this.i18n.t(key) : b.name;
   }
 
   protected badgeLine(b: ProfileBadge): string {
-    if (b.earnedAt === null) return b.how;
-    return b.earnedAt > 0 ? `Earned ${new Date(b.earnedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'Earned';
+    if (b.earnedAt === null) {
+      const key = `badge.${b.id}.how`;
+      return this.i18n.lang() === 'hi' && hasMessage(key) ? this.i18n.t(key) : b.how;
+    }
+    const lang = this.i18n.lang();
+    return b.earnedAt > 0
+      ? this.i18n.t('pf.earnedOn', { date: new Date(b.earnedAt).toLocaleDateString(localeOf(lang), { day: 'numeric', month: 'short' }) })
+      : this.i18n.t('pf.earned');
   }
 
   editAvatar(): void {

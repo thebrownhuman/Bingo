@@ -16,6 +16,8 @@ import { ButtonComponent } from '../../ui/button.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { IconComponent } from '../../ui/icon.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 
 export interface GameNightScheduleData {
   /** Set to edit that night; left out to schedule a new one. */
@@ -37,7 +39,7 @@ export function suggestedStart(now: number): number {
  */
 @Component({
   selector: 'app-gamenight-schedule',
-  imports: [ButtonComponent, DialogShellComponent, FieldComponent, FieldInputDirective, IconComponent],
+  imports: [TPipe, TrPipe, ButtonComponent, DialogShellComponent, FieldComponent, FieldInputDirective, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     .gns{display:flex;flex-direction:column;gap:14px}
@@ -50,21 +52,21 @@ export function suggestedStart(now: number): number {
     .gns__people-box{min-height:88px}
   `,
   template: `
-    <app-dialog-shell closable icon="bell" [heading]="night ? 'Edit game night' : 'Schedule a game night'">
-      {{ night ? 'Change the time or the room settings. Everyone invited is told.' : 'Pick a time, who to invite and how the room should be set up. You open the room when it starts.' }}
+    <app-dialog-shell closable icon="bell" [heading]="(night ? 'gn.editHead' : 'gn.scheduleHead') | t">
+      {{ (night ? 'gn.editSub' : 'gn.scheduleSub') | t }}
       <form dialogExtra class="gns" id="gn-form" (submit)="$event.preventDefault(); save()" novalidate>
-        <app-field label="Title (optional)" [error]="titleError()">
+        <app-field [label]="'gn.titleOpt' | t" [error]="titleError() | tr">
           <input fieldInput class="js-gn-title" type="text" name="title" [maxLength]="limits.titleMax" autocomplete="off"
                  enterkeyhint="next" [value]="title()" (input)="title.set($any($event.target).value)" />
         </app-field>
 
-        <app-field label="Starts" [hint]="zoneHint" [error]="startError()">
+        <app-field [label]="'gn.starts' | t" [hint]="zoneHint()" [error]="startError() | tr">
           <input fieldInput class="js-gn-start" type="datetime-local" name="starts" [value]="start()"
                  [min]="minInput()" [max]="maxInput()" (input)="start.set($any($event.target).value)" />
         </app-field>
 
         <div class="gns__field">
-          <span class="gns__label" id="gn-board">Board</span>
+          <span class="gns__label" id="gn-board">{{ 'gn.board' | t }}</span>
           <div class="seg" role="group" aria-labelledby="gn-board">
             @for (b of boards; track b) {
               <button type="button" class="js-gn-board" [attr.aria-pressed]="settings().boardSize === b" (click)="set({ boardSize: b })">{{ b }}×{{ b }}</button>
@@ -72,69 +74,69 @@ export function suggestedStart(now: number): number {
           </div>
         </div>
         <div class="gns__field">
-          <span class="gns__label" id="gn-speed">Speed</span>
+          <span class="gns__label" id="gn-speed">{{ 'gn.speed' | t }}</span>
           <div class="seg" role="group" aria-labelledby="gn-speed">
-            <button type="button" class="js-gn-speed" [attr.aria-pressed]="!settings().speed" (click)="set({ speed: false })">Off</button>
-            <button type="button" class="js-gn-speed" [attr.aria-pressed]="settings().speed" (click)="set({ speed: true })">On</button>
+            <button type="button" class="js-gn-speed" [attr.aria-pressed]="!settings().speed" (click)="set({ speed: false })">{{ 'gn.off' | t }}</button>
+            <button type="button" class="js-gn-speed" [attr.aria-pressed]="settings().speed" (click)="set({ speed: true })">{{ 'gn.on' | t }}</button>
           </div>
         </div>
         <div class="gns__field">
-          <span class="gns__label" id="gn-turn">Turn time</span>
+          <span class="gns__label" id="gn-turn">{{ 'gn.turnTime' | t }}</span>
           <div class="seg" role="group" aria-labelledby="gn-turn">
             @for (t of turns; track t) {
-              <button type="button" class="js-gn-turn" [disabled]="settings().speed" [attr.aria-pressed]="!settings().speed && settings().turnSeconds === t" (click)="set({ turnSeconds: t })">{{ t }} s</button>
+              <button type="button" class="js-gn-turn" [disabled]="settings().speed" [attr.aria-pressed]="!settings().speed && settings().turnSeconds === t" (click)="set({ turnSeconds: t })">{{ 'gn.sec' | t: { n: t } }}</button>
             }
           </div>
         </div>
         <div class="gns__field">
-          <span class="gns__label" id="gn-bots">Bot speed</span>
+          <span class="gns__label" id="gn-bots">{{ 'gn.botSpeed' | t }}</span>
           <div class="seg" role="group" aria-labelledby="gn-bots">
             @for (b of botSpeeds; track b.value) {
-              <button type="button" class="js-gn-bots" [disabled]="settings().speed" [attr.aria-pressed]="!settings().speed && settings().botSpeed === b.value" (click)="set({ botSpeed: b.value })">{{ b.label }}</button>
+              <button type="button" class="js-gn-bots" [disabled]="settings().speed" [attr.aria-pressed]="!settings().speed && settings().botSpeed === b.value" (click)="set({ botSpeed: b.value })">{{ b.key | t }}</button>
             }
           </div>
         </div>
         <div class="gns__field">
-          <span class="gns__label" id="gn-hints">Hints</span>
+          <span class="gns__label" id="gn-hints">{{ 'gn.hints' | t }}</span>
           <div class="seg" role="group" aria-labelledby="gn-hints">
             @for (h of hintOptions; track h.value) {
-              <button type="button" class="js-gn-hints" [attr.aria-pressed]="settings().hints === h.value" (click)="set({ hints: h.value })">{{ h.label }}</button>
+              <button type="button" class="js-gn-hints" [attr.aria-pressed]="settings().hints === h.value" (click)="set({ hints: h.value })">{{ h.key | t }}</button>
             }
           </div>
         </div>
         <div class="gns__field">
-          <span class="gns__label" id="gn-series">Series</span>
+          <span class="gns__label" id="gn-series">{{ 'gn.series' | t }}</span>
           <div class="seg" role="group" aria-labelledby="gn-series">
             @for (o of seriesOptions; track o.value) {
-              <button type="button" class="js-gn-series" [attr.aria-pressed]="settings().series === o.value" (click)="set({ series: o.value })">{{ o.label }}</button>
+              <button type="button" class="js-gn-series" [attr.aria-pressed]="settings().series === o.value" (click)="set({ series: o.value })">{{ o.key | t }}</button>
             }
           </div>
         </div>
         <div class="gns__field">
-          <span class="gns__label" id="gn-teams">Teams</span>
+          <span class="gns__label" id="gn-teams">{{ 'gn.teams' | t }}</span>
           <div class="seg" role="group" aria-labelledby="gn-teams">
-            <button type="button" class="js-gn-teams" [attr.aria-pressed]="!settings().teams" (click)="set({ teams: false })">Off</button>
-            <button type="button" class="js-gn-teams" [attr.aria-pressed]="settings().teams" (click)="set({ teams: true })">On</button>
+            <button type="button" class="js-gn-teams" [attr.aria-pressed]="!settings().teams" (click)="set({ teams: false })">{{ 'gn.off' | t }}</button>
+            <button type="button" class="js-gn-teams" [attr.aria-pressed]="settings().teams" (click)="set({ teams: true })">{{ 'gn.on' | t }}</button>
           </div>
         </div>
         <div class="gns__field">
-          <span class="gns__label" id="gn-blind">Blind mode</span>
+          <span class="gns__label" id="gn-blind">{{ 'gn.blindMode' | t }}</span>
           <div class="seg" role="group" aria-labelledby="gn-blind">
-            <button type="button" class="js-gn-blind" [attr.aria-pressed]="!settings().blind" (click)="set({ blind: false })">Off</button>
-            <button type="button" class="js-gn-blind" [attr.aria-pressed]="settings().blind" (click)="set({ blind: true })">On</button>
+            <button type="button" class="js-gn-blind" [attr.aria-pressed]="!settings().blind" (click)="set({ blind: false })">{{ 'gn.off' | t }}</button>
+            <button type="button" class="js-gn-blind" [attr.aria-pressed]="settings().blind" (click)="set({ blind: true })">{{ 'gn.on' | t }}</button>
           </div>
         </div>
 
         @if (!night) {
           <div class="gns__field">
-            <span class="gns__label" id="gn-people">Invite ({{ picked().size }} of {{ limits.maxInvitees }})</span>
+            <span class="gns__label" id="gn-people">{{ 'gn.invite' | t: { n: picked().size, max: limits.maxInvitees } }}</span>
             <div class="gns__people-box">
               @if (contactsError()) {
-                <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ contactsError() }}</p>
+                <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ contactsError() | tr }}</p>
               } @else if (!contacts()) {
-                <p class="sm muted">Loading your friends…</p>
+                <p class="sm muted">{{ 'gn.loadingFriends' | t }}</p>
               } @else if (!contacts()!.length) {
-                <p class="sm muted js-gn-nofriends">No one to invite yet. People you finish a game with show up here.</p>
+                <p class="sm muted js-gn-nofriends">{{ 'gn.noFriends' | t }}</p>
               } @else {
                 <ul class="gns__people" aria-labelledby="gn-people">
                   @for (c of contacts()!; track c.id) {
@@ -147,19 +149,19 @@ export function suggestedStart(now: number): number {
               }
             </div>
             @if (inviteError()) {
-              <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ inviteError() }}</p>
+              <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ inviteError() | tr }}</p>
             }
           </div>
         } @else {
-          <p class="sm muted">{{ night.invitees.length }} invited. The invite list can't change once the night is scheduled.</p>
+          <p class="sm muted">{{ 'gn.invitedCount' | t: { n: night.invitees.length } }}</p>
         }
 
         @if (error()) {
-          <p class="field__error js-gn-error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() }}</p>
+          <p class="field__error js-gn-error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() | tr }}</p>
         }
       </form>
-      <button dialogAction type="button" class="btn js-cancel" (click)="ref.close()">Cancel</button>
-      <button dialogAction type="submit" form="gn-form" class="btn btn--primary js-gn-save" [busy]="busy()" [disabled]="busy()">{{ night ? 'Save changes' : 'Schedule' }}</button>
+      <button dialogAction type="button" class="btn js-cancel" (click)="ref.close()">{{ 'common.cancel' | t }}</button>
+      <button dialogAction type="submit" form="gn-form" class="btn btn--primary js-gn-save" [busy]="busy()" [disabled]="busy()">{{ (night ? 'gn.save' : 'gn.schedule') | t }}</button>
     </app-dialog-shell>
   `,
 })
@@ -173,21 +175,22 @@ export class GameNightScheduleComponent implements OnInit {
   protected readonly boards = [5, 6] as const;
   protected readonly turns = [15, 30, 60, 90] as const;
   protected readonly botSpeeds = [
-    { value: 'relaxed', label: 'Relaxed' },
-    { value: 'normal', label: 'Normal' },
-    { value: 'fast', label: 'Fast' },
+    { value: 'relaxed', key: 'gn.relaxed' },
+    { value: 'normal', key: 'gn.normal' },
+    { value: 'fast', key: 'gn.fast' },
   ] as const;
   protected readonly hintOptions = [
-    { value: 'off', label: 'Off' },
-    { value: 'three', label: '3 each' },
-    { value: 'unlimited', label: 'Unlimited' },
+    { value: 'off', key: 'gn.off' },
+    { value: 'three', key: 'gn.threeEach' },
+    { value: 'unlimited', key: 'gn.unlimited' },
   ] as const;
   protected readonly seriesOptions = [
-    { value: 'off', label: 'One game' },
-    { value: 'bo3', label: 'Best of 3' },
-    { value: 'bo5', label: 'Best of 5' },
+    { value: 'off', key: 'gn.oneGame' },
+    { value: 'bo3', key: 'gn.bo3' },
+    { value: 'bo5', key: 'gn.bo5' },
   ] as const;
-  protected readonly zoneHint = `In your time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local'}).`;
+  private readonly i18n = inject(I18nService);
+  protected readonly zoneHint = computed(() => this.i18n.t('gn.zone', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local' }));
 
   protected readonly title = signal(this.night?.title ?? '');
   protected readonly start = signal(toLocalInput(this.night?.startsAt ?? suggestedStart(Date.now())));

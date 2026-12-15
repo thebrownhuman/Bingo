@@ -2,6 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { DialogShellComponent } from './dialog-shell.component';
 import { IconComponent, IconName } from './icon.component';
+import { TPipe, TrPipe } from '../i18n/t.pipe';
 
 export interface ConfirmOptions {
   title: string;
@@ -22,16 +23,16 @@ export interface ConfirmOptions {
 @Component({
   selector: 'app-confirm-dialog',
   standalone: true,
-  imports: [DialogShellComponent, IconComponent],
+  imports: [TPipe, TrPipe, DialogShellComponent, IconComponent],
   template: `
-    <app-dialog-shell center [heading]="data.title" [icon]="data.icon ?? null" [tone]="data.destructive ? 'danger' : data.quiet ? 'quiet' : 'default'">
-      {{ data.body }}
+    <app-dialog-shell center [heading]="data.title | tr" [icon]="data.icon ?? null" [tone]="data.destructive ? 'danger' : data.quiet ? 'quiet' : 'default'">
+      {{ data.body | tr }}
       @if (data.cancelLabel !== null) {
-        <button dialogAction type="button" class="btn js-cancel" (click)="ref.close(false)">{{ data.cancelLabel ?? 'Cancel' }}</button>
+        <button dialogAction type="button" class="btn js-cancel" (click)="ref.close(false)">{{ data.cancelLabel ? (data.cancelLabel | tr) : ('common.cancel' | t) }}</button>
       }
       <button dialogAction type="button" class="btn js-confirm" [class.btn--danger]="data.destructive"
               [class.btn--primary]="!data.destructive" (click)="ref.close(true)">
-        @if (data.confirmIcon; as name) {<svg [icon]="name"></svg>}{{ data.confirmLabel }}
+        @if (data.confirmIcon; as name) {<svg [icon]="name"></svg>}{{ data.confirmLabel | tr }}
       </button>
     </app-dialog-shell>`,
   changeDetection: ChangeDetectionStrategy.OnPush,

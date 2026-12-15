@@ -3,6 +3,7 @@ import { CallRecord, PublicPlayer, YourReplay } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { IconComponent } from '../../ui/icon.component';
 import { openHowItEnded } from './how-it-ended.component';
+import { TPipe } from '../../i18n/t.pipe';
 
 /**
  * The game-over screen's "How it ended" button: opens the replay of my own
@@ -12,12 +13,12 @@ import { openHowItEnded } from './how-it-ended.component';
  */
 @Component({
   selector: 'app-how-it-ended-button',
-  imports: [IconComponent],
+  imports: [TPipe, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { style: 'display:contents' },
   template: `
     @if (calls().length && meId()) {
-      <button type="button" class="btn btn--sm js-how" (click)="open()"><svg icon="replay" />How it ended</button>
+      <button type="button" class="btn btn--sm js-how" (click)="open()"><svg icon="replay" />{{ 'hie.title' | t }}</button>
     }
   `,
 })

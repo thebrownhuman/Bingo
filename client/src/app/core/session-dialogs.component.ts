@@ -3,8 +3,11 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { DialogShellComponent } from '../ui/dialog-shell.component';
 import { ButtonComponent } from '../ui/button.component';
 import { PartyRemoval } from './socket.service';
-import { GUEST_HOST_CLOSED_MESSAGE } from './party-closed';
 import type { ToastService } from '../ui/toast.service';
+import { I18nService } from '../i18n/i18n.service';
+import { TPipe } from '../i18n/t.pipe';
+import { translate } from '../i18n/translate';
+import { Lang } from '../i18n/types';
 
 /**
  * Session-level dialogs (signed in elsewhere, signed out, removed from a
@@ -16,12 +19,12 @@ export type ConflictChoice = 'takeover' | 'decline';
 
 @Component({
   selector: 'app-session-conflict-dialog',
-  imports: [DialogShellComponent, ButtonComponent],
+  imports: [TPipe, DialogShellComponent, ButtonComponent],
   template: `
-    <app-dialog-shell center heading="Already signed in elsewhere" icon="devices">
-      This account is open on another device or tab. Log in here instead? That signs the other one out.
-      <button dialogAction type="button" class="btn" [disabled]="taking()" (click)="ref.close('decline')">Don't log in</button>
-      <button dialogAction type="button" class="btn btn--primary" [busy]="taking()" (click)="takeOver()">Log in here</button>
+    <app-dialog-shell center [heading]="'sess.conflictTitle' | t" icon="devices">
+      {{ 'sess.conflictBody' | t }}
+      <button dialogAction type="button" class="btn" [disabled]="taking()" (click)="ref.close('decline')">{{ 'sess.dontLogIn' | t }}</button>
+      <button dialogAction type="button" class="btn btn--primary" [busy]="taking()" (click)="takeOver()">{{ 'sess.logInHere' | t }}</button>
     </app-dialog-shell>`,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -40,11 +43,11 @@ export class SessionConflictDialogComponent {
 
 @Component({
   selector: 'app-session-revoked-dialog',
-  imports: [DialogShellComponent],
+  imports: [TPipe, DialogShellComponent],
   template: `
-    <app-dialog-shell center heading="You've been signed out" icon="lock" tone="quiet">
-      Your account was signed in on another device, so this session ended.
-      <button dialogAction type="button" class="btn btn--primary" (click)="ref.close()">Sign in again</button>
+    <app-dialog-shell center [heading]="'sess.revokedTitle' | t" icon="lock" tone="quiet">
+      {{ 'sess.revokedBody' | t }}
+      <button dialogAction type="button" class="btn btn--primary" (click)="ref.close()">{{ 'sess.signInAgain' | t }}</button>
     </app-dialog-shell>`,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -60,56 +63,46 @@ export interface RemovalCopy {
   canRejoin: boolean;
 }
 
-export function removalCopy(removal: PartyRemoval): RemovalCopy {
-  const room = removal.roomCode ? `room ${removal.roomCode}` : 'the room';
-  const Room = removal.roomCode ? `Room ${removal.roomCode}` : 'The room';
-  const host = removal.hostName ?? 'The host';
+export function removalCopy(removal: PartyRemoval, lang: Lang = 'en'): RemovalCopy {
+  const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate(lang, key, params);
+  const code = removal.roomCode ?? '';
+  const room = removal.roomCode ? t('sess.roomCode', { code }) : t('sess.theRoom');
+  const Room = removal.roomCode ? t('sess.RoomCode', { code }) : t('sess.TheRoom');
+  const host = removal.hostName ?? t('sess.theHost');
   const rejoin = !!removal.roomCode;
   switch (removal.reason) {
     case 'ended':
       return {
-        title: removal.roomCode ? `The game in ${removal.roomCode} ended` : 'The game ended',
-        body: `${host} ended it, and players who were offline or had quit left the room. You can join again from setup.`,
+        title: removal.roomCode ? t('sess.endedIn', { code }) : t('sess.ended'),
+        body: t('sess.endedBody', { host }),
         canRejoin: rejoin,
       };
     case 'restart':
       return {
-        title: `You left ${room}`,
-        body: `${host} started a new round, and players who were offline or had quit left the room. You can join again from setup.`,
+        title: t('sess.left', { room }),
+        body: t('sess.restartBody', { host }),
         canRejoin: rejoin,
       };
     case 'timeout':
-      return {
-        title: `You left ${room}`,
-        body: 'You were offline for more than 30 seconds before the game started, so your seat was freed.',
-        canRejoin: rejoin,
-      };
+      return { title: t('sess.left', { room }), body: t('sess.timeoutBody'), canRejoin: rejoin };
     case 'kicked':
       return {
-        title: 'Removed from party',
-        body: removal.hostName ? `${removal.hostName} removed you from ${room}.` : `The host removed you from ${room}.`,
+        title: t('sess.removed'),
+        body: removal.hostName ? t('sess.kickedBy', { host: removal.hostName, room }) : t('sess.kickedByHost', { room }),
         canRejoin: false,
       };
     case 'hostClosed':
       return {
-        title: removal.hostName ? `${removal.hostName} closed the party` : 'This party was closed',
-        body: `${Room} is closed. An unfinished game there counts as neither a win nor a loss.`,
+        title: removal.hostName ? t('sess.hostClosedBy', { host: removal.hostName }) : t('sess.partyClosed'),
+        body: t('sess.hostClosedBody', { Room }),
         canRejoin: false,
       };
     case 'closed':
-      return {
-        title: `${Room} closed`,
-        body: 'Everyone had left or was offline for too long, so the room was closed. An unfinished game there counts as neither a win nor a loss.',
-        canRejoin: false,
-      };
+      return { title: t('sess.roomClosed', { Room }), body: t('sess.closedBody'), canRejoin: false };
     case 'gone':
-      return {
-        title: `You're no longer in ${room}`,
-        body: 'The room closed, the host removed you, you were offline too long, or it could not be brought back after a server update. You are back in the lobby.',
-        canRejoin: false,
-      };
+      return { title: t('sess.noLonger', { room }), body: t('sess.goneBody'), canRejoin: false };
     default:
-      return { title: 'Removed from party', body: 'You are no longer in that party.', canRejoin: false };
+      return { title: t('sess.removed'), body: t('sess.removedBody'), canRejoin: false };
   }
 }
 
@@ -117,21 +110,21 @@ export function removalCopy(removal: PartyRemoval): RemovalCopy {
  * A guest has no lobby to land in, so a removal ends their guest pass and
  * this line goes on the room's join screen instead of a dialog.
  */
-export function guestRemovalMessage(removal: PartyRemoval): string {
-  if (removal.reason === 'hostClosed') return GUEST_HOST_CLOSED_MESSAGE;
-  const copy = removalCopy(removal);
+export function guestRemovalMessage(removal: PartyRemoval, lang: Lang = 'en'): string {
+  if (removal.reason === 'hostClosed') return translate(lang, 'sess.hostClosedGuest');
+  const copy = removalCopy(removal, lang);
   if (removal.reason === 'kicked') return copy.body;
-  return copy.canRejoin ? `${copy.title}. You can join again below.` : `${copy.title}.`;
+  return translate(lang, copy.canRejoin ? 'sess.guestRejoin' : 'sess.guestTitle', { title: copy.title });
 }
 
 /**
  * An account player whose host closed the party lands in the lobby with a
  * toast, not a dialog: there is no room to go back to. True when it showed one.
  */
-export function toastRemoval(removal: PartyRemoval, toasts: ToastService): boolean {
+export function toastRemoval(removal: PartyRemoval, toasts: ToastService, lang: Lang = 'en'): boolean {
   if (removal.reason !== 'hostClosed') return false;
-  const copy = removalCopy(removal);
-  toasts.info(`${copy.title}.`, { icon: 'x', detail: copy.body });
+  const copy = removalCopy(removal, lang);
+  toasts.info(translate(lang, 'sess.guestTitle', { title: copy.title }), { icon: 'x', detail: copy.body });
   return true;
 }
 
@@ -140,17 +133,17 @@ export type RemovalChoice = 'rejoin' | 'ok';
 
 @Component({
   selector: 'app-party-removed-dialog',
-  imports: [DialogShellComponent],
+  imports: [TPipe, DialogShellComponent],
   template: `
     <app-dialog-shell center [heading]="copy.title" icon="info" tone="quiet">
       {{ copy.body }}
       @if (copy.canRejoin) {
         <ng-container ngProjectAs="[dialogAction]">
-          <button type="button" class="btn" (click)="ref.close('ok')">{{ removal.reason === 'ended' ? 'Not now' : 'OK' }}</button>
-          <button type="button" class="btn btn--primary" (click)="ref.close('rejoin')">Rejoin {{ removal.roomCode }}</button>
+          <button type="button" class="btn" (click)="ref.close('ok')">{{ (removal.reason === 'ended' ? 'sess.notNow' : 'common.ok') | t }}</button>
+          <button type="button" class="btn btn--primary" (click)="ref.close('rejoin')">{{ 'sess.rejoin' | t: { code: removal.roomCode } }}</button>
         </ng-container>
       } @else {
-        <button dialogAction type="button" class="btn btn--primary" (click)="ref.close('ok')">OK</button>
+        <button dialogAction type="button" class="btn btn--primary" (click)="ref.close('ok')">{{ 'common.ok' | t }}</button>
       }
     </app-dialog-shell>`,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -158,5 +151,6 @@ export type RemovalChoice = 'rejoin' | 'ok';
 export class PartyRemovedDialogComponent {
   protected readonly ref = inject<DialogRef<RemovalChoice>>(DialogRef);
   protected readonly removal = inject<PartyRemoval>(DIALOG_DATA);
-  protected readonly copy = removalCopy(this.removal);
+  private readonly i18n = inject(I18nService);
+  protected readonly copy = removalCopy(this.removal, this.i18n.lang());
 }

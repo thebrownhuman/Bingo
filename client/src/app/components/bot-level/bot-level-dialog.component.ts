@@ -4,6 +4,7 @@ import { BotLevel } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { BOT_LEVELS } from '../shared/bots';
+import { TPipe } from '../../i18n/t.pipe';
 
 export interface BotLevelDialogData {
   heading: string;
@@ -14,21 +15,21 @@ export interface BotLevelDialogData {
 /** Pick a practice bot's level. Closes with the level, or undefined when cancelled. */
 @Component({
   selector: 'app-bot-level-dialog',
-  imports: [DialogShellComponent],
+  imports: [TPipe, DialogShellComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-dialog-shell closable icon="bolt" [heading]="data.heading">
       {{ data.body }}
       <fieldset dialogExtra class="levels">
-        <legend class="vh">Bot level</legend>
+        <legend class="vh">{{ 'bld.legend' | t }}</legend>
         @for (l of levels; track l.level) {
           <label class="level" [class.is-on]="level() === l.level">
             <input type="radio" name="bot-level" [value]="l.level" [checked]="level() === l.level" (change)="level.set(l.level)" />
-            <span><b>{{ l.label }}</b><small>{{ l.detail }}</small></span>
+            <span><b>{{ l.labelKey | t }}</b><small>{{ l.detailKey | t }}</small></span>
           </label>
         }
       </fieldset>
-      <button dialogAction type="button" class="btn js-cancel" (click)="ref.close()">Cancel</button>
+      <button dialogAction type="button" class="btn js-cancel" (click)="ref.close()">{{ 'common.cancel' | t }}</button>
       <button dialogAction type="button" class="btn btn--primary js-confirm" (click)="ref.close(level())">{{ data.confirmLabel }}</button>
     </app-dialog-shell>
   `,

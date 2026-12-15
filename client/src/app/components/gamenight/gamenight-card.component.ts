@@ -7,7 +7,7 @@ import {
   GameNight,
   GameNightAnswer,
   GameNightService,
-  RSVP_LABELS,
+  rsvpLabel,
   countsLine,
   nightCountdown,
   nightErrorMessage,
@@ -15,7 +15,9 @@ import {
   whenLabel,
 } from '../../core/gamenight';
 import { ButtonComponent } from '../../ui/button.component';
+import { I18nService } from '../../i18n/i18n.service';
 import { IconComponent } from '../../ui/icon.component';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 
 /** Rows shown before "show all". Every row has one fixed height, so the card's height is known before its data arrives. */
 export const NIGHT_ROWS_SHOWN = 3;
@@ -47,7 +49,7 @@ function writeRows(n: number): void {
  */
 @Component({
   selector: 'app-gamenight-card',
-  imports: [IconComponent, ButtonComponent],
+  imports: [TPipe, TrPipe, IconComponent, ButtonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { style: 'display:contents' },
   styles: `
@@ -71,14 +73,14 @@ function writeRows(n: number): void {
   template: `
     <section class="card lobby__wide lobby__nights js-gn-card" aria-labelledby="gn-h" [attr.aria-busy]="loaded() ? null : 'true'" [style.--gn-rows]="reserved()">
       <div class="gn__top">
-        <h2 class="card__title" id="gn-h">Game nights</h2>
-        <button type="button" class="btn btn--sm js-gn-schedule" (click)="schedule()"><svg icon="plus" />Schedule</button>
+        <h2 class="card__title" id="gn-h">{{ 'gn.title' | t }}</h2>
+        <button type="button" class="btn btn--sm js-gn-schedule" (click)="schedule()"><svg icon="plus" />{{ 'gn.schedule' | t }}</button>
       </div>
       <div class="gn__body js-gn-list" [attr.role]="shown().length ? 'list' : null">
         @if (loadError() && !loaded()) {
-          <p class="gn__empty">Game nights aren't available right now.</p>
+          <p class="gn__empty">{{ 'gn.unavailable' | t }}</p>
         } @else if (loaded() && !rows().length) {
-          <p class="gn__empty js-gn-empty">Plan a game for later: pick a time, invite friends, and everyone gets a reminder.</p>
+          <p class="gn__empty js-gn-empty">{{ 'gn.empty' | t }}</p>
         }
         @for (n of shown(); track n.id) {
           <div role="listitem" class="gn__row js-gn-row" [class.gn__row--ended]="n.status === 'cancelled' || n.status === 'missed'" [attr.data-night]="n.id">
@@ -91,30 +93,30 @@ function writeRows(n: number): void {
             </div>
             <div class="gn__acts">
               @if (n.status === 'scheduled' && n.canOpen) {
-                <button type="button" class="btn btn--primary btn--sm js-gn-open" [busy]="openingId() === n.id" [disabled]="disabled() || !!openingId()" (click)="open(n)"><svg icon="door" />Open the room</button>
+                <button type="button" class="btn btn--primary btn--sm js-gn-open" [busy]="openingId() === n.id" [disabled]="disabled() || !!openingId()" (click)="open(n)"><svg icon="door" />{{ 'gn.openRoom' | t }}</button>
               } @else if (n.status === 'scheduled' && n.canAnswer && !n.isHost) {
-                <div class="seg" role="group" [attr.aria-label]="'Your answer for ' + nameOf(n)">
+                <div class="seg" role="group" [attr.aria-label]="'gn.answerFor' | t: { name: nameOf(n) }">
                   @for (a of answers; track a) {
                     <button type="button" class="js-gn-rsvp" [attr.data-answer]="a" [attr.aria-pressed]="n.you === a" [disabled]="busyId() === n.id" (click)="answer(n, a)">{{ label(a) }}</button>
                   }
                 </div>
               } @else if (n.status === 'open' && n.roomCode && n.you !== 'no') {
-                <button type="button" class="btn btn--primary btn--sm js-gn-join" [disabled]="disabled() || !!openingId()" (click)="join(n)"><svg icon="arrow" />Join {{ n.roomCode }}</button>
+                <button type="button" class="btn btn--primary btn--sm js-gn-join" [disabled]="disabled() || !!openingId()" (click)="join(n)"><svg icon="arrow" />{{ 'gn.joinCode' | t: { code: n.roomCode } }}</button>
               } @else {
                 <span class="gn__when js-gn-state" style="align-self:center;flex:1">{{ stateOf(n) }}</span>
               }
-              <button type="button" class="btn btn--sm js-gn-details" (click)="details(n)">Details</button>
+              <button type="button" class="btn btn--sm js-gn-details" (click)="details(n)">{{ 'gn.details' | t }}</button>
             </div>
           </div>
         }
       </div>
       @if (hiddenCount() > 0 || expanded()) {
         <button type="button" class="btn btn--sm btn--block gn__more js-gn-more" [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
-          {{ expanded() ? 'Show fewer' : 'Show all (' + rows().length + ')' }}
+          {{ expanded() ? ('gn.showFewer' | t) : ('gn.showAll' | t: { n: rows().length }) }}
         </button>
       }
       @if (error()) {
-        <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() }}</p>
+        <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() | tr }}</p>
       }
     </section>
   `,
@@ -129,6 +131,7 @@ export class GameNightCardComponent implements OnInit {
   private readonly dialogs = inject(AppDialog);
   private readonly toast = inject(ToastService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly i18n = inject(I18nService);
 
   protected readonly answers: GameNightAnswer[] = ['yes', 'maybe', 'no'];
   protected readonly rows = signal<GameNight[]>([]);
@@ -153,7 +156,7 @@ export class GameNightCardComponent implements OnInit {
       const event = toGameNightEvent(this.socket.gameNightEvent());
       if (!event) return;
       untracked(() => {
-        if (event.message) this.toast.show(event.message, { kind: event.kind === 'cancelled' || event.kind === 'missed' ? 'warn' : 'info' });
+        if (event.message) this.toast.show(this.i18n.tr(event.message), { kind: event.kind === 'cancelled' || event.kind === 'missed' ? 'warn' : 'info' });
         void this.load();
       });
     });
@@ -191,32 +194,36 @@ export class GameNightCardComponent implements OnInit {
   }
 
   protected nameOf(n: GameNight): string {
-    return n.title || (n.isHost ? 'Your game night' : `${n.hostName}'s game night`);
+    return n.title || (n.isHost ? this.i18n.t('gn.yours') : this.i18n.t('gn.hostsNight', { name: n.hostName }));
   }
 
   protected label(a: GameNightAnswer): string {
-    return RSVP_LABELS[a];
+    return rsvpLabel(a, this.i18n.lang());
   }
 
   protected whenOf(n: GameNight): string {
-    return whenLabel(n.startsAt);
+    return whenLabel(n.startsAt, this.i18n.lang());
   }
 
   protected countdownOf(n: GameNight): string {
     if (n.status !== 'scheduled') return '';
-    return nightCountdown(n.startsAt - (this.now() - this.skew));
+    return nightCountdown(n.startsAt - (this.now() - this.skew), this.i18n.lang());
   }
 
   protected stateOf(n: GameNight): string {
     switch (n.status) {
       case 'cancelled':
-        return 'Cancelled';
+        return this.i18n.t('gn.cancelled');
       case 'missed':
-        return "Didn't start";
+        return this.i18n.t('gn.missed');
       case 'open':
-        return 'Room is open';
+        return this.i18n.t('gn.roomOpen');
       default:
-        return n.isHost ? countsLine(n.counts) : n.you && n.you !== 'pending' ? `You said ${RSVP_LABELS[n.you].toLowerCase()}` : 'Starting soon';
+        return n.isHost
+          ? countsLine(n.counts, this.i18n.lang())
+          : n.you && n.you !== 'pending'
+            ? this.i18n.t('gn.youSaid', { answer: rsvpLabel(n.you, this.i18n.lang()) })
+            : this.i18n.t('gn.startingSoon');
     }
   }
 
@@ -240,7 +247,7 @@ export class GameNightCardComponent implements OnInit {
     const ref = this.dialogs.open<GameNight>(GameNightScheduleComponent, { data: {} });
     ref.closed.subscribe((saved) => {
       if (!saved) return;
-      this.toast.show('Game night scheduled.', { kind: 'success', detail: 'Everyone you invited has been told.' });
+      this.toast.show(this.i18n.t('gn.scheduled'), { kind: 'success', detail: this.i18n.t('gn.scheduledSub') });
       void this.load();
     });
   }
@@ -261,7 +268,7 @@ export class GameNightCardComponent implements OnInit {
     const ref = this.dialogs.open<GameNight>(GameNightScheduleComponent, { data: { night: n } });
     ref.closed.subscribe((saved) => {
       if (!saved) return;
-      this.toast.show('Game night updated.', { kind: 'success', detail: 'Everyone invited has been told.' });
+      this.toast.show(this.i18n.t('gn.updated'), { kind: 'success', detail: this.i18n.t('gn.updatedSub') });
       void this.load();
     });
   }

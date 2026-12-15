@@ -14,6 +14,8 @@ import { ButtonComponent } from '../../ui/button.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { IconComponent } from '../../ui/icon.component';
 import { guestCodeError, normalizeGuestCode } from './guest-code';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
+import { LangSwitchComponent } from '../../i18n/lang-switch.component';
 
 /** What the login page says for each error code the Google redirect can bring back. */
 const GOOGLE_ERRORS: Record<string, string> = {
@@ -30,7 +32,7 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
 
 @Component({
   selector: 'app-login',
-  imports: [FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent],
+  imports: [TPipe, TrPipe, LangSwitchComponent, FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   // Here, not in the global stylesheet: global CSS counts towards the initial bundle.
@@ -45,10 +47,11 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
   template: `
     <header class="topbar">
       <span class="spacer"></span>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="How to play" aria-haspopup="dialog" (click)="howToPlay()">
+      <app-lang-switch />
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.howToPlay' | t" aria-haspopup="dialog" (click)="howToPlay()">
         <svg icon="help" />
       </button>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="Switch light or dark theme"
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.theme' | t"
               [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
         <svg icon="moon" />
       </button>
@@ -58,7 +61,7 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
       <section class="auth__hero">
         <div class="logo" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span><span>G</span><span>O</span></div>
         <h1 class="logo__word">Bingo Party</h1>
-        <p class="logo__tag">Five lines wins. Bring friends and phones.</p>
+        <p class="logo__tag">{{ 'login.tagline' | t }}</p>
         <div class="auth__art" aria-hidden="true">
           <div class="mini">
             @for (n of heroCells; track n) {<i [class.h]="heroHits.has(n)">{{ n }}</i>}
@@ -70,46 +73,46 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
       </section>
       @if (guestStep()) {
         <form class="card auth__form js-guest-step" aria-labelledby="guest-code-h" (ngSubmit)="goToRoom()" novalidate>
-          <h2 class="card__title" id="guest-code-h">Play as guest</h2>
-          <p class="auth__foot">Enter the room code from your friend's invite. Guests play in that room only; nothing is saved.</p>
-          <app-field label="Room code" hint="4 characters, like 7K4P. You can paste the invite link." [error]="codeError()">
+          <h2 class="card__title" id="guest-code-h">{{ 'login.playGuest' | t }}</h2>
+          <p class="auth__foot">{{ 'login.guestIntro' | t }}</p>
+          <app-field [label]="'login.roomCode' | t" [hint]="'login.roomCodeHint' | t" [error]="codeError() | tr">
             <input #codeInput fieldInput name="roomCode" class="guest-code" [value]="code()" (input)="onCodeInput($event)"
                    autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" />
           </app-field>
-          <button type="submit" class="btn btn--primary btn--block js-code-next">Next</button>
-          <button type="button" class="btn btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
-          <button type="button" class="btn btn--ghost btn--block js-code-back" (click)="closeGuest()">Back to sign in</button>
+          <button type="submit" class="btn btn--primary btn--block js-code-next">{{ 'common.next' | t }}</button>
+          <button type="button" class="btn btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />{{ 'login.scan' | t }}</button>
+          <button type="button" class="btn btn--ghost btn--block js-code-back" (click)="closeGuest()">{{ 'login.backToSignIn' | t }}</button>
         </form>
       } @else {
         <form class="card auth__form" aria-labelledby="signin-h" (ngSubmit)="submit()" novalidate>
           @if (errorMessage(); as err) {
-            <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
+            <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err | tr }}</span></p>
           } @else if (notice(); as note) {
-            <p class="notice notice--warn" role="status"><svg icon="lock" /><span>{{ note }}</span></p>
+            <p class="notice notice--warn" role="status"><svg icon="lock" /><span>{{ note | tr }}</span></p>
           } @else if (inviteCode) {
-            <p class="notice notice--ticket" role="status"><span class="k">Invite</span><span>Sign in to join room <b>{{ inviteCode }}</b></span></p>
+            <p class="notice notice--ticket" role="status"><span class="k">{{ 'login.invite' | t }}</span><span>{{ 'login.inviteJoinA' | t }} <b>{{ inviteCode }}</b> {{ 'login.inviteJoinB' | t }}</span></p>
           }
-          <h2 class="card__title" id="signin-h">Sign in</h2>
-          <app-field label="Username">
+          <h2 class="card__title" id="signin-h">{{ 'login.signIn' | t }}</h2>
+          <app-field [label]="'login.username' | t">
             <input fieldInput name="username" [(ngModel)]="username" autocomplete="username webauthn" autocapitalize="none"
                    spellcheck="false" [readonly]="loading()" [attr.aria-disabled]="loading() ? 'true' : null" />
           </app-field>
-          <app-field label="Password" [revealable]="true">
+          <app-field [label]="'login.password' | t" [revealable]="true">
             <input fieldInput type="password" name="password" [(ngModel)]="password" autocomplete="current-password"
                    [readonly]="loading()" [attr.aria-disabled]="loading() ? 'true' : null" />
           </app-field>
-          <label class="check"><input type="checkbox" name="rememberMe" [(ngModel)]="rememberMe" />Remember me on this device</label>
+          <label class="check"><input type="checkbox" name="rememberMe" [(ngModel)]="rememberMe" />{{ 'login.remember' | t }}</label>
           <button type="submit" class="btn btn--primary btn--block" [busy]="loading()">
-            {{ loading() ? 'Signing in…' : 'Sign in' }}
+            {{ (loading() ? 'login.signingIn' : 'login.signIn') | t }}
           </button>
           @if (showPasskey() || showGoogle()) {
             <div class="alt-signin">
               @if (showPasskey()) {
-                <button type="button" class="btn js-passkey" aria-label="Sign in with a passkey" [busy]="passkeyBusy()"
-                        (click)="passkeySignIn()"><svg icon="key" />Passkey</button>
+                <button type="button" class="btn js-passkey" [attr.aria-label]="'login.passkeyAria' | t" [busy]="passkeyBusy()"
+                        (click)="passkeySignIn()"><svg icon="key" />{{ 'login.passkey' | t }}</button>
               }
               @if (showGoogle()) {
-                <button type="button" class="btn js-google" aria-label="Sign in with Google" [busy]="googleBusy()" (click)="googleSignIn()">
+                <button type="button" class="btn js-google" [attr.aria-label]="'login.googleAria' | t" [busy]="googleBusy()" (click)="googleSignIn()">
                   <svg class="g-logo" viewBox="0 0 48 48" aria-hidden="true">
                     <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
                     <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
@@ -119,13 +122,13 @@ const HERO_HITS = new Set([7, 19, 3, 24, 12, 1, 9, 4, 25, 13, 6, 21, 8, 17, 16])
               }
             </div>
           }
-          <p class="auth__foot">No account? Your host adds players.</p>
-          <p class="guest-or" aria-hidden="true">or</p>
-          <button #guestButton type="button" class="btn btn--block js-play-guest" (click)="openGuest()">Play as guest</button>
-          <button type="button" class="btn btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />Scan to join</button>
-          <button type="button" class="btn btn--block js-daily-guest-link" (click)="playDaily()"><svg icon="bolt" />Today's daily challenge</button>
-          <button type="button" class="btn btn--block js-offline" (click)="playOffline()"><svg icon="users" />Play with bots</button>
-          <p class="auth__foot">Have a room code from a friend? Guests play in that room only; nothing is saved.</p>
+          <p class="auth__foot">{{ 'login.noAccount' | t }}</p>
+          <p class="guest-or" aria-hidden="true">{{ 'common.or' | t }}</p>
+          <button #guestButton type="button" class="btn btn--block js-play-guest" (click)="openGuest()">{{ 'login.playGuest' | t }}</button>
+          <button type="button" class="btn btn--block js-scan" (click)="scanToJoin()"><svg icon="qr" />{{ 'login.scan' | t }}</button>
+          <button type="button" class="btn btn--block js-daily-guest-link" (click)="playDaily()"><svg icon="bolt" />{{ 'login.daily' | t }}</button>
+          <button type="button" class="btn btn--block js-offline" (click)="playOffline()"><svg icon="users" />{{ 'login.bots' | t }}</button>
+          <p class="auth__foot">{{ 'login.guestFoot' | t }}</p>
         </form>
       }
     </main>

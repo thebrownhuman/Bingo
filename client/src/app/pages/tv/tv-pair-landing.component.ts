@@ -3,6 +3,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { SocketService } from '../../core/socket.service';
 import { normalizeTvCode } from '../../core/tv';
 import { TvHostService } from '../../components/tv-pair/tv-host.service';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 
 /** How long to wait for the server to say which room you're in. */
 const WAIT_FOR_ROOM_MS = 4_000;
@@ -13,16 +14,16 @@ const WAIT_FOR_ROOM_MS = 4_000;
  */
 @Component({
   selector: 'app-tv-pair-landing',
-  imports: [RouterLink],
+  imports: [TPipe, TrPipe, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <main class="page">
       @if (message(); as m) {
-        <h1 class="h2">Show on TV</h1>
-        <p class="js-tv-landing">{{ m }}</p>
-        <a class="btn" routerLink="/lobby">Go to the lobby</a>
+        <h1 class="h2">{{ 'tvp.title' | t }}</h1>
+        <p class="js-tv-landing">{{ m | tr }}</p>
+        <a class="btn" routerLink="/lobby">{{ 'tvl.lobby' | t }}</a>
       } @else {
-        <p role="status">Finding your room…</p>
+        <p role="status">{{ 'tvl.finding' | t }}</p>
       }
     </main>
   `,

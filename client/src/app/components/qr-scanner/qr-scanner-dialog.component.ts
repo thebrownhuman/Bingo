@@ -7,6 +7,10 @@ import { BROWSER_WINDOW } from '../../core/browser-window';
 import { joinPath } from '../../core/invite';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
+import { translate } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
 import { FRAME_DECODER_LOADER, FrameDecoder } from './qr-decoder';
 import { parseScannedCode } from './scanned-code';
 
@@ -23,18 +27,19 @@ export const SCAN_INTERVAL_MS = 150;
 export const NOT_OURS_CLEAR_MS = 2000;
 
 /** The status lines, with the way out ("type the room code instead") filled in. */
-export function scanMessages(instead: string): Record<ScanState, string> {
+export function scanMessages(instead: string, lang: Lang = 'en'): Record<ScanState, string> {
   const Instead = instead.charAt(0).toUpperCase() + instead.slice(1);
+  const p = { instead, Instead };
   return {
-    starting: 'Starting the camera…',
-    scanning: "Point your camera at the QR code on the host's screen.",
-    denied: `Camera access is blocked. Allow the camera for this site in your browser settings, or ${instead}.`,
-    'no-camera': `No camera found on this device. ${Instead}.`,
-    busy: `The camera is busy in another app. Close that app and try again, or ${instead}.`,
-    insecure: `The camera only works on a secure (https) connection. ${Instead}.`,
-    unsupported: `This browser can't use the camera here. ${Instead}.`,
-    decoder: `Couldn't load the QR scanner. ${Instead}.`,
-    failed: `Couldn't start the camera. Try again, or ${instead}.`,
+    starting: translate(lang, 'qr.starting'),
+    scanning: translate(lang, 'qr.scanning'),
+    denied: translate(lang, 'qr.denied', p),
+    'no-camera': translate(lang, 'qr.noCamera', p),
+    busy: translate(lang, 'qr.busy', p),
+    insecure: translate(lang, 'qr.insecure', p),
+    unsupported: translate(lang, 'qr.unsupported', p),
+    decoder: translate(lang, 'qr.decoder', p),
+    failed: translate(lang, 'qr.failed', p),
   };
 }
 
@@ -93,7 +98,7 @@ function cameraErrorState(err: unknown): ScanState {
  */
 @Component({
   selector: 'app-qr-scanner-dialog',
-  imports: [DialogShellComponent, IconComponent],
+  imports: [TPipe, DialogShellComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     .scan{display:grid;justify-items:center;gap:var(--s-3,12px);margin-top:var(--s-4,16px)}
@@ -108,19 +113,19 @@ function cameraErrorState(err: unknown): ScanState {
     .scan__status--err{color:var(--red-text)}
   `],
   template: `
-    <app-dialog-shell center closable [heading]="request?.heading ?? 'Scan to join'">
-      {{ request?.intro ?? "Scan the room's QR code to join the party." }}
+    <app-dialog-shell center closable [heading]="request?.heading ?? ('qr.title' | t)">
+      {{ request?.intro ?? ('qr.intro' | t) }}
       <div dialogExtra class="scan">
         <div class="scan__view" [hidden]="!live()">
-          <video #video class="scan__video js-scan-video" playsinline muted autoplay aria-label="Camera preview"></video>
+          <video #video class="scan__video js-scan-video" playsinline muted autoplay [attr.aria-label]="'qr.preview' | t"></video>
           <div class="scan__frame" aria-hidden="true"><span class="scan__line"></span></div>
         </div>
         <p class="scan__status js-scan-status" [class.scan__status--err]="isError()" role="status" aria-live="polite">{{ message() }}</p>
       </div>
       @if (canRetry()) {
-        <button dialogAction type="button" class="btn js-scan-retry" (click)="retry()"><svg icon="refresh"></svg>Try again</button>
+        <button dialogAction type="button" class="btn js-scan-retry" (click)="retry()"><svg icon="refresh"></svg>{{ 'qr.tryAgain' | t }}</button>
       }
-      <button dialogAction type="button" class="btn js-scan-type" (click)="typeInstead()">{{ request?.insteadLabel ?? 'Type the code instead' }}</button>
+      <button dialogAction type="button" class="btn js-scan-type" (click)="typeInstead()">{{ request?.insteadLabel ?? ('qr.typeInstead' | t) }}</button>
     </app-dialog-shell>
   `,
 })
@@ -131,9 +136,13 @@ export class QrScannerDialogComponent implements OnDestroy {
   private readonly ref = inject(DialogRef, { optional: true });
   private readonly loadDecoder = inject(FRAME_DECODER_LOADER);
   protected readonly request = inject<ScanRequest | null | undefined>(DIALOG_DATA, { optional: true });
-  private readonly messages = this.request
-    ? { ...scanMessages(this.request.instead), scanning: this.request.prompt }
-    : SCAN_MESSAGES;
+  private readonly i18n = inject(I18nService);
+  private readonly messages = computed(() => {
+    const lang = this.i18n.lang();
+    return this.request
+      ? { ...scanMessages(this.request.instead, lang), scanning: this.request.prompt }
+      : scanMessages(translate(lang, 'qr.insteadRoom'), lang);
+  });
   private readonly video = viewChild<ElementRef<HTMLVideoElement>>('video');
 
   readonly state = signal<ScanState>('starting');
@@ -145,7 +154,9 @@ export class QrScannerDialogComponent implements OnDestroy {
   protected readonly isError = computed(() => !this.live() || this.notOurs());
   protected readonly canRetry = computed(() => !this.live() && this.state() !== 'insecure' && this.state() !== 'unsupported');
   readonly message = computed(() =>
-    this.state() === 'scanning' && this.notOurs() ? (this.request?.rejected ?? NOT_OURS_MESSAGE) : this.messages[this.state()],
+    this.state() === 'scanning' && this.notOurs()
+      ? (this.request?.rejected ?? translate(this.i18n.lang(), 'qr.notOurs'))
+      : this.messages()[this.state()],
   );
 
   private stream: MediaStream | null = null;

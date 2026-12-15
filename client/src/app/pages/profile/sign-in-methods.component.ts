@@ -6,6 +6,9 @@ import { ButtonComponent } from '../../ui/button.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
+import { I18nService } from '../../i18n/i18n.service';
+import { localeOf } from '../../i18n/translate';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 
 /** What each error code on the way back from Google means here. */
 const GOOGLE_LINK_ERRORS: Record<string, string> = {
@@ -39,55 +42,55 @@ export function guessDeviceName(userAgent: string): string {
  */
 @Component({
   selector: 'app-sign-in-methods',
-  imports: [FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent],
+  imports: [TPipe, TrPipe, FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent],
   template: `
     <section class="card pf__card sim" aria-labelledby="pf-signin">
-      <h2 class="card__title" id="pf-signin">Sign-in methods</h2>
-      <p class="sm muted">Your password always works. Add a passkey to sign in with this device's fingerprint, face or PIN instead.</p>
+      <h2 class="card__title" id="pf-signin">{{ 'sim.title' | t }}</h2>
+      <p class="sm muted">{{ 'sim.sub' | t }}</p>
       @if (error(); as e) {
-        <p class="notice notice--error js-signin-error" role="alert"><svg icon="alert" /><span>{{ e }}</span></p>
+        <p class="notice notice--error js-signin-error" role="alert"><svg icon="alert" /><span>{{ e | tr }}</span></p>
       }
       @if (methods(); as m) {
         @if (m.passkeysAvailable) {
-          <h3 class="sim__h">Passkeys</h3>
+          <h3 class="sim__h">{{ 'sim.passkeys' | t }}</h3>
           @if (m.passkeys.length) {
             <ul class="sim__list">
               @for (k of m.passkeys; track k.id) {
                 <li class="sim__row js-passkey-row">
                   <svg icon="key" />
                   <span class="sim__t"><b class="js-passkey-name">{{ k.name }}</b><small class="muted">{{ passkeyLine(k) }}</small></span>
-                  <button type="button" class="btn btn--ghost btn--sm js-passkey-remove" [attr.aria-label]="'Remove passkey ' + k.name"
-                          [busy]="removing() === k.id" (click)="removePasskey(k)">Remove</button>
+                  <button type="button" class="btn btn--ghost btn--sm js-passkey-remove" [attr.aria-label]="'sim.removePasskey' | t: { name: k.name }"
+                          [busy]="removing() === k.id" (click)="removePasskey(k)">{{ 'sim.remove' | t }}</button>
                 </li>
               }
             </ul>
           } @else {
-            <p class="sm muted js-no-passkeys">No passkeys yet.</p>
+            <p class="sm muted js-no-passkeys">{{ 'sim.none' | t }}</p>
           }
           @if (supported) {
             <form class="sim__add" (ngSubmit)="addPasskey()">
-              <app-field label="Name for a new passkey">
+              <app-field [label]="'sim.newName' | t">
                 <input fieldInput class="js-passkey-name-input" name="passkeyName" [(ngModel)]="newName" maxlength="40" autocomplete="off" />
               </app-field>
-              <button type="submit" class="btn btn--primary js-passkey-add" [busy]="adding()"><svg icon="plus" />Add passkey</button>
+              <button type="submit" class="btn btn--primary js-passkey-add" [busy]="adding()"><svg icon="plus" />{{ 'sim.add' | t }}</button>
             </form>
           } @else {
-            <p class="sm muted">This browser can't make passkeys.</p>
+            <p class="sm muted">{{ 'sim.unsupported' | t }}</p>
           }
         }
         @if (m.googleAvailable || m.google) {
           <h3 class="sim__h">Google</h3>
           @if (m.google; as g) {
             <div class="sim__row js-google-row">
-              <span class="sim__t"><b>Linked</b><small class="muted js-google-email">{{ g.email ?? 'Google account' }}</small></span>
-              <button type="button" class="btn btn--ghost btn--sm js-google-unlink" [busy]="googleBusy()" (click)="unlinkGoogle()">Unlink</button>
+              <span class="sim__t"><b>{{ 'sim.linked' | t }}</b><small class="muted js-google-email">{{ g.email ?? ('sim.googleAccount' | t) }}</small></span>
+              <button type="button" class="btn btn--ghost btn--sm js-google-unlink" [busy]="googleBusy()" (click)="unlinkGoogle()">{{ 'sim.unlink' | t }}</button>
             </div>
           } @else {
-            <button type="button" class="btn js-google-link" [busy]="googleBusy()" (click)="linkGoogle()">Link Google</button>
+            <button type="button" class="btn js-google-link" [busy]="googleBusy()" (click)="linkGoogle()">{{ 'sim.linkGoogle' | t }}</button>
           }
         }
       } @else if (!error()) {
-        <p class="sm muted">Loading…</p>
+        <p class="sm muted">{{ 'common.loading' | t }}</p>
       }
     </section>`,
   styles: `
@@ -105,6 +108,7 @@ export class SignInMethodsComponent {
   private readonly signIn = inject(SignInService);
   private readonly dialogs = inject(AppDialog);
   private readonly toasts = inject(ToastService);
+  private readonly i18n = inject(I18nService);
 
   readonly supported = this.signIn.passkeysSupported;
   readonly methods = signal<MySignInMethods | null>(null);
@@ -128,9 +132,10 @@ export class SignInMethodsComponent {
   }
 
   passkeyLine(k: PasskeyInfo): string {
-    const parts = [`Added ${new Date(k.createdAt).toLocaleDateString()}`];
-    if (k.lastUsedAt) parts.push(`last used ${new Date(k.lastUsedAt).toLocaleDateString()}`);
-    if (k.backedUp) parts.push('synced');
+    const loc = localeOf(this.i18n.lang());
+    const parts = [this.i18n.t('sim.added', { date: new Date(k.createdAt).toLocaleDateString(loc) })];
+    if (k.lastUsedAt) parts.push(this.i18n.t('sim.lastUsed', { date: new Date(k.lastUsedAt).toLocaleDateString(loc) }));
+    if (k.backedUp) parts.push(this.i18n.t('sim.synced'));
     return parts.join(' · ');
   }
 
@@ -146,7 +151,7 @@ export class SignInMethodsComponent {
     try {
       const passkey = await this.signIn.addPasskey(name);
       this.methods.update((m) => (m ? { ...m, passkeys: [...m.passkeys, passkey] } : m));
-      this.toasts.show('Passkey added', { kind: 'success', detail: 'Next time, pick “Passkey” on the sign-in screen.' });
+      this.toasts.show(this.i18n.t('sim.addedToast'), { kind: 'success', detail: this.i18n.t('sim.addedDetail') });
     } catch (err) {
       if ((err as { name?: string })?.name === 'InvalidStateError') this.error.set('This device already has a passkey for your account.');
       else if (!isWebAuthnCancel(err)) this.error.set(apiMessage(err, "Couldn't add the passkey."));
@@ -157,9 +162,9 @@ export class SignInMethodsComponent {
 
   async removePasskey(k: PasskeyInfo): Promise<void> {
     const yes = await this.dialogs.confirm({
-      title: `Remove “${k.name}”?`,
-      body: 'It will no longer sign you in. The passkey may stay saved on the device; you can delete it there too.',
-      confirmLabel: 'Remove',
+      title: this.i18n.t('sim.removeTitle', { name: k.name }),
+      body: this.i18n.t('sim.removeBody'),
+      confirmLabel: this.i18n.t('sim.remove'),
       destructive: true,
     });
     if (!yes) return;
@@ -197,7 +202,7 @@ export class SignInMethodsComponent {
     try {
       const google = await this.signIn.completeGoogleLink(back.ticket);
       this.methods.update((m) => (m ? { ...m, google } : m));
-      this.toasts.show('Google linked', { kind: 'success', detail: 'You can now sign in with Google.' });
+      this.toasts.show(this.i18n.t('sim.googleLinked'), { kind: 'success', detail: this.i18n.t('sim.googleLinkedDetail') });
     } catch (err) {
       this.error.set(apiMessage(err, GOOGLE_LINK_ERRORS['failed']));
     } finally {
@@ -207,9 +212,9 @@ export class SignInMethodsComponent {
 
   async unlinkGoogle(): Promise<void> {
     const yes = await this.dialogs.confirm({
-      title: 'Unlink Google?',
-      body: 'Google will no longer sign you in to Bingo Party.',
-      confirmLabel: 'Unlink',
+      title: this.i18n.t('sim.unlinkTitle'),
+      body: this.i18n.t('sim.unlinkBody'),
+      confirmLabel: this.i18n.t('sim.unlink'),
       destructive: true,
     });
     if (!yes) return;

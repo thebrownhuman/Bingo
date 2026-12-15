@@ -9,6 +9,7 @@ import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { PublicAvatar } from '../../core/avatars';
+import { TPipe } from '../../i18n/t.pipe';
 
 /** An `invite:received` from a host who pressed "Invite everyone online". */
 export interface OnlineInvite {
@@ -52,16 +53,16 @@ export function parseInvite(raw: unknown): OnlineInvite | null {
 /** The pop-up itself: "<name> invites you to join room AB12", Join or Not now (Esc). */
 @Component({
   selector: 'app-invite-popup',
-  imports: [AvatarComponent, DialogShellComponent, IconComponent],
+  imports: [TPipe, AvatarComponent, DialogShellComponent, IconComponent],
   styles: `.invite__av{display:flex;margin:0 auto var(--s-2)}`,
   template: `
-    <app-dialog-shell center heading="Join a game?" icon="users">
+    <app-dialog-shell center [heading]="'ip.title' | t" icon="users">
       @if (data.fromAvatar) {
         <app-avatar class="invite__av" size="md" [name]="data.fromName" [avatar]="data.fromAvatar" />
       }
-      {{ data.fromName }} invites you to join room {{ data.roomCode }}.
-      <button dialogAction type="button" class="btn js-cancel" (click)="ref.close(false)">Not now</button>
-      <button dialogAction type="button" class="btn btn--primary js-invite-join" (click)="ref.close(true)"><svg icon="arrow"></svg>Join</button>
+      {{ 'ip.body' | t: { name: data.fromName, code: data.roomCode } }}
+      <button dialogAction type="button" class="btn js-cancel" (click)="ref.close(false)">{{ 'ip.notNow' | t }}</button>
+      <button dialogAction type="button" class="btn btn--primary js-invite-join" (click)="ref.close(true)"><svg icon="arrow"></svg>{{ 'ip.join' | t }}</button>
     </app-dialog-shell>`,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

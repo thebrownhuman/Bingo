@@ -18,20 +18,26 @@ import {
 } from '../../core/models';
 import { GameTransport } from '../../core/game-transport';
 import { IconComponent } from '../../ui/icon.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { MessageKey } from '../../i18n/messages';
+import { translate } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
 import { canChangeSeries, seriesSettingLabel, seriesSettingOf } from '../series/series.component';
 import { ToastService } from '../../ui/toast.service';
 import { boardSizeOf, botSpeedOf, isSpeed, turnSecondsOf } from '../../core/game-rules';
+import { TPipe } from '../../i18n/t.pipe';
 
-const BOT_SPEED_LABELS: Record<BotSpeed, string> = { relaxed: 'Relaxed', normal: 'Normal', fast: 'Fast' };
+const BOT_SPEED_KEYS: Record<BotSpeed, MessageKey> = { relaxed: 'rs.relaxed', normal: 'rs.normalSpeed', fast: 'rs.fast' };
 
-export function botSpeedLabel(speed: BotSpeed): string {
-  return BOT_SPEED_LABELS[speed] ?? speed;
+export function botSpeedLabel(speed: BotSpeed, lang: Lang = 'en'): string {
+  const key = BOT_SPEED_KEYS[speed];
+  return key ? translate(lang, key) : speed;
 }
 
-const HINTS_LABELS: Record<HintsSetting, string> = { off: 'Off', three: '3 per game', unlimited: 'Unlimited' };
+const HINTS_KEYS: Record<HintsSetting, MessageKey> = { off: 'common.off', three: 'rs.hints3', unlimited: 'rs.unlimited' };
 
-export function hintsLabel(setting: HintsSetting | undefined): string {
-  return HINTS_LABELS[setting ?? 'off'] ?? 'Off';
+export function hintsLabel(setting: HintsSetting | undefined, lang: Lang = 'en'): string {
+  return translate(lang, HINTS_KEYS[setting ?? 'off'] ?? 'common.off');
 }
 
 /** The room's settings, or the defaults when an older server sends none. */
@@ -45,8 +51,8 @@ export function boardSizeLabel(size: BoardSize): string {
 }
 
 /** "Numbers 1 to 36, 6 lines to win." (the setting's note). */
-export function boardSizeDetail(size: BoardSize): string {
-  return `Numbers 1 to ${size * size}, ${size} lines to win.`;
+export function boardSizeDetail(size: BoardSize, lang: Lang = 'en'): string {
+  return translate(lang, 'rs.boardDetail', { max: size * size, n: size });
 }
 
 /**
@@ -54,18 +60,23 @@ export function boardSizeDetail(size: BoardSize): string {
  * A 6x6 room leads with its board: "6×6 · 6 lines to win · 30 s turns". A Speed room: "Speed · 10 s turns · Fast bots".
  * A Blind room says so after Speed: "Speed · Blind · 10 s turns".
  */
-export function roomSettingsSummary(settings: RoomSettings, withBots: boolean): string {
+export function roomSettingsSummary(settings: RoomSettings, withBots: boolean, lang: Lang = 'en'): string {
   const size = boardSizeOf(settings);
-  const blind = settings.blind === true ? 'Blind · ' : '';
-  const board = size === 6 ? `${boardSizeLabel(size)} · ${size} lines to win · ` : '';
-  const speed = isSpeed(settings) ? 'Speed · ' : '';
-  const turns = `${speed}${blind}${board}${turnSecondsOf(settings)} s turns`;
-  return withBots ? `${turns} · ${botSpeedLabel(botSpeedOf(settings))} bots` : turns;
+  const blind = settings.blind === true ? `${translate(lang, 'rs.blindWord')} · ` : '';
+  const board = size === 6 ? `${boardSizeLabel(size)} · ${translate(lang, 'rs.linesToWin', { n: size })} · ` : '';
+  const speed = isSpeed(settings) ? `${translate(lang, 'rs.speedWord')} · ` : '';
+  const turns = `${speed}${blind}${board}${translate(lang, 'rs.turns', { n: turnSecondsOf(settings) })}`;
+  return withBots ? `${turns} · ${translate(lang, 'rs.botsSuffix', { speed: botSpeedLabel(botSpeedOf(settings), lang) })}` : turns;
 }
 
 const BLIND_OPTIONS = ['off', 'on'] as const;
 /** What Blind mode does, under its buttons and on the read-only row. */
 export const BLIND_NOTE = "Nobody sees anyone else's lines until the game ends. Teammates still see each other's.";
+
+/** BLIND_NOTE in a given language. */
+export function blindNoteIn(lang: Lang): string {
+  return translate(lang, 'rs.blindNote');
+}
 
 let nextId = 0;
 
@@ -76,50 +87,50 @@ let nextId = 0;
  */
 @Component({
   selector: 'app-room-settings',
-  imports: [IconComponent],
+  imports: [TPipe, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="card card--flat rs" [attr.aria-labelledby]="id + '-h'">
       <div class="card__head">
-        <h2 class="h3" [id]="id + '-h'">Room settings</h2>
-        @if (!canEdit()) {<span class="sm muted rs__lock"><svg icon="lock" class="ic--sm" />Set by the host</span>}
+        <h2 class="h3" [id]="id + '-h'">{{ 'rs.title' | t }}</h2>
+        @if (!canEdit()) {<span class="sm muted rs__lock"><svg icon="lock" class="ic--sm" />{{ 'rs.byHost' | t }}</span>}
       </div>
       @if (canEdit()) {
         @if (showBoard()) {
         <div class="rs__field">
-          <span class="rs__label" [id]="id + '-board'">Board</span>
+          <span class="rs__label" [id]="id + '-board'">{{ 'rs.board' | t }}</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-board'" [attr.aria-describedby]="id + '-board-note'">
             @for (b of boardSizes; track b) {
               <button type="button" class="js-board" [attr.data-board]="b" [attr.aria-pressed]="boardNow() === b"
-                      [attr.aria-label]="b + ' by ' + b" [disabled]="pending()" (click)="pick({ boardSize: b })">{{ boardLabelOf(b) }}</button>
+                      [attr.aria-label]="'rs.byLabel' | t: { n: b }" [disabled]="pending()" (click)="pick({ boardSize: b })">{{ boardLabelOf(b) }}</button>
             }
           </div>
-          <p class="sm muted js-board-note" [id]="id + '-board-note'">{{ boardDetailOf(boardNow()) }} Changing it clears every board.</p>
+          <p class="sm muted js-board-note" [id]="id + '-board-note'">{{ boardDetailOf(boardNow()) }} {{ 'rs.clears' | t }}</p>
         </div>
         }
         @if (showSpeed()) {
         <div class="rs__field">
-          <span class="rs__label" [id]="id + '-speed'">Speed</span>
+          <span class="rs__label" [id]="id + '-speed'">{{ 'rs.speed' | t }}</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-speed'" [attr.aria-describedby]="id + '-speed-note'">
             @for (o of speedOptions; track o) {
               <button type="button" class="js-speed" [attr.data-speed]="o" [attr.aria-pressed]="speedNow() === o"
-                      [disabled]="pending()" (click)="pick({ speed: o === 'on' })">{{ o === 'on' ? 'On' : 'Off' }}</button>
+                      [disabled]="pending()" (click)="pick({ speed: o === 'on' })">{{ (o === 'on' ? 'common.on' : 'common.off') | t }}</button>
             }
           </div>
-          <p class="sm muted js-speed-note" [id]="id + '-speed-note'">10 seconds a turn, bots play fast.</p>
+          <p class="sm muted js-speed-note" [id]="id + '-speed-note'">{{ 'rs.speedNote' | t }}</p>
         </div>
         }
         <div class="rs__field">
-          <span class="rs__label" [id]="id + '-turn'">Turn time</span>
+          <span class="rs__label" [id]="id + '-turn'">{{ 'rs.turnTime' | t }}</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-turn'" [attr.aria-describedby]="speedOn() ? id + '-speed-lock' : null">
             @for (t of turnOptions; track t) {
               <button type="button" class="js-turn" [attr.aria-pressed]="!speedOn() && current().turnSeconds === t"
-                      [attr.aria-label]="t + ' seconds'" [disabled]="pending() || speedOn()" (click)="pick({ turnSeconds: t })">{{ t }} s</button>
+                      [attr.aria-label]="'rs.seconds' | t: { n: t }" [disabled]="pending() || speedOn()" (click)="pick({ turnSeconds: t })">{{ 'rs.sShort' | t: { n: t } }}</button>
             }
           </div>
         </div>
         <div class="rs__field">
-          <span class="rs__label" [id]="id + '-bots'">Bot speed</span>
+          <span class="rs__label" [id]="id + '-bots'">{{ 'rs.botSpeed' | t }}</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-bots'" [attr.aria-describedby]="speedOn() ? id + '-speed-lock' : null">
             @for (b of botSpeeds; track b) {
               <button type="button" class="js-bots" [attr.aria-pressed]="botNow() === b"
@@ -127,12 +138,12 @@ let nextId = 0;
             }
           </div>
           @if (speedOn()) {
-            <p class="sm muted js-speed-locked" [id]="id + '-speed-lock'">Locked by Speed: 10 s turns, fast bots. Your {{ current().turnSeconds }} s and {{ label(current().botSpeed).toLowerCase() }} bots come back when Speed is off.</p>
+            <p class="sm muted js-speed-locked" [id]="id + '-speed-lock'">{{ 'rs.speedLocked' | t: { turns: current().turnSeconds, bots: label(current().botSpeed).toLowerCase() } }}</p>
           }
         </div>
         @if (showHints()) {
         <div class="rs__field">
-          <span class="rs__label" [id]="id + '-hints'">Hints</span>
+          <span class="rs__label" [id]="id + '-hints'">{{ 'rs.hints' | t }}</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-hints'">
             @for (h of hintsOptions; track h) {
               <button type="button" class="js-hints" [attr.data-hints]="h" [attr.aria-pressed]="hintsNow() === h"
@@ -142,55 +153,55 @@ let nextId = 0;
         </div>
         }
         <div class="rs__field">
-          <span class="rs__label" [id]="id + '-series'">Series</span>
+          <span class="rs__label" [id]="id + '-series'">{{ 'rs.series' | t }}</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-series'" [attr.aria-describedby]="seriesLocked() ? id + '-series-lock' : null">
             @for (o of seriesOptions; track o) {
               <button type="button" class="js-series" [attr.data-series]="o" [attr.aria-pressed]="seriesNow() === o"
                       [attr.aria-label]="seriesLabelOf(o)" [disabled]="pending() || seriesLocked()" (click)="pick({ series: o })">{{ seriesShort(o) }}</button>
             }
           </div>
-          @if (seriesLocked()) {<p class="sm muted js-series-locked" [id]="id + '-series-lock'">Locked until this series is won.</p>}
+          @if (seriesLocked()) {<p class="sm muted js-series-locked" [id]="id + '-series-lock'">{{ 'rs.seriesLocked' | t }}</p>}
         </div>
         @if (showTeams()) {
         <div class="rs__field">
-          <span class="rs__label" [id]="id + '-teams'">Teams</span>
+          <span class="rs__label" [id]="id + '-teams'">{{ 'rs.teams' | t }}</span>
           <div class="rs__teams">
             <div class="seg" role="group" [attr.aria-labelledby]="id + '-teams'">
               @for (o of teamsOptions; track o) {
                 <button type="button" class="js-teams" [attr.data-teams]="o" [attr.aria-pressed]="teamsNow() === o"
-                        [disabled]="pending()" (click)="pick({ teams: o })">{{ o === 'on' ? 'On' : 'Off' }}</button>
+                        [disabled]="pending()" (click)="pick({ teams: o })">{{ (o === 'on' ? 'common.on' : 'common.off') | t }}</button>
               }
             </div>
             @if (teams()) {
-              <button type="button" class="btn btn--sm js-shuffle-teams" [disabled]="pending()" (click)="shuffleTeams()"><svg icon="shuffle" />Shuffle teams</button>
+              <button type="button" class="btn btn--sm js-shuffle-teams" [disabled]="pending()" (click)="shuffleTeams()"><svg icon="shuffle" />{{ 'rs.shuffle' | t }}</button>
             }
           </div>
-          @if (teams()) {<p class="sm muted">Red v Blue: the first teammate to finish wins for the team, and partners see each other's boards.</p>}
+          @if (teams()) {<p class="sm muted">{{ 'rs.teamsNote' | t }}</p>}
         </div>
         }
         @if (showBlind()) {
         <div class="rs__field">
-          <span class="rs__label" [id]="id + '-blind'">Blind</span>
+          <span class="rs__label" [id]="id + '-blind'">{{ 'rs.blind' | t }}</span>
           <div class="seg" role="group" [attr.aria-labelledby]="id + '-blind'">
             @for (o of blindOptions; track o) {
               <button type="button" class="js-blind" [attr.data-blind]="o" [attr.aria-pressed]="blindNow() === o"
-                      [disabled]="pending()" (click)="pick({ blind: o === 'on' })">{{ o === 'on' ? 'On' : 'Off' }}</button>
+                      [disabled]="pending()" (click)="pick({ blind: o === 'on' })">{{ (o === 'on' ? 'common.on' : 'common.off') | t }}</button>
             }
           </div>
-          @if (blindNow() === 'on') {<p class="sm muted js-blind-note">{{ blindNote }}</p>}
+          @if (blindNow() === 'on') {<p class="sm muted js-blind-note">{{ blindNote() }}</p>}
         </div>
         }
-        <p class="sm muted">When time runs out, we call a number for that player.</p>
+        <p class="sm muted">{{ 'rs.timeout' | t }}</p>
       } @else {
         <dl class="rs__list">
-          @if (showBoard()) {<div><dt>Board</dt><dd class="js-board-ro" [title]="boardDetailOf(boardNow())">{{ boardLabelOf(boardNow()) }} · {{ boardNow() }} lines to win</dd></div>}
-          @if (showSpeed()) {<div><dt>Speed</dt><dd class="js-speed-ro">{{ speedOn() ? 'On' : 'Off' }}</dd></div>}
-          <div><dt>Turn time</dt><dd class="js-turn-ro">{{ turnNow() }} seconds</dd></div>
-          <div><dt>Bot speed</dt><dd class="js-bots-ro">{{ label(botNow()) }}</dd></div>
-          @if (showHints()) {<div><dt>Hints</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>}
-          <div><dt>Series</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
-          @if (showTeams()) {<div><dt>Teams</dt><dd class="js-teams-ro">{{ teams() ? 'Red v Blue' : 'Off' }}</dd></div>}
-          @if (showBlind()) {<div><dt>Blind</dt><dd class="js-blind-ro" [title]="blindNote">{{ blindNow() === 'on' ? 'On' : 'Off' }}</dd></div>}
+          @if (showBoard()) {<div><dt>{{ 'rs.board' | t }}</dt><dd class="js-board-ro" [title]="boardDetailOf(boardNow())">{{ boardLabelOf(boardNow()) }} · {{ 'rs.linesToWin' | t: { n: boardNow() } }}</dd></div>}
+          @if (showSpeed()) {<div><dt>{{ 'rs.speed' | t }}</dt><dd class="js-speed-ro">{{ (speedOn() ? 'common.on' : 'common.off') | t }}</dd></div>}
+          <div><dt>{{ 'rs.turnTime' | t }}</dt><dd class="js-turn-ro">{{ 'rs.secondsN' | t: { n: turnNow() } }}</dd></div>
+          <div><dt>{{ 'rs.botSpeed' | t }}</dt><dd class="js-bots-ro">{{ label(botNow()) }}</dd></div>
+          @if (showHints()) {<div><dt>{{ 'rs.hints' | t }}</dt><dd class="js-hints-ro">{{ hintsLabelOf(hintsNow()) }}</dd></div>}
+          <div><dt>{{ 'rs.series' | t }}</dt><dd class="js-series-ro">{{ seriesLabelOf(seriesNow()) }}</dd></div>
+          @if (showTeams()) {<div><dt>{{ 'rs.teams' | t }}</dt><dd class="js-teams-ro">{{ teams() ? ('rs.redBlue' | t) : ('common.off' | t) }}</dd></div>}
+          @if (showBlind()) {<div><dt>{{ 'rs.blind' | t }}</dt><dd class="js-blind-ro" [title]="blindNote()">{{ (blindNow() === 'on' ? 'common.on' : 'common.off') | t }}</dd></div>}
         </dl>
       }
     </section>
@@ -214,6 +225,7 @@ let nextId = 0;
 export class RoomSettingsComponent {
   private readonly socket = inject(GameTransport);
   private readonly toasts = inject(ToastService);
+  private readonly i18n = inject(I18nService);
 
   readonly roomCode = input.required<string>();
   /** Missing from older servers: shows the defaults. */
@@ -238,13 +250,17 @@ export class RoomSettingsComponent {
   protected readonly id = `rs-${nextId++}`;
   protected readonly turnOptions = TURN_SECONDS_OPTIONS;
   protected readonly botSpeeds = BOT_SPEEDS;
-  protected readonly label = botSpeedLabel;
+  protected label(b: BotSpeed): string {
+    return botSpeedLabel(b, this.i18n.lang());
+  }
   protected readonly current = computed(() => this.settings() ?? DEFAULT_ROOM_SETTINGS);
   protected readonly pending = signal(false);
   protected readonly seriesOptions = SERIES_SETTINGS;
   protected readonly hintsOptions = HINTS_SETTINGS;
   protected readonly hintsNow = computed<HintsSetting>(() => this.current().hints ?? 'off');
-  protected readonly hintsLabelOf = hintsLabel;
+  protected hintsLabelOf(h: HintsSetting | undefined): string {
+    return hintsLabel(h, this.i18n.lang());
+  }
   protected readonly speedOptions = ['off', 'on'] as const;
   protected readonly speedOn = computed(() => isSpeed(this.current()));
   protected readonly speedNow = computed(() => (this.speedOn() ? 'on' : 'off'));
@@ -254,19 +270,23 @@ export class RoomSettingsComponent {
   protected readonly boardSizes = BOARD_SIZES;
   protected readonly boardNow = computed<BoardSize>(() => boardSizeOf(this.current()));
   protected readonly boardLabelOf = boardSizeLabel;
-  protected readonly boardDetailOf = boardSizeDetail;
+  protected boardDetailOf(size: BoardSize): string {
+    return boardSizeDetail(size, this.i18n.lang());
+  }
   protected readonly seriesNow = computed(() => seriesSettingOf(this.series()));
   /** Mid-series: the server refuses a change until the series is won. */
   protected readonly seriesLocked = computed(() => !canChangeSeries(this.series()));
-  protected readonly seriesLabelOf = seriesSettingLabel;
+  protected seriesLabelOf(s: SeriesSetting): string {
+    return seriesSettingLabel(s, this.i18n.lang());
+  }
   protected readonly teamsOptions = TEAMS_SETTINGS;
   protected readonly teamsNow = computed<TeamsSetting>(() => (this.teams() ? 'on' : 'off'));
   protected readonly blindOptions = BLIND_OPTIONS;
   protected readonly blindNow = computed<'on' | 'off'>(() => (this.current().blind === true ? 'on' : 'off'));
-  protected readonly blindNote = BLIND_NOTE;
+  protected readonly blindNote = computed(() => blindNoteIn(this.i18n.lang()));
 
   protected seriesShort(setting: SeriesSetting): string {
-    return setting === 'off' ? 'Off' : setting === 'bo3' ? 'Bo3' : 'Bo5';
+    return this.i18n.t(setting === 'off' ? 'common.off' : setting === 'bo3' ? 'ser.bo3Short' : 'ser.bo5Short');
   }
 
   async pick(patch: {
@@ -304,7 +324,7 @@ export class RoomSettingsComponent {
     try {
       // Host only, in setup. The server pushes the new state to everyone.
       const ack = await this.socket.emitWithAck('party:settings', { roomCode: this.roomCode(), ...patch });
-      if (!ack.ok) this.toasts.error(ack.error ?? 'Could not change the room settings.');
+      if (!ack.ok) this.toasts.error(this.i18n.tr(ack.error ?? 'Could not change the room settings.'));
     } finally {
       this.pending.set(false);
     }

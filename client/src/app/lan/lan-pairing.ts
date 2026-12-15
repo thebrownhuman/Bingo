@@ -1,4 +1,6 @@
 import type { ScanRequest } from '../components/qr-scanner/qr-scanner-dialog.component';
+import { Lang } from '../i18n/types';
+import { translate } from '../i18n/translate';
 import { LinkStatus } from './lan-link';
 import { looksLikeSignal, SignalCodeError, SignalKind } from './signal-codec';
 
@@ -13,16 +15,17 @@ export const LINK_STATUS_TEXT: Record<LinkStatus, string> = {
   failed: "Couldn't connect",
 };
 
-export function scanRequest(kind: SignalKind): ScanRequest {
+export function scanRequest(kind: SignalKind, lang: Lang = 'en'): ScanRequest {
+  const t = (key: Parameters<typeof translate>[1]) => translate(lang, key);
   const offer = kind === 'offer';
   return {
-    heading: offer ? "Scan the host's code" : 'Scan the reply',
-    intro: offer ? "Point the camera at the QR code on the host's phone." : "Point the camera at the reply QR code on your friend's phone.",
-    prompt: offer ? "Point your camera at the QR code on the host's screen." : "Point your camera at the reply on your friend's screen.",
+    heading: t(offer ? 'lan.scanHostCode' : 'lan.scanReply'),
+    intro: t(offer ? 'lan.introOffer' : 'lan.introAnswer'),
+    prompt: t(offer ? 'lan.promptOffer' : 'lan.promptAnswer'),
     accept: (v) => looksLikeSignal(v, kind),
-    rejected: offer ? "That's not a host code. Scan the code on the host's phone." : "That's not a reply code. Scan the reply on your friend's phone.",
-    insteadLabel: 'Paste the code instead',
-    instead: 'paste the code instead',
+    rejected: t(offer ? 'lan.rejectOffer' : 'lan.rejectAnswer'),
+    insteadLabel: t('lan.pasteInstead'),
+    instead: t('lan.pasteInsteadLower'),
   };
 }
 

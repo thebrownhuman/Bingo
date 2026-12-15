@@ -12,6 +12,9 @@ import { ButtonComponent } from '../../ui/button.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { IconComponent } from '../../ui/icon.component';
 import { ToastService } from '../../ui/toast.service';
+import { I18nService } from '../../i18n/i18n.service';
+import { LangSwitchComponent } from '../../i18n/lang-switch.component';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 
 function apiErrorMessage(err: unknown, fallback: string): string {
   return (err as { error?: { error?: { message?: string } } })?.error?.error?.message ?? fallback;
@@ -25,13 +28,14 @@ function apiErrorMessage(err: unknown, fallback: string): string {
  */
 @Component({
   selector: 'app-change-password',
-  imports: [FormsModule, PasswordRulesComponent, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent],
+  imports: [TPipe, TrPipe, LangSwitchComponent, FormsModule, PasswordRulesComponent, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
       <span class="spacer"></span>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="Switch light or dark theme"
+      <app-lang-switch />
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.theme' | t"
               [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
         <svg icon="moon" />
       </button>
@@ -40,35 +44,35 @@ function apiErrorMessage(err: unknown, fallback: string): string {
       <section class="auth__hero">
         <div class="logo" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span><span>G</span><span>O</span></div>
         <p class="logo__word">Bingo Party</p>
-        <p class="logo__tag">One more step before you play.</p>
+        <p class="logo__tag">{{ 'cp.tag' | t }}</p>
       </section>
       <form class="card auth__form" aria-labelledby="cp-h" (ngSubmit)="submit()" novalidate>
         @if (errorMessage(); as err) {
-          <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
+          <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err | tr }}</span></p>
         } @else {
-          <p class="notice notice--warn js-why"><svg icon="lock" /><span>Your password was set for you. Choose your own to keep playing.</span></p>
+          <p class="notice notice--warn js-why"><svg icon="lock" /><span>{{ 'cp.why' | t }}</span></p>
         }
-        <h1 class="card__title" id="cp-h">Choose a new password</h1>
-        <p class="sm muted">Signed in as <b>{{ displayName }}</b> ({{ username }})</p>
+        <h1 class="card__title" id="cp-h">{{ 'cp.title' | t }}</h1>
+        <p class="sm muted">{{ 'cp.signedInAs' | t }} <b>{{ displayName }}</b> ({{ username }})</p>
         <!-- Lets password managers file the new password under this account. -->
         <input type="text" name="username" autocomplete="username" [value]="username" readonly hidden />
-        <app-field label="Current password" hint="The one you just signed in with." [revealable]="true" [error]="currentError()">
+        <app-field [label]="'cp.current' | t" [hint]="'cp.currentHint' | t" [revealable]="true" [error]="currentError() | tr">
           <input fieldInput type="password" name="current" autocomplete="current-password"
                  [ngModel]="current()" (ngModelChange)="current.set($event)" [readonly]="busy()" />
         </app-field>
-        <app-field label="New password" [revealable]="true" [count]="next() ? nextBytes() : ''" [error]="nextError()">
+        <app-field [label]="'cp.new' | t" [revealable]="true" [count]="next() ? nextBytes() : ''" [error]="nextError() | tr">
           <input fieldInput type="password" name="next" autocomplete="new-password"
                  [ngModel]="next()" (ngModelChange)="next.set($event)" [readonly]="busy()" />
           <app-password-rules fieldExtra [password]="next()" />
         </app-field>
-        <app-field label="Confirm new password" [revealable]="true" [error]="confirmError()">
+        <app-field [label]="'cp.confirm' | t" [revealable]="true" [error]="confirmError() | tr">
           <input fieldInput type="password" name="confirm" autocomplete="new-password"
                  [ngModel]="confirm()" (ngModelChange)="confirm.set($event)" [readonly]="busy()" />
         </app-field>
         <button type="submit" class="btn btn--primary btn--block js-save" [busy]="busy()">
-          <svg icon="key" />{{ busy() ? 'Saving…' : 'Save and continue' }}
+          <svg icon="key" />{{ (busy() ? 'cp.saving' : 'cp.save') | t }}
         </button>
-        <button type="button" class="btn btn--ghost btn--block js-signout" (click)="signOut()">Sign out</button>
+        <button type="button" class="btn btn--ghost btn--block js-signout" (click)="signOut()">{{ 'cp.signOut' | t }}</button>
       </form>
     </main>
   `,
@@ -79,6 +83,7 @@ export class ChangePasswordComponent {
   private readonly router = inject(Router);
   private readonly toasts = inject(ToastService);
   readonly theme = inject(ThemeService);
+  private readonly i18n = inject(I18nService);
 
   readonly displayName = this.auth.user?.displayName ?? '';
   readonly username = this.auth.user?.username ?? '';
@@ -88,7 +93,7 @@ export class ChangePasswordComponent {
   readonly current = signal('');
   readonly next = signal('');
   readonly confirm = signal('');
-  readonly nextBytes = computed(() => `${passwordBytes(this.next())} / ${PASSWORD_MAX_BYTES} bytes`);
+  readonly nextBytes = computed(() => this.i18n.t('lobby.bytes', { n: passwordBytes(this.next()), max: PASSWORD_MAX_BYTES }));
 
   readonly busy = signal(false);
   /** Shown at the top of the form (role="alert"); the field errors below say the same next to the field. */
@@ -108,7 +113,7 @@ export class ChangePasswordComponent {
     this.busy.set(true);
     try {
       await this.auth.changePassword(this.current(), this.next());
-      this.toasts.success('Password changed', { icon: 'key', detail: 'Use your new password from now on.' });
+      this.toasts.success(this.i18n.t('cp.changed'), { icon: 'key', detail: this.i18n.t('cp.changedSub') });
       await this.router.navigateByUrl(this.redirect ?? '/lobby');
     } catch (err) {
       const message = apiErrorMessage(err, 'Could not change your password. Try again.');

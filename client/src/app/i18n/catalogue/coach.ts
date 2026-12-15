@@ -1,0 +1,27 @@
+import { Message } from '../types';
+
+export const coachMessages = {
+  'coach.nice1': { en: 'Nice game: no wasted calls, and you finished as fast as your board allowed.', hi: 'शाबाश: कोई कॉल बेकार नहीं गई, और आपके कार्ड से जितनी जल्दी हो सकता था, आपने उतनी जल्दी खत्म किया।' },
+  'coach.nice2': { en: 'Nice game: none of your calls missed a line you could have finished.', hi: 'शाबाश: आपकी किसी कॉल से ऐसी लाइन नहीं छूटी जो आप पूरी कर सकते थे।' },
+  'coach.w0': { en: 'no lines', hi: 'कोई लाइन नहीं' },
+  'coach.w1': { en: 'a line', hi: 'एक लाइन' },
+  'coach.w2': { en: 'two lines', hi: 'दो लाइनें' },
+  'coach.w3': { en: 'three lines', hi: 'तीन लाइनें' },
+  'coach.w4': { en: 'four lines', hi: 'चार लाइनें' },
+  'coach.w5': { en: 'five lines', hi: 'पाँच लाइनें' },
+  'coach.w6': { en: 'six lines', hi: 'छह लाइनें' },
+  'coach.missAuto': { en: 'On call {call} your time ran out and {called} was called for you. {better} would have completed {what}.', hi: 'कॉल {call} पर आपका समय खत्म हो गया और आपके लिए {called} बुलाया गया। {better} होता तो {what} पूरी हो जाती।' },
+  'coach.miss': { en: 'On call {call} you called {called}. {better} would have completed {what}.', hi: 'कॉल {call} पर आपने {called} बुलाया। {better} बुलाते तो {what} पूरी हो जाती।' },
+  'coach.oneOf': { en: 'one of {list}', hi: 'इनमें से कोई एक: {list}' },
+  'coach.noneYou': { en: ', none of which you called', hi: ', जिनमें से आपने कोई नहीं बुलाया' },
+  'coach.none': { en: ', none of which was called', hi: ', जिनमें से कोई नहीं बुलाया गया' },
+  'coach.neverYou': { en: ', which you never called', hi: ', जो आपने कभी नहीं बुलाया' },
+  'coach.never': { en: ', which was never called', hi: ', जो कभी नहीं बुलाया गया' },
+  'coach.noLine': { en: 'You finished without a line. Your nearest line needed {numbers}.', hi: 'आप बिना किसी लाइन के खत्म हुए। आपकी सबसे नज़दीकी लाइन को {numbers} चाहिए था।' },
+  'coach.hadLast.one': { en: 'You had {n} line after call {call}. Your last line needed {numbers}{never}.', hi: 'कॉल {call} के बाद आपकी {n} लाइन बनी थी। आपकी आखिरी लाइन को {numbers} चाहिए था{never}।' },
+  'coach.hadLast.other': { en: 'You had {n} lines after call {call}. Your last line needed {numbers}{never}.', hi: 'कॉल {call} के बाद आपकी {n} लाइनें बनी थीं। आपकी आखिरी लाइन को {numbers} चाहिए था{never}।' },
+  'coach.hadNext.one': { en: 'You had {n} line after call {call}. Your next line needed {numbers}{never}.', hi: 'कॉल {call} के बाद आपकी {n} लाइन बनी थी। आपकी अगली लाइन को {numbers} चाहिए था{never}।' },
+  'coach.hadNext.other': { en: 'You had {n} lines after call {call}. Your next line needed {numbers}{never}.', hi: 'कॉल {call} के बाद आपकी {n} लाइनें बनी थीं। आपकी अगली लाइन को {numbers} चाहिए था{never}।' },
+  'coach.fastest': { en: 'Fastest you could have finished: {n} calls, with everyone else\'s calls the same.{yours}', hi: 'सबसे तेज़ आप {n} कॉल में खत्म कर सकते थे, बाकी सबकी कॉल वही रहने पर।{yours}' },
+  'coach.took': { en: 'You took {n}.', hi: 'आपने {n} कॉल लीं।' },
+} satisfies Record<string, Message>;

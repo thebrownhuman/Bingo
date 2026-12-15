@@ -2,7 +2,11 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, Signal, computed, inject } from '@angular/core';
 import { boardSizeOf, linesToWinFor } from '../../core/game-rules';
 import { PublicPartyState, TeamId } from '../../core/models';
-import { teamName, teamOf } from '../../core/teams';
+import { teamOf, teamTag } from '../../core/teams';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
+import { translate } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 
@@ -34,7 +38,7 @@ export interface TeamBoardView {
  * alone, as of the last call: see `yourTeammates`). One board per slide,
  * swiped sideways when there are several, so it fits a phone.
  */
-export function teamBoardViews(state: PublicPartyState | null, meId: string | null): TeamBoardView[] {
+export function teamBoardViews(state: PublicPartyState | null, meId: string | null, lang: Lang = 'en'): TeamBoardView[] {
   if (!state?.yourTeammates?.length) return [];
   const called = new Set(state.calledNumbers);
   const toWin = linesToWinFor(boardSizeOf(state.settings));
@@ -45,7 +49,11 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
     // A teammate's count always reaches you, Blind mode or not.
     const lines = Math.min(p.linesCompleted ?? 0, toWin);
     const marked = b.layout.filter((n): n is number => n !== null && called.has(n)).sort((x, y) => x - y);
-    const label = `${p.displayName}'s board: ${lines} of ${toWin} lines. ${marked.length ? `Marked: ${marked.join(', ')}.` : 'Nothing marked yet.'}`;
+    const label = translate(lang, marked.length ? 'tb.labelMarked' : 'tb.labelNone', {
+      name: p.displayName,
+      lines: translate(lang, 'pl.linesOf', { n: lines, max: toWin }),
+      list: marked.join(', '),
+    });
     return [
       {
         userId: p.userId,
@@ -57,7 +65,7 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
         quit: p.quit,
         size: Math.max(1, Math.round(Math.sqrt(b.layout.length))),
         cells: b.layout.map((n) => ({ n, hit: n !== null && called.has(n) })),
-        label: p.quit ? `${label} Quit this game.` : label,
+        label: p.quit ? `${label} ${translate(lang, 'tb.quitGame')}` : label,
       },
     ];
   });
@@ -65,19 +73,19 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
 
 @Component({
   selector: 'app-team-boards',
-  imports: [DialogShellComponent, AvatarComponent],
+  imports: [TPipe, DialogShellComponent, AvatarComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-dialog-shell closable [heading]="heading()">
       <div dialogExtra class="tb">
         @if (boards().length) {
-          <ul class="tb__track" [class.tb__track--one]="boards().length === 1" aria-label="Teammates' boards">
+          <ul class="tb__track" [class.tb__track--one]="boards().length === 1" [attr.aria-label]="'tb.aria' | t">
             @for (b of boards(); track b.userId) {
               <li class="tb__slide js-team-board" [attr.data-user]="b.userId">
                 <div class="tb__who">
                   <app-avatar size="sm" [name]="b.name" [seat]="b.seat" [avatar]="b.avatar" [away]="b.quit" />
                   <b class="tb__name">{{ b.name }}</b>
-                  <span class="tb__lines js-team-lines">{{ b.quit ? 'Quit · ' : '' }}{{ b.lines }} of {{ b.toWin }} lines</span>
+                  <span class="tb__lines js-team-lines">{{ (b.quit ? 'tb.quitLines' : 'pl.linesOf') | t: { n: b.lines, max: b.toWin } }}</span>
                 </div>
                 <div class="tb__board" role="img" [attr.aria-label]="b.label" [style.--n]="b.size">
                   @for (c of b.cells; track $index) {<i [class.h]="c.hit">{{ c.n }}</i>}
@@ -85,12 +93,12 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
               </li>
             }
           </ul>
-          @if (boards().length > 1) {<p class="sm muted tb__swipe">Swipe for the next board.</p>}
+          @if (boards().length > 1) {<p class="sm muted tb__swipe">{{ 'tb.swipe' | t }}</p>}
         } @else {
-          <p class="sm muted js-team-none">Your teammates' boards show here once the game is under way.</p>
+          <p class="sm muted js-team-none">{{ 'tb.none' | t }}</p>
         }
       </div>
-      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">Done</button>
+      <button dialogAction type="button" class="btn btn--block" (click)="ref.close()">{{ 'tb.done' | t }}</button>
     </app-dialog-shell>
   `,
   styles: `
@@ -111,12 +119,12 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
 export class TeamBoardsComponent {
   protected readonly data = inject<TeamBoardsData>(DIALOG_DATA);
   protected readonly ref = inject(DialogRef);
+  private readonly i18n = inject(I18nService);
 
-
-  readonly boards = computed(() => teamBoardViews(this.data.state(), this.data.meId));
+  readonly boards = computed(() => teamBoardViews(this.data.state(), this.data.meId, this.i18n.lang()));
   readonly heading = computed(() => {
     const s = this.data.state();
     const team: TeamId | null = s ? teamOf(s.players, this.data.meId) : null;
-    return team ? `${teamName(team)} team boards` : 'Team boards';
+    return team ? this.i18n.t('tb.teamBoards', { team: teamTag(team, this.i18n.lang()) }) : this.i18n.t('tb.boards');
   });
 }

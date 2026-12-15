@@ -1,6 +1,7 @@
 import { DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 import { IconComponent, IconName } from './icon.component';
+import { TPipe } from '../i18n/t.pipe';
 
 let nextShellId = 0;
 
@@ -19,10 +20,10 @@ let nextShellId = 0;
 @Component({
   selector: 'app-dialog-shell',
   standalone: true,
-  imports: [IconComponent],
+  imports: [TPipe, IconComponent],
   template: `
     @if (closable()) {
-      <button type="button" class="icon-btn icon-btn--plain dialog__x" aria-label="Close" (click)="close()">
+      <button type="button" class="icon-btn icon-btn--plain dialog__x" [attr.aria-label]="'common.close' | t" (click)="close()">
         <svg icon="x"></svg>
       </button>
     }

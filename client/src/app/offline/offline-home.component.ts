@@ -5,7 +5,11 @@ import { pickBotLevel } from '../components/bot-level/bot-level-dialog.component
 import { AuthService } from '../core/auth.service';
 import { BROWSER_WINDOW } from '../core/browser-window';
 import { FlashService } from '../core/flash.service';
-import { GUEST_NAME_HINT, GUEST_NAME_MAX, guestNameError, tidyGuestName } from '../core/guest-name';
+import { GUEST_NAME_MAX, guestNameError, guestNameHint, tidyGuestName } from '../core/guest-name';
+import { I18nService } from '../i18n/i18n.service';
+import { LangSwitchComponent } from '../i18n/lang-switch.component';
+import { TPipe, TnPipe, TrPipe } from '../i18n/t.pipe';
+import { joinNamesIn, localeOf } from '../i18n/translate';
 import { ThemeService } from '../core/theme.service';
 import { AppDialog } from '../ui/app-dialog.service';
 import { FieldComponent, FieldInputDirective } from '../ui/field.component';
@@ -20,17 +24,18 @@ import { loadHistory, loadOfflinePlayer, OfflineGameRecord, saveOfflineName } fr
  */
 @Component({
   selector: 'app-offline-home',
-  imports: [FormsModule, FieldComponent, FieldInputDirective, IconComponent],
+  imports: [TPipe, TnPipe, TrPipe, LangSwitchComponent, FormsModule, FieldComponent, FieldInputDirective, IconComponent],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
-      <button type="button" class="icon-btn icon-btn--plain js-offline-back" [attr.aria-label]="signedIn ? 'Back to lobby' : 'Back to sign in'"
+      <button type="button" class="icon-btn icon-btn--plain js-offline-back" [attr.aria-label]="(signedIn ? 'go.backLobby' : 'login.backToSignIn') | t"
               (click)="back()">
         <svg icon="back" />
       </button>
       <span class="spacer"></span>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="Switch light or dark theme"
+      <app-lang-switch />
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.theme' | t"
               [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
         <svg icon="moon" />
       </button>
@@ -38,54 +43,54 @@ import { loadHistory, loadOfflinePlayer, OfflineGameRecord, saveOfflineName } fr
     <main class="main auth js-offline-home">
       <section class="auth__hero">
         <div class="logo" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span><span>G</span><span>O</span></div>
-        <h1 class="logo__word">Play offline</h1>
-        <p class="logo__tag">Bots on this device, or friends on one Wi-Fi. No internet needed.</p>
+        <h1 class="logo__word">{{ 'off.title' | t }}</h1>
+        <p class="logo__tag">{{ 'off.tag' | t }}</p>
       </section>
 
       @if (!online()) {
-        <p class="notice js-offline-hint" role="status"><svg icon="wifi-off" /><span>You're offline. Games with bots and with phones nearby still work.</span></p>
+        <p class="notice js-offline-hint" role="status"><svg icon="wifi-off" /><span>{{ 'off.offlineHint' | t }}</span></p>
       }
       @if (errorMessage(); as err) {
-        <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
+        <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err | tr }}</span></p>
       }
 
       @if (resumable(); as code) {
         <section class="card js-resume" aria-labelledby="resume-h">
-          <h2 class="card__title" id="resume-h">Game in progress</h2>
-          <p class="muted">Room {{ code }} is where you left it.</p>
-          <button type="button" class="btn btn--primary btn--block js-resume-game" (click)="resume(code)">Resume game</button>
+          <h2 class="card__title" id="resume-h">{{ 'off.inProgress' | t }}</h2>
+          <p class="muted">{{ 'off.leftIt' | t: { code } }}</p>
+          <button type="button" class="btn btn--primary btn--block js-resume-game" (click)="resume(code)">{{ 'off.resume' | t }}</button>
         </section>
       }
 
       <form class="card auth__form" aria-labelledby="offline-h" (ngSubmit)="start()" novalidate>
-        <h2 class="card__title" id="offline-h">Play with bots</h2>
-        <app-field label="Your name" [hint]="hint" [error]="nameError()">
+        <h2 class="card__title" id="offline-h">{{ 'login.bots' | t }}</h2>
+        <app-field [label]="'gj.name' | t" [hint]="hint" [error]="nameError()">
           <input fieldInput name="displayName" [(ngModel)]="name" autocomplete="nickname" autocapitalize="words"
                  spellcheck="false" [attr.maxlength]="maxLength" />
         </app-field>
         <button type="submit" class="btn btn--primary btn--block js-offline-start">
-          <svg icon="bolt" />{{ resumable() ? 'Start a new game' : 'Start game' }}
+          <svg icon="bolt" />{{ (resumable() ? 'off.startNew' : 'room.startGame') | t }}
         </button>
-        <p class="auth__foot">Offline games stay on this device. They don't count toward your stats or the leaderboard.</p>
+        <p class="auth__foot">{{ 'off.stays' | t }}</p>
       </form>
 
       <section class="card js-lan-entry" aria-labelledby="lan-h">
-        <h2 class="card__title" id="lan-h">Play with friends nearby</h2>
-        <p class="muted">Up to 8 phones on one Wi-Fi or one phone's hotspot. Nothing goes over the internet.</p>
-        <button type="button" class="btn btn--block js-lan-host" (click)="go('/offline/host')"><svg icon="devices" />Host on this phone</button>
-        <button type="button" class="btn btn--block js-lan-join" (click)="go('/offline/join')"><svg icon="qr" />Join a phone</button>
+        <h2 class="card__title" id="lan-h">{{ 'off.nearby' | t }}</h2>
+        <p class="muted">{{ 'off.nearbyHelp' | t }}</p>
+        <button type="button" class="btn btn--block js-lan-host" (click)="go('/offline/host')"><svg icon="devices" />{{ 'off.host' | t }}</button>
+        <button type="button" class="btn btn--block js-lan-join" (click)="go('/offline/join')"><svg icon="qr" />{{ 'off.join' | t }}</button>
       </section>
 
       <section class="card js-offline-history" aria-labelledby="history-h">
-        <h2 class="card__title" id="history-h">Offline games</h2>
+        <h2 class="card__title" id="history-h">{{ 'off.games' | t }}</h2>
         @if (history().length === 0) {
-          <p class="muted js-history-empty">Games you finish here show up in this list.</p>
+          <p class="muted js-history-empty">{{ 'off.empty' | t }}</p>
         } @else {
           <ul class="history">
             @for (game of history(); track game.roomCode + game.finishedAt) {
               <li class="history__row js-history-row">
                 <span class="history__when">{{ when(game) }}</span>
-                <span class="history__what"><b>{{ outcome(game) }}</b> · {{ opponents(game) }} · {{ game.calls }} calls</span>
+                <span class="history__what"><b>{{ outcome(game) }}</b> · {{ opponents(game) }} · {{ 'off.calls' | tn: game.calls }}</span>
               </li>
             }
           </ul>
@@ -111,7 +116,8 @@ export class OfflineHomeComponent implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
   readonly theme = inject(ThemeService);
-  readonly hint = GUEST_NAME_HINT;
+  private readonly i18n = inject(I18nService);
+  readonly hint = computed(() => guestNameHint(this.i18n.lang()));
   readonly maxLength = GUEST_NAME_MAX;
   /** Signed in with an account (not a guest pass): Back goes to the lobby. */
   readonly signedIn = !!this.auth.user && !this.auth.isGuest;
@@ -154,40 +160,40 @@ export class OfflineHomeComponent implements OnInit {
   async start(): Promise<void> {
     const name = tidyGuestName(this.name);
     // An account's own name is always fine; a typed one follows the guest name rules.
-    const problem = name === this.accountName ? null : guestNameError(name);
+    const problem = name === this.accountName ? null : guestNameError(name, this.i18n.lang());
     this.nameError.set(problem);
     this.errorMessage.set(null);
     if (problem) return;
     const level = await pickBotLevel(this.dialogs, {
-      heading: 'Play with bots',
-      body: 'A game against a bot on this device. It works with no connection and is kept here only. Add more bots in the room.',
-      confirmLabel: 'Start game',
+      heading: this.i18n.t('login.bots'),
+      body: this.i18n.t('off.botBody'),
+      confirmLabel: this.i18n.t('room.startGame'),
     });
     if (!level) return;
     saveOfflineName(this.store, name);
     const ack = this.transport.newGame(name, level);
     const code = ack['roomCode'];
     if (!ack.ok || typeof code !== 'string') {
-      this.errorMessage.set(ack.error ?? "Couldn't start the game.");
+      this.errorMessage.set(this.i18n.tr(ack.error ?? "Couldn't start the game."));
       return;
     }
     await this.router.navigate(['/offline/room', code]);
   }
 
   when(game: OfflineGameRecord): string {
-    return new Date(game.finishedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    return new Date(game.finishedAt).toLocaleString(localeOf(this.i18n.lang()), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   }
 
   outcome(game: OfflineGameRecord): string {
     const won = game.winnerUserIds.includes(game.you);
-    if (game.winnerUserIds.length === 0) return 'No winner';
-    if (won) return game.winnerUserIds.length > 1 ? 'You tied' : 'You won';
+    if (game.winnerUserIds.length === 0) return this.i18n.t('off.noWinner');
+    if (won) return this.i18n.t(game.winnerUserIds.length > 1 ? 'off.tied' : 'off.won');
     const names = game.players.filter((p) => game.winnerUserIds.includes(p.userId)).map((p) => p.displayName);
-    return `${names.join(' and ') || 'A bot'} won`;
+    return this.i18n.t('off.xWon', { names: names.length ? joinNamesIn(this.i18n.lang(), names) : this.i18n.t('off.aBot') });
   }
 
   opponents(game: OfflineGameRecord): string {
     const others = game.players.filter((p) => p.userId !== game.you);
-    return `vs ${others.map((p) => p.displayName).join(', ') || 'nobody'}`;
+    return this.i18n.t('off.vs', { names: others.map((p) => p.displayName).join(', ') || this.i18n.t('off.nobody') });
   }
 }

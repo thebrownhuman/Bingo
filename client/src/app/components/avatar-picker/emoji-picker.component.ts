@@ -1,14 +1,17 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { AVATAR_COLORS, AVATAR_COLOR_KEYS, AVATAR_EMOJIS } from '../../core/avatars';
+import { I18nService } from '../../i18n/i18n.service';
+import { MessageKey } from '../../i18n/messages';
+import { TPipe } from '../../i18n/t.pipe';
 
 export interface EmojiChoice {
   emoji: string;
   color: string;
 }
 
-const COLOR_NAMES: Record<string, string> = {
-  coral: 'Coral', tangerine: 'Tangerine', sunflower: 'Sunflower', lime: 'Lime', mint: 'Mint', teal: 'Teal',
-  sky: 'Sky', indigo: 'Indigo', grape: 'Grape', rose: 'Rose', slate: 'Slate', sand: 'Sand',
+const COLOR_NAMES: Record<string, MessageKey> = {
+  coral: 'ep.coral', tangerine: 'ep.tangerine', sunflower: 'ep.sunflower', lime: 'ep.lime', mint: 'ep.mint', teal: 'ep.teal',
+  sky: 'ep.sky', indigo: 'ep.indigo', grape: 'ep.grape', rose: 'ep.rose', slate: 'ep.slate', sand: 'ep.sand',
 };
 
 /**
@@ -18,22 +21,23 @@ const COLOR_NAMES: Record<string, string> = {
  */
 @Component({
   selector: 'app-emoji-picker',
+  imports: [TPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <fieldset class="ep__set">
-      <legend class="ep__legend">Emoji</legend>
+      <legend class="ep__legend">{{ 'ep.emoji' | t }}</legend>
       <div class="ep__grid">
         @for (e of emojis; track e; let i = $index) {
           <label class="ep__emoji" [class.is-on]="e === value()?.emoji" [style.--sw]="swatch()">
             <input type="radio" class="vh js-emoji" [name]="name() + '-emoji'" [value]="e" [checked]="e === value()?.emoji"
-                   [attr.aria-label]="'Emoji ' + (i + 1)" (change)="pick({ emoji: e, color: colorOrFirst() })" />
+                   [attr.aria-label]="'ep.emojiN' | t: { n: i + 1 }" (change)="pick({ emoji: e, color: colorOrFirst() })" />
             <span aria-hidden="true">{{ e }}</span>
           </label>
         }
       </div>
     </fieldset>
     <fieldset class="ep__set">
-      <legend class="ep__legend">Background</legend>
+      <legend class="ep__legend">{{ 'ep.background' | t }}</legend>
       <div class="ep__colors">
         @for (c of colors; track c) {
           <label class="ep__color" [class.is-on]="c === value()?.color" [style.--sw]="swatchOf(c)">
@@ -65,6 +69,7 @@ const COLOR_NAMES: Record<string, string> = {
 })
 export class EmojiPickerComponent {
   /** Distinguishes the radio groups when two pickers share a page. */
+  private readonly i18n = inject(I18nService);
   readonly name = input('avatar');
   readonly value = input<EmojiChoice | null>(null);
   readonly changed = output<EmojiChoice>();
@@ -78,7 +83,8 @@ export class EmojiPickerComponent {
   }
 
   protected colorName(color: string): string {
-    return COLOR_NAMES[color] ?? color;
+    const key = COLOR_NAMES[color];
+    return key ? this.i18n.t(key) : color;
   }
 
   protected colorOrFirst(): string {

@@ -4,6 +4,9 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from './auth.service';
 import { serverUrl } from './server.config';
 import { BotSpeed, HintsSetting, SeriesSetting, TurnSeconds } from './models';
+import { Lang } from '../i18n/types';
+import { MessageKey } from '../i18n/messages';
+import { localeOf, translate } from '../i18n/translate';
 
 /**
  * Game nights: schedule a game for later, invite people you know, answer
@@ -172,7 +175,7 @@ export function fromLocalInput(value: string): number | null {
 }
 
 /** "Fri 18 Dec, 21:00" in the viewer's time zone. */
-export function whenLabel(ms: number, locale?: string): string {
+export function whenLabel(ms: number, lang: Lang = 'en', locale: string | undefined = localeOf(lang)): string {
   return new Date(ms).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
@@ -180,40 +183,49 @@ export function whenLabel(ms: number, locale?: string): string {
  * How long until the start, once it is close: "in 2d 3h", "in 3h 05m",
  * "in 12m 09s", "now". Blank for a start more than 3 days away (the date says it).
  */
-export function nightCountdown(msLeft: number): string {
-  if (msLeft <= 0) return 'now';
+export function nightCountdown(msLeft: number, lang: Lang = 'en'): string {
+  if (msLeft <= 0) return translate(lang, 'gn.now');
   const total = Math.floor(msLeft / 1000);
   const d = Math.floor(total / 86400);
   const h = Math.floor((total % 86400) / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
   if (d > 3) return '';
-  if (d > 0) return `in ${d}d ${h}h`;
-  if (h > 0) return `in ${h}h ${pad(m)}m`;
-  if (m > 0) return `in ${m}m ${pad(s)}s`;
-  return `in ${s}s`;
+  if (d > 0) return translate(lang, 'gn.inDh', { d, h });
+  if (h > 0) return translate(lang, 'gn.inHm', { h, m: pad(m) });
+  if (m > 0) return translate(lang, 'gn.inMs', { m, s: pad(s) });
+  return translate(lang, 'gn.inS', { s });
 }
 
+export const RSVP_KEYS: Readonly<Record<GameNightRsvp, MessageKey>> = { pending: 'gn.rsvpPending', yes: 'gn.yes', maybe: 'gn.maybe', no: 'gn.no' };
+
+/** What an answer is called, in the given language. */
+export function rsvpLabel(r: GameNightRsvp, lang: Lang = 'en'): string {
+  return translate(lang, RSVP_KEYS[r]);
+}
+
+/** English labels, for code that has no language at hand. */
 export const RSVP_LABELS: Readonly<Record<GameNightRsvp, string>> = { pending: 'No answer yet', yes: 'Yes', maybe: 'Maybe', no: 'No' };
 
 /** One line of the room settings: "5×5 · Blind · Teams · 30 s turns". */
-export function nightSettingsLine(s: GameNightSettings): string {
+export function nightSettingsLine(s: GameNightSettings, lang: Lang = 'en'): string {
+  const t = (key: MessageKey, params?: Record<string, string | number>) => translate(lang, key, params);
   const parts: string[] = [`${s.boardSize}×${s.boardSize}`];
-  if (s.speed) parts.push('Speed');
-  if (s.blind) parts.push('Blind');
-  if (s.teams) parts.push('Teams');
-  if (s.series !== 'off') parts.push(s.series === 'bo3' ? 'Best of 3' : 'Best of 5');
-  if (!s.speed) parts.push(`${s.turnSeconds} s turns`);
-  if (s.hints !== 'off') parts.push(s.hints === 'three' ? '3 hints' : 'Hints');
+  if (s.speed) parts.push(t('gn.speed'));
+  if (s.blind) parts.push(t('gn.blind'));
+  if (s.teams) parts.push(t('gn.teams'));
+  if (s.series !== 'off') parts.push(t(s.series === 'bo3' ? 'gn.bo3' : 'gn.bo5'));
+  if (!s.speed) parts.push(t('gn.turns', { n: s.turnSeconds }));
+  if (s.hints !== 'off') parts.push(t(s.hints === 'three' ? 'gn.threeHints' : 'gn.hints'));
   return parts.join(' · ');
 }
 
 /** The people on the invite list who have answered each way, as "2 yes · 1 maybe · 1 no · 3 waiting". */
-export function countsLine(counts: Record<GameNightRsvp, number>): string {
+export function countsLine(counts: Record<GameNightRsvp, number>, lang: Lang = 'en'): string {
   const parts: string[] = [];
-  if (counts.yes) parts.push(`${counts.yes} yes`);
-  if (counts.maybe) parts.push(`${counts.maybe} maybe`);
-  if (counts.no) parts.push(`${counts.no} no`);
-  if (counts.pending) parts.push(`${counts.pending} waiting`);
-  return parts.join(' · ') || 'No one invited';
+  if (counts.yes) parts.push(translate(lang, 'gn.cYes', { n: counts.yes }));
+  if (counts.maybe) parts.push(translate(lang, 'gn.cMaybe', { n: counts.maybe }));
+  if (counts.no) parts.push(translate(lang, 'gn.cNo', { n: counts.no }));
+  if (counts.pending) parts.push(translate(lang, 'gn.cWaiting', { n: counts.pending }));
+  return parts.join(' · ') || translate(lang, 'gn.noOne');
 }

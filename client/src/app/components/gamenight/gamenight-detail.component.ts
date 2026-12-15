@@ -4,7 +4,7 @@ import {
   GameNight,
   GameNightAnswer,
   GameNightService,
-  RSVP_LABELS,
+  rsvpLabel,
   countsLine,
   nightErrorMessage,
   nightSettingsLine,
@@ -13,6 +13,9 @@ import {
 import { AppDialog } from '../../ui/app-dialog.service';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { MessageKey } from '../../i18n/messages';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 
 export interface GameNightDetailData {
   night: GameNight;
@@ -21,10 +24,10 @@ export interface GameNightDetailData {
 /** What the detail asks the lobby to do next; `refresh` means something changed in here. */
 export type GameNightDetailResult = 'refresh' | 'edit' | 'open' | 'join';
 
-const ANSWERS: { value: GameNightAnswer; label: string }[] = [
-  { value: 'yes', label: 'Yes' },
-  { value: 'maybe', label: 'Maybe' },
-  { value: 'no', label: 'No' },
+const ANSWERS: { value: GameNightAnswer; key: MessageKey }[] = [
+  { value: 'yes', key: 'gn.yes' },
+  { value: 'maybe', key: 'gn.maybe' },
+  { value: 'no', key: 'gn.no' },
 ];
 
 /**
@@ -33,7 +36,7 @@ const ANSWERS: { value: GameNightAnswer; label: string }[] = [
  */
 @Component({
   selector: 'app-gamenight-detail',
-  imports: [DialogShellComponent, IconComponent],
+  imports: [TPipe, TrPipe, DialogShellComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     .gnd{display:flex;flex-direction:column;gap:12px}
@@ -46,63 +49,63 @@ const ANSWERS: { value: GameNightAnswer; label: string }[] = [
     .gnd__rsvp{display:grid;gap:6px}
   `,
   template: `
-    <app-dialog-shell closable icon="bell" [heading]="night().title || 'Game night'">
+    <app-dialog-shell closable icon="bell" [heading]="night().title || ('gn.nightWord' | t)">
       {{ whenText() }}
       <div dialogExtra class="gnd js-gn-detail">
         <p class="gnd__facts">
-          <span>Host: <b>{{ night().hostName }}</b></span>
+          <span>{{ 'gn.host' | t }} <b>{{ night().hostName }}</b></span>
           <span class="js-gn-settings">{{ settingsText() }}</span>
           <span class="js-gn-counts">{{ countsText() }}</span>
         </p>
 
         @if (night().status === 'cancelled') {
-          <p class="chip js-gn-state">Cancelled</p>
+          <p class="chip js-gn-state">{{ 'gn.cancelled' | t }}</p>
         } @else if (night().status === 'missed') {
-          <p class="chip js-gn-state">Didn't start</p>
+          <p class="chip js-gn-state">{{ 'gn.missed' | t }}</p>
         } @else if (night().status === 'open') {
-          <p class="chip chip--ready js-gn-state">Room is open</p>
+          <p class="chip chip--ready js-gn-state">{{ 'gn.roomOpen' | t }}</p>
         }
 
         @if (night().canAnswer && !night().isHost) {
-          <div class="gnd__rsvp" role="group" aria-label="Your answer">
-            <span class="field__label">Are you in?</span>
+          <div class="gnd__rsvp" role="group" [attr.aria-label]="'gn.yourAnswer' | t">
+            <span class="field__label">{{ 'gn.areYouIn' | t }}</span>
             <div class="seg">
               @for (a of answers; track a.value) {
-                <button type="button" class="js-gn-rsvp" [attr.data-answer]="a.value" [attr.aria-pressed]="night().you === a.value" [disabled]="busy()" (click)="answer(a.value)">{{ a.label }}</button>
+                <button type="button" class="js-gn-rsvp" [attr.data-answer]="a.value" [attr.aria-pressed]="night().you === a.value" [disabled]="busy()" (click)="answer(a.value)">{{ a.key | t }}</button>
               }
             </div>
           </div>
         }
 
-        <ul class="gnd__list js-gn-invitees" aria-label="Who is invited">
+        <ul class="gnd__list js-gn-invitees" [attr.aria-label]="'gn.whoInvited' | t">
           @for (p of night().invitees; track p.userId) {
             <li><span>{{ p.name }}</span><span class="muted js-gn-answer" [attr.data-answer]="p.rsvp">{{ rsvpLabel(p.rsvp) }}</span></li>
           }
         </ul>
 
         @if (error()) {
-          <p class="field__error js-gn-error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() }}</p>
+          <p class="field__error js-gn-error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() | tr }}</p>
         }
 
         <div class="gnd__acts">
           @if (night().canOpen) {
-            <button type="button" class="btn btn--primary btn--block js-gn-open" [disabled]="busy()" (click)="ref.close('open')"><svg icon="door" />Open the room</button>
+            <button type="button" class="btn btn--primary btn--block js-gn-open" [disabled]="busy()" (click)="ref.close('open')"><svg icon="door" />{{ 'gn.openRoom' | t }}</button>
           }
           @if (night().status === 'open' && night().roomCode) {
-            <button type="button" class="btn btn--primary btn--block js-gn-join" (click)="ref.close('join')"><svg icon="arrow" />Join room {{ night().roomCode }}</button>
+            <button type="button" class="btn btn--primary btn--block js-gn-join" (click)="ref.close('join')"><svg icon="arrow" />{{ 'gn.joinRoom' | t: { code: night().roomCode } }}</button>
           }
           @if (night().status !== 'cancelled' && night().status !== 'missed') {
-            <button type="button" class="btn btn--block js-gn-ics" [disabled]="busy()" (click)="addToCalendar()"><svg icon="list" />Add to calendar</button>
+            <button type="button" class="btn btn--block js-gn-ics" [disabled]="busy()" (click)="addToCalendar()"><svg icon="list" />{{ 'gn.addCal' | t }}</button>
           }
           @if (night().isHost && night().status === 'scheduled' && !night().canOpen) {
-            <button type="button" class="btn btn--block js-gn-edit" [disabled]="busy()" (click)="ref.close('edit')">Edit time or settings</button>
+            <button type="button" class="btn btn--block js-gn-edit" [disabled]="busy()" (click)="ref.close('edit')">{{ 'gn.edit' | t }}</button>
           }
           @if (night().isHost && night().status === 'scheduled') {
-            <button type="button" class="btn btn--block js-gn-cancel-night" [disabled]="busy()" (click)="cancelNight()">Cancel this game night</button>
+            <button type="button" class="btn btn--block js-gn-cancel-night" [disabled]="busy()" (click)="cancelNight()">{{ 'gn.cancelThis' | t }}</button>
           }
         </div>
       </div>
-      <button dialogAction type="button" class="btn js-cancel" (click)="close()">Close</button>
+      <button dialogAction type="button" class="btn js-cancel" (click)="close()">{{ 'common.close' | t }}</button>
     </app-dialog-shell>
   `,
 })
@@ -111,6 +114,7 @@ export class GameNightDetailComponent {
   private readonly service = inject(GameNightService);
   private readonly dialogs = inject(AppDialog);
   private readonly doc = inject(DOCUMENT);
+  private readonly i18n = inject(I18nService);
 
   protected readonly night = signal<GameNight>(inject<GameNightDetailData>(DIALOG_DATA).night);
   protected readonly busy = signal(false);
@@ -118,12 +122,12 @@ export class GameNightDetailComponent {
   protected readonly answers = ANSWERS;
   private changed = false;
 
-  protected readonly whenText = computed(() => whenLabel(this.night().startsAt));
-  protected readonly settingsText = computed(() => nightSettingsLine(this.night().settings));
-  protected readonly countsText = computed(() => countsLine(this.night().counts));
+  protected readonly whenText = computed(() => whenLabel(this.night().startsAt, this.i18n.lang()));
+  protected readonly settingsText = computed(() => nightSettingsLine(this.night().settings, this.i18n.lang()));
+  protected readonly countsText = computed(() => countsLine(this.night().counts, this.i18n.lang()));
 
   protected rsvpLabel(r: GameNight['invitees'][number]['rsvp']): string {
-    return RSVP_LABELS[r];
+    return rsvpLabel(r, this.i18n.lang());
   }
 
   protected close(): void {
@@ -146,10 +150,10 @@ export class GameNightDetailComponent {
 
   protected async cancelNight(): Promise<void> {
     const ok = await this.dialogs.confirm({
-      title: 'Cancel this game night?',
-      body: 'Everyone invited is told it is called off.',
-      confirmLabel: 'Cancel game night',
-      cancelLabel: 'Keep it',
+      title: this.i18n.t('gn.cancelTitle'),
+      body: this.i18n.t('gn.cancelBody'),
+      confirmLabel: this.i18n.t('gn.cancelConfirm'),
+      cancelLabel: this.i18n.t('gn.keepIt'),
       destructive: true,
       icon: 'alert',
     });

@@ -1,3 +1,5 @@
+import { translate } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
 /** Pure board-arranging logic (tap-to-swap and keyboard focus), kept apart from the component so it's easy to test. */
 
 export const BOARD_SIZE = 5;
@@ -53,6 +55,6 @@ export function moveFocus(index: number, key: string, size = BOARD_SIZE): number
 }
 
 /** "Row 2, column 3" for a cell index. */
-export function cellPosition(index: number, size = BOARD_SIZE): string {
-  return `row ${Math.floor(index / size) + 1}, column ${(index % size) + 1}`;
+export function cellPosition(index: number, size = BOARD_SIZE, lang: Lang = 'en'): string {
+  return translate(lang, 'bs.position', { row: Math.floor(index / size) + 1, col: (index % size) + 1 });
 }

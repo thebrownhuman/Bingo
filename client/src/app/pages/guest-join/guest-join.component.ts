@@ -5,8 +5,8 @@ import { ActivatedRoute, Router, UrlTree } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { FlashService } from '../../core/flash.service';
-import { GUEST_HOST_CLOSED_MESSAGE } from '../../core/party-closed';
-import { GUEST_NAME_HINT, GUEST_NAME_MAX, guestNameError, tidyGuestName } from '../../core/guest-name';
+import { isHostClosedNotice } from '../../core/party-closed';
+import { GUEST_NAME_MAX, guestNameError, guestNameHint, tidyGuestName } from '../../core/guest-name';
 import { joinPath, parseJoinCode } from '../../core/invite';
 import { ThemeService } from '../../core/theme.service';
 import { openHowToPlay } from '../../components/how-to-play/how-to-play.component';
@@ -17,6 +17,9 @@ import { IconComponent } from '../../ui/icon.component';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { EmojiChoice, EmojiPickerComponent } from '../../components/avatar-picker/emoji-picker.component';
 import { PublicAvatar, randomAvatar } from '../../core/avatars';
+import { I18nService } from '../../i18n/i18n.service';
+import { LangSwitchComponent } from '../../i18n/lang-switch.component';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
 
 /**
  * The invite link's screen for a signed-out visitor (`/join/<code>`): sign
@@ -26,7 +29,7 @@ import { PublicAvatar, randomAvatar } from '../../core/avatars';
  */
 @Component({
   selector: 'app-guest-join',
-  imports: [FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent, AvatarComponent, EmojiPickerComponent],
+  imports: [TPipe, TrPipe, LangSwitchComponent, FormsModule, ButtonComponent, FieldComponent, FieldInputDirective, IconComponent, ConnectionBannerComponent, AvatarComponent, EmojiPickerComponent],
   styles: `
     .gj__look{border:var(--bw-line) solid var(--line);border-radius:var(--r-md);background:var(--inset)}
     .gj__look[open]{padding-bottom:var(--s-3)}
@@ -43,10 +46,11 @@ import { PublicAvatar, randomAvatar } from '../../core/avatars';
   template: `
     <header class="topbar">
       <span class="spacer"></span>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="How to play" aria-haspopup="dialog" (click)="howToPlay()">
+      <app-lang-switch />
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.howToPlay' | t" aria-haspopup="dialog" (click)="howToPlay()">
         <svg icon="help" />
       </button>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="Switch light or dark theme"
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.theme' | t"
               [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
         <svg icon="moon" />
       </button>
@@ -56,45 +60,45 @@ import { PublicAvatar, randomAvatar } from '../../core/avatars';
       <section class="auth__hero">
         <div class="logo" aria-hidden="true"><span>B</span><span>I</span><span class="d">N</span><span>G</span><span>O</span></div>
         <h1 class="logo__word">Bingo Party</h1>
-        <p class="logo__tag">You're invited to play. Five lines wins.</p>
+        <p class="logo__tag">{{ 'gj.tag' | t }}</p>
       </section>
       @if (closed) {
         <section class="card auth__form js-closed" aria-labelledby="closed-h">
-          <p class="notice notice--ticket"><span class="k">Invite</span><span>Room <b class="js-code">{{ code }}</b></span></p>
-          <h2 class="card__title" id="closed-h">{{ notice() }}</h2>
-          <p>Room {{ code }} is gone, so there is nothing left to join. Thanks for playing!</p>
-          <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">Sign in with an account</a>
+          <p class="notice notice--ticket"><span class="k">{{ 'gj.invite' | t }}</span><span>{{ 'gj.room' | t }} <b class="js-code">{{ code }}</b></span></p>
+          <h2 class="card__title" id="closed-h">{{ notice() ?? '' | tr }}</h2>
+          <p>{{ 'gj.gone' | t: { code } }}</p>
+          <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">{{ 'gj.signIn' | t }}</a>
         </section>
       } @else {
       <form class="card auth__form" aria-labelledby="guest-h" (ngSubmit)="submit()" novalidate>
         @if (errorMessage(); as err) {
-          <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
+          <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err | tr }}</span></p>
         } @else if (notice(); as note) {
-          <p class="notice notice--warn js-notice" role="status"><svg icon="info" /><span>{{ note }}</span></p>
+          <p class="notice notice--warn js-notice" role="status"><svg icon="info" /><span>{{ note | tr }}</span></p>
         }
-        <p class="notice notice--ticket"><span class="k">Invite</span><span>Room <b class="js-code">{{ code }}</b></span></p>
-        <h2 class="card__title" id="guest-h">Join as a guest</h2>
-        <app-field label="Your name" [hint]="hint" [error]="nameError()">
+        <p class="notice notice--ticket"><span class="k">{{ 'gj.invite' | t }}</span><span>{{ 'gj.room' | t }} <b class="js-code">{{ code }}</b></span></p>
+        <h2 class="card__title" id="guest-h">{{ 'gj.title' | t }}</h2>
+        <app-field [label]="'gj.name' | t" [hint]="hint()" [error]="nameError()">
           <input fieldInput name="displayName" [(ngModel)]="name" autocomplete="nickname" autocapitalize="words"
                  spellcheck="false" [attr.maxlength]="maxLength" [readonly]="loading()"
                  [attr.aria-disabled]="loading() ? 'true' : null" />
         </app-field>
         <details class="gj__look js-guest-look">
           <summary class="gj__sum">
-            <app-avatar size="md" [name]="name || 'Guest'" [avatar]="lookAvatar()" />
-            <span class="gj__sum-t"><b>Your look</b><small>Pick an emoji for this game</small></span>
-            <span class="gj__chg" aria-hidden="true">Change</span>
+            <app-avatar size="md" [name]="name || ('pl.guest' | t)" [avatar]="lookAvatar()" />
+            <span class="gj__sum-t"><b>{{ 'gj.look' | t }}</b><small>{{ 'gj.lookSub' | t }}</small></span>
+            <span class="gj__chg" aria-hidden="true">{{ 'gj.change' | t }}</span>
           </summary>
           <app-emoji-picker name="guest" [value]="look()" (changed)="look.set($event)" />
         </details>
         <button type="submit" class="btn btn--primary btn--block js-guest" [busy]="loading()">
-          {{ loading() ? 'Joining…' : 'Join as guest' }}
+          {{ (loading() ? 'gj.joining' : 'gj.join') | t }}
         </button>
-        <p class="auth__foot">Guests play in this room only. Nothing is saved after the party.</p>
+        <p class="auth__foot">{{ 'gj.foot' | t }}</p>
         @if (errorMessage()) {
-          <a class="btn btn--ghost btn--block js-other-code" [href]="otherCodeHref" (click)="otherCode($event)">Use a different room code</a>
+          <a class="btn btn--ghost btn--block js-other-code" [href]="otherCodeHref" (click)="otherCode($event)">{{ 'gj.otherCode' | t }}</a>
         }
-        <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">Sign in with an account</a>
+        <a class="btn btn--block js-signin" [href]="signInHref" (click)="signIn($event)">{{ 'gj.signIn' | t }}</a>
       </form>
       }
     </main>
@@ -105,6 +109,7 @@ export class GuestJoinComponent {
   private readonly router = inject(Router);
   private readonly dialogs = inject(AppDialog);
   readonly theme = inject(ThemeService);
+  private readonly i18n = inject(I18nService);
 
   /** joinGuard only lets a valid code through. */
   readonly code = parseJoinCode(inject(ActivatedRoute).snapshot.paramMap.get('code')) ?? '';
@@ -116,7 +121,7 @@ export class GuestJoinComponent {
   /** Back to the login page's guest code step with this code filled in, after the server turned it down. */
   private readonly otherCodeUrl = this.router.createUrlTree(['/login'], { queryParams: { guest: 1, code: this.code } });
   readonly otherCodeHref = this.location.prepareExternalUrl(this.router.serializeUrl(this.otherCodeUrl));
-  readonly hint = GUEST_NAME_HINT;
+  readonly hint = computed(() => guestNameHint(this.i18n.lang()));
   readonly maxLength = GUEST_NAME_MAX;
 
   name = '';
@@ -129,7 +134,7 @@ export class GuestJoinComponent {
   /** Carried in from the room, e.g. "The host removed you from room 7K4P." */
   readonly notice = signal<string | null>(inject(FlashService).consume());
   /** Sent here because the host closed the party: a short closed screen instead of the join form. */
-  readonly closed = this.notice() === GUEST_HOST_CLOSED_MESSAGE;
+  readonly closed = isHostClosedNotice(this.notice());
 
   /** In-app navigation for a plain click; modified clicks (new tab etc.) follow the href. */
   signIn(event: MouseEvent): void {
@@ -152,7 +157,7 @@ export class GuestJoinComponent {
 
   async submit(): Promise<void> {
     if (this.loading()) return;
-    const problem = guestNameError(this.name);
+    const problem = guestNameError(this.name, this.i18n.lang());
     this.nameError.set(problem);
     this.errorMessage.set(null);
     if (problem) return;

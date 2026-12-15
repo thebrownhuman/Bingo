@@ -1,6 +1,9 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { InstallPromptService, IosBrowser } from '../../core/install-prompt.service';
 import { IconComponent } from '../../ui/icon.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { MessageKey } from '../../i18n/messages';
+import { TPipe } from '../../i18n/t.pipe';
 
 /**
  * Lobby card that puts Bingo Party on the home screen: an "Install app"
@@ -11,7 +14,7 @@ import { IconComponent } from '../../ui/icon.component';
  */
 @Component({
   selector: 'app-install-app',
-  imports: [IconComponent],
+  imports: [TPipe, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { style: 'display:contents' },
   template: `
@@ -19,28 +22,28 @@ import { IconComponent } from '../../ui/icon.component';
       <section class="card card--flat install js-install-card" aria-labelledby="install-h">
         <div class="card__head">
           <div>
-            <h2 class="card__title" id="install-h">Play it like an app</h2>
-            <p class="card__sub">Add Bingo Party to your home screen. It opens full screen, no app store needed.</p>
+            <h2 class="card__title" id="install-h">{{ 'install.title' | t }}</h2>
+            <p class="card__sub">{{ 'install.sub' | t }}</p>
           </div>
           <img class="install__mark" src="icons/icon.svg" alt="" width="44" height="44" />
         </div>
         <button type="button" class="btn btn--primary btn--block js-install" (click)="prompt.install()">
-          <svg icon="plus" />Install app
+          <svg icon="plus" />{{ 'install.button' | t }}
         </button>
       </section>
     } @else if (prompt.showIosHint()) {
       <section class="card card--flat install js-ios-hint" aria-labelledby="install-h">
         <div class="card__head">
-          <h2 class="card__title" id="install-h">Add to Home Screen</h2>
-          <button type="button" class="icon-btn icon-btn--plain js-dismiss" aria-label="Dismiss" (click)="prompt.dismissIosHint()">
+          <h2 class="card__title" id="install-h">{{ 'install.addHome' | t }}</h2>
+          <button type="button" class="icon-btn icon-btn--plain js-dismiss" [attr.aria-label]="'common.dismiss' | t" (click)="prompt.dismissIosHint()">
             <svg icon="x" />
           </button>
         </div>
         <p class="card__sub js-ios-steps">
-          @let steps = iosSteps[prompt.iosBrowser];
-          {{ steps[0] }} <svg icon="share" class="ic--sm install__share" />{{ steps[1] }} <strong>Add to Home Screen</strong>.
+          @let steps = iosSteps(prompt.iosBrowser);
+          {{ steps[0] }} <svg icon="share" class="ic--sm install__share" />{{ steps[1] }} <strong>{{ 'install.addHome' | t }}</strong>.
           @if (prompt.iosBrowser !== 'other') {
-            Bingo Party then opens full screen, like an app.
+            {{ 'install.opens' | t }}
           }
         </p>
       </section>
@@ -49,7 +52,11 @@ import { IconComponent } from '../../ui/icon.component';
 })
 export class InstallAppComponent {
   protected readonly prompt = inject(InstallPromptService);
-  protected readonly iosSteps = IOS_STEPS;
+  private readonly i18n = inject(I18nService);
+  protected iosSteps(browser: IosBrowser): readonly [string, string] {
+    const [a, b] = IOS_STEPS[browser];
+    return [this.i18n.t(a), this.i18n.t(b)];
+  }
 }
 
 /**
@@ -61,10 +68,10 @@ export class InstallAppComponent {
  * - Edge (EdgiOS): the ••• menu at the bottom, then Share.
  * - Anything else (in-app browsers): open the page in Safari first.
  */
-const IOS_STEPS: Record<IosBrowser, readonly [string, string]> = {
-  safari: ['Tap Share', " (on newer iPhones it's under the ••• button), then"],
-  chrome: ['Tap Share', ' in the address bar, then'],
-  firefox: ['Tap Share', ' in the address bar (or the menu, then Share), then'],
-  edge: ['Tap the menu (•••) at the bottom, then Share', ', then'],
-  other: ['To add it to your home screen, open this page in Safari, then tap Share', ' and'],
+const IOS_STEPS: Record<IosBrowser, readonly [MessageKey, MessageKey]> = {
+  safari: ['install.tapShare', 'install.safariAfter'],
+  chrome: ['install.tapShare', 'install.chromeAfter'],
+  firefox: ['install.tapShare', 'install.firefoxAfter'],
+  edge: ['install.edgeBefore', 'install.edgeAfter'],
+  other: ['install.otherBefore', 'install.otherAfter'],
 };

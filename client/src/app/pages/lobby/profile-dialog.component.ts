@@ -14,6 +14,8 @@ import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { FieldComponent, FieldInputDirective } from '../../ui/field.component';
 import { IconComponent } from '../../ui/icon.component';
 import { SpinnerComponent } from '../../ui/spinner.component';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
+import { I18nService } from '../../i18n/i18n.service';
 
 /** 'signout' asks the lobby to sign this device out. */
 export type ProfileResult = 'signout' | undefined;
@@ -25,7 +27,7 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
 /** Your profile: stats, recent games, change password and sign out. */
 @Component({
   selector: 'app-profile-dialog',
-  imports: [
+  imports: [TPipe, TrPipe, 
     FormsModule,
     PasswordRulesComponent,
     GameStatsComponent,
@@ -40,12 +42,12 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-dialog-shell closable heading="Your profile">
+    <app-dialog-shell closable [heading]="'lobby.yourProfile' | t">
       <div class="row profile__who">
         <app-avatar size="lg" [name]="displayName" [avatar]="myAvatar()" />
         <div>
           <p class="h3">{{ displayName }}</p>
-          <p class="sm muted">{{ roleLabel }} · {{ username }}</p>
+          <p class="sm muted">{{ roleLabel() }} · {{ username }}</p>
         </div>
       </div>
       <div dialogExtra class="stack profile__body">
@@ -54,34 +56,34 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
           @if (p.games.length) {
             <app-game-list [games]="p.games" />
           } @else {
-            <p class="sm muted">No games yet. Your wins and history show up here.</p>
+            <p class="sm muted">{{ 'pdlg.noGames' | t }}</p>
           }
         } @else if (loadError()) {
-          <p class="notice notice--error" role="alert"><svg icon="alert" /><span>{{ loadError() }}</span></p>
+          <p class="notice notice--error" role="alert"><svg icon="alert" /><span>{{ loadError() | tr }}</span></p>
         } @else {
-          <app-spinner label="Loading your games" />
+          <app-spinner [label]="'pdlg.loading' | t" />
         }
 
         <form class="stack profile__pw" aria-labelledby="cp-h" (ngSubmit)="changePassword()" novalidate>
-          <h3 class="h3" id="cp-h">Change password</h3>
-          <app-field label="Current password" [revealable]="true">
+          <h3 class="h3" id="cp-h">{{ 'pdlg.changePassword' | t }}</h3>
+          <app-field [label]="'pdlg.current' | t" [revealable]="true">
             <input fieldInput type="password" name="current" autocomplete="current-password" [(ngModel)]="current" />
           </app-field>
-          <app-field label="New password" [revealable]="true" [count]="next ? nextBytes() : ''" [error]="pwError()">
+          <app-field [label]="'pdlg.new' | t" [revealable]="true" [count]="next ? nextBytes() : ''" [error]="pwError() | tr">
             <input fieldInput type="password" name="next" autocomplete="new-password" [ngModel]="next" (ngModelChange)="setNext($event)" />
             <app-password-rules fieldExtra [password]="next" />
           </app-field>
-          <app-field label="Confirm new password" [revealable]="true">
+          <app-field [label]="'pdlg.confirm' | t" [revealable]="true">
             <input fieldInput type="password" name="confirm" autocomplete="new-password" [(ngModel)]="confirm" />
           </app-field>
           @if (pwDone()) {
-            <p class="notice js-pw-done" role="status"><svg icon="check" /><span>Password changed. Your other devices were signed out.</span></p>
+            <p class="notice js-pw-done" role="status"><svg icon="check" /><span>{{ 'pdlg.changed' | t }}</span></p>
           }
-          <button type="submit" class="btn btn--sm" [busy]="pwBusy()"><svg icon="key" />Change password</button>
+          <button type="submit" class="btn btn--sm" [busy]="pwBusy()"><svg icon="key" />{{ 'pdlg.changePassword' | t }}</button>
         </form>
       </div>
-      <button dialogAction type="button" class="btn btn--ghost btn--danger-text js-signout" (click)="ref.close('signout')">Sign out</button>
-      <button dialogAction type="button" class="btn" (click)="ref.close()">Close</button>
+      <button dialogAction type="button" class="btn btn--ghost btn--danger-text js-signout" (click)="ref.close('signout')">{{ 'pdlg.signOut' | t }}</button>
+      <button dialogAction type="button" class="btn" (click)="ref.close()">{{ 'common.close' | t }}</button>
     </app-dialog-shell>
   `,
 })
@@ -94,8 +96,10 @@ export class ProfileDialogComponent implements OnInit {
   readonly displayName = this.auth.user?.displayName ?? '';
   protected readonly myAvatar = inject(ProfileService).myAvatar;
   readonly username = this.auth.user?.username ?? '';
-  readonly roleLabel =
-    this.auth.user?.role === 'super_admin' ? 'Super admin' : this.auth.user?.role === 'admin' ? 'Admin' : 'Player';
+  private readonly i18n = inject(I18nService);
+  readonly roleLabel = computed(() =>
+    this.i18n.t(this.auth.user?.role === 'super_admin' ? 'lobby.superAdmin' : this.auth.user?.role === 'admin' ? 'lobby.admin' : 'pdlg.player')
+  );
 
   readonly profile = signal<PlayerProfile | null>(null);
   readonly loadError = signal<string | null>(null);
@@ -104,7 +108,7 @@ export class ProfileDialogComponent implements OnInit {
   next = '';
   confirm = '';
   private readonly nextValue = signal('');
-  readonly nextBytes = computed(() => `${passwordBytes(this.nextValue())} / ${PASSWORD_MAX_BYTES} bytes`);
+  readonly nextBytes = computed(() => this.i18n.t('lobby.bytes', { n: passwordBytes(this.nextValue()), max: PASSWORD_MAX_BYTES }));
   readonly pwError = signal<string | null>(null);
   readonly pwBusy = signal(false);
   readonly pwDone = signal(false);

@@ -4,6 +4,8 @@ import { SocketService } from '../../core/socket.service';
 import { DailyService, DailyStatus, countdownLabel, outcomeLabel } from '../../core/daily';
 import { IconComponent } from '../../ui/icon.component';
 import { ButtonComponent } from '../../ui/button.component';
+import { TPipe, TrPipe } from '../../i18n/t.pipe';
+import { I18nService } from '../../i18n/i18n.service';
 
 /**
  * Lobby card for the daily challenge: today's number, your status, your
@@ -12,7 +14,7 @@ import { ButtonComponent } from '../../ui/button.component';
  */
 @Component({
   selector: 'app-daily-card',
-  imports: [IconComponent, ButtonComponent],
+  imports: [TPipe, TrPipe, IconComponent, ButtonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { style: 'display:contents' },
   styles: `
@@ -30,29 +32,29 @@ import { ButtonComponent } from '../../ui/button.component';
     <!-- One shape from the first paint: the status fills in, nothing below moves. -->
     <section class="card lobby__wide lobby__daily js-daily" aria-labelledby="daily-h" [attr.aria-busy]="status() || loadError() ? null : 'true'">
       <div class="daily__top">
-        <h2 class="card__title" id="daily-h">Daily challenge</h2>
+        <h2 class="card__title" id="daily-h">{{ 'daily.title' | t }}</h2>
         <span class="chip js-daily-number">#{{ status()?.number ?? '–' }}</span>
       </div>
       @if (loadError() && !status()) {
-        <p class="card__sub field__hint">The daily isn't available right now.</p>
+        <p class="card__sub field__hint">{{ 'daily.unavailable' | t }}</p>
       } @else {
-        <p class="card__sub">Same bots, same boards for everyone today. Win in the fewest calls.</p>
+        <p class="card__sub">{{ 'daily.sub' | t }}</p>
       }
       <div class="daily__facts">
-        <span>Status: <b class="daily__status js-daily-status">{{ status() ? statusLabel() : '…' }}</b></span>
+        <span>{{ 'daily.status' | t }} <b class="daily__status js-daily-status">{{ status() ? statusLabel() : '…' }}</b></span>
         @if (status()?.streak; as k) {
-          <span class="js-daily-streak">Streak <b>🔥{{ k.current }}</b> · best {{ k.best }}</span>
+          <span class="js-daily-streak">{{ 'daily.streak' | t }} <b>🔥{{ k.current }}</b> · {{ 'daily.best' | t: { n: k.best } }}</span>
         } @else if (!status()) {
-          <span>Streak <b>…</b></span>
+          <span>{{ 'daily.streak' | t }} <b>…</b></span>
         }
-        <span class="daily__next">Next in <b class="num js-daily-countdown">{{ status() ? countdown() : '…' }}</b></span>
+        <span class="daily__next">{{ 'daily.nextIn' | t }} <b class="num js-daily-countdown">{{ status() ? countdown() : '…' }}</b></span>
       </div>
       <button type="button" class="btn btn--block js-daily-play" [class.btn--primary]="status()?.canRank ?? true" [busy]="busy()"
               [disabled]="disabled() || !status()" (click)="play()">
-        <svg icon="bolt" />{{ status()?.canRank === false ? "Practice today's daily" : "Play today's daily" }}
+        <svg icon="bolt" />{{ (status()?.canRank === false ? 'daily.practice' : 'daily.play') | t }}
       </button>
       @if (error()) {
-        <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() }}</p>
+        <p class="field__error" role="alert"><svg icon="alert" class="ic--sm" />{{ error() | tr }}</p>
       }
     </section>
   `,
@@ -65,6 +67,7 @@ export class DailyCardComponent implements OnInit {
   private readonly socket = inject(SocketService);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly i18n = inject(I18nService);
 
   readonly status = signal<DailyStatus | null>(null);
   readonly loadError = signal(false);
@@ -76,15 +79,16 @@ export class DailyCardComponent implements OnInit {
 
   readonly statusLabel = computed(() => {
     const you = this.status()?.you;
-    if (!you) return 'Play';
-    if (you.outcome === 'playing') return 'Playing';
+    const lang = this.i18n.lang();
+    if (!you) return this.i18n.t('daily.statusPlay');
+    if (you.outcome === 'playing') return outcomeLabel('playing', null, lang);
     const rank = you.rank ? ` (#${you.rank})` : '';
-    return `Done: ${outcomeLabel(you.outcome, you.calls)}${rank}`;
+    return this.i18n.t('daily.done', { result: outcomeLabel(you.outcome, you.calls, lang), rank });
   });
 
   readonly countdown = computed(() => {
     const s = this.status();
-    return s ? countdownLabel(s.nextAt - (this.now() - this.skew)) : '';
+    return s ? countdownLabel(s.nextAt - (this.now() - this.skew), this.i18n.lang()) : '';
   });
 
   ngOnInit(): void {

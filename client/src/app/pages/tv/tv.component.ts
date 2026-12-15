@@ -20,10 +20,15 @@ import { SoundService } from '../../core/sound.service';
 import { TvPlayer, TvState, formatTvCode, oneLineAway, tvLinesToWin, tvPairLink } from '../../core/tv';
 import { boardSizeOf, isSpeed, lettersFor, turnSecondsOf } from '../../core/game-rules';
 import { TEAM_IDS, TeamId } from '../../core/models';
-import { teamName } from '../../core/teams';
+import { teamName, teamTag } from '../../core/teams';
 import { WakeLockService } from '../../core/wake-lock.service';
 import { InviteActions, QrSvg } from '../../components/room-invite/room-invite.component';
 import { AvatarComponent } from '../../ui/avatar.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { LangSwitchComponent } from '../../i18n/lang-switch.component';
+import { TPipe, TnPipe, TrPipe } from '../../i18n/t.pipe';
+import { joinNamesIn } from '../../i18n/translate';
+import { MessageKey } from '../../i18n/messages';
 import { TvSocketService } from './tv-socket.service';
 
 const NUMBERS: Record<number, readonly number[]> = {};
@@ -47,10 +52,10 @@ interface SeatRow {
   team: TeamId | null;
 }
 
-const END_MESSAGES: Record<string, string> = {
-  unpaired: 'The host stopped showing their room here.',
-  closed: 'That room has closed.',
-  expired: 'Pair again: this screen lost its room (the server may have restarted).',
+const END_MESSAGES: Record<string, MessageKey> = {
+  unpaired: 'tv.endUnpaired',
+  closed: 'tv.endClosed',
+  expired: 'tv.endExpired',
 };
 
 /**
@@ -61,7 +66,7 @@ const END_MESSAGES: Record<string, string> = {
  */
 @Component({
   selector: 'app-tv',
-  imports: [AvatarComponent],
+  imports: [TPipe, TnPipe, TrPipe, LangSwitchComponent, AvatarComponent],
   providers: [TvSocketService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
@@ -70,12 +75,13 @@ const END_MESSAGES: Record<string, string> = {
       <header class="tv-top">
         <span class="tv-brand">Bingo<span class="tv-brand__dot" aria-hidden="true"></span>TV</span>
         @if (tv.state(); as s) {
-          <span class="tv-room js-tv-room">Room <b>{{ s.roomCode }}</b></span>
+          <span class="tv-room js-tv-room">{{ 'gj.room' | t }} <b>{{ s.roomCode }}</b></span>
         }
         <span class="tv-top__end">
-          @if (!tv.connected()) { <span class="tv-pill tv-pill--warn" role="status">Reconnecting…</span> }
+          @if (!tv.connected()) { <span class="tv-pill tv-pill--warn" role="status">{{ 'tv.reconnecting' | t }}</span> }
+          <app-lang-switch />
           <button type="button" class="tv-sound js-tv-sound" (click)="toggleSound()" [attr.aria-pressed]="soundOn()">
-            {{ soundOn() ? '🔊 Sound on' : '🔇 Click for sound' }}
+            {{ (soundOn() ? 'tv.soundOn' : 'tv.soundOff') | t }}
           </button>
         </span>
       </header>
@@ -85,35 +91,35 @@ const END_MESSAGES: Record<string, string> = {
           @case ('setup') {
             <section class="tv-setup js-tv-setup">
               <div class="tv-join">
-                <p class="tv-eyebrow">Join the game</p>
+                <p class="tv-eyebrow">{{ 'tv.join' | t }}</p>
                 @if (joinQr(); as q) {
                   <div class="tv-qr tv-qr--join js-tv-join-qr" [attr.data-qr-text]="joinLink()">
-                    <svg [attr.viewBox]="q.viewBox" role="img" aria-label="QR code to join this room" shape-rendering="crispEdges"><path [attr.d]="q.path" /></svg>
+                    <svg [attr.viewBox]="q.viewBox" role="img" [attr.aria-label]="'tv.qrJoin' | t" shape-rendering="crispEdges"><path [attr.d]="q.path" /></svg>
                   </div>
                 }
                 <p class="tv-join__code">{{ s.roomCode }}</p>
-                <p class="tv-join__how">Scan, or open Bingo and enter the room code</p>
+                <p class="tv-join__how">{{ 'tv.joinHow' | t }}</p>
               </div>
               <div class="tv-lobby">
-                <p class="tv-eyebrow">Players {{ seated().length }}/{{ s.maxPlayers }}</p>
+                <p class="tv-eyebrow">{{ 'tv.players' | t: { n: seated().length, max: s.maxPlayers } }}</p>
                 <ul class="tv-lobby__list">
                   @for (r of rows(); track r.player.userId) {
                     <li class="tv-lobby__p" [class.is-ready]="r.player.ready">
                       <app-avatar size="lg" [name]="r.player.displayName" [seat]="r.seat" [away]="!r.player.connected" />
-                      <span class="tv-lobby__name">{{ r.player.displayName }}@if (r.isHost) { <span class="tv-tag">host</span> }@if (r.team) { <span class="tv-tag tv-tag--team js-tv-team" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span> }</span>
-                      <span class="tv-lobby__state">{{ r.player.ready ? '✓ Ready' : 'Arranging…' }}</span>
+                      <span class="tv-lobby__name">{{ r.player.displayName }}@if (r.isHost) { <span class="tv-tag">{{ 'pl.host' | t }}</span> }@if (r.team) { <span class="tv-tag tv-tag--team js-tv-team" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span> }</span>
+                      <span class="tv-lobby__state">{{ (r.player.ready ? 'tv.ready' : 'tv.arranging') | t }}</span>
                     </li>
                   }
                 </ul>
                 <p class="tv-lobby__status js-tv-setup-status" role="status">
                   @if (autoStartIn(); as secs) {
-                    Starting in <b class="tv-count">{{ secs }}</b>
+                    {{ 'tv.startingIn' | t }} <b class="tv-count">{{ secs }}</b>
                   } @else if (s.autoStartHeld) {
-                    Start is on hold
+                    {{ 'tv.hold' | t }}
                   } @else if (allReady()) {
-                    Everyone's ready — waiting for the host to start
+                    {{ 'tv.allReady' | t }}
                   } @else {
-                    Waiting for everyone to get ready
+                    {{ 'tv.waitReady' | t }}
                   }
                 </p>
               </div>
@@ -122,15 +128,15 @@ const END_MESSAGES: Record<string, string> = {
           @default {
             <section class="tv-game js-tv-game">
               <div class="tv-call">
-                <p class="tv-eyebrow">{{ last() ? 'Last call' : 'First call coming up' }}</p>
+                <p class="tv-eyebrow">{{ (last() ? 'tv.lastCall' : 'tv.firstCall') | t }}</p>
                 <div class="tv-call__stage" aria-live="polite">
                   @for (n of lastList(); track n) {
                     <span class="tv-call__num js-tv-last" [attr.data-number]="n">{{ n }}</span>
                   }
                 </div>
                 @if (lastBy(); as by) { <p class="tv-call__by">{{ by }}</p> }
-                <p class="tv-call__count">{{ s.calledNumbers.length }} of {{ numbers().length }} called</p>
-                @if (s.settings.blind && s.status === 'in_progress') { <p class="tv-call__count js-tv-blind">Blind mode · lines show at the end</p> }
+                <p class="tv-call__count">{{ 'tv.called' | t: { n: s.calledNumbers.length, max: numbers().length } }}</p>
+                @if (s.settings.blind && s.status === 'in_progress') { <p class="tv-call__count js-tv-blind">{{ 'tv.blind' | t }}</p> }
                 @if (s.status === 'in_progress' && turnRow(); as t) {
                   <div class="tv-turn js-tv-turn" [class.is-speed]="speed()" [class.is-last]="speed() && turnLeft() > 0 && turnLeft() <= 3">
                     <svg class="tv-ring" viewBox="0 0 100 100" aria-hidden="true">
@@ -140,30 +146,30 @@ const END_MESSAGES: Record<string, string> = {
                       <text x="50" y="50" class="tv-ring__secs">{{ turnLeft() }}</text>
                     </svg>
                     <app-avatar size="lg" [name]="t.player.displayName" [seat]="t.seat" [turn]="true" />
-                    <span class="tv-turn__who"><span>Up now@if (speed()) { <span class="tv-tag js-tv-speed">⚡ Speed</span> }</span><b>{{ t.player.displayName }}</b></span>
+                    <span class="tv-turn__who"><span>{{ 'tv.upNow' | t }}@if (speed()) { <span class="tv-tag js-tv-speed">⚡ {{ 'tv.speed' | t }}</span> }</span><b>{{ t.player.displayName }}</b></span>
                   </div>
                 }
               </div>
 
-              <div class="tv-grid js-tv-grid" [class.tv-grid--6]="size() === 6" role="list" aria-label="Called numbers">
+              <div class="tv-grid js-tv-grid" [class.tv-grid--6]="size() === 6" role="list" [attr.aria-label]="'tv.calledNumbers' | t">
                 @for (n of numbers(); track n) {
                   <span role="listitem" class="tv-cell" [class.is-called]="called().has(n)" [class.is-last]="n === last()"
-                        [attr.aria-label]="n + (called().has(n) ? ' called' : '')">{{ n }}</span>
+                        [attr.aria-label]="called().has(n) ? ('tv.numCalled' | t: { n }) : n">{{ n }}</span>
                 }
               </div>
 
-              <ul class="tv-players js-tv-players" aria-label="Players">
+              <ul class="tv-players js-tv-players" [attr.aria-label]="'tv.playersLabel' | t">
                 @for (r of rows(); track r.player.userId) {
                   <li class="tv-p" [class.is-turn]="r.isTurn" [class.is-away]="r.player.quit || r.player.away"
                       [class.is-near]="r.oneAway" [class.is-win]="r.isWinner" [attr.data-team]="r.team">
                     <app-avatar [name]="r.player.displayName" [seat]="r.seat" [turn]="r.isTurn" [away]="r.player.quit || r.player.away" />
                     <span class="tv-p__name">{{ r.player.displayName }}
-                      @if (r.oneAway) { <span class="tv-tag tv-tag--near js-tv-near">One line away!</span> }
-                      @else if (r.player.quit) { <span class="tv-tag">left</span> }
+                      @if (r.oneAway) { <span class="tv-tag tv-tag--near js-tv-near">{{ 'tv.oneAway' | t }}</span> }
+                      @else if (r.player.quit) { <span class="tv-tag">{{ 'tv.left' | t }}</span> }
                       @else if (r.team) { <span class="tv-tag tv-tag--team js-tv-team" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span> }
                     </span>
                     <span class="tv-p__lines" [class.tv-p__lines--hidden]="r.hidden" [class.js-tv-lines-hidden]="r.hidden"
-                          [attr.aria-label]="r.hidden ? 'Lines hidden until the end' : r.player.linesCompleted + ' of ' + letters().length + ' lines'">
+                          [attr.aria-label]="r.hidden ? ('tv.linesHidden' | t) : ('pl.linesOf' | t: { n: r.player.linesCompleted, max: letters().length })">
                       @for (l of letters(); track $index) { <span class="tv-l" [class.is-lit]="r.lit[$index]">{{ l }}</span> }
                     </span>
                   </li>
@@ -192,25 +198,25 @@ const END_MESSAGES: Record<string, string> = {
       } @else {
         <section class="tv-pair js-tv-pair">
           <div class="tv-pair__how">
-            <h1 class="tv-pair__title">Show Bingo on this screen</h1>
-            @if (endMessage(); as m) { <p class="tv-pill tv-pill--info js-tv-ended" role="status">{{ m }}</p> }
-            @if (tv.busy()) { <p class="tv-pill tv-pill--warn" role="status">Lots of screens are pairing right now. A code is on its way.</p> }
+            <h1 class="tv-pair__title">{{ 'tv.pairTitle' | t }}</h1>
+            @if (endMessage(); as m) { <p class="tv-pill tv-pill--info js-tv-ended" role="status">{{ m | t }}</p> }
+            @if (tv.busy()) { <p class="tv-pill tv-pill--warn" role="status">{{ 'tv.busy' | t }}</p> }
             <ol class="tv-steps">
-              <li>On your phone, open the room you host</li>
-              <li>Open the menu ⋮ and choose <b>Show on TV</b></li>
-              <li>Scan this code, or type it in</li>
+              <li>{{ 'tv.step1' | t }}</li>
+              <li>{{ 'tv.step2a' | t }} <b>{{ 'tvp.title' | t }}</b></li>
+              <li>{{ 'tv.step3' | t }}</li>
             </ol>
           </div>
           <div class="tv-pair__code">
             @if (tv.code(); as code) {
               @if (pairQr(); as q) {
                 <div class="tv-qr js-tv-pair-qr" [attr.data-qr-text]="pairLink()">
-                  <svg [attr.viewBox]="q.viewBox" role="img" aria-label="QR code to pair this screen" shape-rendering="crispEdges"><path [attr.d]="q.path" /></svg>
+                  <svg [attr.viewBox]="q.viewBox" role="img" [attr.aria-label]="'tv.qrPair' | t" shape-rendering="crispEdges"><path [attr.d]="q.path" /></svg>
                 </div>
               }
               <p class="tv-code js-tv-code" [attr.data-code]="code">{{ format(code) }}</p>
             } @else {
-              <p class="tv-pair__wait" role="status">Connecting…</p>
+              <p class="tv-pair__wait" role="status">{{ 'tv.connecting' | t }}</p>
             }
           </div>
         </section>
@@ -353,6 +359,7 @@ const END_MESSAGES: Record<string, string> = {
 export class TvComponent implements OnInit, OnDestroy {
   protected readonly tv = inject(TvSocketService);
   private readonly doc = inject(DOCUMENT);
+  private readonly i18n = inject(I18nService);
   private readonly invites = inject(InviteActions);
   private readonly wakeLock = inject(WakeLockService);
   private readonly sound = inject(SoundService);
@@ -388,7 +395,7 @@ export class TvComponent implements OnInit, OnDestroy {
 
   protected readonly endMessage = computed(() => {
     const reason = this.tv.ended();
-    return reason ? END_MESSAGES[reason] : null;
+    return reason ? (END_MESSAGES[reason] ?? null) : null;
   });
 
   protected readonly seated = computed(() => this.tv.state()?.players ?? []);
@@ -403,8 +410,8 @@ export class TvComponent implements OnInit, OnDestroy {
     const s = this.tv.state();
     const call = s?.calls.at(-1);
     if (!s || !call) return null;
-    const by = s.players.find((p) => p.userId === call.byUserId)?.displayName ?? 'Someone';
-    return call.auto ? `Auto-called for ${by}` : `Called by ${by}`;
+    const by = s.players.find((p) => p.userId === call.byUserId)?.displayName ?? this.i18n.t('turn.someone');
+    return this.i18n.t(call.auto ? 'tv.autoFor' : 'tv.calledBy', { name: by });
   });
 
   protected readonly rows = computed<SeatRow[]>(() => {
@@ -426,7 +433,9 @@ export class TvComponent implements OnInit, OnDestroy {
       team: player.team ?? null,
     }));
   });
-  protected readonly teamLabel = teamName;
+  protected teamLabel(team: TeamId): string {
+    return teamName(team, this.i18n.lang());
+  }
   /** Teams mode: the winning team, or both for a draw. */
   protected readonly winTeams = computed(() => {
     const s = this.tv.state();
@@ -436,21 +445,21 @@ export class TvComponent implements OnInit, OnDestroy {
   });
   protected readonly winTitle = computed(() => {
     const teams = this.winTeams();
-    if (teams.length === 1) return `${teamName(teams[0])} team wins`;
-    if (teams.length > 1) return "It's a draw";
+    if (teams.length === 1) return this.i18n.t('tv.teamWins', { team: teamTag(teams[0], this.i18n.lang()) });
+    if (teams.length > 1) return this.i18n.t('tv.draw');
     const n = this.winners().length;
-    return n > 1 ? 'Co-winners' : n ? 'Winner' : 'Game over';
+    return this.i18n.t(n > 1 ? 'tv.coWinners' : n ? 'tv.winner' : 'tv.gameOver');
   });
   /** "after 21 calls"; in teams also who got BINGO: "Ann got BINGO after 21 calls". */
   protected readonly winSub = computed(() => {
     const s = this.tv.state();
     if (!s) return '';
-    const after = `after ${s.calledNumbers.length} calls`;
-    if (!this.winTeams().length) return after;
+    const n = s.calledNumbers.length;
+    if (!this.winTeams().length) return this.i18n.t('tv.after', { n });
     const ids = s.finisherUserIds ?? s.winnerUserIds;
     const names = s.players.filter((p) => ids.includes(p.userId)).map((p) => p.displayName);
-    if (!names.length) return 'The other team left';
-    return `${names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names.at(-1)}` : names[0]} got BINGO ${after}`;
+    if (!names.length) return this.i18n.t('tv.otherLeft');
+    return this.i18n.t('tv.gotAfter', { names: joinNamesIn(this.i18n.lang(), names), n });
   });
   protected readonly turnRow = computed(() => this.rows().find((r) => r.isTurn) ?? null);
   protected readonly winners = computed(() => this.rows().filter((r) => r.isWinner));

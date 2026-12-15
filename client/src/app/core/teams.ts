@@ -1,4 +1,6 @@
 import { PublicPlayer, TEAM_IDS, TeamId } from './models';
+import { translate } from '../i18n/translate';
+import { Lang } from '../i18n/types';
 
 /**
  * Teams mode on the client (the rules live in shared/src/party/teams.ts):
@@ -7,8 +9,13 @@ import { PublicPlayer, TEAM_IDS, TeamId } from './models';
  */
 export const TEAM_NAMES: Readonly<Record<TeamId, string>> = { red: 'Red', blue: 'Blue' };
 
-export function teamName(team: TeamId): string {
-  return TEAM_NAMES[team];
+export function teamName(team: TeamId, lang: Lang = 'en'): string {
+  return translate(lang, team === 'red' ? 'team.red' : 'team.blue');
+}
+
+/** "Red team" / "लाल टीम". */
+export function teamTag(team: TeamId, lang: Lang = 'en'): string {
+  return translate(lang, 'team.tag', { team: teamName(team, lang) });
 }
 
 /** The other team. */

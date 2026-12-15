@@ -5,15 +5,21 @@ import { ThemeService } from '../../core/theme.service';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { SpinnerComponent } from '../../ui/spinner.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { LangSwitchComponent } from '../../i18n/lang-switch.component';
+import { MessageKey } from '../../i18n/messages';
+import { TPipe, TnPipe, TrPipe } from '../../i18n/t.pipe';
+import { translate, translatePlural } from '../../i18n/translate';
+import { Lang } from '../../i18n/types';
 import { Leaderboard, LeaderboardPeriod, LeaderboardRow, LeaderboardService } from './leaderboard.service';
 
-export const PERIODS: readonly { id: LeaderboardPeriod; label: string }[] = [
-  { id: 'all', label: 'All time' },
-  { id: 'month', label: 'This month' },
-  { id: 'week', label: 'This week' },
+export const PERIODS: readonly { id: LeaderboardPeriod; label: string; labelKey: MessageKey }[] = [
+  { id: 'all', label: 'All time', labelKey: 'lb.all' },
+  { id: 'month', label: 'This month', labelKey: 'lb.month' },
+  { id: 'week', label: 'This week', labelKey: 'lb.week' },
 ];
 
-const MEDALS = ['Gold', 'Silver', 'Bronze'];
+const MEDAL_KEYS: MessageKey[] = ['lb.gold', 'lb.silver', 'lb.bronze'];
 
 /** "58%", or a dash for no games. */
 export function percent(rate: number): string {
@@ -21,9 +27,9 @@ export function percent(rate: number): string {
 }
 
 /** "12 games · 58% won · 3 in a row" */
-export function rowDetail(row: LeaderboardRow): string {
-  const parts = [`${row.games} ${row.games === 1 ? 'game' : 'games'}`, `${percent(row.winRate)} won`];
-  if (row.streak > 1) parts.push(`${row.streak} in a row`);
+export function rowDetail(row: LeaderboardRow, lang: Lang = 'en'): string {
+  const parts = [translatePlural(lang, 'lb.games', row.games), translate(lang, 'lb.won', { pct: percent(row.winRate) })];
+  if (row.streak > 1) parts.push(translate(lang, 'lb.streak', { n: row.streak }));
   return parts.join(' · ');
 }
 
@@ -35,16 +41,17 @@ export function rowDetail(row: LeaderboardRow): string {
  */
 @Component({
   selector: 'app-leaderboard',
-  imports: [NgTemplateOutlet, RouterLink, AvatarComponent, IconComponent, SpinnerComponent],
+  imports: [TPipe, TnPipe, TrPipe, LangSwitchComponent, NgTemplateOutlet, RouterLink, AvatarComponent, IconComponent, SpinnerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar topbar--back">
-      <button type="button" class="icon-btn icon-btn--plain js-back" aria-label="Back" (click)="back()">
+      <button type="button" class="icon-btn icon-btn--plain js-back" [attr.aria-label]="'common.back' | t" (click)="back()">
         <svg icon="back" />
       </button>
-      <div class="brand"><svg icon="trophy" />Leaderboard</div>
+      <div class="brand"><svg icon="trophy" />{{ 'lb.title' | t }}</div>
       <span class="spacer"></span>
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="Switch light or dark theme"
+      <app-lang-switch />
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'common.theme' | t"
               [attr.aria-pressed]="theme.mode() === 'dark'" (click)="theme.toggle()">
         <svg icon="moon" />
       </button>
@@ -52,29 +59,29 @@ export function rowDetail(row: LeaderboardRow): string {
 
     <main class="main lb">
       <div class="lb__hello">
-        <p class="eyebrow">Friends</p>
-        <h1 class="h1">Who's winning?</h1>
+        <p class="eyebrow">{{ 'lb.friends' | t }}</p>
+        <h1 class="h1">{{ 'lb.who' | t }}</h1>
       </div>
 
-      <div class="seg" role="tablist" aria-label="Period" (keydown)="onTabKey($event)">
+      <div class="seg" role="tablist" [attr.aria-label]="'lb.period' | t" (keydown)="onTabKey($event)">
         @for (p of periods; track p.id) {
           <button type="button" role="tab" class="js-tab" [id]="'lb-tab-' + p.id" aria-controls="lb-panel"
                   [attr.aria-selected]="period() === p.id" [attr.tabindex]="period() === p.id ? 0 : -1"
-                  (click)="select(p.id)">{{ p.label }}</button>
+                  (click)="select(p.id)">{{ p.labelKey | t }}</button>
         }
       </div>
 
       <section class="card lb__card" id="lb-panel" role="tabpanel" [attr.aria-labelledby]="'lb-tab-' + period()"
                [attr.aria-busy]="loading()">
         @if (error(); as err) {
-          <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err }}</span></p>
-          <button type="button" class="btn btn--block js-retry" (click)="load(period())"><svg icon="refresh" />Try again</button>
+          <p class="notice notice--error js-error" role="alert"><svg icon="alert" /><span>{{ err | tr }}</span></p>
+          <button type="button" class="btn btn--block js-retry" (click)="load(period())"><svg icon="refresh" />{{ 'common.retry' | t }}</button>
         } @else if (!board()) {
-          <div class="center lb__wait"><app-spinner label="Loading the leaderboard" /></div>
+          <div class="center lb__wait"><app-spinner [label]="'lb.loading' | t" /></div>
         } @else if (board()!.rows.length === 0) {
           <div class="empty js-empty">
             <div class="empty__art" aria-hidden="true"><span></span><span></span><span></span></div>
-            <h2 class="h3">Play a game to get on the board</h2>
+            <h2 class="h3">{{ 'lb.empty' | t }}</h2>
             <p class="muted sm">{{ emptyHint() }}</p>
           </div>
         } @else {
@@ -84,7 +91,7 @@ export function rowDetail(row: LeaderboardRow): string {
             }
           </ol>
           @if (meBelow(); as me) {
-            <p class="eyebrow lb__gap">Your place</p>
+            <p class="eyebrow lb__gap">{{ 'lb.yourPlace' | t }}</p>
             <ol class="lb__list">
               <ng-container *ngTemplateOutlet="row; context: { $implicit: me, i: me.rank - 1 }" />
             </ol>
@@ -99,21 +106,21 @@ export function rowDetail(row: LeaderboardRow): string {
         <span class="lb__rank lb__rank--{{ r.rank <= 3 ? r.rank : 'n' }}" aria-hidden="true">{{ r.rank }}</span>
         <span class="vh">{{ rankLabel(r) }}</span>
         @if (r.userId) {
-          <a class="lb__who js-profile-link" [routerLink]="['/profile', r.userId]" [attr.aria-label]="'Profile of ' + r.displayName">
+          <a class="lb__who js-profile-link" [routerLink]="['/profile', r.userId]" [attr.aria-label]="'lb.profileOf' | t: { name: r.displayName }">
             <app-avatar [name]="r.displayName" [seat]="i" [avatar]="r.avatar" />
             <span class="lb__t">
-              <span class="lb__n">{{ r.displayName }}@if (r.you) {<span class="chip chip--you"> You</span>}</span>
+              <span class="lb__n">{{ r.displayName }}@if (r.you) {<span class="chip chip--you"> {{ 'common.you' | t }}</span>}</span>
               <span class="lb__s">{{ detail(r) }}</span>
             </span>
           </a>
         } @else {
           <app-avatar [name]="r.displayName" [seat]="i" />
           <span class="lb__t">
-            <span class="lb__n">{{ r.displayName }}@if (r.you) {<span class="chip chip--you"> You</span>}</span>
+            <span class="lb__n">{{ r.displayName }}@if (r.you) {<span class="chip chip--you"> {{ 'common.you' | t }}</span>}</span>
             <span class="lb__s">{{ detail(r) }}</span>
           </span>
         }
-        <span class="lb__w"><b class="num">{{ r.wins }}</b><small> {{ r.wins === 1 ? 'win' : 'wins' }}</small></span>
+        <span class="lb__w"><b class="num">{{ r.wins }}</b><small> {{ 'lb.wins' | tn: r.wins }}</small></span>
       </li>
     </ng-template>
   `,
@@ -151,6 +158,7 @@ export class LeaderboardComponent implements OnInit {
   private readonly service = inject(LeaderboardService);
   private readonly router = inject(Router);
   private readonly location = inject(Location);
+  private readonly i18n = inject(I18nService);
 
   readonly periods = PERIODS;
   readonly period = signal<LeaderboardPeriod>('all');
@@ -169,17 +177,22 @@ export class LeaderboardComponent implements OnInit {
   });
   readonly emptyHint = computed(() =>
     this.period() === 'all'
-      ? 'Finished games with friends count. Practice games and guests don’t.'
-      : `No finished games in the last ${this.period() === 'week' ? '7' : '30'} days yet.`
+      ? this.i18n.t('lb.emptyAll')
+      : this.i18n.t('lb.emptyDays', { n: this.period() === 'week' ? 7 : 30 })
   );
-  readonly detail = rowDetail;
+
+  detail(row: LeaderboardRow): string {
+    return rowDetail(row, this.i18n.lang());
+  }
 
   ngOnInit(): void {
     void this.load(this.period());
   }
 
   rankLabel(r: LeaderboardRow): string {
-    return r.rank <= 3 ? `${MEDALS[r.rank - 1]}, rank ${r.rank}` : `Rank ${r.rank}`;
+    return r.rank <= 3
+      ? this.i18n.t('lb.medalRank', { medal: this.i18n.t(MEDAL_KEYS[r.rank - 1]), n: r.rank })
+      : this.i18n.t('lb.rank', { n: r.rank });
   }
 
   select(period: LeaderboardPeriod): void {

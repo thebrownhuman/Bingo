@@ -1,0 +1,28 @@
+import { Message } from '../types';
+
+export const turnMessages = {
+  'turn.label': { en: 'Turn', hi: 'बारी' },
+  'turn.secLeft': { en: '{n} seconds left', hi: '{n} सेकंड बचे' },
+  'turn.someone': { en: 'Someone', hi: 'कोई' },
+  'turn.paused': { en: 'Game paused', hi: 'गेम रुका हुआ है' },
+  'turn.calling': { en: 'Calling {n}…', hi: '{n} बुलाया जा रहा है…' },
+  'turn.your': { en: 'Your turn', hi: 'आपकी बारी' },
+  'turn.away': { en: '{name} is away', hi: '{name} दूर हैं' },
+  'turn.theirs': { en: '{name}\'s turn', hi: '{name} की बारी' },
+  'turn.waiting': { en: 'Waiting…', hi: 'इंतज़ार…' },
+  'turn.pausedSub': { en: 'No players are online. It picks up when one comes back.', hi: 'कोई खिलाड़ी ऑनलाइन नहीं है। कोई लौटेगा तो गेम आगे बढ़ेगा।' },
+  'turn.pendingSub': { en: 'Sending it to the table.', hi: 'सबको भेजा जा रहा है।' },
+  'turn.hurry.one': { en: '{n} second, then we pick one for you.', hi: '{n} सेकंड, फिर हम आपके लिए एक चुन देंगे।' },
+  'turn.hurry.other': { en: '{n} seconds, then we pick one for you.', hi: '{n} सेकंड, फिर हम आपके लिए एक चुन देंगे।' },
+  'turn.you': { en: 'Tap an open number to call it.', hi: 'बुलाने के लिए कोई खुला नंबर दबाएँ।' },
+  'turn.autoSub': { en: 'Calling a number for them…', hi: 'उनके लिए नंबर बुलाया जा रहा है…' },
+  'turn.drop': { en: '{name} lost connection. Their {n} s still count.', hi: '{name} का कनेक्शन टूट गया। उनके {n} सेकंड अभी गिने जा रहे हैं।' },
+  'turn.offline': { en: 'You\'ll see their call once you\'re back.', hi: 'लौटने पर आप उनकी कॉल देख पाएँगे।' },
+  'turn.botWait': { en: '{bot}. Wait for its call.', hi: '{bot}। इसकी कॉल का इंतज़ार करें।' },
+  'turn.wait': { en: 'Wait for their call.', hi: 'उनकी कॉल का इंतज़ार करें।' },
+  'turn.aPaused': { en: 'Game paused. No players are online.', hi: 'गेम रुका है। कोई खिलाड़ी ऑनलाइन नहीं है।' },
+  'turn.aYou': { en: 'Your turn. Tap a number.', hi: 'आपकी बारी। कोई नंबर दबाएँ।' },
+  'turn.aAway': { en: '{name} is away. Calling a number for them.', hi: '{name} दूर हैं। उनके लिए नंबर बुलाया जा रहा है।' },
+  'turn.aTheirs': { en: '{name}\'s turn.', hi: '{name} की बारी।' },
+  'turn.aTheirsBot': { en: '{name}\'s turn ({bot}).', hi: '{name} की बारी ({bot})।' },
+} satisfies Record<string, Message>;

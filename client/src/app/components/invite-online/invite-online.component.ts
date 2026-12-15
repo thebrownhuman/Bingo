@@ -1,14 +1,18 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
 import { SocketService } from '../../core/socket.service';
 import { IconComponent } from '../../ui/icon.component';
+import { I18nService } from '../../i18n/i18n.service';
+import { TPipe } from '../../i18n/t.pipe';
+import { Lang } from '../../i18n/types';
+import { translate, translatePlural } from '../../i18n/translate';
 
 /** Socket event the host sends; the server answers `{ ok, invited }` or `{ ok: false, error, retryAfterMs? }`. */
 export const INVITE_ONLINE_EVENT = 'party:inviteOnline';
 
 /** "Invited 3 players" / "No one else is online right now". */
-export function invitedMessage(invited: number): string {
-  if (invited <= 0) return 'No one else is online right now';
-  return `Invited ${invited} ${invited === 1 ? 'player' : 'players'}`;
+export function invitedMessage(invited: number, lang: Lang = 'en'): string {
+  if (invited <= 0) return translate(lang, 'io.none');
+  return translatePlural(lang, 'io.invited', invited);
 }
 
 /** 105 000 ms -> "1:45" (rounded up, so it never shows 0:00 while still waiting). */
@@ -31,12 +35,12 @@ const limitedUntil = new Map<string, number>();
  */
 @Component({
   selector: 'app-invite-online',
-  imports: [IconComponent],
+  imports: [TPipe, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="io">
       <button type="button" class="btn btn--sm js-invite-online" [disabled]="busy() || waitMs() > 0" [attr.aria-describedby]="statusId"
-              (click)="send()"><svg icon="bell" />Invite everyone online</button>
+              (click)="send()"><svg icon="bell" />{{ 'io.button' | t }}</button>
       <p class="sm muted io__status js-invite-status" [id]="statusId" role="status" aria-live="polite">
         {{ statusText() }}
       </p>
@@ -51,6 +55,7 @@ export class InviteOnlineComponent {
   readonly roomCode = input.required<string>();
 
   private readonly socket = inject(SocketService);
+  private readonly i18n = inject(I18nService);
   private static nextId = 0;
   readonly statusId = `invite-online-status-${++InviteOnlineComponent.nextId}`;
 
@@ -62,7 +67,7 @@ export class InviteOnlineComponent {
   private timer: ReturnType<typeof setInterval> | null = null;
 
   readonly waitMs = computed(() => Math.max(0, this.until() - this.now()));
-  readonly statusText = computed(() => (this.waitMs() > 0 ? `Try again in ${formatWait(this.waitMs())}` : this.message()));
+  readonly statusText = computed(() => (this.waitMs() > 0 ? this.i18n.t('io.tryAgain', { time: formatWait(this.waitMs()) }) : this.message()));
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.stopTimer());
@@ -86,11 +91,11 @@ export class InviteOnlineComponent {
       return;
     }
     if (!ack.ok) {
-      this.message.set(ack.error ?? 'Could not send the invite.');
+      this.message.set(this.i18n.tr(ack.error ?? 'Could not send the invite.'));
       return;
     }
     const invited = typeof ack['invited'] === 'number' ? ack['invited'] : 0;
-    this.message.set(invitedMessage(invited));
+    this.message.set(invitedMessage(invited, this.i18n.lang()));
   }
 
   private startWait(until: number): void {

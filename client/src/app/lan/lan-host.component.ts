@@ -3,7 +3,10 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { scanFor } from '../components/qr-scanner/open-qr-scanner';
 import { BROWSER_WINDOW } from '../core/browser-window';
-import { GUEST_NAME_HINT, GUEST_NAME_MAX, guestNameError, tidyGuestName } from '../core/guest-name';
+import { GUEST_NAME_MAX, guestNameError, guestNameHint, tidyGuestName } from '../core/guest-name';
+import { I18nService } from '../i18n/i18n.service';
+import { LangSwitchComponent } from '../i18n/lang-switch.component';
+import { TPipe, TrPipe } from '../i18n/t.pipe';
 import { copyText, ShareNavigator } from '../core/invite';
 import { WakeLockService } from '../core/wake-lock.service';
 import { OFFLINE_STORAGE } from '../offline/local-game.transport';
@@ -26,113 +29,114 @@ import { LanQr, lanQr } from './lan-qr';
  */
 @Component({
   selector: 'app-lan-host',
-  imports: [FormsModule, FieldComponent, FieldInputDirective, IconComponent],
+  imports: [TPipe, TrPipe, LangSwitchComponent, FormsModule, FieldComponent, FieldInputDirective, IconComponent],
   host: { style: 'display:contents' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [LAN_PAGE_STYLES],
   template: `
     <header class="topbar">
-      <button type="button" class="icon-btn icon-btn--plain" aria-label="Back to offline games" (click)="back()">
+      <button type="button" class="icon-btn icon-btn--plain" [attr.aria-label]="'lan.backOffline' | t" (click)="back()">
         <svg icon="back" />
       </button>
       <span class="spacer"></span>
+      <app-lang-switch />
     </header>
     <main class="main lan js-lan-host">
       @if (!webRtc) {
-        <p class="notice notice--error" role="alert"><svg icon="alert" /><span>This browser can't connect phones directly. Try an up-to-date Chrome or Safari.</span></p>
+        <p class="notice notice--error" role="alert"><svg icon="alert" /><span>{{ 'lan.noRtc' | t }}</span></p>
       }
 
       @if (!transport.lan.active()) {
         <section class="card" aria-labelledby="lan-host-h">
-          <h1 class="card__title" id="lan-host-h">Host on this phone</h1>
+          <h1 class="card__title" id="lan-host-h">{{ 'off.host' | t }}</h1>
           <ol class="steps">
-            <li><div><b>Turn on your hotspot</b><p>Or use a Wi-Fi everyone is already on. No internet needed: mobile data can be off.</p></div></li>
-            <li><div><b>Friends join your Wi-Fi</b><p>Then each friend opens Bingo and taps <b>Join a phone</b>.</p></div></li>
-            <li><div><b>Pair each phone</b><p>They scan your code, then you scan the reply on their screen.</p></div></li>
+            <li><div><b>{{ 'lan.h1' | t }}</b><p>{{ 'lan.h1p' | t }}</p></div></li>
+            <li><div><b>{{ 'lan.h2' | t }}</b><p>{{ 'lan.h2pre' | t }} <b>{{ 'off.join' | t }}</b>{{ 'lan.h2post' | t }}</p></div></li>
+            <li><div><b>{{ 'lan.h3' | t }}</b><p>{{ 'lan.h3p' | t }}</p></div></li>
           </ol>
         </section>
-        <form class="card" aria-label="Open a room" (ngSubmit)="open()" novalidate>
-          <app-field label="Your name" [hint]="hint" [error]="nameError()">
+        <form class="card" [attr.aria-label]="'lan.openRoom' | t" (ngSubmit)="open()" novalidate>
+          <app-field [label]="'gj.name' | t" [hint]="hint()" [error]="nameError()">
             <input fieldInput name="displayName" [(ngModel)]="name" autocomplete="nickname" autocapitalize="words"
                    spellcheck="false" [attr.maxlength]="maxLength" class="js-lan-name" />
           </app-field>
           @if (botsGame()) {
-            <p class="sm muted">This ends your game with bots.</p>
+            <p class="sm muted">{{ 'lan.endsBots' | t }}</p>
           }
-          <button type="submit" class="btn btn--primary btn--block js-lan-open" [disabled]="!webRtc"><svg icon="devices" />Open a room</button>
+          <button type="submit" class="btn btn--primary btn--block js-lan-open" [disabled]="!webRtc"><svg icon="devices" />{{ 'lan.openRoom' | t }}</button>
         </form>
       } @else {
         @let s = transport.state()!;
         <section class="card" aria-labelledby="lan-room-h">
           <div class="lan__head">
-            <h1 class="card__title" id="lan-room-h">Room {{ s.roomCode }}</h1>
-            <span class="lan__tag js-lan-count">{{ s.players.length }} of {{ s.maxPlayers }}</span>
+            <h1 class="card__title" id="lan-room-h">{{ 'gj.room' | t }} {{ s.roomCode }}</h1>
+            <span class="lan__tag js-lan-count">{{ 'lan.count' | t: { n: s.players.length, max: s.maxPlayers } }}</span>
           </div>
-          <ul class="lan__players js-lan-players" aria-label="Players">
+          <ul class="lan__players js-lan-players" [attr.aria-label]="'tv.playersLabel' | t">
             @for (p of s.players; track p.userId) {
               <li [class.is-gone]="!p.connected || p.quit">{{ p.displayName }}</li>
             }
           </ul>
           @if (transport.lan.problem(); as problem) {
-            <p class="notice notice--error js-lan-problem" role="alert"><svg icon="wifi-off" /><span>{{ problem }}</span></p>
+            <p class="notice notice--error js-lan-problem" role="alert"><svg icon="wifi-off" /><span>{{ problem | tr }}</span></p>
           }
           <button type="button" class="btn btn--primary btn--block js-lan-go" (click)="goToRoom(s.roomCode)">
-            <svg icon="arrow" />{{ s.status === 'setup' ? 'Go to the room' : 'Back to the game' }}
+            <svg icon="arrow" />{{ (s.status === 'setup' ? 'lan.goRoom' : 'lan.backGame') | t }}
           </button>
         </section>
 
         @for (peer of pairing(); track peer.id) {
           <section class="card js-lan-slot" [attr.data-slot]="peer.id">
             <div class="lan__head">
-              <strong>New phone</strong>
+              <strong>{{ 'lan.newPhone' | t }}</strong>
               <span class="lan__tag js-lan-slot-status" role="status"
                     [class.lan__tag--ok]="peer.link.status() === 'open'"
-                    [class.lan__tag--bad]="peer.link.status() === 'failed' || peer.link.status() === 'lost'">{{ statusText(peer.link.status()) }}</span>
+                    [class.lan__tag--bad]="peer.link.status() === 'failed' || peer.link.status() === 'lost'">{{ statusText(peer.link.status()) | tr }}</span>
             </div>
             @if (peer.link.status() === 'waiting') {
               <ol class="sm">
-                <li>On your friend's phone: tap <b>Join a phone</b> and scan this code.</li>
-                <li>Then scan the reply their phone shows.</li>
+                <li>{{ 'lan.slot1pre' | t }} <b>{{ 'off.join' | t }}</b> {{ 'lan.slot1post' | t }}</li>
+                <li>{{ 'lan.slot2' | t }}</li>
               </ol>
               @if (qrs()[peer.id]; as q) {
-                <div class="lan__qr"><svg [attr.viewBox]="q.viewBox" role="img" aria-label="Your code as a QR code" shape-rendering="crispEdges"><path [attr.d]="q.path" /></svg></div>
+                <div class="lan__qr"><svg [attr.viewBox]="q.viewBox" role="img" [attr.aria-label]="'lan.yourQr' | t" shape-rendering="crispEdges"><path [attr.d]="q.path" /></svg></div>
               }
-              <button type="button" class="btn btn--primary btn--block js-lan-scan-reply" (click)="scanReply(peer)"><svg icon="qr" />Scan the reply</button>
+              <button type="button" class="btn btn--primary btn--block js-lan-scan-reply" (click)="scanReply(peer)"><svg icon="qr" />{{ 'lan.scanReply' | t }}</button>
               <details>
-                <summary class="sm">Pair by copy and paste</summary>
+                <summary class="sm">{{ 'lan.pasteSummary' | t }}</summary>
                 <div class="stack">
-                  <textarea readonly class="js-lan-offer-code" aria-label="Your code">{{ peer.offerCode() }}</textarea>
-                  <button type="button" class="btn btn--sm" (click)="copy(peer.offerCode())"><svg icon="copy" />Copy your code</button>
-                  <textarea class="js-lan-paste-reply" aria-label="Paste their reply code" placeholder="Paste their reply code"
+                  <textarea readonly class="js-lan-offer-code" [attr.aria-label]="'lan.yourCode' | t">{{ peer.offerCode() }}</textarea>
+                  <button type="button" class="btn btn--sm" (click)="copy(peer.offerCode())"><svg icon="copy" />{{ 'lan.copyCode' | t }}</button>
+                  <textarea class="js-lan-paste-reply" [attr.aria-label]="'lan.pasteReply' | t" [attr.placeholder]="'lan.pasteReply' | t"
                             (input)="replyDrafts[peer.id] = $any($event.target).value"></textarea>
-                  <button type="button" class="btn btn--sm js-lan-connect" (click)="connect(peer, replyDrafts[peer.id] ?? '')">Connect</button>
+                  <button type="button" class="btn btn--sm js-lan-connect" (click)="connect(peer, replyDrafts[peer.id] ?? '')">{{ 'lan.connect' | t }}</button>
                 </div>
               </details>
             } @else if (peer.link.status() === 'connecting' || peer.link.status() === 'open') {
-              <p class="sm muted">Connecting over Wi-Fi…</p>
+              <p class="sm muted">{{ 'lan.connecting' | t }}</p>
             }
             @if (slotErrors()[peer.id] ?? peer.link.error(); as e) {
-              <p class="lan__err sm js-lan-slot-error" role="alert">{{ e }}</p>
+              <p class="lan__err sm js-lan-slot-error" role="alert">{{ e | tr }}</p>
             }
             <button type="button" class="btn btn--sm btn--ghost" (click)="cancel(peer)">
-              {{ peer.link.status() === 'failed' || peer.link.status() === 'lost' ? 'Remove' : 'Cancel' }}
+              {{ (peer.link.status() === 'failed' || peer.link.status() === 'lost' ? 'lan.remove' : 'common.cancel') | t }}
             </button>
           </section>
         }
 
         <button type="button" class="btn btn--block js-lan-add" [disabled]="busy() || full()" (click)="addPhone()">
-          <svg icon="plus" />{{ s.players.length > 1 ? 'Add another phone' : 'Add a phone' }}
+          <svg icon="plus" />{{ (s.players.length > 1 ? 'lan.addAnother' : 'lan.addPhone') | t }}
         </button>
         @if (camera() === 'unknown') {
-          <p class="sm muted">Your phone asks for the camera, to scan each reply.</p>
+          <p class="sm muted">{{ 'lan.cameraAsk' | t }}</p>
         } @else if (camera() === 'denied') {
-          <p class="sm muted js-lan-no-camera">No camera: pair by copy and paste instead.</p>
+          <p class="sm muted js-lan-no-camera">{{ 'lan.noCamera' | t }}</p>
         }
-        @if (error(); as e) { <p class="lan__err sm js-lan-error" role="alert">{{ e }}</p> }
+        @if (error(); as e) { <p class="lan__err sm js-lan-error" role="alert">{{ e | tr }}</p> }
 
         <section class="card card--flat sm">
-          <strong>While you play</strong>
-          <p class="muted">Keep every screen on and every phone on this Wi-Fi. A phone that drops out keeps its seat: add it again here and it picks up where it left off.</p>
+          <strong>{{ 'lan.whilePlay' | t }}</strong>
+          <p class="muted">{{ 'lan.whilePlayHelp' | t }}</p>
         </section>
       }
     </main>
@@ -148,7 +152,8 @@ export class LanHostComponent implements OnDestroy {
   private readonly toasts = inject(ToastService);
   private readonly wakeLock = inject(WakeLockService);
 
-  readonly hint = GUEST_NAME_HINT;
+  private readonly i18n = inject(I18nService);
+  readonly hint = computed(() => guestNameHint(this.i18n.lang()));
   readonly maxLength = GUEST_NAME_MAX;
   readonly webRtc = hasWebRtc(this.win);
   name = loadOfflinePlayer(this.store).name ?? '';
@@ -190,7 +195,7 @@ export class LanHostComponent implements OnDestroy {
 
   open(): void {
     const name = tidyGuestName(this.name);
-    const problem = guestNameError(name);
+    const problem = guestNameError(name, this.i18n.lang());
     this.nameError.set(problem);
     if (problem) return;
     saveOfflineName(this.store, name);
@@ -228,7 +233,7 @@ export class LanHostComponent implements OnDestroy {
   }
 
   async scanReply(peer: LanPeer): Promise<void> {
-    const outcome = await scanFor(this.dialogs, scanRequest('answer'));
+    const outcome = await scanFor(this.dialogs, scanRequest('answer', this.i18n.lang()));
     if (typeof outcome === 'object') await this.connect(peer, outcome.scanned);
     else if (outcome === 'unavailable') this.setSlotError(peer, "Couldn't open the scanner. Pair by copy and paste below.");
   }
@@ -250,8 +255,8 @@ export class LanHostComponent implements OnDestroy {
   async copy(text: string | null): Promise<void> {
     if (!text) return;
     const ok = await copyText(text, this.win.navigator as ShareNavigator, this.doc);
-    if (ok) this.toasts.success('Code copied');
-    else this.toasts.warn("Couldn't copy. Select the code and copy it by hand.");
+    if (ok) this.toasts.success(this.i18n.t('lan.copied'));
+    else this.toasts.warn(this.i18n.t('lan.copyFail'));
   }
 
   private setSlotError(peer: LanPeer, message: string | null): void {
