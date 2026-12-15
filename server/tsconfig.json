@@ -13,5 +13,5 @@
     "resolveJsonModule": true
   },
   "include": ["src", "../shared/src"],
-  "exclude": ["src/**/*.test.ts", "../shared/src/**/*.test.ts"]
+  "exclude": ["src/**/*.test.ts", "src/**/*.testkit.ts", "../shared/src/**/*.test.ts"]
 }

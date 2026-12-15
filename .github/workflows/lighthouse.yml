@@ -23,6 +23,8 @@ jobs:
     env:
       # Dummy secret for this throwaway stack only.
       JWT_SECRET: ci-only-dummy-jwt-secret-0123456789-abcdefghijklmnopqrstuvwxyz
+      # Passkeys on (localhost counts as secure), so the login page is audited with its passkey button.
+      PUBLIC_URL: http://localhost:4011/bingo
     steps:
       - uses: actions/checkout@v4
         with:

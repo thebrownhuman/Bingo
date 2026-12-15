@@ -110,6 +110,15 @@ adminRouter.post(
       res.status(404).json({ error: { message: 'That account no longer exists.' } });
       return;
     }
+    // A reset is a fresh start for the account's sign-in: passkeys and a linked
+    // Google account go too, so whoever may have added one loses that way in.
+    const cleared = await userStore.updateSignIn(target.id, (methods) => {
+      const had = methods.passkeys.length > 0 || methods.google !== undefined;
+      methods.passkeys = [];
+      methods.google = undefined;
+      return had;
+    });
+    if (cleared) console.log(`[auth] passkeys and Google link cleared by password reset user=${JSON.stringify(target.username)}`);
     notifySessionsRevoked(target.id);
     res.json({ ok: true });
   })
