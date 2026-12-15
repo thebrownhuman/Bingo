@@ -12,6 +12,8 @@ import { guestRouter } from './guest/guest.routes';
 import { pushRouter } from './push/push.routes';
 import { dailyRouter } from './daily/daily.routes';
 import { installDailyHooks } from './daily/daily.service';
+import { gameNightRouter } from './gamenight/gamenight.routes';
+import { gameNightService } from './gamenight/gamenight.service';
 import { pushService } from './push/push.service';
 import { pushStore } from './push/push.store';
 import { onSessionsRevoked } from './auth/sessionRevocation';
@@ -98,6 +100,8 @@ export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
   app.use('/api/push', pushRouter);
   // The daily challenge: status and board are public, guests can start one (see daily.routes.ts).
   app.use('/api/daily', dailyRouter);
+  // Scheduled game nights: accounts only, visible to the host and invitees alone (see gamenight.routes.ts).
+  app.use('/api/gamenights', gameNightRouter);
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use(hasherBusyHandler);
   return app;
@@ -148,6 +152,7 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
         stopSocketHandlers();
         stopPushRevocations();
         stopDailyHooks();
+        gameNightService.stop();
         stopFlushOnClose?.();
         // Bots stop first: their seats stay in the rooms (and the snapshots).
         bots.shutdown();
@@ -225,6 +230,8 @@ export async function startServer(port: number, options: ServerOptions = {}): Pr
   const server = createBingoServer(options);
   // Rooms come back before anyone can connect, so a reconnecting player finds theirs.
   await server.restoreRooms();
+  // Game night timers come back from the saved file; nothing stale is sent (see GameNightService.process).
+  await gameNightService.recover().catch((err) => console.error('[gamenight] could not rebuild timers:', err));
   return new Promise((resolve) => {
     server.httpServer.listen(port, '0.0.0.0', () => {
       const address = server.httpServer.address();

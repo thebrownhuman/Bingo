@@ -27,6 +27,9 @@ import { registerHintHandlers } from '../hints/hints';
 import { startDaily } from '../daily/daily.service';
 import { onGodModeGranted } from '../godmode/godModeGrants';
 import { pushStore } from '../push/push.store';
+import { gameNightService, silentNotifier } from '../gamenight/gamenight.service';
+import { createGameNightRoom } from '../gamenight/gamenight.room';
+import { GameNightError } from '../gamenight/gamenight.types';
 import { INVITE_RATE_ERROR, INVITE_TTL_MS, InviteLimiter, InviteReceivedEvent, inviteAlert, inviteBlock, pickInviteRecipients } from '../invite/invite.online';
 
 /** How often to scan every party for players whose heartbeat has gone stale. Kept well under the heartbeat timeout so "away" shows up within about a second of actually going stale. */
@@ -214,6 +217,47 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
   const stopPushAlerts = gameEngine.subscribe({
     stateChange: (party) => pushAlerts.onStateChange(party),
     partyClosed: (roomCode) => pushAlerts.forget(roomCode),
+  });
+  // Game nights: the scheduler tells people through here. A connected player gets
+  // `gamenight:changed`; one who isn't looking (no socket, or page hidden) and has
+  // a push device also gets the alert. See docs/game-night.md.
+  gameNightService.setNotifier({
+    event: (userId, event, alert) => {
+      const target = activeSocketOf(userId);
+      if (target && !target.guestPass) target.emit('gamenight:changed', event);
+      if (alert && (!target || target.pageHidden) && pushHasDevice(userId)) {
+        try {
+          pushSend(userId, alert);
+        } catch (err) {
+          console.error('[push] game night alert failed:', err);
+        }
+      }
+    },
+    roomInvite: (userId, host, roomCode) => {
+      const party = partyStore.get(roomCode);
+      // Same rule as "invite online": not someone already in a room of their own.
+      if (!party || pickInviteRecipients([userId], party, host.userId, partyStore.all()).length === 0) return;
+      const target = activeSocketOf(userId);
+      if (target && !target.guestPass) {
+        const serverNow = Date.now();
+        const invite: InviteReceivedEvent = {
+          roomCode: party.roomCode,
+          fromName: host.name,
+          fromAvatar: userStore.avatarOf?.(host.userId) ?? null,
+          expiresAt: serverNow + INVITE_TTL_MS,
+          serverNow,
+        };
+        target.emit('invite:received', invite);
+      }
+      // The invite popup lasts a minute, so someone whose app is closed or hidden gets the push too.
+      if ((!target || target.pageHidden) && pushHasDevice(userId)) {
+        try {
+          pushSend(userId, inviteAlert(host.name, party.roomCode));
+        } catch (err) {
+          console.error('[push] game night invite alert failed:', err);
+        }
+      }
+    },
   });
   // Only reachable once nobody is left to take over as host, but a player
   // still inside their disconnect grace may be listening.
@@ -470,6 +514,39 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
         reattach();
         ack({ ok: false, error: errorMessage(err) });
       }
+    });
+
+    /**
+     * The host opens the room of a game night, from its start time on: makes
+     * a room with the saved settings, seats and joins the host, and invites
+     * everyone who said Yes or Maybe (the normal `invite:received`).
+     *   emit `gamenight:open` `{ id }`  ack `{ ok: true, roomCode, invited }` | `{ ok: false, error }`
+     */
+    onActiveSession('gamenight:open', (payload: { id?: unknown }, ack) => {
+      if (refuseGuestHostAction(ack)) return;
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      const reattach = detachFromFinishedParties();
+      let party: PartyState | undefined;
+      void gameNightService
+        .open(id, user.userId, (night) => {
+          party = createGameNightRoom({ userId: user.userId, displayName: user.displayName, role: user.role }, night);
+          return party;
+        })
+        .then(({ roomCode, invited }) => {
+          const opened = partyStore.get(roomCode);
+          if (opened) {
+            leaveOtherPartyRooms(roomCode);
+            socket.join(roomOf(roomCode));
+          }
+          ack({ ok: true, roomCode, invited });
+          if (opened) gameEngine.publishStateChange(opened);
+        })
+        .catch((err: unknown) => {
+          reattach();
+          // The room was made but the night could not be saved as open: don't leave it behind.
+          if (party && !(err instanceof GameNightError)) gameEngine.closeParty(party);
+          ack({ ok: false, error: errorMessage(err) });
+        });
     });
 
     /**
@@ -990,5 +1067,6 @@ export function registerSocketHandlers(io: Server, options: SocketOptions = {}):
     setSuggestionReadyListener(null);
     closeSearchWorkers();
     stopPushAlerts();
+    gameNightService.setNotifier(silentNotifier);
   };
 }

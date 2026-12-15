@@ -211,6 +211,17 @@ the game's results and history stay exactly as they would without it.
 On a 6×6 board, God mode Suggestions name the number to call (and the ones to avoid) at
 once, without a win chance or a swap plan: the deep search behind those is 5×5 only.
 
+## Game nights
+
+Plan a game for later from the lobby's **Game nights** card: pick a time (in your own time
+zone), room settings and friends to invite. They answer Yes / Maybe / No, everyone gets a
+push when it's scheduled, changed or cancelled, Yes and Maybe get a reminder 15 minutes
+before and a note at the start, and the host taps **Open the room** to create the room and
+invite them. A night nobody opens within 15 minutes is marked missed and everyone is told.
+**Add to calendar** downloads an `.ics`. Only the host and the people invited can see a
+night; guests can't use it. Details, limits and restart behaviour:
+[docs/game-night.md](docs/game-night.md).
+
 ## On a phone
 
 Bingo Party installs to a phone's home screen and opens full screen like an app, with no
