@@ -406,7 +406,7 @@ describe('suggestionFor (per-room cache, searches off the event loop)', () => {
     holder.godModeOn = true;
     const tip = suggestionFor(room, 'h');
     expect(tip.best).toBeNull();
-    expect(tip.swap).toEqual({ a: expect.any(Number), b: expect.any(Number), left: 1 });
+    expect(tip.swap).toEqual({ a: expect.any(Number), b: expect.any(Number), left: 1, wins: true });
     const { a, b } = tip.swap!;
     expect(countCompletedLines(holder.layout, CALLED)).toBe(4);
     expect(countCompletedLines(swap(holder.layout as number[], holder.layout[a]!, holder.layout[b]!), CALLED)).toBeGreaterThanOrEqual(5);
@@ -425,12 +425,14 @@ describe('suggestionFor (per-room cache, searches off the event loop)', () => {
     await settleSuggestions();
     payloads.push(suggestionFor(room, 'h'));
     for (const s of payloads) {
-      for (const key of Object.keys(s)) expect(['best', 'avoid', 'winPercent', 'swap']).toContain(key);
+      for (const key of Object.keys(s)) expect(['best', 'avoid', 'winPercent', 'gainPercent', 'swap']).toContain(key);
       expect(s.best === null || (Number.isInteger(s.best) && s.best >= 1 && s.best <= 25)).toBe(true);
       for (const n of s.avoid) expect(Number.isInteger(n) && n >= 1 && n <= 25).toBe(true);
       if (s.winPercent !== undefined) expect(Number.isInteger(s.winPercent) && s.winPercent >= 0 && s.winPercent <= 100).toBe(true);
+      if (s.gainPercent !== undefined) expect(Number.isInteger(s.gainPercent) && s.gainPercent >= 0 && s.gainPercent <= 100 && s.winPercent !== undefined).toBe(true);
       if (s.swap) {
-        expect(Object.keys(s.swap).sort()).toEqual(['a', 'b', 'left']);
+        expect(Object.keys(s.swap).sort()).toEqual(['a', 'b', 'left', 'wins']);
+        expect(typeof s.swap.wins).toBe('boolean');
         for (const c of [s.swap.a, s.swap.b]) expect(Number.isInteger(c) && c >= 0 && c <= 24).toBe(true);
       }
       expect(JSON.stringify(s)).not.toMatch(/lethal|human|"o"|"p"|layout|model/);
@@ -491,7 +493,7 @@ describe('6x6 boards', () => {
       expect(s.winPercent).toEqual(expect.any(Number));
       // A swap tip with God mode on, in cells 0-35: the same board across the table, so 26 wins only together.
       const tip = suggestionFor(room([...CALLED36, 36], true, [...ID36]), 'h');
-      expect(tip.swap).toEqual({ a: expect.any(Number), b: expect.any(Number), left: 1 });
+      expect(tip.swap).toEqual({ a: expect.any(Number), b: expect.any(Number), left: 1, wins: true });
       for (const c of [tip.swap!.a, tip.swap!.b]) expect(c >= 0 && c <= 35).toBe(true);
     } finally {
       await settleSuggestions();

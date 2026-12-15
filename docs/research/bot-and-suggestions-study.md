@@ -31,8 +31,9 @@ Questions:
 2. If yes, how? Ideas ranked by gain and cost.
 3. How can God mode suggestions be made a lot better?
 
-No game, bot or suggestion code was changed. All numbers come from
-`npm run bot:study` (new: `server/src/bot/bot.study.ts`,
+No game, bot or suggestion code was changed in the study itself. Section 6
+is the follow-up that built S1, S3 and S6, measured with `npm run god:bench`.
+The other numbers come from `npm run bot:study` (new: `server/src/bot/bot.study.ts`,
 `server/scripts/bot/study.ts`).
 
 ## Method
@@ -439,6 +440,22 @@ modes-polish branch lands):
    at the multi-bot tables and not move at the 2p/people tables. The
    current Lethal tests must stay green.
 
+**Follow-up (feature/lethal-upgrade).** L1 is done; see docs/bot-poc.md,
+"Lethal v2". Measured gains: +12.5 / +20.9 at 5x5 / 6x6 4p vs 3 hard, +4.0 /
++14.7 at 8p vs 7 hard, +5.4 / +6.9 at the 4p mixed tables, +9 at Teams 1p+2b.
+Nothing moved at the 2p and people tables. Lethal now matches `ref` at the
+multi-bot ceiling tables. Phone p95 is about 48 ms (desktop x4). L5 was not
+folded in (not free).
+
+L2: with badges on both sides the 6x6 gain shrank to +2.5 ± 2.2 for 'anti'
+vs hard (3000 games) and 0 vs lethal, so 'edge' stays (no re-tune).
+
+Still open: 4p vs 3 lazy (Lethal about 3%, `ref` 25%). Hard's pattern
+posterior does fire (0.9+ by call 8-12), and counting those seats like bots
+for the per-candidate curves gained nothing (+0.2 ± 1.4). The gap is in what
+Lethal does with that knowledge, most likely in the opening (`ref` gains
++14 from the opening alone), not in detection.
+
 ### God mode suggestions
 
 | # | change | expected gain (win-share points) | cost | risk | go? |
@@ -469,6 +486,139 @@ Implementation plan, in order:
    see that board) and lower the prior strength once a player's calls are
    all greedy.
 4. **S6:** with S1.
+
+## 6. Follow-up: suggestions upgrade (S1, S3, S6)
+
+Built on `feature/suggestions-upgrade`. S2 (v2 on 6x6) had already landed.
+
+### What changed
+
+- **S1, swap planner** (`godSearch.ts`):
+  - **Staging.** With the swap switch on, every marked number is kept on one
+    smallest winning set of lines: 16 cells on 5x5 (8 such sets), 24 on 6x6
+    (30 sets). A called number off the set is swapped onto it, so each call
+    needs at most one swap. The board completes on the call that fills the
+    set, or one call later.
+  - **Rearranging.** Once the holder has enough marks, the planner finds the
+    completion with the fewest swaps. It takes v2's ≤3-swap plan when that
+    is shorter. Off-turn with one hole left, it swaps into the hole the
+    number the next caller is most likely to call ("bait").
+  - **Safety.** While staging, calls are ranked by the risk of handing
+    someone else the win first, then by value. No hole number completes
+    another board: tests cover random tables of up to 8 players.
+  - **Rate limit.** Plans are sized to what can really be made.
+    - Off-turn: at most what the bucket lets through within 0.5 s, never
+      more than SWAP_BURST (4).
+    - On-turn: what fits in the turn timer, less a 3 s margin, at 0.5 s per
+      swap and 4 a second (54 on a 30 s turn, 14 on Speed's 10 s).
+  - **Off-turn content.** The server sends off-turn only the swap: no call
+    and no avoid list. It is computed on the main thread (`decisive`).
+- **S3, seat models:**
+  - `fitHuman` starts from a greedy-heavy prior (0.7 greedy) for a board
+    typed in order.
+  - Once every call a person has made was the greedy pick, the prior's
+    strength drops from 3 to 1.
+  - Bots keep `BOT_MODELS`. They will need a re-fit with `god:fit` once
+    `feature/lethal-upgrade` lands, because Lethal's policy changes there.
+- **S6, presentation:**
+  - The board head leads with one action.
+    - A call: "Call 14 · 63% · +12". The win chance and the lead over the
+      next best call appear only when the search is exact.
+    - A swap: "Swap 14 ⇄ 22 · 3 swaps left", with a one-tap **Swap**
+      button.
+  - The swap is shown on or off the holder's turn.
+  - It replaces the lines text in the same 32 px row, on one line with an
+    ellipsis, so there is no layout shift.
+  - Nothing new goes to other sockets, the TV, records or the replay. The
+    God mode e2e asserts this.
+
+### Results
+
+`npm run god:bench`. Holder modes:
+
+| mode | what the holder does |
+|---|---|
+| v2plain | v2 calls, old people model (S3 off) |
+| v2 | v2 calls, S3 on |
+| v2swap | the old planner: plans of ≤ 3 swaps on its turn. Generous: a completing swap ends the game at once |
+| swapturn | the new planner, swaps on its own turn only, within the turn timer and the rate limit |
+| swapmax | swapturn plus swaps between other players' calls, at most SWAP_BURST within the next caller's think time (bots 0.8-2.5 s, people 2-6 s), 0.5 s per swap |
+
+Holder win % (alone or co-winner), 1000 deals per cell on 5x5 and 600 on
+6x6. The deals are the same in every mode, and the differences are paired.
+The tables at 2-3 players and 4p vs 3 hard are at 98-100% in every swap
+mode and are left out.
+
+**5x5:**
+
+| table | v2plain | v2 | v2swap | swapturn | swapmax | v2 − v2plain | swapturn − v2swap | swapmax − v2swap |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4p vs lethal, hard, biased | 81.7 | 84.3 | 97.6 | 99.7 | 100.0 | +2.6 ± 1.5 | +2.1 ± 1.0 | +2.4 ± 0.9 |
+| 4p vs 3 lethal | 75.6 | 75.6 | 92.6 | 98.1 | 100.0 | +0.0 | +5.5 ± 1.8 | +7.4 ± 1.6 |
+| 4p vs 3 lazy (typed in order) | 48.6 | 60.8 | 78.6 | 92.1 | 100.0 | **+12.2 ± 2.8** | +13.5 ± 2.6 | **+21.4 ± 2.5** |
+| 6p mixed | 51.3 | 51.5 | 76.5 | 87.9 | 100.0 | +0.2 ± 1.9 | +11.4 ± 3.0 | +23.5 ± 2.6 |
+| 8p mixed | 44.3 | 41.3 | 60.6 | 74.5 | 100.0 | -3.0 ± 2.6 | +13.9 ± 3.2 | **+39.4 ± 3.0** |
+
+**6x6:**
+
+| table | v2plain | v2 | v2swap | swapturn | swapmax | v2 − v2plain | swapturn − v2swap | swapmax − v2swap |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4p vs lethal, hard, biased | 89.8 | 88.2 | 99.3 | 100.0 | 100.0 | -1.7 ± 2.3 | +0.7 ± 0.7 | +0.7 ± 0.7 |
+| 4p vs 3 lethal | 79.2 | 79.2 | 97.8 | 99.7 | 100.0 | +0.0 | +1.8 ± 1.3 | +2.2 ± 1.2 |
+| 4p vs 3 lazy (typed in order) | 48.8 | 65.8 | 82.8 | 95.7 | 100.0 | **+17.0 ± 4.4** | +12.8 ± 3.3 | +17.2 ± 3.0 |
+| 6p mixed | 53.3 | 52.0 | 82.8 | 98.7 | 100.0 | -1.3 ± 3.6 | +15.8 ± 3.1 | +17.2 ± 3.0 |
+| 8p mixed | 41.3 | 45.0 | 69.8 | 90.7 | 100.0 | +3.7 ± 4.6 | +20.8 ± 4.0 | **+30.2 ± 3.7** |
+
+The holder is a stronger player in `god:bench` than in the `bot:study`
+runs of section 4, because of how the other seats are drawn. Compare
+columns within a table, not with section 4.
+
+### What this says
+
+- **S1 beats its forecast.**
+  - At 8 players: +39 on 5x5 and +30 on 6x6 with off-turn swaps. The
+    forecast was +34, as an upper bound.
+  - Against typed-in-order players: +21 and +17. The forecast was +30,
+    but v2swap starts higher here than in section 4.
+- **swapmax wins every game in the bench.**
+  - A staged board completes at call 16 (5x5) or 24 (6x6), before any
+    other board can.
+  - It needs the holder to keep up: one swap per call, made before the
+    next caller calls. The one-tap button makes that about 0.5 s.
+  - swapturn is the floor for a holder who swaps only on their own turn:
+    +11 to +21 at 6-8 players.
+- **S3 is worth +12 (5x5) and +17 (6x6) against typed-in-order players.**
+  The forecast was +6.5. It is 0 elsewhere, and the 8p moves (-3.0 ± 2.6,
+  +3.7 ± 4.6) are inside the noise.
+- **Calibration is unchanged.** v2's win chance stays within about 4
+  points of the real rate in every band.
+
+### Cost
+
+`npm run god:timing` (now also times the swap paths): one thread, the
+live options (90 ms budget), every holder turn of the bench's v2 games.
+Milliseconds.
+
+| what | 5x5 p50 | 5x5 p95 | 6x6 p50 | 6x6 p95 |
+|---|---:|---:|---:|---:|
+| worker search, swaps off | 42.2 | 91.7 | 79.0 | 94.4 |
+| worker search, swaps on (staging) | 43.6 | 92.1 | 82.2 | 94.8 |
+| main thread, decisive step, swaps on | 0.2 | 0.5 | 0.5 | 0.7 |
+| main thread, off-turn swap step | 0.2 | 0.4 | 0.2 | 0.5 |
+
+- The worker's p95 is under the 150 ms budget on both sizes: the 90 ms
+  cap holds.
+- The off-turn step runs on the main thread, and is at most 2.2 ms.
+- The bench's own time tables (above 150 ms at p95) are with 28 games
+  at once, with no time cap.
+
+### Left for later
+
+- Re-fit `BOT_MODELS` with `npm run god:fit` once `feature/lethal-upgrade`
+  lands. Lethal's policy changes there.
+- swapmax assumes the holder swaps before each next call. A measure of
+  real holders' swap pace would tell how close live play gets to it
+  (swapturn is the floor).
 
 ## Files
 

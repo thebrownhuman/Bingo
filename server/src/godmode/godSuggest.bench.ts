@@ -8,7 +8,22 @@
  *   lethal  no advice: calls like the lethal bot (fair, public info only)
  *   v1      follows the first suggestion engine (godSuggest.ts)
  *   v2      follows the search engine (godSearch.ts)
- *   v2swap  v2 with the swap switch on: follows swap tips too
+ *   v2swap  v2 with the swap switch on: follows swap tips too (the old
+ *           planner: plans of up to 3 swaps, on the holder's turn only)
+ *   swapmax the swap planner as live: on the holder's turn any plan the
+ *           turn limit fits, off the turn plans and staging steps that fit
+ *           the swap rate limit before the next call (see below)
+ *   swapturn the same planner on the holder's turn only (no off-turn swaps)
+ *   v2plain v2 with people fitted from the plain prior (before the
+ *           patterned-board prior and the greedy-caller strength)
+ *
+ * Time, for swapmax: a simulated clock. Each call takes its caller a think
+ * time (bots BOT_THINK_S, people PERSON_THINK_S, both uniform); the holder
+ * makes a swap every SWAP_TAP_SECONDS and calls within the turn limit
+ * (TURN_S). Swaps take tokens from a SWAP_BURST / SWAP_PER_SEC bucket on that
+ * clock, as the server's limiter does. Off the turn the holder swaps only
+ * within the next caller's think time. A board a swap completes wins on the
+ * next call (with that call's co-winners), as in the engine.
  *
  * and, for fair hints (`npm run hints:bench`), one player without God mode:
  *
@@ -24,10 +39,20 @@ import { BotView, CallEntry, Level, Rng, chooseCall, chooseLayout, layoutStyleFo
 import type { SeatKind } from '../bot/bot.sim';
 import { computeSuggestion } from './godSuggest';
 import { fairHint } from '../hints/fairHint';
-import { SearchInput, SearchOptions, SearchResult, SearchSeat, searchSuggestion } from './godSearch';
+import { SearchInput, SearchOptions, SearchResult, SearchSeat, decisive, searchSuggestion } from './godSearch';
+import { SWAP_TAP_SECONDS, swapMaxFor } from './godSuggest';
+import { SWAP_BURST, SWAP_PER_SEC } from './swapLimit';
 import type { BoardSize, BotLevel } from '../types';
 
-export type HolderMode = 'lethal' | 'v1' | 'v2' | 'v2swap' | 'none' | 'greedy' | 'hint';
+export type HolderMode = 'lethal' | 'v1' | 'v2' | 'v2swap' | 'swapmax' | 'swapturn' | 'v2plain' | 'none' | 'greedy' | 'hint';
+
+/** Think time per call, seconds (uniform): bots at normal speed, people. */
+const BOT_THINK_S: readonly [number, number] = [0.8, 2.5];
+const PERSON_THINK_S: readonly [number, number] = [2, 6];
+/** The holder's turn limit in the bench (the default room). */
+const TURN_S = 30;
+/** The holder's own call takes this long after the swaps. */
+const HOLDER_CALL_S = 1;
 
 export interface Decision {
   /** Calls made before this decision. */
@@ -92,6 +117,35 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
   const calls: CallEntry[] = [];
   const decisions: Decision[] = [];
   let swaps = 0;
+  const planner = mode === 'swapmax' || mode === 'swapturn';
+  const timing = seededRng(seed ^ 0x2f6b1a3d);
+  // The clock and the holder's swap bucket (swapmax).
+  let clock = 0;
+  let tokens = SWAP_BURST;
+  let tokensAt = 0;
+  const tokensNow = () => Math.min(SWAP_BURST, tokens + (clock - tokensAt) * SWAP_PER_SEC);
+  const takeToken = (): boolean => {
+    const t = tokensNow();
+    if (t < 1) return false;
+    tokens = t - 1;
+    tokensAt = clock;
+    return true;
+  };
+  const thinkOf = (i: number) => {
+    const k = kinds[i];
+    const [lo, hi] = k !== 'holder' && k.kind === 'bot' ? BOT_THINK_S : PERSON_THINK_S;
+    return lo + timing() * (hi - lo);
+  };
+  /** The holder completed the board with a swap: the next call (anyone's) ends the game. */
+  let complete = false;
+  /** Off the turn: when the next caller's call lands (its think time, drawn when the holder started swapping). */
+  let nextCallAt: number | null = null;
+  const swapCells = (a: number, b: number) => {
+    const l = layouts[0];
+    [l[a], l[b]] = [l[b], l[a]];
+    swaps++;
+    if (linesOn(l, called) >= linesToWin) complete = true;
+  };
   const viewFor = (i: number): BotView => ({
     yourLayout: layouts[i],
     calledNumbers: called,
@@ -137,11 +191,25 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
         });
         n = s.best ?? uncalledNumbers(called, size)[0];
         if (opts.log) decisions.push({ called: called.length, method: 'v1', winChance: null, ms: performance.now() - started });
+      } else if (planner) {
+        // The planner on the holder's turn: swaps the turn limit fits, then the call.
+        const inputNow = (): SearchInput => ({ holderId: ids[0], seats: searchSeats(), calls, swaps: true, stage: true, swapMax: swapMaxFor(true, tokensNow(), TURN_S - (clock - turnStart)) });
+        const turnStart = clock;
+        let s: SearchResult = complete ? { best: null, avoid: [], winChance: 1, swap: null, gain: null, method: 'none', work: 0 } : searchSuggestion(inputNow(), opts.search);
+        if (opts.log) decisions.push({ called: called.length, method: s.method, winChance: s.winChance, ms: performance.now() - started });
+        let guard = 0;
+        while (s.swap && guard++ < 40 && takeToken()) {
+          swapCells(s.swap.a, s.swap.b);
+          clock += SWAP_TAP_SECONDS;
+          s = decisive(inputNow()) ?? searchSuggestion(inputNow(), opts.search);
+        }
+        clock += HOLDER_CALL_S;
+        n = s.best ?? (decisive({ ...inputNow(), swaps: false })?.best ?? null) ?? uncalledNumbers(called, size)[0];
       } else {
         const swapsOn = mode === 'v2swap';
         const input: SearchInput = { holderId: ids[0], seats: searchSeats(), calls, swaps: swapsOn };
         opts.onSearch?.(input);
-        let s: SearchResult = searchSuggestion(input, opts.search);
+        let s: SearchResult = searchSuggestion(input, mode === 'v2plain' ? { ...opts.search, plainHumanPrior: true } : opts.search);
         if (opts.log) decisions.push({ called: called.length, method: s.method, winChance: s.winChance, ms: performance.now() - started });
         // Follow swap tips one at a time, as a person would, until the plan is done.
         let guard = 0;
@@ -166,10 +234,30 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
       const left = uncalledNumbers(called, size);
       n = left[Math.floor(rng() * left.length)];
     }
+    if (kind !== 'holder') clock = nextCallAt !== null ? Math.max(clock, nextCallAt) : clock + thinkOf(seatIndex);
+    nextCallAt = null;
     called.push(n);
     calls.push({ number: n, byUserId: ids[seatIndex], auto: false });
     const winners = winnersNow();
     if (winners.length > 0) return finish(winners);
+    if (mode === 'swapmax' && !complete) {
+      // Off the turn: swaps that fit the rate limit, within the next caller's think time.
+      const next = order[(turn + 1) % order.length];
+      if (next !== 0) {
+        const window = thinkOf(next);
+        nextCallAt = clock + window;
+        let used = 0;
+        let guard = 0;
+        while (guard++ < SWAP_BURST && used + SWAP_TAP_SECONDS <= window) {
+          const r = decisive({ holderId: ids[0], seats: searchSeats(), calls, swaps: true, stage: true, onTurn: false, toCall: ids[next], swapMax: swapMaxFor(false, tokensNow(), TURN_S) });
+          if (!r?.swap || !takeToken()) break;
+          swapCells(r.swap.a, r.swap.b);
+          used += SWAP_TAP_SECONDS;
+          clock += SWAP_TAP_SECONDS;
+          if (complete) break;
+        }
+      }
+    }
   }
   return finish([]);
 }
@@ -195,6 +283,8 @@ export const GOD_TABLES: readonly GodTable[] = [
   { name: '4p vs 3 hard', opponents: [bot('hard'), bot('hard'), bot('hard')] },
   { name: '6p vs 2 lethal, hard, biased, random', opponents: [bot('lethal'), bot('lethal'), bot('hard'), biased, random] },
   { name: '8p vs lethal, 2 hard, normal, biased, lazy, random', opponents: [bot('lethal'), bot('hard'), bot('hard'), bot('normal'), biased, lazy, random] },
+  { name: '4p vs 3 lazy (typed-in-order)', opponents: [lazy, lazy, lazy] },
+  { name: '4p vs 3 lethal', opponents: [bot('lethal'), bot('lethal'), bot('lethal')] },
 ];
 
 export { ALL as _ALL };

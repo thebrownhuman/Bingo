@@ -79,6 +79,7 @@
  * sees every board, teammates' included, so nothing new is read.
  */
 import { boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
+import { patternedBoards } from '../bot/bot.strategy';
 import type { BoardSize } from '../types';
 
 // ---------------------------------------------------------------------------
@@ -109,6 +110,28 @@ export interface SearchInput {
   calls: readonly SearchCall[];
   /** The holder's swap switch is on: swap plans may be suggested. */
   swaps?: boolean;
+  /**
+   * The most swaps a plan may take now: what the swap rate limit (and, on
+   * the holder's turn, the turn's time) lets the holder make before the next
+   * call. Default SWAP_PLAN_MAX.
+   */
+  swapMax?: number;
+  /**
+   * It is the holder's turn (the default). Off the turn the holder cannot
+   * call: only swaps come out (a plan that completes the board, which wins
+   * on the next call, or a staging step), never a number.
+   */
+  onTurn?: boolean;
+  /** Off the turn: the player whose call comes next (for the bait, see `stageStep`). */
+  toCall?: string;
+  /**
+   * Stage the board (the swap planner, see `stageStep`): between wins, keep
+   * the holder's marks on a smallest winning line set, so the board
+   * completes at the earliest call any board can (16 on 5x5), and pick calls
+   * for safety (least chance a rival finishes) rather than for the holder's
+   * own lines, which swaps make up anyway.
+   */
+  stage?: boolean;
 }
 
 export interface SearchOptions {
@@ -124,6 +147,8 @@ export interface SearchOptions {
   swapPlanMax?: number;
   /** Rollouts: how much the holder's policy minds feeding the others. */
   rolloutFeed?: number;
+  /** People are fitted from HUMAN_MODEL alone, as before the patterned-board prior (bench A/B). */
+  plainHumanPrior?: boolean;
   seed?: number;
   now?: () => number;
 }
@@ -134,6 +159,8 @@ export interface SwapTip {
   b: number;
   /** Swaps left in the plan, this one included. */
   left: number;
+  /** The plan wins: the board completes (and wins on the next call) or a call after it wins. False for a staging step. */
+  wins: boolean;
 }
 
 export interface SearchResult {
@@ -150,7 +177,12 @@ export interface SearchResult {
   winChance: number | null;
   /** A swap to make before calling, or null. */
   swap: SwapTip | null;
-  method: 'none' | 'win' | 'swap' | 'exact' | 'rollouts';
+  /**
+   * How much `winChance` beats the next best number's (0-1), when both come
+   * from the exact search; null otherwise.
+   */
+  gain: number | null;
+  method: 'none' | 'win' | 'swap' | 'stage' | 'exact' | 'rollouts';
   /** Search effort, for the bench and logs. */
   work: number;
 }
@@ -234,6 +266,10 @@ interface Geo {
   /** Every set of `toWin` lines, as the cell mask of its union. */
   comboLo: Int32Array;
   comboHi: Int32Array;
+  /** The fewest cells a win can take (16 on 5x5, 24 on 6x6)... */
+  minUnion: number;
+  /** ...and the line sets whose union is that small (indexes into combo*). */
+  minCombos: Int32Array;
 }
 
 const loBit = (cell: number) => (cell < LO_BITS ? 1 << cell : 0);
@@ -267,6 +303,8 @@ function geo(size: BoardSize): Geo {
     for (let l = start; l < nl; l++) pick(l + 1, k + 1, lo | lineLo[l], hi | lineHi[l]);
   };
   pick(0, 0, 0, 0);
+  const unionSize = comboLo.map((lo, c) => popcount(lo) + popcount(comboHi[c]));
+  const minUnion = Math.min(...unionSize);
   g = {
     size,
     cells: spec.cells,
@@ -280,6 +318,8 @@ function geo(size: BoardSize): Geo {
     cellLines: Int8Array.from(ids),
     comboLo: Int32Array.from(comboLo),
     comboHi: Int32Array.from(comboHi),
+    minUnion,
+    minCombos: Int32Array.from(unionSize.flatMap((n, c) => (n === minUnion ? [c] : []))),
   };
   GEOS.set(size, g);
   return g;
@@ -476,15 +516,34 @@ const HUMAN_GRID: readonly ModelWeights[] = (() => {
 const LIKELIHOOD_FLOOR = 0.02;
 
 /**
- * Posterior-mean mixture weights for one person, from their non-auto calls
- * this game, with HUMAN_MODEL as a Dirichlet prior of HUMAN_PRIOR_STRENGTH.
+ * A board typed in order (1..25 by rows, by columns, snaking, reversed: the
+ * `hard` bot's PATTERNED_LAYOUTS): its owner did not bother to arrange a
+ * board, and in the bench such players call greedily on it. The holder sees
+ * the board, so this is no new information.
  */
-export function fitHuman(layout: readonly (number | null)[], calls: readonly SearchCall[], userId: string, prior: ModelWeights = HUMAN_MODEL): ModelWeights {
+export function isPatterned(layout: readonly (number | null)[]): boolean {
+  const size = boardSizeOfCells(layout.length);
+  if (!size) return false;
+  return patternedBoards(size).some((p) => p.every((n, c) => layout[c] === n));
+}
+
+/** The prior for a person on a patterned board: mostly greedy (see `isPatterned`). */
+export const PATTERNED_MODEL: ModelWeights = { greedy: 0.7, chase: 0.1, low: 0.05, uniform: 0.15 };
+/** The prior's strength once every call a person made was a greedy pick: their own calls soon decide. */
+export const GREEDY_PRIOR_STRENGTH = 1;
+
+/**
+ * Posterior-mean mixture weights for one person, from their non-auto calls
+ * this game, with a Dirichlet prior: HUMAN_MODEL at HUMAN_PRIOR_STRENGTH,
+ * PATTERNED_MODEL for a patterned board, and GREEDY_PRIOR_STRENGTH once all
+ * their calls were greedy picks. `plain` keeps HUMAN_MODEL at full strength
+ * (the fit before those two, for the bench).
+ */
+export function fitHuman(layout: readonly (number | null)[], calls: readonly SearchCall[], userId: string, prior?: ModelWeights, plain = false): ModelWeights {
   const g = geoOf(layout);
   const pos = positionsOf(g, layout);
   const comps = ['greedy', 'chase', 'low', 'uniform'] as const;
-  const alpha = comps.map((k) => Math.max(1e-3, prior[k] * HUMAN_PRIOR_STRENGTH));
-  const logPost = HUMAN_GRID.map((w) => comps.reduce((acc, k, i) => acc + (alpha[i] - 1) * Math.log(Math.max(w[k], 0.005)), 0));
+  const base = prior ?? (!plain && isPatterned(layout) ? PATTERNED_MODEL : HUMAN_MODEL);
   const called = new Uint8Array(g.nn);
   let lo = 0;
   let hi = 0;
@@ -492,7 +551,8 @@ export function fitHuman(layout: readonly (number | null)[], calls: readonly Sea
   const cells = new Int8Array(g.nn);
   const p = new Float64Array(g.nn);
   const scratch = new Float64Array(g.nn);
-  let seen = false;
+  // Component probabilities of each call actually made, and how many numbers were left.
+  const seen: { comp: number[]; n: number }[] = [];
   for (const call of calls) {
     if (call.number < 1 || call.number > g.max || called[call.number]) continue;
     if (call.byUserId === userId && !call.auto && pos[call.number] >= 0) {
@@ -504,17 +564,11 @@ export function fitHuman(layout: readonly (number | null)[], calls: readonly Sea
         cells[n++] = pos[x];
       }
       const done = fillMarks(g, lo, hi, marks);
-      // Component probabilities of the call actually made.
       const comp = comps.map((k) => {
         modelDist(g, { greedy: 0, chase: 0, low: 0, uniform: 0, [k]: 1 } as ModelWeights, cells, n, marks, done, p, scratch);
         return p[idx];
       });
-      for (let gi = 0; gi < HUMAN_GRID.length; gi++) {
-        const w = HUMAN_GRID[gi];
-        const mix = w.greedy * comp[0] + w.chase * comp[1] + w.low * comp[2] + w.uniform * comp[3];
-        logPost[gi] += Math.log((1 - LIKELIHOOD_FLOOR) * mix + LIKELIHOOD_FLOOR / n);
-      }
-      seen = true;
+      seen.push({ comp, n });
     }
     called[call.number] = 1;
     const c = pos[call.number];
@@ -523,7 +577,17 @@ export function fitHuman(layout: readonly (number | null)[], calls: readonly Sea
       hi |= hiBit(c);
     }
   }
-  if (!seen) return { ...prior };
+  if (seen.length === 0) return { ...base };
+  const strength = !plain && seen.every((s) => s.comp[0] > 0) ? GREEDY_PRIOR_STRENGTH : HUMAN_PRIOR_STRENGTH;
+  const alpha = comps.map((k) => Math.max(1e-3, base[k] * strength));
+  const logPost = HUMAN_GRID.map((w) => comps.reduce((acc, k, i) => acc + (alpha[i] - 1) * Math.log(Math.max(w[k], 0.005)), 0));
+  for (const { comp, n } of seen) {
+    for (let gi = 0; gi < HUMAN_GRID.length; gi++) {
+      const w = HUMAN_GRID[gi];
+      const mix = w.greedy * comp[0] + w.chase * comp[1] + w.low * comp[2] + w.uniform * comp[3];
+      logPost[gi] += Math.log((1 - LIKELIHOOD_FLOOR) * mix + LIKELIHOOD_FLOOR / n);
+    }
+  }
   const max = Math.max(...logPost);
   const out = { greedy: 0, chase: 0, low: 0, uniform: 0 };
   let total = 0;
@@ -571,7 +635,7 @@ interface Position {
   rivals: boolean;
 }
 
-function buildPosition(input: SearchInput, holderIndex: number): Position | null {
+function buildPosition(input: SearchInput, holderIndex: number, plain = false): Position | null {
   const n = input.seats.length;
   const order = [...input.seats.slice(holderIndex), ...input.seats.slice(0, holderIndex)];
   // Everyone plays the room's size: the holder's board says which.
@@ -603,7 +667,7 @@ function buildPosition(input: SearchInput, holderIndex: number): Position | null
     ally[s] = s === 0 || order[s].teammate === true ? 1 : 0;
     for (let i = 0; i < k; i++) cellOf[s * k + i] = pos[remList[i]];
     const model = order[s].model;
-    weights.push(model === 'human' ? fitHuman(order[s].layout, input.calls, order[s].userId) : BOT_MODELS[model]);
+    weights.push(model === 'human' ? fitHuman(order[s].layout, input.calls, order[s].userId, undefined, plain) : BOT_MODELS[model]);
   }
   return { g, P: n, rem: Int8Array.from(remList), k, cellOf, lo0, hi0, done0, weights, ally, rivals: ally.some((a) => a === 0) };
 }
@@ -932,7 +996,7 @@ interface Arm {
   fixed: boolean;
 }
 
-function searchRollouts(pos: Position, candidates: number[], budgetMs: number, maxRollouts: number, now: () => number, seed: number, feed?: number): { evals: Map<number, Eval & { n: number }>; rollouts: number } {
+function searchRollouts(pos: Position, candidates: number[], budgetMs: number, maxRollouts: number, now: () => number, seed: number, feed?: number, byRisk = false): { evals: Map<number, Eval & { n: number }>; rollouts: number } {
   const started = now();
   const rng = mulberry(seed);
   const roller = new Roller(pos, feed);
@@ -955,7 +1019,8 @@ function searchRollouts(pos: Position, candidates: number[], budgetMs: number, m
       if (arm.fixed) return;
     }
   };
-  const mean = (a: Arm) => (a.S + CO_WIN_VALUE * a.C) / Math.max(1, a.n);
+  // Successive halving keeps the best arms: by value, or (staging) by the least risk.
+  const mean = (a: Arm) => (byRisk ? -a.L * 4 + a.S + CO_WIN_VALUE * a.C : a.S + CO_WIN_VALUE * a.C) / Math.max(1, a.n);
   let alive = arms.slice();
   let per = Math.max(8, Math.floor(maxRollouts / Math.max(1, arms.length) / 4));
   const outOfTime = () => now() - started > budgetMs;
@@ -1031,13 +1096,13 @@ function swapPlanFor(g: Geo, lo: number, hi: number, have: number, max: number, 
 // The suggestion
 // ---------------------------------------------------------------------------
 
-const EMPTY: SearchResult = { best: null, avoid: [], winChance: null, swap: null, method: 'none', work: 0 };
+const EMPTY: SearchResult = { best: null, avoid: [], winChance: null, swap: null, gain: null, method: 'none', work: 0 };
 
-/** Instant answers only (wins and swap plans), or null when a search is needed. Cheap enough for any thread. */
+/** Instant answers only (wins, swap plans, staging steps off the turn), or null when a search is needed. Cheap enough for any thread. */
 export function decisive(input: SearchInput, opts: SearchOptions = {}): SearchResult | null {
   const holderIndex = input.seats.findIndex((s) => s.userId === input.holderId);
   if (holderIndex < 0) return { ...EMPTY };
-  const pos = buildPosition(input, holderIndex);
+  const pos = buildPosition(input, holderIndex, opts.plainHumanPrior);
   if (!pos || pos.k === 0) return { ...EMPTY };
   return decisiveAt(pos, input, opts);
 }
@@ -1056,8 +1121,31 @@ function firstCall(pos: Position, i: number): [boolean, boolean, number] {
   return [mine, other, gain];
 }
 
+/** The most swaps a plan may take now (see SearchInput.swapMax). */
+const swapMaxOf = (input: SearchInput, opts: SearchOptions) => input.swapMax ?? opts.swapPlanMax ?? SWAP_PLAN_MAX;
+
+/** The seat (in position order: the holder is 0) whose call comes next off the turn. */
+function toCallSeat(pos: Position, input: SearchInput): number {
+  const n = input.seats.length;
+  const h = input.seats.findIndex((s) => s.userId === input.holderId);
+  const t = input.toCall === undefined ? -1 : input.seats.findIndex((s) => s.userId === input.toCall);
+  if (t < 0 || t === h) return pos.P > 1 ? 1 : 0;
+  return (t - h + n) % n;
+}
+
 function decisiveAt(pos: Position, input: SearchInput, opts: SearchOptions): SearchResult | null {
   const { g, k, cellOf, lo0, hi0, rem } = pos;
+  const max = swapMaxOf(input, opts);
+  const have = g.max - k;
+  if (input.onTurn === false) {
+    // Off the holder's turn: no call to suggest, only swaps that fit before the next call.
+    if (!input.swaps || max < 1 || pos.done0[0] >= g.toWin) return { ...EMPTY };
+    const now = swapPlanFor(g, lo0[0], hi0[0], have, max);
+    // Complete now: the next call, whoever makes it, wins it for the holder (with that call's co-winners).
+    if (now) return { ...EMPTY, winChance: 1, swap: { ...now, wins: true }, method: 'swap' };
+    const step = input.stage ? stageStep(pos, toCallSeat(pos, input), false) : null;
+    return step ? { ...EMPTY, swap: step, method: 'stage' } : { ...EMPTY };
+  }
   let solo = -1;
   let soloGain = -1;
   let co = -1;
@@ -1078,13 +1166,14 @@ function decisiveAt(pos: Position, input: SearchInput, opts: SearchOptions): Sea
     }
   }
   const handing = () => [...hands.keys()].filter((i) => hands[i]).map((i) => rem[i]);
-  if (solo >= 0) return { best: rem[solo], avoid: handing(), winChance: 1, swap: null, method: 'win', work: 0 };
-  if (input.swaps) {
-    const max = opts.swapPlanMax ?? SWAP_PLAN_MAX;
-    const have = g.max - k;
+  if (solo >= 0) return { ...EMPTY, best: rem[solo], avoid: handing(), winChance: 1, method: 'win' };
+  if (input.swaps && max >= 1) {
+    // Every plan below wins on this turn's call, so the fewest swaps is best: v2's short plans
+    // and the full rearrangement (marks onto a smallest line set, then call the hole) are the
+    // same search with a bigger `max`.
     // Swaps alone.
     const now = swapPlanFor(g, lo0[0], hi0[0], have, max);
-    // Swaps, then a call that wins alone (no rival board finishes on it).
+    // Swaps, then a call that wins alone: the hole's number completes no rival board.
     let viaCall: { plan: { a: number; b: number; left: number }; i: number } | null = null;
     for (let i = 0; i < k; i++) {
       if (others[i]) continue;
@@ -1093,13 +1182,90 @@ function decisiveAt(pos: Position, input: SearchInput, opts: SearchOptions): Sea
       if (plan && (!viaCall || plan.left < viaCall.plan.left)) viaCall = { plan, i };
     }
     if (now && (!viaCall || now.left <= viaCall.plan.left)) {
-      // The call after the swaps no longer matters; still offer a safe one.
-      return { best: null, avoid: handing(), winChance: 1, swap: now, method: 'swap', work: 0 };
+      // The call after the swaps no longer matters; a safe one is offered once the board is complete.
+      return { ...EMPTY, avoid: handing(), winChance: 1, swap: { ...now, wins: true }, method: 'swap' };
     }
-    if (viaCall) return { best: rem[viaCall.i], avoid: handing(), winChance: 1, swap: viaCall.plan, method: 'swap', work: 0 };
+    if (viaCall) return { ...EMPTY, best: rem[viaCall.i], avoid: handing(), winChance: 1, swap: { ...viaCall.plan, wins: true }, method: 'swap' };
   }
   // A co-win is a sure win too (together): the holder is among the winners.
-  if (co >= 0) return { best: rem[co], avoid: handing(), winChance: 1, swap: null, method: 'win', work: 0 };
+  if (co >= 0) return { ...EMPTY, best: rem[co], avoid: handing(), winChance: 1, method: 'win' };
+  return null;
+}
+
+/** Off the turn, a bait swap must make the hole's number at least this much likelier to be the next call. */
+const BAIT_MIN = 0.05;
+
+/** Per rem[i], the chance `seat` calls it next, by its model. */
+function nextCallDist(pos: Position, seat: number): Float64Array {
+  const { g, k, cellOf, weights } = pos;
+  const cells = new Int8Array(k);
+  for (let i = 0; i < k; i++) cells[i] = cellOf[seat * k + i];
+  const marks = new Int8Array(g.nl);
+  const done = fillMarks(g, pos.lo0[seat], pos.hi0[seat], marks);
+  const out = new Float64Array(k);
+  modelDist(g, weights[seat], cells, k, marks, done, out, new Float64Array(k));
+  return out;
+}
+
+/**
+ * The swap planner's step between wins ("staging"), or null when there is
+ * nothing to do. No board can win before it has `minUnion` numbers called
+ * (16 on 5x5): its winning lines need that many cells. A swap moves one
+ * mark, so the holder can keep every mark on one smallest line set and
+ * complete the board the moment the minUnion-th number is called (on the
+ * holder's turn at minUnion - 1, by calling the set's last cell: see
+ * `decisiveAt`). One step:
+ *  - fewer marks than that: move a mark that is off the set onto it, into
+ *    the hole whose number is least likely to be called next (likely ones
+ *    stay in the holes), onto the set holding the most marks already;
+ *  - all marks on the set and one hole left, off the turn: "bait" it, swap
+ *    into the hole the number the next caller is likeliest to call, so that
+ *    call completes the board (and wins) at once;
+ *  - enough marks for a win, but more swaps than fit before the next call:
+ *    the first swap of the cheapest completion, so it fits over the next
+ *    few gaps between calls.
+ * After every call each step is usually one swap at most, well inside the
+ * rate limit (SWAP_BURST). `toCall` is the next caller's seat (0: unknown).
+ */
+function stageStep(pos: Position, toCall: number, onTurn: boolean): SwapTip | null {
+  const { g, k, cellOf } = pos;
+  const lo = pos.lo0[0];
+  const hi = pos.hi0[0];
+  if (pos.done0[0] >= g.toWin) return null;
+  const have = g.max - k;
+  if (have >= g.minUnion) {
+    const plan = swapPlanFor(g, lo, hi, have, Infinity);
+    return plan && { ...plan, wins: false };
+  }
+  let target = -1;
+  let inside = -1;
+  for (const c of g.minCombos) {
+    const m = popcount(g.comboLo[c] & lo) + popcount(g.comboHi[c] & hi);
+    if (m > inside) {
+      inside = m;
+      target = c;
+    }
+  }
+  const uLo = g.comboLo[target];
+  const uHi = g.comboHi[target];
+  const inU = (cell: number) => (cell < LO_BITS ? (uLo >>> cell) & 1 : (uHi >>> (cell - LO_BITS)) & 1) === 1;
+  const dist = toCall > 0 ? nextCallDist(pos, toCall) : null;
+  // Numbers left whose cell is on the set: the holes.
+  const holes: number[] = [];
+  for (let i = 0; i < k; i++) if (inU(cellOf[i])) holes.push(i);
+  const outside = have - inside;
+  if (outside > 0) {
+    const source = lowestCell(lo & ~uLo, hi & ~uHi);
+    let dest = holes[0];
+    if (dist) for (const i of holes) if (dist[i] < dist[dest] - 1e-12) dest = i;
+    return { a: cellOf[dest], b: source, left: outside, wins: false };
+  }
+  if (!onTurn && dist && holes.length === 1) {
+    const hole = holes[0];
+    let bait = hole;
+    for (let i = 0; i < k; i++) if (dist[i] > dist[bait] + 1e-12) bait = i;
+    if (bait !== hole && dist[bait] >= dist[hole] + BAIT_MIN) return { a: cellOf[hole], b: cellOf[bait], left: 1, wins: false };
+  }
   return null;
 }
 
@@ -1110,11 +1276,13 @@ export function searchSuggestion(input: SearchInput, opts: SearchOptions = {}): 
   const budget = opts.budgetMs ?? BUDGET_MS;
   const holderIndex = input.seats.findIndex((s) => s.userId === input.holderId);
   if (holderIndex < 0) return { ...EMPTY };
-  const pos = buildPosition(input, holderIndex);
+  const pos = buildPosition(input, holderIndex, opts.plainHumanPrior);
   if (!pos || pos.k === 0) return { ...EMPTY };
   const instant = decisiveAt(pos, input, opts);
   if (instant) return instant;
   const { g, k, rem } = pos;
+  // Staging: the holder's own lines come from swaps, so calls are picked for safety.
+  const staging = input.swaps === true && input.stage === true;
 
   let evals: (Eval & { n?: number })[] | null = null;
   let method: SearchResult['method'] = 'exact';
@@ -1135,12 +1303,12 @@ export function searchSuggestion(input: SearchInput, opts: SearchOptions = {}): 
   if (!evals) {
     method = 'rollouts';
     const candidates = safeCandidates(pos);
-    const out = searchRollouts(pos, candidates, Math.max((1 - EXACT_SHARE) * budget, budget - (now() - startedAt)), opts.maxRollouts ?? MAX_ROLLOUTS, now, opts.seed ?? 1 + (g.max - k) * 7919, opts.rolloutFeed);
+    const out = searchRollouts(pos, candidates, Math.max((1 - EXACT_SHARE) * budget, budget - (now() - startedAt)), opts.maxRollouts ?? MAX_ROLLOUTS, now, opts.seed ?? 1 + (g.max - k) * 7919, opts.rolloutFeed, staging);
     work = out.rollouts;
     evals = Array.from({ length: k }, (_, i) => out.evals.get(i) ?? null).map((e, i) => e ?? immediateEval(pos, i));
   }
 
-  // Best: highest value; ties to the greedy score on the holder's board, then the lowest number.
+  // Best: highest value (staging: lowest risk, then highest value); ties to the greedy score on the holder's board, then the lowest number.
   const marks = new Int8Array(g.nl);
   const hDone = fillMarks(g, pos.lo0[0], pos.hi0[0], marks);
   const tieScore = (i: number) => greedyScore(g, marks, hDone, pos.cellOf[i]);
@@ -1148,7 +1316,16 @@ export function searchSuggestion(input: SearchInput, opts: SearchOptions = {}): 
   // Never hand someone the win while another number exists, even when every number loses in the end.
   const handing = new Set(handingNow(pos));
   const safe = (i: number) => !handing.has(rem[i]) || handing.size === k;
+  /** How much better e is than b: by value, or (staging) by risk first. */
+  const better = (e: Eval, b: Eval) => {
+    if (staging) {
+      const dl = b.L - e.L;
+      if (dl > 1e-9 || dl < -1e-9) return dl;
+    }
+    return value(e) - value(b);
+  };
   let best = -1;
+  let second = -1;
   for (let i = 0; i < k; i++) {
     const e = evals[i];
     if (!safe(i)) continue;
@@ -1164,8 +1341,11 @@ export function searchSuggestion(input: SearchInput, opts: SearchOptions = {}): 
       best = i;
       continue;
     }
-    const dv = value(e) - value(b);
-    if (dv > 1e-9 || (dv > -1e-9 && tieScore(i) > tieScore(best))) best = i;
+    const dv = better(e, b);
+    if (dv > 1e-9 || (dv > -1e-9 && tieScore(i) > tieScore(best))) {
+      second = best;
+      best = i;
+    } else if (second < 0 || better(e, evals[second]) > 1e-9) second = i;
   }
   if (best < 0) best = Math.max(0, evals.findIndex((_, i) => safe(i)));
 
@@ -1187,7 +1367,11 @@ export function searchSuggestion(input: SearchInput, opts: SearchOptions = {}): 
   // Every number that hands someone the win on the spot stays, whatever the cap.
   const capped = avoid.filter((a, idx) => idx < AVOID_CAP || handing.has(a.n)).map((a) => a.n);
   for (const n of handing) if (!capped.includes(n) && n !== rem[best]) capped.push(n);
-  return { best: rem[best], avoid: capped, winChance: rollouts || input.swaps ? null : be.S + be.C, swap: null, method, work };
+  const known = !rollouts && !input.swaps;
+  const winChance = known ? be.S + be.C : null;
+  const gain = known && second >= 0 ? Math.max(0, be.S + be.C - (evals[second].S + evals[second].C)) : null;
+  const swap = staging && swapMaxOf(input, opts) >= 1 ? stageStep(pos, 0, true) : null;
+  return { best: rem[best], avoid: capped, winChance, swap, gain, method, work };
 }
 
 /** Numbers that end the game on the spot with a rival winning and not the holder (nor a teammate). */
@@ -1229,4 +1413,4 @@ function linesOfSize(size: BoardSize, lo: number, hi: number): number {
   return linesIn(lo, hi, geo(size));
 }
 
-export { popcount as _popcount, swapPlanFor5 as _swapPlanFor, swapPlanForSize as _swapPlanForSize, linesOfSize as _linesOfSize };
+export { geo as _geo, popcount as _popcount, swapPlanFor5 as _swapPlanFor, swapPlanForSize as _swapPlanForSize, linesOfSize as _linesOfSize };

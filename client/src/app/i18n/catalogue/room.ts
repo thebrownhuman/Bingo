@@ -184,4 +184,11 @@ export const roomMessages = {
   'srv.lan.allPaired': { en: 'Every seat already has a phone.', hi: 'हर सीट पर पहले से फ़ोन है।' },
   'srv.lan.hostSeat': { en: 'The phone running the game can\'t be removed.', hi: 'गेम चलाने वाला फ़ोन हटाया नहीं जा सकता।' },
   'srv.lan.damaged': { en: 'The code is damaged or incomplete.', hi: 'कोड खराब या अधूरा है।' },
+  'room.swapBtn': { en: 'Swap', hi: 'बदलें' },
+  'room.godSwap': { en: 'Swap {a} ⇄ {b}', hi: '{a} ⇄ {b} बदलें' },
+  'room.godSwapLeft': { en: 'Swap {a} ⇄ {b} · {n} swaps left', hi: '{a} ⇄ {b} बदलें · {n} बदलाव बाकी' },
+  'room.godSwapWins': { en: 'Swap {a} ⇄ {b} · completes your board', hi: '{a} ⇄ {b} बदलें · कार्ड पूरा हो जाएगा' },
+  'room.godCall': { en: 'Call {n}', hi: '{n} बुलाएँ' },
+  'room.godCallPct': { en: 'Call {n} · {pct}%', hi: '{n} बुलाएँ · {pct}%' },
+  'room.godCallGain': { en: 'Call {n} · {pct}% · +{gain}', hi: '{n} बुलाएँ · {pct}% · +{gain}' },
 } satisfies Record<string, Message>;

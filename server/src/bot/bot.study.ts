@@ -208,6 +208,8 @@ export interface GameCtx {
   opps: Opp[];
   order: number[];
   layouts: number[][];
+  /** Each seat's public bot badge (null: a person). */
+  badges: ({ level: Level } | null)[];
   /** Set by a God mode controller after it rearranged layouts[0] (swaps). */
   dirty?: boolean;
   swaps?: number;
@@ -251,14 +253,16 @@ export function playGame(table: Table, us: Us, seed: number): GameResult {
   const order = shuffleWith(Array.from({ length: n }, (_, i) => i), seededRng(seed ^ 0x2545f491));
   layouts[0] = usLayout(us, g, isBot.slice(1), seededRng(seed * 7 + 3));
   const rngs = ids.map((_, i) => seededRng((seed * 31 + 17 * i + 5) >>> 0));
-  const ctx: GameCtx = { g, ids, opps: table.opponents, order, layouts };
+  // Public bot badges: seat 0 wears its level (lethal for the non-bot variants, whose board is lethal's).
+  const badges = [{ level: us.kind === 'bot' ? us.level : 'lethal' } as { level: Level }, ...table.opponents.map((o) => (o.kind === 'bot' ? { level: o.level } : null))];
+  const ctx: GameCtx = { g, ids, opps: table.opponents, order, layouts, badges };
   const ctl = controllerFor(us, ctx, seededRng((seed * 131 + 7) >>> 0));
   const called: number[] = [];
   const calls: CallEntry[] = [];
   const brds = layouts.map((l) => brdOf(g, l, []));
   const ms: number[] = [];
   const lines = () => brds.map((b) => b.done);
-  const view = (i: number): BotView => ({ yourLayout: layouts[i], calledNumbers: called, calls, players: ids.map((userId, j) => ({ userId, linesCompleted: brds[j].done, quit: false })) });
+  const view = (i: number): BotView => ({ yourLayout: layouts[i], calledNumbers: called, calls, players: ids.map((userId, j) => ({ userId, linesCompleted: brds[j].done, quit: false, bot: ctx.badges[j] })) });
   for (let turn = 0; called.length < g.max; turn++) {
     const seat = order[turn % n];
     let x: number;
@@ -310,7 +314,7 @@ function controllerFor(us: Us, ctx: GameCtx, rng: Rng): Controller {
     yourLayout: layouts[0],
     calledNumbers: called,
     calls,
-    players: ids.map((userId, j) => ({ userId, linesCompleted: lines[j], quit: false })),
+    players: ids.map((userId, j) => ({ userId, linesCompleted: lines[j], quit: false, bot: ctx.badges[j] })),
   });
   const none = () => undefined;
   switch (us.kind) {
@@ -818,6 +822,14 @@ const MIXED: Table[] = [
 ];
 
 export const EXPERIMENTS: Record<string, Experiment> = {
+  /** Lethal reading the public bot badges vs the same bot without them (LethalOptions.badges: false). */
+  badges: {
+    tables: [...gridTables([5, 6], [2, 4, 8]), ...MIXED.filter((t) => t.opponents.some((o, i, a) => a.findIndex((x) => x.kind !== o.kind || (x.kind === 'bot' && o.kind === 'bot' && x.level !== o.level)) >= 0))],
+    variants: [
+      lethal,
+      { name: 'lethal-nobadge', kind: 'lethal', opts: { badges: false } },
+    ],
+  },
   /** Where lethal stands: lethal vs every level and human-like caller, 2/4/8 players, both sizes; easy and hard in the same seat for the spread. */
   baseline: { tables: gridTables([5, 6], [2, 4, 8]), variants: [lethal, { name: 'easy', kind: 'bot', level: 'easy' }, { name: 'hard', kind: 'bot', level: 'hard' }] },
   /** The fair ceiling: the reference player and its ablations against lethal on the same deals. */
@@ -838,6 +850,11 @@ export const EXPERIMENTS: Record<string, Experiment> = {
   layout: {
     tables: MIXED.filter((t) => t.opponents.some((o) => o.kind === 'bot')),
     variants: [lethal, { name: 'lethal-anti', kind: 'bot', level: 'lethal', layout: 'anti' }, { name: 'lethal-random', kind: 'bot', level: 'lethal', layout: 'random' }, { name: 'ref-anti', kind: 'ref', cfg: REF, layout: 'anti' }],
+  },
+  /** One-on-one against a bot: lethal's own board ('auto' = 'edge' here) against the other layouts, now that both seats read the badges. */
+  layout1v1: {
+    tables: [5, 6].flatMap((size) => (['hard', 'lethal'] as const).map((l) => ({ name: `${size}x${size} 2p vs ${l}`, size: size as BoardSize, opponents: [bot(l)] }))),
+    variants: (['auto', 'exploit', 'random', 'anti'] as const).map((layout) => ({ name: `lethal-${layout}`, kind: 'bot' as const, level: 'lethal' as const, layout })),
   },
   /** Lethal's budget: unlimited vs live 20 ms vs a phone-like 5 ms vs 8 samples. */
   budget: {

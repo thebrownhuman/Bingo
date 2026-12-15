@@ -507,7 +507,7 @@ is no outcome left for planning to change: a board that shares their numbers
 can at best join the co-win, and a board that differs (`edge`, random) needs
 calls lethal does not get in time. A test that let lethal sample their boards
 from the true layout distribution changed nothing (30.7% vs 31.4% at 3p).
-That is a bot-only scenario; in the product a person is always seated.
+That is a bot-only scenario; in the product a person is always seated. Lethal v2 (below) fixes this by reading the bot badges.
 
 ### What did not help
 
@@ -589,6 +589,128 @@ row; the aware team's share of wins, a draw counting half:
 
 Blind costs the aware team nothing measurable: what it uses is its
 teammates' boards, which Blind leaves visible.
+
+### Lethal v2: reading the bot badges
+
+The table above ends in "with two or more other bots it does not". The
+study (`docs/research/bot-and-suggestions-study.md`, sections 2 and 5)
+found why: lethal sampled every opponent's board as a random arrangement,
+but a bot's board is not random. Every bot puts 1..k (16 of 25, 24 of 36)
+on a smallest line set, and every client shows which seats are bots and at
+what level. Both are public. Lethal v2 uses them, and still never sees a
+board (`bot.lethal.ts`, header point 7):
+
+- **`BotView.players[].bot`** carries the public badge. The agent passes its
+  party snapshot through as before, which already holds it. The sims
+  (`bot.sim.ts`, `bot.study.ts`) and fair hints (`hintViewOf`) now pass it
+  too.
+- **Opponent worlds.** Per sample, each rival gets one board: a person's
+  board as before (random, or typed-in-order with hard's posterior); a
+  bot's board as a random minimal line set holding 1..k, with each number
+  it has seen called on a cell of its class. For an 'edge' board, the 2
+  traded numbers are drawn as well; lethal faces one other bot only, so
+  `layoutStyleFor` says which. A greedy bot's own calls go on its best cell
+  of the class. Then every seat plays on by its model in one joint world:
+  bots greedy, easy uniform, people by their label fit, and us greedily on
+  our own board.
+- **Immediate threat.** The worlds count how often each number would finish
+  a rival bot's board now, and the endgame avoids those numbers.
+- **Per-candidate finish curves (2+ rival bots only).** Lethal's core
+  assumption, that rivals finish when they finish whatever we call, fails
+  once several bots need the same 1..k. Each candidate number gets its own
+  curve: the world is replayed with that number called first. Each also
+  gets its own endgame run, over only the states that hold it. Above 11
+  candidates, only the 5 most promising (by a curve-mass proxy) get the
+  full run. One-on-one this lost 10 points against hard, so it is off
+  there.
+- **6x6 opening.** On 6x6 the race is mostly settled before the endgame,
+  so the opening's soft-min score is multiplied by (finish mass with this
+  number called / finish mass)^8 when 2+ rival bots sit at the table. The
+  power was tuned on 6x6 over 2, 4, 8, 12, 16 and 30; 8 was best (+18.5 at
+  4p vs 3 hard over 4). On 5x5 the same factor was neutral to negative, so
+  it is off there.
+- **Not done:** L5, reading call choices. On top of a board-style prior it
+  was worth about 0 to +5 in the study, and it was not free here.
+
+`LethalOptions.badges: false` turns all of it off (the ablation below).
+
+**Before and after**, `npm run bot:study -- exp=badges` (1000 paired deals
+per table; classic = lethal before this change, run from a local copy).
+Seat 0 share, ± 95% CI, Δ paired:
+
+| table | before | after | Δ | Δ without badges |
+|---|---:|---:|---:|---:|
+| 5x5 2p vs hard | 59.0 ± 2.6 | 58.0 ± 2.6 | -1.1 ± 1.4 | -0.5 ± 1.1 |
+| 5x5 2p vs lethal | 52.3 ± 2.6 | 52.9 ± 2.7 | +0.5 ± 1.3 | -0.2 ± 1.0 |
+| 5x5 4p vs 3 normal | 23.0 ± 1.1 | 37.0 ± 2.1 | **+14.0 ± 2.1** | -0.1 ± 0.2 |
+| 5x5 4p vs 3 hard | 24.0 ± 1.2 | 36.5 ± 2.1 | **+12.5 ± 2.2** | -0.1 ± 0.3 |
+| 5x5 4p vs 3 lethal | 27.1 ± 2.2 | 24.7 ± 2.1 | -2.4 ± 2.8 | +0.3 ± 1.2 |
+| 5x5 8p vs 7 normal | 11.3 ± 0.6 | 18.1 ± 1.6 | **+6.8 ± 1.5** | +0.0 ± 0.0 |
+| 5x5 8p vs 7 hard | 10.9 ± 0.7 | 15.0 ± 1.3 | **+4.0 ± 1.2** | -0.0 ± 0.1 |
+| 5x5 4p vs lethal, hard, biased | 26.9 ± 1.8 | 32.3 ± 2.1 | **+5.4 ± 2.4** | +0.5 ± 0.7 |
+| 5x5 8p mixed (lethal, 2 hard, normal, 3 people) | 17.4 ± 1.7 | 18.3 ± 1.7 | +0.8 ± 1.5 | +0.5 ± 0.7 |
+| 6x6 2p vs hard | 53.7 ± 2.7 | 54.0 ± 2.7 | +0.3 ± 1.2 | +0.8 ± 0.9 |
+| 6x6 2p vs lethal | 49.4 ± 2.7 | 49.6 ± 2.8 | +0.2 ± 1.1 | -0.4 ± 0.9 |
+| 6x6 4p vs 3 normal | 23.5 ± 0.8 | 45.0 ± 2.5 | **+21.5 ± 2.5** | +0.1 ± 0.1 |
+| 6x6 4p vs 3 hard | 24.7 ± 1.0 | 45.6 ± 2.5 | **+20.9 ± 2.7** | -0.1 ± 0.3 |
+| 6x6 4p vs 3 lethal | 28.9 ± 2.4 | 26.6 ± 2.3 | -2.3 ± 3.3 | +1.6 ± 3.3 |
+| 6x6 8p vs 7 normal | 12.2 ± 0.5 | 24.9 ± 2.0 | **+12.7 ± 2.1** | +0.0 ± 0.0 |
+| 6x6 8p vs 7 hard | 11.9 ± 0.4 | 26.6 ± 2.1 | **+14.7 ± 2.1** | +0.1 ± 0.2 |
+| 6x6 4p vs lethal, hard, biased | 28.0 ± 2.1 | 34.9 ± 2.5 | **+6.9 ± 3.2** | -1.0 ± 2.4 |
+
+The other 28 tables of the run (2p/4p/8p on both sizes vs easy, biased,
+random and lazy people, and 2p vs normal) all move by less than their CI
+(largest: +2.9 ± 2.9 at 6x6 4p vs 3 easy). The rival lethal bots in these
+tables run the new code too. At "4p vs 3 lethal" all four seats are then
+alike, so about 25% is the fair share, not a loss. The gain is all badges:
+without them the new code plays like the old one.
+
+**Teams** (`npm run bot:teams -- levels=lethal compare=badges`): team-aware
+lethal bots on both teams, one team reading the badges. Bots-only tables
+use random boards, so the badges are not read there. Badge team's share, a
+draw counting half, 1000 games a row (3000 for 1p+1b 6x6):
+
+| table | 5x5 | 6x6 |
+|---|---:|---:|
+| 1p+1b | 53.9 ± 2.7 | 49.0 ± 1.6 |
+| 1p+2b | **59.2 ± 2.4** | **59.0 ± 2.6** |
+
+**Ceiling** (`exp=ceiling variants=0,1`, 600 games): the gap to the fair
+reference player `ref` is gone at the multi-bot tables. Before, ref led by
++15.3 at 4p vs 3 hard, +12.0 at 4p mixed, +21.5 at 4p vs 3 lethal and +7.5
+at 8p mixed. Now: -0.9 ± 3.8, -1.0 ± 4.0, -4.4 ± 3.8 and +3.4 ± 3.2. At the
+2p and people tables nothing moved; ref is 1 to 4 points behind there, as
+before. The one gap left is 4p vs 3 lazy (ref +23.7 ± 3.1). ref is told
+which seats are lazy, and lethal must infer it from calls with hard's
+pattern posterior, which does not catch them. That is a follow-up.
+
+**Layout one-on-one (L2)**, `exp=layout1v1`, 3000 paired games. Lethal's
+board against one other bot is 'edge' (auto), compared with the other
+layouts:
+
+| table | edge (auto) | Δ exploit | Δ random | Δ anti |
+|---|---:|---:|---:|---:|
+| 5x5 2p vs hard | 57.3 ± 1.5 | -5.9 ± 1.8 | +0.9 ± 2.2 | +3.5 ± 2.2 |
+| 5x5 2p vs lethal | 49.8 ± 1.5 | -5.6 ± 2.0 | +2.9 ± 2.2 | +1.4 ± 2.2 |
+| 6x6 2p vs hard | 55.7 ± 1.5 | -7.7 ± 1.7 | +1.1 ± 2.3 | +2.5 ± 2.2 |
+| 6x6 2p vs lethal | 50.2 ± 1.6 | -7.9 ± 2.1 | +0.3 ± 2.3 | +0.8 ± 2.3 |
+
+The study's +5 to +7 on 6x6 was measured before the badges, when the rival
+bot did not know lethal's board style. With both seats reading badges, the
+best alternative ('anti') is +2.5 ± 2.2 on 6x6 vs hard, which is borderline,
+and nothing vs lethal. So 'edge' stays. 'anti' at 5x5 vs hard (+3.5 ± 2.2)
+is worth a look, but against people it has not been measured, so it is left
+as a follow-up.
+
+**Cost.** Same sample count as before; the per-candidate work only runs
+with 2+ rival bots. Single thread on an idle machine, over the 9 bot-heavy
+tables (2p/4p/8p vs hard on both sizes plus the 3 mixed tables, 60 games
+each), per decision: p50 3.5 / p95 11.9 / p99 17.8 / max 25.0 ms, against
+3.3 / 9.1 / 13.1 / 21.7 without badges. A phone at about 4x slower comes to
+roughly p95 48 ms, p99 71 ms and max 100 ms, well under the fast pace's
+320 ms minimum wait. The 20 ms wall-clock budget still caps the sampling on
+a slow device.
+
 
 ## 3. Elastic pool: one brain, many games
 

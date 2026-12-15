@@ -29,8 +29,10 @@ interface Ack {
  * own board swap those two numbers. A second switch, Suggestions, has the
  * server tell this player what to call (`yourSuggestion`); the room marks it
  * on the board and the menu names it ("Try 14 · 63%", the chance only when the
- * server knows it well), or, with God mode on, marks two of your cells to swap
- * ("Swap the marked pair"). Once you swapped, the menu also lists your swaps
+ * server knows it well, and by how much it beats the next best call), or,
+ * with God mode on, marks two of your cells to swap ("Swap the marked pair ·
+ * 3 left"), on or off your turn; the room leads with that one action above the
+ * board, with a one-tap Swap button (`GodModeBridge.swapPair`). Once you swapped, the menu also lists your swaps
  * this game, newest first (`yourSwapLog`, sent to you alone). A swap never
  * wins by itself: a board it completes wins on the next call. It lives in the lazy game-room chunk and
  * its events go out through `SocketService.raw()`, so it adds nothing to the
@@ -100,6 +102,10 @@ export class GodModeComponent {
   readonly winPercent = input<number | null>(null);
   /** The server suggests a swap first (its two cells are marked on the board). */
   readonly swapTip = input(false);
+  /** Swaps left in the suggested plan, this one included. */
+  readonly swapLeft = input(0);
+  /** How many points the tip beats the next best call by, when the server knows it. */
+  readonly gainPercent = input<number | null>(null);
   /** Your swaps this game, oldest first, as the server last said. */
   readonly swapLog = input<readonly YourSwap[]>([]);
   /** The numbers called so far, in order: names the call each swap came after. */
@@ -121,11 +127,13 @@ export class GodModeComponent {
 
   /** What the menu says under Suggestions, or null for nothing. */
   readonly tipText = computed(() => {
-    if (this.swapTip()) return this.i18n.t('gm.swapPair');
+    if (this.swapTip()) return this.swapLeft() > 1 ? this.i18n.t('gm.swapPairLeft', { n: this.swapLeft() }) : this.i18n.t('gm.swapPair');
     const tip = this.tip();
     if (tip === null) return null;
     const pct = this.winPercent();
-    return pct === null ? this.i18n.t('gm.try', { n: tip }) : this.i18n.t('gm.tryPct', { n: tip, pct });
+    const gain = this.gainPercent();
+    if (pct === null) return this.i18n.t('gm.try', { n: tip });
+    return gain ? this.i18n.t('gm.tryPctGain', { n: tip, pct, gain }) : this.i18n.t('gm.tryPct', { n: tip, pct });
   });
 
   private readonly i18n = inject(I18nService);
@@ -145,12 +153,17 @@ export class GodModeComponent {
 
   constructor() {
     this.bridge.tap = (index) => void this.pick(index);
+    this.bridge.swapPair = (a, b) => {
+      this.bridge.picked.set(null);
+      void this.swap(a, b);
+    };
     // Switched off (here, by the server or by a new game): drop a half-made pick.
     effect(() => {
       if (!this.on()) untracked(() => this.bridge.picked.set(null));
     });
     inject(DestroyRef).onDestroy(() => {
       this.bridge.tap = null;
+      this.bridge.swapPair = null;
       this.bridge.picked.set(null);
     });
   }
@@ -181,8 +194,14 @@ export class GodModeComponent {
     }
     this.bridge.picked.set(null);
     if (first === index) return;
+    await this.swap(first, index);
+  }
+
+  /** Swaps two of your cells (two taps, or the suggested pair in one). */
+  async swap(a: number, b: number): Promise<void> {
+    if (!this.on() || this.swapping || a === b) return;
     this.swapping = true;
-    const ack = await this.send('party:swap', { roomCode: this.roomCode(), a: first, b: index });
+    const ack = await this.send('party:swap', { roomCode: this.roomCode(), a, b });
     this.swapping = false;
     if (!ack.ok) this.toasts.error(this.i18n.tr(ack.error ?? FAILED));
   }

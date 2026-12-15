@@ -13,4 +13,6 @@ export const godModeMessages = {
   'gm.tryPct': { en: 'Try {n} · {pct}%', hi: '{n} आज़माएँ · {pct}%' },
   'srv.gm.failed': { en: 'That did not work. Try again.', hi: 'यह नहीं हो सका। फिर कोशिश करें।' },
   'srv.gm.offline': { en: 'You\'re offline.', hi: 'आप ऑफ़लाइन हैं।' },
+  'gm.swapPairLeft': { en: 'Swap the marked pair · {n} left', hi: 'निशान वाली जोड़ी बदलें · {n} बाकी' },
+  'gm.tryPctGain': { en: 'Try {n} · {pct}% · +{gain}', hi: '{n} आज़माएँ · {pct}% · +{gain}' },
 } satisfies Record<string, Message>;

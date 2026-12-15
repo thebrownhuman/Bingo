@@ -209,8 +209,15 @@ export interface PublicPartyState {
     avoid: number[];
     /** Your chance to win after calling `best`, 0-100; only when the server knows it well. */
     winPercent?: number;
-    /** With God mode on: two of your own cells (0-24) to swap first; `left` swaps in the plan, this one included. */
-    swap?: { a: number; b: number; left: number };
+    /** How many points `best` beats the next best call by, with `winPercent`. */
+    gainPercent?: number;
+    /**
+     * With God mode on: two of your own cells to swap first; `left` swaps in
+     * the plan, this one included. `wins`: the plan completes your board (it
+     * wins on the next call); otherwise it lines your board up for a fast win.
+     * Off your turn only this comes (`best` null, `avoid` empty).
+     */
+    swap?: { a: number; b: number; left: number; wins?: boolean };
   };
   /**
    * Sent to you alone once the game is over: your own board as the game

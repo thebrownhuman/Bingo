@@ -179,7 +179,9 @@ function stampTilt(n: number): string {
     .game .letters.letters--6{grid-template-columns:repeat(6,var(--ls))}
     .game .letter{width:var(--ls);height:var(--ls);font-size:calc(var(--ls) * .5)}
     .game .board-head__lines{margin-left:auto;white-space:nowrap}
-    .game .gm-hint{flex:1;min-width:0;margin:0;text-align:right;line-height:1.2;color:var(--ink)}
+    .game .gm-hint{flex:1;min-width:0;margin:0;text-align:right;line-height:1.2;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .game .gm-act{font-size:var(--fs-sm);font-weight:600;font-variant-numeric:tabular-nums}
+    .game .gm-act__btn{flex:none;height:28px;min-height:0;padding:0 10px}
     .game .hint-note{flex:1;min-width:0;margin:0;text-align:right;font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
     .game .board-wrap{flex:none;width:var(--bs)}
     .game .cell{font-size:clamp(16px,7cqw,40px)}
@@ -431,13 +433,19 @@ function stampTilt(n: number): string {
                 <div class="letters" [class.letters--6]="boardSize() === 6" role="img" [attr.aria-label]="lettersLabel()">
                   @for (l of letters(); track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
                 </div>
-                <span class="board-head__lines" [class.vh]="godOn() || !!activeHint()"><b>{{ myLines() }}</b> {{ 'room.ofLines' | t: { max: linesToWin() } }}</span>
-                @if (godOn()) {<p class="gm-hint" role="status">{{ 'room.tapSwap' | t }}</p>}
+                <span class="board-head__lines" [class.vh]="godOn() || !!godAction() || !!activeHint()"><b>{{ myLines() }}</b> {{ 'room.ofLines' | t: { max: linesToWin() } }}</span>
+                @if (!activeHint()) {
+                  @if (godAction(); as act) {
+                    <p class="gm-hint gm-act js-gm-act" role="status">{{ act.text }}</p>
+                    @if (act.swap) {<button type="button" class="btn btn--sm gm-act__btn js-gm-swap" [disabled]="frozen()" (click)="swapSuggested($event)">{{ 'room.swapBtn' | t }}</button>}
+                  } @else if (godOn()) {<p class="gm-hint" role="status">{{ 'room.tapSwap' | t }}</p>}
+                }
                 @if (activeHint(); as h) {<p class="hint-note js-hint-note" aria-hidden="true" [title]="h.reason | tr"><strong>{{ 'room.try' | t: { n: h.number } }}</strong> · {{ h.reason | tr }}</p>}
                 <p class="vh js-hint-sr" role="status">{{ hintSpoken() }}</p>
                 @if (canHint()) {<app-hint [roomCode]="s.roomCode" [left]="hintsLeft()" [disabled]="frozen() || pendingNumber() !== null" (hint)="onHint($event)" />}
                 @if (s.yourGodMode; as gm) {<app-god-mode [roomCode]="s.roomCode" [on]="gm.on" [suggest]="!!s.yourSuggestion" [tip]="suggestion()?.best ?? null"
-                  [winPercent]="suggestion()?.winPercent ?? null" [swapTip]="!!suggestion()?.swap && gm.on"
+                  [winPercent]="suggestion()?.winPercent ?? null" [gainPercent]="suggestion()?.gainPercent ?? null"
+                  [swapTip]="!!suggestion()?.swap && gm.on" [swapLeft]="suggestion()?.swap?.left ?? 0"
                   [swapLog]="s.yourSwapLog ?? []" [calledNumbers]="s.calledNumbers" />}
               </div>
               <section class="board-wrap" [class.is-frozen]="frozen()" [class.fx-one-away]="!!fx.oneAway()"
@@ -631,11 +639,50 @@ export class GameRoomComponent implements OnInit {
   protected readonly godBridge = inject(GodModeBridge);
   /** God mode is on for me in this game: board taps swap numbers instead of calling. */
   readonly godOn = computed(() => this.state()?.yourGodMode?.on === true && !this.hasQuit());
-  /** Suggestions (God mode): marked on my board only on my turn, when they can be used. */
+  /**
+   * Suggestions (God mode): what to call, marked on my board only on my turn,
+   * when it can be used; a swap to make, while God mode is on, on or off my
+   * turn (swaps never wait for a turn).
+   */
   readonly suggestion = computed(() => {
     const s = this.state();
-    return s?.yourGodMode && s.yourSuggestion && this.isMyTurn() && !this.hasQuit() ? s.yourSuggestion : null;
+    const sug = s?.yourGodMode && s.yourSuggestion && !this.hasQuit() ? s.yourSuggestion : null;
+    if (!sug) return null;
+    if (this.isMyTurn()) return sug;
+    return sug.swap && this.godOn() ? { best: null, avoid: [], swap: sug.swap } : null;
   });
+  /**
+   * The one action suggestions lead with, above the board: the swap to make
+   * (with a one-tap button), else the number to call with its win chance and
+   * how much it beats the next best call by. Null for none.
+   */
+  readonly godAction = computed<{ text: string; swap: { a: number; b: number } | null } | null>(() => {
+    const sug = this.suggestion();
+    const layout = this.state()?.yourLayout ?? [];
+    if (sug?.swap && this.godOn()) {
+      const { a, b, left, wins } = sug.swap;
+      const x = layout[a];
+      const y = layout[b];
+      const text = left > 1
+        ? this.i18n.t('room.godSwapLeft', { a: x, b: y, n: left })
+        : wins ? this.i18n.t('room.godSwapWins', { a: x, b: y }) : this.i18n.t('room.godSwap', { a: x, b: y });
+      return { text, swap: { a, b } };
+    }
+    if (sug?.best != null) {
+      const n = sug.best;
+      if (sug.winPercent === undefined) return { text: this.i18n.t('room.godCall', { n }), swap: null };
+      const pct = sug.winPercent;
+      return { text: sug.gainPercent ? this.i18n.t('room.godCallGain', { n, pct, gain: sug.gainPercent }) : this.i18n.t('room.godCallPct', { n, pct }), swap: null };
+    }
+    return null;
+  });
+
+  /** The suggested swap, in one tap. */
+  swapSuggested(event?: MouseEvent): void {
+    const swap = this.godAction()?.swap;
+    if (!swap || this.frozen() || this.closeGuard.isGhostClick(event)) return;
+    this.godBridge.swapPair?.(swap.a, swap.b);
+  }
   /** Hints are on in this game and it's my turn: the Hint button shows. Bots never ask. */
   readonly canHint = computed(() => !this.offline && !this.state()?.daily && (this.state()?.settings?.hints ?? 'off') !== 'off' && this.isMyTurn() && !this.hasQuit());
   /** Hints left this game, or null when unlimited. */
