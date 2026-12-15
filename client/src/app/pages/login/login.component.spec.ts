@@ -1,4 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { SignInService } from '../../core/sign-in.service';
+import { quietSignIn } from '../../core/sign-in.testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { of } from 'rxjs';
@@ -27,6 +29,7 @@ describe('LoginComponent: Play as guest', () => {
         provideRouter([]),
         { provide: AuthService, useValue: { login: jasmine.createSpy('login') } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap(query) } } },
+        { provide: SignInService, useValue: quietSignIn() },
       ],
     }).compileComponents();
     router = TestBed.inject(Router);

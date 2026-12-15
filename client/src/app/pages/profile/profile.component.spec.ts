@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { SignInService } from '../../core/sign-in.service';
+import { quietSignIn } from '../../core/sign-in.testing';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
@@ -53,6 +55,7 @@ describe('ProfileComponent', () => {
         { provide: ActivatedRoute, useValue: { paramMap: params } },
         { provide: AuthService, useValue: { token: 't', user: { userId: 'me', displayName: 'Me' }, isGuest: false, logout: () => undefined } },
         { provide: SocketService, useValue: { disconnect: () => undefined } },
+        { provide: SignInService, useValue: quietSignIn() },
       ],
     });
     const fixture = TestBed.createComponent(ProfileComponent);

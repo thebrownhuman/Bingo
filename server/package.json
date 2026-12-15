@@ -23,6 +23,7 @@
     "badges:fast": "ts-node --transpile-only scripts/profile/fastWins.ts"
   },
   "dependencies": {
+    "@simplewebauthn/server": "14.2.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "express": "^4.22.3",

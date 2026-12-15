@@ -87,6 +87,8 @@ export default defineConfig({
         SEED_PLAYER_PASSWORD,
         E2E_EXTRA_ADMINS: Object.values(ADMIN_FOR_PROJECT).filter((u) => u !== 'admin').join(','),
         NODE_ENV: 'test',
+        // Passkeys belong to the page's origin: the dev server below, not the API port.
+        PUBLIC_URL: BASE_URL.replace(/\/$/, ''),
       },
     },
     {

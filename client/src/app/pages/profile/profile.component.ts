@@ -13,6 +13,7 @@ import { AppDialog } from '../../ui/app-dialog.service';
 import { AvatarComponent } from '../../ui/avatar.component';
 import { IconComponent } from '../../ui/icon.component';
 import { SpinnerComponent } from '../../ui/spinner.component';
+import { SignInMethodsComponent } from './sign-in-methods.component';
 
 const BOT_ORDER: BotLevel[] = ['easy', 'normal', 'hard', 'lethal'];
 
@@ -56,7 +57,7 @@ export function percent(rate: number): string {
  */
 @Component({
   selector: 'app-profile',
-  imports: [RouterLink, AvatarComponent, IconComponent, SpinnerComponent],
+  imports: [RouterLink, AvatarComponent, IconComponent, SpinnerComponent, SignInMethodsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { style: 'display:contents' },
   template: `
@@ -198,6 +199,10 @@ export function percent(rate: number): string {
             <p class="sm muted">No games yet.</p>
           }
         </section>
+
+        @if (p.you) {
+          <app-sign-in-methods />
+        }
       } @else if (error(); as e) {
         <section class="card pf__card">
           <p class="notice notice--error js-profile-error" role="alert"><svg icon="alert" /><span>{{ e }}</span></p>
