@@ -155,7 +155,9 @@ export type Us =
   | { name: string; kind: 'ref'; cfg: RefCfg; layout?: LayoutPick }
   | { name: string; kind: 'god'; worlds: number; layout?: LayoutPick }
   | { name: string; kind: 'v1'; layout?: LayoutPick }
-  | { name: string; kind: 'v2'; search: SearchOptions; layout?: LayoutPick }
+  | { name: string; kind: 'v2'; search: SearchOptions; swaps?: boolean; layout?: LayoutPick }
+  /** v2's calls, plus the most aggressive swap use: as soon as enough numbers are called, rearrange the board onto a minimal line set. */
+  | { name: string; kind: 'swapmax'; search: SearchOptions; layout?: LayoutPick }
   | { name: string; kind: 'hybrid'; early: Us; late: Us; at: number; layout?: LayoutPick };
 
 export interface Table {
@@ -206,6 +208,9 @@ export interface GameCtx {
   opps: Opp[];
   order: number[];
   layouts: number[][];
+  /** Set by a God mode controller after it rearranged layouts[0] (swaps). */
+  dirty?: boolean;
+  swaps?: number;
 }
 
 interface Controller {
@@ -261,6 +266,11 @@ export function playGame(table: Table, us: Us, seed: number): GameResult {
       const t0 = performance.now();
       x = ctl.choose(called, calls, lines());
       ms.push(performance.now() - t0);
+      if (ctx.dirty) {
+        // Swaps made before the call: the call itself may complete the board.
+        brds[0] = brdOf(g, layouts[0], called);
+        ctx.dirty = false;
+      }
     } else {
       const o = table.opponents[seat - 1];
       const rng = rngs[seat];
@@ -278,9 +288,14 @@ export function playGame(table: Table, us: Us, seed: number): GameResult {
     calls.push({ number: x, byUserId: ids[seat] });
     for (const b of brds) markBrd(g, b, x);
     const ls = lines();
-    ctl.onCall(x, seat, ls);
     const winners = ls.map((d, i) => (d >= g.ltw ? i : -1)).filter((i) => i >= 0);
     if (winners.length) return { seed, share: winners.includes(0) ? 1 / winners.length : 0, calls: called.length, ms };
+    ctl.onCall(x, seat, ls);
+    if (ctx.dirty) {
+      // Swaps between calls: a board they complete wins on the next call (engine rule).
+      brds[0] = brdOf(g, layouts[0], called);
+      ctx.dirty = false;
+    }
   }
   return { seed, share: 0, calls: g.max, ms };
 }
@@ -319,15 +334,29 @@ function controllerFor(us: Us, ctx: GameCtx, rng: Rng): Controller {
           return s.best ?? uncalled(g, c)[0];
         },
       };
-    case 'v2':
+    case 'v2': {
+      const ask = (cl: CallEntry[]) => {
+        const seats: SearchSeat[] = ctx.order.map((i) => ({ userId: ids[i], layout: layouts[i], model: i === 0 ? 'human' : ctx.opps[i - 1].kind === 'bot' ? (ctx.opps[i - 1] as { level: Level }).level : 'human' }));
+        return searchSuggestion({ holderId: ids[0], seats, calls: cl.map((x) => ({ number: x.number, byUserId: x.byUserId })), swaps: !!us.swaps }, { ...us.search, seed: Math.floor(rng() * 1e9) });
+      };
       return {
         onCall: none,
         choose: (c, cl) => {
-          const seats: SearchSeat[] = ctx.order.map((i) => ({ userId: ids[i], layout: layouts[i], model: i === 0 ? 'human' : ctx.opps[i - 1].kind === 'bot' ? (ctx.opps[i - 1] as { level: Level }).level : 'human' }));
-          const r = searchSuggestion({ holderId: ids[0], seats, calls: cl.map((x) => ({ number: x.number, byUserId: x.byUserId })) }, { ...us.search, seed: Math.floor(rng() * 1e9) });
+          let r = ask(cl);
+          // Follow swap tips one at a time, as a person would.
+          for (let guard = 0; r.swap && guard < 25; guard++) {
+            const l = layouts[0];
+            [l[r.swap.a], l[r.swap.b]] = [l[r.swap.b], l[r.swap.a]];
+            ctx.dirty = true;
+            ctx.swaps = (ctx.swaps ?? 0) + 1;
+            r = ask(cl);
+          }
           return r.best ?? uncalled(g, c)[0];
         },
       };
+    }
+    case 'swapmax':
+      return swapMaxController(ctx, us.search, rng);
     case 'hybrid': {
       const early = controllerFor(us.early, ctx, rng);
       const late = controllerFor(us.late, ctx, rng);
@@ -340,6 +369,63 @@ function controllerFor(us: Us, ctx: GameCtx, rng: Rng): Controller {
       };
     }
   }
+}
+
+/**
+ * God mode with swaps used to the full. Calls as v2 (no swap tips). Once
+ * k-1 numbers are called (k = minimal line set, 16 on 5x5), on our turn:
+ * put k-1 called numbers on a minimal line set, an uncalled number X in its
+ * last cell, and call X (wins now; X chosen so it hands nobody else a
+ * win if possible). Between calls, once k numbers are called: rearrange to
+ * a complete board, which wins on the next call.
+ */
+function swapMaxController(ctx: GameCtx, search: SearchOptions, rng: Rng): Controller {
+  const { g, ids, layouts, order } = ctx;
+  const k = g.minUnions[0].length;
+  const v2 = controllerFor({ name: 'v2', kind: 'v2', search }, ctx, rng);
+  const rearrange = (calledNow: number[], hole: number | null) => {
+    const union = g.minUnions[Math.floor(rng() * g.minUnions.length)];
+    const onU = calledNow.slice(0, hole === null ? k : k - 1);
+    if (hole !== null) onU.push(hole);
+    const onSet = new Set(onU);
+    const rest = shuffleWith(Array.from({ length: g.max }, (_, i) => i + 1).filter((n) => !onSet.has(n)), rng);
+    const inU = new Set(union);
+    const next = new Array<number>(g.cells);
+    union.forEach((c, i) => (next[c] = onU[i]));
+    let r = 0;
+    for (let c = 0; c < g.cells; c++) if (!inU.has(c)) next[c] = rest[r++];
+    const old = layouts[0];
+    let moved = 0;
+    for (let c = 0; c < g.cells; c++) if (old[c] !== next[c]) moved++;
+    ctx.swaps = (ctx.swaps ?? 0) + Math.max(0, moved - 1);
+    layouts[0] = next;
+    ctx.dirty = true;
+  };
+  const seen: number[] = [];
+  let complete = false;
+  return {
+    onCall: (n) => {
+      seen.push(n);
+      if (!complete && seen.length >= k) {
+        rearrange(seen, null);
+        complete = true;
+      }
+    },
+    choose: (c, cl, l) => {
+      if (complete) return v2.choose(c, cl, l);
+      if (c.length >= k - 1) {
+        const left = uncalled(g, c);
+        // Prefer an X that completes nobody else's board.
+        const safe = left.filter((x) => order.every((i) => i === 0 || brdOf(g, layouts[i], [...c, x]).done < g.ltw));
+        const pool = safe.length ? safe : left;
+        const x = pool[Math.floor(rng() * pool.length)];
+        rearrange(c, x);
+        complete = true;
+        return x;
+      }
+      return v2.choose(c, cl, l);
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -772,6 +858,8 @@ export const EXPERIMENTS: Record<string, Experiment> = {
       { name: 'v2', kind: 'v2', search: { budgetMs: Infinity, maxRollouts: 6000 } },
       { name: 'v2-deep', kind: 'v2', search: { budgetMs: Infinity, maxRollouts: 60000, dpMaxLeft: 18, dpMaxStates: 4_000_000 } },
       { name: 'god-rollouts', kind: 'god', worlds: 300 },
+      { name: 'v2swap', kind: 'v2', search: { budgetMs: Infinity, maxRollouts: 6000 }, swaps: true },
+      { name: 'swapmax', kind: 'swapmax', search: { budgetMs: Infinity, maxRollouts: 6000 } },
     ],
   },
   /** God mode on 6x6, where only v1 runs today. */
