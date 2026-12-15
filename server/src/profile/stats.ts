@@ -31,6 +31,7 @@ export function emptyTotals(): PlayerTotals {
     currentStreak: 0,
     bestStreak: 0,
     fastestWin: null,
+    fastestWin6: null,
     comebacks: 0,
     nightGames: 0,
     earlyGames: 0,
@@ -54,7 +55,9 @@ export function applyRecord(totals: PlayerTotals, record: GameRecord, userId: st
     totals.bestStreak = Math.max(totals.bestStreak, totals.currentStreak);
     if (record.coWin) totals.coWins += 1;
     if (typeof record.calls === 'number' && record.calls > 0) {
-      totals.fastestWin = totals.fastestWin === null ? record.calls : Math.min(totals.fastestWin, record.calls);
+      // Each board size keeps its own: a 6x6 win takes at least 24 calls, a 5x5 one 16.
+      if (record.boardSize === 6) totals.fastestWin6 = Math.min(totals.fastestWin6 ?? Infinity, record.calls);
+      else totals.fastestWin = totals.fastestWin === null ? record.calls : Math.min(totals.fastestWin, record.calls);
     }
     if ((record.trailedBy ?? 0) >= 2) totals.comebacks += 1;
   } else {
@@ -113,6 +116,32 @@ export function totalsFromHistory(games: GameRecord[], userId: string): PlayerTo
   return totals;
 }
 
+/** Fewest calls among the kept wins of one board size, or null. */
+function fastestKept(games: readonly GameRecord[], six: boolean): number | null {
+  let best: number | null = null;
+  for (const g of games) {
+    if (!g.won || typeof g.calls !== 'number' || g.calls <= 0 || (g.boardSize === 6) !== six) continue;
+    best = best === null ? g.calls : Math.min(best, g.calls);
+  }
+  return best;
+}
+
+/**
+ * The fastest wins per board size from stored totals. Totals saved before
+ * the split (no `fastestWin6`) kept one fastest win over both sizes, so a
+ * 6x6 win may sit in `fastestWin`: 6x6 is recent, so its wins are in the
+ * kept history. When the stored value is matched by a kept 6x6 win and by
+ * no kept 5x5 win, the 5x5 one is rebuilt from the kept 5x5 wins.
+ */
+function fastestBySize(t: Partial<PlayerTotals>, games: readonly GameRecord[]): Pick<PlayerTotals, 'fastestWin' | 'fastestWin6'> {
+  const valid = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+  const stored = valid(t.fastestWin);
+  if ('fastestWin6' in t) return { fastestWin: stored, fastestWin6: valid(t.fastestWin6) };
+  const six = fastestKept(games, true);
+  const fromSix = stored !== null && games.some((g) => g.won && g.boardSize === 6 && g.calls === stored) && !games.some((g) => g.won && g.boardSize !== 6 && g.calls === stored);
+  return { fastestWin: fromSix ? fastestKept(games, false) : stored, fastestWin6: six };
+}
+
 /** Cleans up stored totals, filling anything missing or malformed. */
 export function normalizeTotals(raw: unknown, games: GameRecord[], userId: string): PlayerTotals {
   if (!raw || typeof raw !== 'object') return totalsFromHistory(games, userId);
@@ -131,7 +160,7 @@ export function normalizeTotals(raw: unknown, games: GameRecord[], userId: strin
     coWins: num(t.coWins),
     currentStreak: num(t.currentStreak),
     bestStreak: num(t.bestStreak),
-    fastestWin: typeof t.fastestWin === 'number' && t.fastestWin > 0 ? t.fastestWin : null,
+    ...fastestBySize(t, games),
     comebacks: num(t.comebacks),
     nightGames: num(t.nightGames),
     earlyGames: num(t.earlyGames),

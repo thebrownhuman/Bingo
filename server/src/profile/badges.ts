@@ -1,15 +1,24 @@
-import { BOT_LEVELS, BotLevel, BotRecord, PlayerTotals } from '../types';
+import { BOT_LEVELS, BoardSize, BotLevel, BotRecord, PlayerTotals } from '../types';
 
 /**
  * Badges, earned once and kept. Each is a pure test over an account's
  * running totals (which survive the history cap), so a badge can be
  * re-checked at any time and old files earn what their history shows.
  *
- * The fewest calls a BINGO can take is 16: five complete lines cover at
- * least 16 of the 25 cells. Speedster and Perfect card build on that.
- * A 6x6 game counts like any other (games, wins, streaks, the
- * leaderboard), but six lines there cover at least 24 of its 36 cells, so
- * those two badges can only be earned on a 5x5 board.
+ * The fewest calls a BINGO can take is 16 on a 5x5 board (five complete
+ * lines cover at least 16 of the 25 cells) and 24 on a 6x6 one (six lines,
+ * 24 of the 36 cells). Speedster and Perfect card have a threshold per
+ * size, read against that size's fastest win, set to the same rarity: the
+ * share of games won that fast, in simulated tables of 2-4 seats
+ * (`npm run badges:fast`, 100,000 games per size and table mix):
+ *
+ *   Perfect card: 5x5 <= 16 calls (the fewest possible) is 3.0% of games
+ *     with human-like callers; 6x6 <= 24 (the fewest possible there) is
+ *     2.9%. With bots in the mix 25 would match better (16.7% vs 13.6%),
+ *     but "the fewest possible" reads the same on both sizes.
+ *   Speedster: 5x5 <= 17 calls; 6x6 <= 26 is the nearest share with bots
+ *     (80.1% vs 82.9%), human-like callers (14.0% vs 9.8%) and both mixed
+ *     (28.9% vs 26.0%).
  */
 export interface BadgeFacts {
   gamesPlayed: number;
@@ -27,8 +36,14 @@ export interface BadgeDef {
   earned: (facts: BadgeFacts) => boolean;
 }
 
-export const FEWEST_CALLS_TO_WIN = 16;
-export const SPEEDSTER_CALLS = 17;
+/** The fewest calls a win can take, per board size. */
+export const FEWEST_CALLS_TO_WIN: Readonly<Record<BoardSize, number>> = { 5: 16, 6: 24 };
+/** Speedster: a win in this many calls or fewer, per board size. */
+export const SPEEDSTER_CALLS: Readonly<Record<BoardSize, number>> = { 5: 17, 6: 26 };
+
+/** Some board size's fastest win is within its threshold. */
+const fastOnAnySize = (totals: PlayerTotals, limit: Readonly<Record<BoardSize, number>>): boolean =>
+  (totals.fastestWin !== null && totals.fastestWin <= limit[5]) || (totals.fastestWin6 != null && totals.fastestWin6 <= limit[6]);
 
 const botWins = (record: BotRecord, level: BotLevel): number => record[level]?.[1] ?? 0;
 const mostGamesWithOne = (totals: PlayerTotals): number =>
@@ -50,15 +65,15 @@ export const BADGES: readonly BadgeDef[] = [
     id: 'speedster',
     name: 'Speedster',
     icon: '⚡',
-    how: `Win in ${SPEEDSTER_CALLS} calls or fewer.`,
-    earned: (f) => f.totals.fastestWin !== null && f.totals.fastestWin <= SPEEDSTER_CALLS,
+    how: `Win in ${SPEEDSTER_CALLS[5]} calls or fewer (${SPEEDSTER_CALLS[6]} on 6x6).`,
+    earned: (f) => fastOnAnySize(f.totals, SPEEDSTER_CALLS),
   },
   {
     id: 'perfect-card',
     name: 'Perfect card',
     icon: '💎',
-    how: `Win in ${FEWEST_CALLS_TO_WIN} calls, the fewest possible.`,
-    earned: (f) => f.totals.fastestWin !== null && f.totals.fastestWin <= FEWEST_CALLS_TO_WIN,
+    how: `Win in ${FEWEST_CALLS_TO_WIN[5]} calls, the fewest possible (${FEWEST_CALLS_TO_WIN[6]} on 6x6).`,
+    earned: (f) => fastOnAnySize(f.totals, FEWEST_CALLS_TO_WIN),
   },
   { id: 'comeback', name: 'Comeback kid', icon: '🪃', how: 'Win after being 2 or more lines behind.', earned: (f) => f.totals.comebacks >= 1 },
   { id: 'series-champ', name: 'Series champion', icon: '🏆', how: 'Win a series.', earned: (f) => f.totals.seriesWins >= 1 },

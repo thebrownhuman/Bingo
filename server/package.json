@@ -16,7 +16,11 @@
     "hints:bench": "ts-node --transpile-only scripts/god/bench.ts modes=none,greedy,hint pairs=hint-greedy,hint-none",
     "god:probe": "ts-node --transpile-only scripts/god/probe.ts",
     "god:timing": "ts-node --transpile-only scripts/god/timing.ts",
-    "god:fit": "ts-node --transpile-only scripts/god/fit.ts"
+    "god:fit": "ts-node --transpile-only scripts/god/fit.ts",
+    "god:golden": "ts-node --transpile-only scripts/god/golden.ts",
+    "god:speed": "ts-node --transpile-only scripts/god/speed.ts",
+    "bot:teams": "ts-node --transpile-only scripts/bot/teams.ts",
+    "badges:fast": "ts-node --transpile-only scripts/profile/fastWins.ts"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.2.0",

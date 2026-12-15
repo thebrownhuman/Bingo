@@ -19,13 +19,13 @@
  * The holder's board is a random arrangement in every mode, so only the
  * calls differ.
  */
-import { LINES_TO_WIN } from '../game/board.util';
-import { BotView, CallEntry, Level, PATTERNED_LAYOUTS, Rng, chooseCall, chooseLayout, layoutStyleFor, linesOn, seededRng, shuffleWith, uncalledNumbers } from '../bot/bot.strategy';
+import { LINES_TO_WIN, boardSpec } from '../game/board.util';
+import { BotView, CallEntry, Level, Rng, chooseCall, chooseLayout, layoutStyleFor, linesOn, patternedBoards, seededRng, shuffleWith, uncalledNumbers } from '../bot/bot.strategy';
 import type { SeatKind } from '../bot/bot.sim';
 import { computeSuggestion } from './godSuggest';
 import { fairHint } from '../hints/fairHint';
 import { SearchInput, SearchOptions, SearchResult, SearchSeat, searchSuggestion } from './godSearch';
-import type { BotLevel } from '../types';
+import type { BoardSize, BotLevel } from '../types';
 
 export type HolderMode = 'lethal' | 'v1' | 'v2' | 'v2swap' | 'none' | 'greedy' | 'hint';
 
@@ -52,15 +52,16 @@ const BIASED_SPREAD = 1.5;
 const ALL = Array.from({ length: 25 }, (_, i) => i + 1);
 
 /** The biased caller's non-greedy pick: low numbers first, loosely. */
-function biasedPick(called: readonly number[], rng: Rng): number {
-  const left = uncalledNumbers(called);
+function biasedPick(called: readonly number[], rng: Rng, size: BoardSize = 5): number {
+  const left = uncalledNumbers(called, size);
   return left[Math.min(left.length - 1, Math.floor(-BIASED_SPREAD * Math.log(1 - rng())))];
 }
 
-function layoutFor(kind: SeatKind, opponentIsBot: boolean[], rng: Rng): number[] {
-  if (kind.kind === 'bot') return chooseLayout(rng, kind.layout ?? layoutStyleFor(kind.level, opponentIsBot));
-  if (kind.kind === 'lazy') return [...PATTERNED_LAYOUTS[Math.floor(rng() * PATTERNED_LAYOUTS.length)]];
-  return chooseLayout(rng, 'random');
+function layoutFor(kind: SeatKind, opponentIsBot: boolean[], rng: Rng, size: BoardSize = 5): number[] {
+  if (kind.kind === 'bot') return chooseLayout(rng, kind.layout ?? layoutStyleFor(kind.level, opponentIsBot), size);
+  const patterned = patternedBoards(size);
+  if (kind.kind === 'lazy') return [...patterned[Math.floor(rng() * patterned.length)]];
+  return chooseLayout(rng, 'random', size);
 }
 
 export interface GodGameOptions {
@@ -69,6 +70,8 @@ export interface GodGameOptions {
   log?: boolean;
   /** Sees every position v2 searches (timing). */
   onSearch?: (input: SearchInput) => void;
+  /** Board size (default 5). */
+  size?: BoardSize;
 }
 
 /**
@@ -78,10 +81,12 @@ export interface GodGameOptions {
 export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode, seed: number, opts: GodGameOptions = {}): GodGameResult {
   const setup = seededRng(seed);
   const rng = seededRng(seed ^ 0x5bd1e995);
+  const size = opts.size ?? 5;
+  const { max, linesToWin } = boardSpec(size);
   const kinds: (SeatKind | 'holder')[] = ['holder', ...opponents];
   const ids = kinds.map((_, i) => (i === 0 ? 'god' : `p${i}`));
   const isBot = kinds.map((k) => k !== 'holder' && k.kind === 'bot');
-  const layouts = kinds.map((k, i) => (k === 'holder' ? chooseLayout(setup, 'random') : layoutFor(k, isBot.filter((_, j) => j !== i), setup)));
+  const layouts = kinds.map((k, i) => (k === 'holder' ? chooseLayout(setup, 'random', size) : layoutFor(k, isBot.filter((_, j) => j !== i), setup, size)));
   const order = shuffleWith(kinds.map((_, i) => i), setup);
   const called: number[] = [];
   const calls: CallEntry[] = [];
@@ -102,21 +107,21 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
     const won = winners.includes(0);
     return { won, solo: won && winners.length === 1, share: won ? 1 / winners.length : 0, calls: called.length, swaps, decisions };
   };
-  const winnersNow = () => layouts.map((l, i) => (linesOn(l, called) >= LINES_TO_WIN ? i : -1)).filter((i) => i >= 0);
+  const winnersNow = () => layouts.map((l, i) => (linesOn(l, called) >= linesToWin ? i : -1)).filter((i) => i >= 0);
 
-  for (let turn = 0; called.length < 25; turn++) {
+  for (let turn = 0; called.length < max; turn++) {
     const seatIndex = order[turn % order.length];
     const kind = kinds[seatIndex];
     let n: number;
     if (kind === 'holder') {
       const started = performance.now();
       if (mode === 'none' || mode === 'greedy') {
-        n = mode === 'greedy' || rng() < BIASED_GREEDY_SHARE ? chooseCall(viewFor(0), ids[0], 'normal', rng) : biasedPick(called, rng);
+        n = mode === 'greedy' || rng() < BIASED_GREEDY_SHARE ? chooseCall(viewFor(0), ids[0], 'normal', rng) : biasedPick(called, rng, size);
         if (opts.log) decisions.push({ called: called.length, method: mode, winChance: null, ms: performance.now() - started });
       } else if (mode === 'hint') {
         const view = viewFor(0);
         const hint = fairHint({ holderId: ids[0], layout: view.yourLayout, calls, players: view.players }, { budgetMs: Infinity });
-        n = hint?.number ?? uncalledNumbers(called)[0];
+        n = hint?.number ?? uncalledNumbers(called, size)[0];
         if (opts.log) decisions.push({ called: called.length, method: 'hint', winChance: null, ms: performance.now() - started });
       } else if (mode === 'lethal') {
         n = chooseCall(viewFor(0), ids[0], 'lethal', rng);
@@ -130,7 +135,7 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
           }),
           calls,
         });
-        n = s.best ?? uncalledNumbers(called)[0];
+        n = s.best ?? uncalledNumbers(called, size)[0];
         if (opts.log) decisions.push({ called: called.length, method: 'v1', winChance: null, ms: performance.now() - started });
       } else {
         const swapsOn = mode === 'v2swap';
@@ -144,21 +149,21 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
           const l = layouts[0];
           [l[s.swap.a], l[s.swap.b]] = [l[s.swap.b], l[s.swap.a]];
           swaps++;
-          if (linesOn(l, called) >= LINES_TO_WIN) return finish(winnersNow());
+          if (linesOn(l, called) >= linesToWin) return finish(winnersNow());
           s = searchSuggestion({ holderId: ids[0], seats: searchSeats(), calls, swaps: swapsOn }, opts.search);
         }
-        n = s.best ?? uncalledNumbers(called)[0];
+        n = s.best ?? uncalledNumbers(called, size)[0];
       }
     } else if (kind.kind === 'bot' || kind.kind === 'lazy' || (kind.kind === 'biased' && rng() < BIASED_GREEDY_SHARE)) {
       const level: Level = kind.kind === 'bot' ? kind.level : 'normal';
       n = chooseCall(viewFor(seatIndex), ids[seatIndex], level, rng);
     } else if (kind.kind === 'lowFirst') {
-      n = uncalledNumbers(called)[0];
+      n = uncalledNumbers(called, size)[0];
     } else if (kind.kind === 'biased') {
-      const left = uncalledNumbers(called);
+      const left = uncalledNumbers(called, size);
       n = left[Math.min(left.length - 1, Math.floor(-BIASED_SPREAD * Math.log(1 - rng())))];
     } else {
-      const left = uncalledNumbers(called);
+      const left = uncalledNumbers(called, size);
       n = left[Math.floor(rng() * left.length)];
     }
     called.push(n);

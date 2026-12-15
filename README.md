@@ -26,8 +26,9 @@ design export the visual language was pulled from.
   the size clears every board and un-readies everyone (bots arrange again by themselves).
   5×5 stays the default, and a room that never changes it stores and sends exactly what it
   did before. The daily challenge is always 5×5. A 6×6 game counts like any other for
-  games, wins, streaks, head-to-head and the leaderboard; it can't take fewer than 24
-  calls, so Speedster (17 or fewer) and Perfect card (16 or fewer) are only earned on 5×5.
+  games, wins, streaks, head-to-head and the leaderboard. Each size keeps its own fastest
+  win (the profile shows both) and its own Speedster and Perfect card thresholds, set to
+  the same rarity: 17 and 16 calls on 5×5, 26 and 24 (the fewest possible) on 6×6.
 - **Speed mode:** in setup the host can switch **Speed** on in Room settings. Every turn is
   then 10 s and bots play at their fast pace; both pickers are locked (with the reason shown)
   while Speed is on, and switching it off brings back the turn limit and bot speed the host
@@ -187,7 +188,10 @@ with the usual remove-player button). Each bot has a level:
 - **Hard** is Normal, plus an edge against predictable boards.
 
 Bots play like anyone else: they see only what any player sees (their own board, the
-calls and everyone's line counts, or in Blind mode only their own and their teammates'), take 0.8–2.5 s to call, never go away and never host.
+calls and everyone's line counts, or in Blind mode only their own and their teammates';
+in Teams also their teammates' boards, as a person in that seat sees them), take 0.8–2.5 s
+to call, never go away and never host. In Teams, Hard and Lethal bots (and fair hints) play
+for the team: a number that finishes a teammate's board wins, and a teammate is no threat.
 A room left with only bots closes. **Any game with a bot is practice:** nobody's history
 or stats record it. Bots stop playing when the game ends but keep their seats: **Play
 again** and **End game** bring them back to setup at the same level (one that can't get a
@@ -208,8 +212,8 @@ every game. While it is on, tapping two numbers on their own board swaps them fo
 rest of the game, and a swap that completes the winning lines is a normal win that counts
 in stats and on the leaderboard. Nobody else is told: other players' screens, events and
 the game's results and history stay exactly as they would without it.
-On a 6×6 board, God mode Suggestions name the number to call (and the ones to avoid) at
-once, without a win chance or a swap plan: the deep search behind those is 5×5 only.
+God mode Suggestions run the same deep search on 5×5 and 6×6 boards (win chance and swap
+plan included), and in Teams they play for the holder's team: a teammate finishing is a win.
 
 ## Game nights
 

@@ -5,7 +5,8 @@
  * co-winners.
  */
 import { GRID_SIZE, boardSpec } from '../game/board.util';
-import type { BoardSize } from '../types';
+import type { BoardSize, TeamId } from '../types';
+import type { LethalOptions } from './bot.lethal';
 import { BotView, CallEntry, Level, LayoutStyle, Rng, chooseCall, chooseLayout, layoutStyleFor, linesOn, patternedBoards, shuffleWith, uncalledNumbers } from './bot.strategy';
 
 /** Who sits in a seat: a bot level, or a scripted human-like caller. */
@@ -181,4 +182,101 @@ export function runPositions(seat: SeatKind, players: number, games: number, rng
     coWinRate: coWins / games,
     avgCalls: totalCalls / games,
   };
+}
+
+/** One seat of a teams game in the sim: a bot level (or a person), on a team, team-aware or not. */
+export interface TeamSeat {
+  /** A bot level, or 'person': the label-biased human-like caller (see `biased`), on a random board. */
+  level: Level | 'person';
+  team: TeamId;
+  /**
+   * Plays as today's bot: sees teams and its teammates' boards. False plays
+   * as the bots did before they were team-aware: no team labels, no
+   * teammates' boards, so teammates look like opponents.
+   */
+  aware: boolean;
+}
+
+export interface TeamSimOptions {
+  size?: BoardSize;
+  /** Blind: a seat sees only its own and its teammates' line counts. */
+  blind?: boolean;
+  /** Passed to the lethal bot (a cap keeps a long sim quick). */
+  lethal?: LethalOptions;
+  /**
+   * Bots' boards: 'bot' (default) as the live bot picks them; 'random' for
+   * random boards. With bots only, their 'exploit' boards all need the same
+   * 16 numbers, so nearly every game is a draw on call 16 whatever they call.
+   */
+  layouts?: 'bot' | 'random';
+}
+
+export interface TeamSimResult {
+  /** 1 to the winning team, 0.5 each on a draw (finishers on both teams on one call). */
+  red: number;
+  blue: number;
+  calls: number;
+}
+
+/**
+ * A teams game with the engine's rules: teams alternate in the turn order
+ * (teamTurnOrder), each call marks every board, the first finisher wins for
+ * the whole team, finishers on both teams on one call draw. A team-aware
+ * seat's view is what the engine gives that seat (teams and teammates'
+ * boards, as of the last call: no swaps here, so the boards as they are);
+ * an old seat's view drops both. In Blind, the counts a seat can't see are
+ * null for either kind.
+ */
+export function simulateTeamGame(seats: readonly TeamSeat[], rng: Rng, opts: TeamSimOptions = {}): TeamSimResult {
+  const size = opts.size ?? GRID_SIZE;
+  const { max, linesToWin } = boardSpec(size);
+  const ids = seats.map((_, i) => `p${i}`);
+  const layouts = seats.map((s, i) => {
+    if (s.level === 'person' || opts.layouts === 'random') return chooseLayout(rng, 'random', size);
+    return chooseLayout(rng, layoutStyleFor(s.level, seats.filter((_, j) => j !== i).map((o) => o.level !== 'person')), size);
+  });
+  const side = (team: TeamId) => shuffleWith(seats.map((s, i) => (s.team === team ? i : -1)).filter((i) => i >= 0), rng);
+  const red = side('red');
+  const blue = side('blue');
+  const [first, second] = red.length > blue.length ? [red, blue] : blue.length > red.length ? [blue, red] : rng() < 0.5 ? [red, blue] : [blue, red];
+  const order: number[] = [];
+  for (let i = 0; i < first.length || i < second.length; i++) {
+    if (i < first.length) order.push(first[i]);
+    if (i < second.length) order.push(second[i]);
+  }
+  const called: number[] = [];
+  const calls: CallEntry[] = [];
+  for (let turn = 0; called.length < max; turn++) {
+    const me = order[turn % order.length];
+    const seat = seats[me];
+    const lines = layouts.map((l) => linesOn(l, called));
+    const players = ids.map((userId, i) => ({
+      userId,
+      linesCompleted: opts.blind && seats[i].team !== seat.team ? null : lines[i],
+      quit: false,
+      ...(seat.aware ? { team: seats[i].team } : {}),
+    }));
+    const view: BotView = {
+      yourLayout: layouts[me],
+      calledNumbers: called,
+      calls,
+      players,
+      ...(seat.aware ? { yourTeammates: ids.map((userId, i) => ({ userId, layout: layouts[i] })).filter((_, i) => i !== me && seats[i].team === seat.team) } : {}),
+    };
+    let n: number;
+    if (seat.level !== 'person') n = chooseCall(view, ids[me], seat.level, rng, opts.lethal);
+    else if (rng() < BIASED_GREEDY_SHARE) n = chooseCall(view, ids[me], 'normal', rng);
+    else {
+      const left = uncalledNumbers(called, size);
+      n = left[Math.min(left.length - 1, Math.floor(-BIASED_SPREAD * Math.log(1 - rng())))];
+    }
+    called.push(n);
+    calls.push({ number: n, byUserId: ids[me] });
+    const won = new Set(layouts.map((l, i) => (linesOn(l, called) >= linesToWin ? seats[i].team : null)).filter((t): t is TeamId => t !== null));
+    if (won.size > 0) {
+      const share = 1 / won.size;
+      return { red: won.has('red') ? share : 0, blue: won.has('blue') ? share : 0, calls: called.length };
+    }
+  }
+  return { red: 0.5, blue: 0.5, calls: max };
 }

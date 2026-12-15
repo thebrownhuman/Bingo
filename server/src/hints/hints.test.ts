@@ -9,6 +9,7 @@ import { partyStore } from '../party/party.store';
 import { HINTS_LOCKED_ERROR, HINTS_SETTING_ERROR } from '../party/room.settings';
 import { ROOM_SNAPSHOT_VERSION, parseRoomSnapshot, snapshotBody } from '../party/room.snapshot';
 import { seededRng, shuffleWith } from '../bot/bot.rng';
+import { countCompletedLines } from '../game/board.util';
 import { PartyState } from '../types';
 import { fairHint } from './fairHint';
 import {
@@ -240,5 +241,62 @@ describe('hints setting', () => {
     delete oldFile.room.settings.hints;
     const old = parseRoomSnapshot(oldFile, party.roomCode, 2_000);
     expect(old.ok && old.party.settings.hints).toBe('off');
+  });
+});
+
+describe('fair hints in a teams game', () => {
+  /** On the identity board: rows 1-3 and column 4. 25 then finishes it, 17 too. */
+  const CALLED = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 22, 24];
+  const LEFT = IDENTITY.filter((n) => !CALLED.includes(n));
+  const quiet = (seed: number) => {
+    let s = seed;
+    let board = shuffleWith(IDENTITY, seededRng(s));
+    while (LEFT.some((n) => countCompletedLines(board, [...CALLED, n]) >= 5)) board = shuffleWith(IDENTITY, seededRng(++s));
+    return board;
+  };
+
+  /** A 2v2 (Ann and Cat Red, Bob and Dan Blue), Cat one call from winning, CALLED played. */
+  function teamsGame(blind: boolean): PartyState {
+    const party = gameEngine.createParty('ann', 'Ann', 'admin');
+    for (const id of ['bob', 'cat', 'dan']) gameEngine.joinParty(party.roomCode, id, id, 'player');
+    gameEngine.updateSettings(party.roomCode, 'ann', { teams: 'on' });
+    if (blind) gameEngine.updateSettings(party.roomCode, 'ann', { blind: true });
+    const boards: Record<string, number[]> = { ann: quiet(1), bob: quiet(40), cat: IDENTITY, dan: quiet(80) };
+    for (const id of ['ann', 'bob', 'cat', 'dan']) {
+      gameEngine.setLayout(party.roomCode, id, boards[id]);
+      gameEngine.setReady(party.roomCode, id);
+    }
+    gameEngine.startGame(party.roomCode, 'ann');
+    for (const n of CALLED) gameEngine.callNumber(party.roomCode, party.turnOrder[party.currentTurnIndex], n);
+    expect(party.status).toBe('in_progress');
+    return party;
+  }
+
+  for (const blind of [false, true]) {
+    it(`${blind ? 'Blind + Teams' : 'Teams'}: the view adds teams and the asker's teammates' boards only${blind ? ', with the other team’s counts hidden' : ''}`, () => {
+      const party = teamsGame(blind);
+      const view = hintViewOf(party, 'ann');
+      expect(Object.keys(view).sort()).toEqual(['calls', 'holderId', 'layout', 'players', 'teammates']);
+      expect(view.teammates).toEqual([{ userId: 'cat', layout: IDENTITY }]);
+      const byId = new Map(view.players.map((p) => [p.userId, p]));
+      expect(['ann', 'bob', 'cat', 'dan'].map((id) => byId.get(id)!.team)).toEqual(['red', 'blue', 'red', 'blue']);
+      expect(byId.get('cat')!.linesCompleted).toBe(4);
+      expect(byId.get('bob')!.linesCompleted === null).toBe(blind);
+      expect(byId.get('dan')!.linesCompleted === null).toBe(blind);
+      expect(JSON.stringify(view)).not.toContain(JSON.stringify(party.players.get('bob')!.layout));
+      expect(JSON.stringify(view)).not.toContain(JSON.stringify(party.players.get('dan')!.layout));
+    });
+
+    it(`${blind ? 'Blind + Teams' : 'Teams'}: the hint takes the number that finishes a teammate's board`, () => {
+      const party = teamsGame(blind);
+      expect([17, 25]).toContain(fairHint(hintViewOf(party, 'ann'), FIXED)!.number);
+    });
+  }
+
+  it("changing an opponent's board, with the same public info, gives the same hint", () => {
+    const party = teamsGame(false);
+    const before = fairHint(hintViewOf(party, 'ann'), FIXED);
+    party.players.get('bob')!.layout = [...party.players.get('bob')!.layout].reverse();
+    expect(fairHint(hintViewOf(party, 'ann'), FIXED)).toEqual(before);
   });
 });

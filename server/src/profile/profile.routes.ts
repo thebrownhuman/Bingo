@@ -61,7 +61,10 @@ export interface ProfileResponse {
     winRate: number;
     currentStreak: number;
     bestStreak: number;
+    /** Fewest calls in a 5x5 win. */
     fastestWin: number | null;
+    /** Fewest calls in a 6x6 win. */
+    fastestWin6: number | null;
     bots: Record<BotLevel, { games: number; wins: number }>;
   };
   badges: { id: string; name: string; icon: string; how: string; earnedAt: number | null }[];
@@ -132,6 +135,7 @@ export function buildProfile(user: User, viewerId: string): ProfileResponse {
       currentStreak: totals.currentStreak,
       bestStreak: totals.bestStreak,
       fastestWin: totals.fastestWin,
+      fastestWin6: totals.fastestWin6 ?? null,
       bots,
     },
     badges: BADGES.map((b) => ({ id: b.id, name: b.name, icon: b.icon, how: b.how, earnedAt: b.id in held ? held[b.id] : null })),

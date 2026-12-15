@@ -13,14 +13,17 @@
  * player's own socket receives. The bot's own layout, the called numbers,
  * the call log (who called what, in order) and each player's public fields
  * (`linesCompleted` included: humans see it on screen; null for the
- * counts a Blind game hides from this seat, as from a human). Never another
- * player's layout.
+ * counts a Blind game hides from this seat, as from a human). Never an
+ * opponent's layout. In a teams game the view also names each seat's team
+ * and carries the seat's teammates' boards (`yourTeammates`, as of the last
+ * call), exactly what a person in that seat sees; `hard` and `lethal` then
+ * play for the team (see "Teams" below).
  *
  * All randomness goes through an injected `Rng` so tests and the benchmark
  * are reproducible.
  */
 import { GRID_SIZE, NUMBERS_MIN, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
-import type { BoardSize, CallRecord, PublicPlayer } from '../types';
+import type { BoardSize, CallRecord, PublicPlayer, TeamId } from '../types';
 import { LethalOptions, chooseLethalCall } from './bot.lethal';
 import { Rng, shuffleWith } from './bot.rng';
 
@@ -52,6 +55,29 @@ interface Geometry {
   /** Boards a human might type in order (see PATTERNED_LAYOUTS). */
   patterned: readonly (readonly number[])[];
   patternPos: readonly Int8Array[];
+  /** Every combination of `linesToWin` lines as a two-word cell set (cells 0-29 in lo, 30-35 in hi): for teams. */
+  comboLo: Int32Array;
+  comboHi: Int32Array;
+}
+
+/** Cells 0..LO_BITS-1 go in a set's `lo` word, the rest (6x6 only) in `hi`, as in bot.lethal.ts. */
+const LO_BITS = 30;
+
+function lineCombos(lines: readonly (readonly number[])[], linesToWin: number): { lo: Int32Array; hi: Int32Array } {
+  const lineLo = lines.map((line) => line.reduce((m, c) => (c < LO_BITS ? m | (1 << c) : m), 0));
+  const lineHi = lines.map((line) => line.reduce((m, c) => (c < LO_BITS ? m : m | (1 << (c - LO_BITS))), 0));
+  const lo: number[] = [];
+  const hi: number[] = [];
+  const pick = (start: number, k: number, l: number, h: number) => {
+    if (k === linesToWin) {
+      lo.push(l);
+      hi.push(h);
+      return;
+    }
+    for (let i = start; i < lines.length; i++) pick(i + 1, k + 1, l | lineLo[i], h | lineHi[i]);
+  };
+  pick(0, 0, 0, 0);
+  return { lo: Int32Array.from(lo), hi: Int32Array.from(hi) };
 }
 
 /**
@@ -120,7 +146,12 @@ function geometry(size: BoardSize): Geometry {
       early: Array.from({ length: unions[0].length }, (_, i) => i + 1),
       patterned,
       patternPos: [],
+      comboLo: new Int32Array(0),
+      comboHi: new Int32Array(0),
     };
+    const combos = lineCombos(lines, spec.linesToWin);
+    g.comboLo = combos.lo;
+    g.comboHi = combos.hi;
     const built = g;
     g.patternPos = patterned.map((l) => positions(built, l));
     GEOMETRY.set(size, g);
@@ -308,7 +339,10 @@ export interface BotView {
   readonly yourLayout: readonly (number | null)[];
   readonly calledNumbers: readonly number[];
   readonly calls: readonly CallEntry[];
-  readonly players: readonly Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'>[];
+  /** `team` only in a teams game (public: everyone sees who is on which team). */
+  readonly players: readonly (Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'> & { readonly team?: TeamId | null })[];
+  /** A teams game: this seat's teammates' boards, as a person in the seat sees them (never an opponent's). */
+  readonly yourTeammates?: readonly { readonly userId: string; readonly layout: readonly (number | null)[] }[];
 }
 
 /** Internal, normalised form of a BotView for one seat. */
@@ -319,21 +353,49 @@ interface Ctx {
   layout: readonly (number | null)[];
   called: readonly number[];
   calls: readonly CallEntry[];
+  /** Seats still in the game on the other side: everyone else outside teams, the other team in a teams game. */
   opponentIds: readonly string[];
   /** Public linesCompleted per opponent; null when the room hides it (Blind mode). */
   opponentLines: Readonly<Record<string, number | null>>;
+  /** Teammates still in the game (a teams game), in seat order. */
+  mateIds: readonly string[];
+  /** The teammates' boards this seat can see (full boards of this size only), in `mateIds` order where known. */
+  mateBoards: readonly (readonly number[])[];
+}
+
+/** The teammates of `selfId` in this view (players still in the game on the same team), empty outside teams. */
+export function teammatesOf(view: Pick<BotView, 'players'>, selfId: string): string[] {
+  const team = view.players.find((p) => p.userId === selfId)?.team;
+  if (!team) return [];
+  return view.players.filter((p) => p.userId !== selfId && !p.quit && p.team === team).map((p) => p.userId);
+}
+
+/** The visible teammates' boards that can be planned on: full boards of the bot's own size. */
+export function teammateLayouts(view: BotView, selfId: string): number[][] {
+  const mates = new Set(teammatesOf(view, selfId));
+  const cells = view.yourLayout.length;
+  const size = boardSizeOfCells(cells);
+  if (size === null || mates.size === 0 || !view.yourTeammates) return [];
+  const max = boardSpec(size).max;
+  return view.yourTeammates
+    .filter((t) => mates.has(t.userId) && t.layout.length === cells && new Set(t.layout).size === cells && t.layout.every((n) => n !== null && n >= NUMBERS_MIN && n <= max))
+    .map((t) => [...(t.layout as readonly number[])]);
 }
 
 function toCtx(view: BotView, selfId: string): Ctx {
   const others = view.players.filter((p) => p.userId !== selfId);
+  const mateIds = teammatesOf(view, selfId);
+  const mates = new Set(mateIds);
   return {
     g: geometryOf(view.yourLayout),
     selfId,
     layout: view.yourLayout,
     called: view.calledNumbers,
     calls: view.calls,
-    opponentIds: others.filter((p) => !p.quit).map((p) => p.userId),
-    opponentLines: Object.fromEntries(others.map((p) => [p.userId, p.linesCompleted])),
+    opponentIds: others.filter((p) => !p.quit && !mates.has(p.userId)).map((p) => p.userId),
+    opponentLines: Object.fromEntries(others.filter((p) => !mates.has(p.userId)).map((p) => [p.userId, p.linesCompleted])),
+    mateIds,
+    mateBoards: mateIds.length > 0 ? teammateLayouts(view, selfId) : [],
   };
 }
 
@@ -364,6 +426,74 @@ function normalScores(view: Ctx, candidates: readonly number[]): number[] {
     const cell = pos[n];
     const flex = cell >= 0 ? g.cellLines[cell].length * FLEX_VALUE : 0;
     return win + gain * LINE_VALUE + shapeOf(g, pos, marks, n) + flex;
+  });
+}
+
+// ---- teams ---------------------------------------------------------------
+
+/**
+ * Teams. The team wins when any one of its boards finishes, so a team-aware
+ * bot plays every team board it can see (its own and its teammates', from
+ * `yourTeammates`) as one, and its teammates are no threat: they leave the
+ * opponent model (`opponentIds`; their calls and counts no longer make it
+ * avoid numbers). Used by `hard` here and by `lethal` (bot.lethal.ts);
+ * `easy` and `normal` don't model anyone and stay as they are.
+ *
+ * `hard`'s call in a teams game: `normal`'s score on each team board,
+ * weighted by how far that board is behind the team's leader (TEAM_LEAD_DECAY
+ * per cell more it needs to finish), so the board nearest to finishing is
+ * the one pushed, and any number that finishes any team board wins. Minus
+ * the usual danger, now for the other team only.
+ */
+export const TEAM_LEAD_DECAY = 0.3;
+
+/** Fewest unmarked cells between this board and the winning lines (0: finished). */
+export function cellsShort(layout: readonly (number | null)[], called: Iterable<number>): number {
+  const g = geometryOf(layout);
+  const pos = positions(g, layout);
+  let lo = 0;
+  let hi = 0;
+  for (const n of called) {
+    const c = pos[n];
+    if (c === undefined || c < 0) continue;
+    if (c < LO_BITS) lo |= 1 << c;
+    else hi |= 1 << (c - LO_BITS);
+  }
+  let best = Infinity;
+  for (let i = 0; i < g.comboLo.length; i++) {
+    const k = popcountWord(g.comboLo[i] & ~lo) + popcountWord(g.comboHi[i] & ~hi);
+    if (k < best) best = k;
+  }
+  return best;
+}
+
+function popcountWord(x: number): number {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+/** `hard`'s team-aware base score (see above). Higher is better. */
+function teamScores(view: Ctx, candidates: readonly number[]): number[] {
+  const g = view.g;
+  const boards = [view.layout, ...view.mateBoards].map((layout) => {
+    const pos = positions(g, layout);
+    const marks = lineMarks(g, pos, view.called);
+    return { pos, marks, done: completedLines(g, marks), short: cellsShort(layout, view.called) };
+  });
+  const lead = Math.min(...boards.map((b) => b.short));
+  const weight = boards.map((b) => Math.pow(TEAM_LEAD_DECAY, b.short - lead));
+  return candidates.map((n) => {
+    let win = false;
+    let score = 0;
+    boards.forEach((b, i) => {
+      const gain = gainOf(g, b.pos, b.marks, n);
+      if (b.done + gain >= g.linesToWin) win = true;
+      const cell = b.pos[n];
+      const flex = cell >= 0 ? g.cellLines[cell].length * FLEX_VALUE : 0;
+      score += weight[i] * (gain * LINE_VALUE + shapeOf(g, b.pos, b.marks, n) + flex);
+    });
+    return (win ? WIN_BONUS : 0) + score;
   });
 }
 
@@ -537,7 +667,8 @@ export function chooseCall(publicView: BotView, selfId: string, level: Level, rn
   if (level === 'lethal') {
     return chooseLethalCall(publicView, selfId, rng, lethal, { boards: view.g.patterned, beliefs: opponentBeliefs(publicView, selfId) });
   }
-  const scores = normalScores(view, candidates);
+  // `normal` plays its own board only; `hard` plays for the team when it can see teammates' boards.
+  const scores = level === 'hard' && view.mateBoards.length > 0 ? teamScores(view, candidates) : normalScores(view, candidates);
   if (level === 'hard') {
     const danger = dangerScores(publicView, selfId, candidates);
     for (let i = 0; i < scores.length; i++) scores[i] -= danger[i];

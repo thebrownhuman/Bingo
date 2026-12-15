@@ -55,7 +55,10 @@ export interface Profile {
     winRate: number;
     currentStreak: number;
     bestStreak: number;
+    /** Fewest calls in a 5x5 win. */
     fastestWin: number | null;
+    /** Fewest calls in a 6x6 win; missing from servers before 6x6 had its own. */
+    fastestWin6?: number | null;
     bots: Record<BotLevel, { games: number; wins: number }>;
   };
   badges: ProfileBadge[];

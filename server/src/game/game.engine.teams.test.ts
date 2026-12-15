@@ -426,13 +426,15 @@ describe('teams: who sees which boards', () => {
     expect(gameEngine.toPublicState(plain, 'ann').yourTeammates).toBeUndefined();
   });
 
-  it('a bot seat never receives its teammate\'s board', () => {
+  it('a bot seat sees its teammates\' boards like a person in that seat, never an opponent\'s', () => {
     const party = room('bob');
     teamsOn(party);
     gameEngine.joinParty(party.roomCode, 'bot-1', 'Bot 1', 'player', { bot: 'easy' }); // red
     gameEngine.joinParty(party.roomCode, 'bot-2', 'Bot 2', 'player', { bot: 'easy' }); // blue
     start(party);
-    expect(gameEngine.toPublicState(party, 'bot-1').yourTeammates).toBeUndefined();
+    // Team-aware bots play for the team: a bot gets what a person in its seat gets.
+    expect(gameEngine.toPublicState(party, 'bot-1').yourTeammates?.map((t) => t.userId)).toEqual(['ann']);
+    expect(gameEngine.toPublicState(party, 'bot-2').yourTeammates?.map((t) => t.userId)).toEqual(['bob']);
     // The person on the bot's team sees the bot's board.
     expect(gameEngine.toPublicState(party, 'ann').yourTeammates?.map((t) => t.userId)).toEqual(['bot-1']);
   });

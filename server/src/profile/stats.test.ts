@@ -4,7 +4,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameRecord, PartyState, PlayerState } from '../types';
 import { applyRecord, DEFAULT_TIME_ZONE, emptyTotals, hourOf, normalizeTotals, totalsFromHistory } from './stats';
-import { BADGES, awardBadges, earnedBadges, FEWEST_CALLS_TO_WIN } from './badges';
+import { BADGES, awardBadges, earnedBadges, FEWEST_CALLS_TO_WIN, SPEEDSTER_CALLS } from './badges';
 import { buildRecord, mostLinesBehind } from './game.result';
 import { AVATAR_COLORS, AVATAR_EMOJIS, parseAvatarChoice, publicAvatar } from './avatar';
 import { sniffPhotoType } from './avatar.photos';
@@ -30,6 +30,27 @@ describe('running totals', () => {
   it('keeps the fewest calls of any win, ignoring losses and records without calls', () => {
     const t = play(game(true, { calls: 22 }), game(false, { calls: 16 }), game(true), game(true, { calls: 18 }));
     expect(t.fastestWin).toBe(18);
+  });
+
+  it('keeps the fastest win per board size: a 6x6 win never counts as a 5x5 one', () => {
+    const t = play(game(true, { calls: 25, boardSize: 6 }), game(true, { calls: 20 }), game(true, { calls: 27, boardSize: 6 }));
+    expect(t.fastestWin).toBe(20);
+    expect(t.fastestWin6).toBe(25);
+    expect(play(game(true, { calls: 26, boardSize: 6 })).fastestWin).toBeNull();
+  });
+
+  it('splits totals saved before the split: a 6x6 win stored as the fastest moves to 6x6', () => {
+    const history = [game(true, { calls: 24, boardSize: 6 }), game(true, { calls: 21 }), game(true, { calls: 23 })];
+    // One fastest over both sizes, from a 6x6 win: 5x5 rebuilt from the kept 5x5 wins.
+    expect(normalizeTotals({ fastestWin: 24 }, history, 'me')).toMatchObject({ fastestWin: 21, fastestWin6: 24 });
+    // From a 5x5 win (older than the kept history): kept as it is.
+    expect(normalizeTotals({ fastestWin: 17 }, history, 'me')).toMatchObject({ fastestWin: 17, fastestWin6: 24 });
+    // A 5x5 win with the same count as a 6x6 one: it stays 5x5.
+    expect(normalizeTotals({ fastestWin: 24 }, [...history, game(true, { calls: 24 })], 'me')).toMatchObject({ fastestWin: 24, fastestWin6: 24 });
+    // Only 6x6 wins: no 5x5 win at all.
+    expect(normalizeTotals({ fastestWin: 25 }, [game(true, { calls: 25, boardSize: 6 })], 'me')).toMatchObject({ fastestWin: null, fastestWin6: 25 });
+    // Saved after the split: as stored.
+    expect(normalizeTotals({ fastestWin: 24, fastestWin6: null }, history, 'me')).toMatchObject({ fastestWin: 24, fastestWin6: null });
   });
 
   it('counts co-wins, comebacks (2+ lines behind), big games and time of day', () => {
@@ -101,12 +122,27 @@ describe('badges', () => {
 
   it('Speedster is 17 calls or fewer; Perfect card only the fewest possible, 16', () => {
     const with17 = { ...emptyTotals(), fastestWin: 17 };
-    const with16 = { ...emptyTotals(), fastestWin: FEWEST_CALLS_TO_WIN };
+    const with16 = { ...emptyTotals(), fastestWin: FEWEST_CALLS_TO_WIN[5] };
     const with18 = { ...emptyTotals(), fastestWin: 18 };
     expect(earnedBadges(facts({ gamesWon: 1, totals: with18 }))).not.toContain('speedster');
     expect(earnedBadges(facts({ gamesWon: 1, totals: with17 }))).toContain('speedster');
     expect(earnedBadges(facts({ gamesWon: 1, totals: with17 }))).not.toContain('perfect-card');
     expect(earnedBadges(facts({ gamesWon: 1, totals: with16 }))).toEqual(expect.arrayContaining(['speedster', 'perfect-card']));
+  });
+
+  it('on 6x6: Speedster is 26 calls or fewer; Perfect card only the fewest possible there, 24', () => {
+    expect(SPEEDSTER_CALLS).toEqual({ 5: 17, 6: 26 });
+    expect(FEWEST_CALLS_TO_WIN).toEqual({ 5: 16, 6: 24 });
+    const on6 = (calls: number) => earnedBadges(facts({ gamesWon: 1, totals: { ...emptyTotals(), fastestWin6: calls } }));
+    expect(on6(27)).not.toContain('speedster');
+    expect(on6(26)).toContain('speedster');
+    expect(on6(25)).not.toContain('perfect-card');
+    expect(on6(24)).toEqual(expect.arrayContaining(['speedster', 'perfect-card']));
+    // A slow 5x5 win does not hide a fast 6x6 one, nor the other way round.
+    expect(earnedBadges(facts({ gamesWon: 2, totals: { ...emptyTotals(), fastestWin: 22, fastestWin6: 24 } }))).toContain('perfect-card');
+    expect(earnedBadges(facts({ gamesWon: 2, totals: { ...emptyTotals(), fastestWin: 17, fastestWin6: 30 } }))).toContain('speedster');
+    // 6x6 counts are never read against the 5x5 thresholds: 24 calls on 6x6 is a Perfect card, on 5x5 it is nothing.
+    expect(earnedBadges(facts({ gamesWon: 1, totals: { ...emptyTotals(), fastestWin: 24 } }))).toEqual(['first-bingo']);
   });
 
   it('streaks, milestones, social and rivals', () => {

@@ -17,6 +17,7 @@ import { gameEngine, isBotSeat } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { hintsLeft, hintsSettingOf } from '../party/room.settings';
 import { linesSeenBy } from '../party/blind';
+import { teammateBoards } from '../party/teams';
 import { AckFn } from '../session/session.guard';
 import { PartyState, PlayerState } from '../types';
 import { SwapLimiter } from '../godmode/godMode';
@@ -44,18 +45,29 @@ export function setHintRunner(next: HintRunner | null): void {
 
 /**
  * The only way a hint sees a game: the asker's own board, the call log and
- * every seat's public line count. Nothing else is copied. The counts are the
- * stored ones, recomputed only on a call, so a God mode swap since the last
- * call never shows here (see gameEngine.swapOwnCells). In a Blind game the
- * counts the asker can't see are null, as on their screen (party/blind.ts).
+ * every seat's public line count; in a teams game also every seat's team
+ * and the asker's teammates' boards, exactly as the asker's screen shows
+ * them (`teammateBoards`: as of the last call). Nothing else is copied. The
+ * counts are the stored ones, recomputed only on a call, so a God mode swap
+ * since the last call never shows here (see gameEngine.swapOwnCells). In a
+ * Blind game the counts the asker can't see are null, as on their screen
+ * (party/blind.ts): with teams, their own and their teammates' show.
  */
 export function hintViewOf(party: PartyState, userId: string): HintView {
   const seat = party.players.get(userId);
+  const teams = party.teams === true;
+  const teammates = teams ? teammateBoards(party, userId) : [];
   return {
     holderId: userId,
     layout: seat ? [...seat.layout] : [],
     calls: party.calls.map((c) => ({ number: c.number, byUserId: c.byUserId })),
-    players: [...party.players.values()].map((p) => ({ userId: p.userId, linesCompleted: linesSeenBy(party, userId, p), quit: p.quit })),
+    players: [...party.players.values()].map((p) => ({
+      userId: p.userId,
+      linesCompleted: linesSeenBy(party, userId, p),
+      quit: p.quit,
+      ...(teams ? { team: p.team ?? null } : {}),
+    })),
+    ...(teammates.length > 0 ? { teammates: teammates.map((t) => ({ userId: t.userId, layout: [...t.layout] })) } : {}),
   };
 }
 
