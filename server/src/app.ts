@@ -3,6 +3,7 @@ import cors from 'cors';
 import { createServer, Server as HttpServer } from 'http';
 import { Server } from 'socket.io';
 import { authRouter } from './auth/auth.routes';
+import { signInRouter } from './signin/signin.routes';
 import { adminRouter } from './admin/admin.routes';
 import { playersRouter } from './players/players.routes';
 import { avatarsRouter, profileRouter } from './profile/profile.routes';
@@ -83,6 +84,8 @@ export function createApp(allowedOrigins: string[] = allowedOriginsFromEnv()) {
   app.use(cors(corsDelegate(allowedOrigins)));
   app.use(express.json());
   app.use('/api/auth', authRouter);
+  // Passkeys and Google: extra ways into an existing account (see signin/signin.routes.ts).
+  app.use('/api/sign-in', signInRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/players', playersRouter);
   app.use('/api/leaderboard', leaderboardRouter);

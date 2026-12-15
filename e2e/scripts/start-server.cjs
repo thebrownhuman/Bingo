@@ -35,6 +35,8 @@ process.env.BINGO_DAILY_FILE = path.join(dataDir, 'daily.json');
 // Every browser signs in from 127.0.0.1, several parties at once across the
 // test workers: lift the per-IP cap on password checks well clear of that.
 process.env.PASSWORD_JOBS_PER_IP ??= '1000';
+// Every login page view asks for a passkey challenge (autofill): same reason.
+process.env.SIGN_IN_BEGINS_PER_IP ??= '100000';
 
 // Transpile the server's TypeScript on the fly with its own ts-node.
 const serverRequire = createRequire(path.join(serverDir, 'package.json'));

@@ -62,7 +62,7 @@ test.describe('on a phone', () => {
     const { page: guest } = await newGuest();
     await guest.setViewportSize({ width: 375, height: 812 });
     await guest.goto('login');
-    await expect(guest.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    await expect(guest.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     expect(await touchAction(guest, 'html')).toBe('manipulation');
     expect(await touchAction(guest, 'body')).toBe('manipulation');
     expect(await touchAction(guest, 'button')).toBe('manipulation');

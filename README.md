@@ -611,6 +611,13 @@ On iPhone, alerts need iOS 16.4 or later and the app added to the Home Screen; S
 tabs cannot receive them, and the switch says so. If notifications are blocked in the
 browser, the switch explains how to allow them.
 
+### 8b. Passkeys and Google sign-in (optional)
+
+Players can add passkeys and link a Google account from their profile, then sign in
+with either. Both are off until `PUBLIC_URL` (and, for Google, `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET`) are set in `.env`. Setup, the Google console steps and the
+exact redirect URI: [docs/sign-in.md](docs/sign-in.md).
+
 ### 9. Uptime alert
 
 `.github/workflows/uptime.yml` is a scheduled GitHub Actions job that runs every 10

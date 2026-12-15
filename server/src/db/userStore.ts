@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { DATA_DIR } from '../dataDir';
-import { AvatarChoice, BotLevel, GameRecord, PublicAvatar, RecentResult, User, isAdminTier } from '../types';
+import { AvatarChoice, BotLevel, GameRecord, GoogleLink, PublicAvatar, RecentResult, StoredPasskey, User, isAdminTier } from '../types';
 import { isValidUsername } from './username';
 import { PHOTO_TOKEN, isAvatarColor, isAvatarEmoji, publicAvatar } from '../profile/avatar';
 import { applyRecord, applySeries, emptyTotals, normalizeBotRecord, normalizeTotals, refreshBadges } from '../profile/stats';
@@ -142,6 +142,12 @@ function normalize(user: User): User {
   if (avatar) user.avatar = avatar;
   else delete user.avatar;
   if (typeof user.createdAt !== 'number') delete user.createdAt;
+  const passkeys = normalizePasskeys(user.passkeys);
+  if (passkeys.length) user.passkeys = passkeys;
+  else delete user.passkeys;
+  const google = normalizeGoogle(user.google);
+  if (google) user.google = google;
+  else delete user.google;
   if (user.games.length > GAME_HISTORY_LIMIT) user.games = user.games.slice(0, GAME_HISTORY_LIMIT);
   return user;
 }
@@ -151,6 +157,39 @@ function normalizeBadges(raw: unknown): Record<string, number> {
   if (!raw || typeof raw !== 'object') return out;
   for (const [id, at] of Object.entries(raw)) if (typeof at === 'number' && Number.isFinite(at)) out[id] = at;
   return out;
+}
+
+/** Most passkeys one account may hold. */
+export const MAX_PASSKEYS = 10;
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+const isB64url = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && BASE64URL.test(v);
+
+/** Stored passkeys with every malformed entry (and any past the cap) dropped. */
+function normalizePasskeys(raw: unknown): StoredPasskey[] {
+  if (!Array.isArray(raw)) return [];
+  const out: StoredPasskey[] = [];
+  const seen = new Set<string>();
+  for (const p of raw as Partial<StoredPasskey>[]) {
+    if (!p || typeof p !== 'object') continue;
+    if (!isB64url(p.id, 1400) || !isB64url(p.publicKey, 4000) || seen.has(p.id)) continue;
+    if (typeof p.counter !== 'number' || !Number.isSafeInteger(p.counter) || p.counter < 0) continue;
+    if (typeof p.name !== 'string' || typeof p.createdAt !== 'number') continue;
+    const entry: StoredPasskey = { id: p.id, publicKey: p.publicKey, counter: p.counter, name: p.name, createdAt: p.createdAt };
+    if (Array.isArray(p.transports)) entry.transports = p.transports.filter((t): t is string => typeof t === 'string').slice(0, 8);
+    if (typeof p.lastUsedAt === 'number') entry.lastUsedAt = p.lastUsedAt;
+    if (typeof p.backedUp === 'boolean') entry.backedUp = p.backedUp;
+    seen.add(p.id);
+    out.push(entry);
+    if (out.length >= MAX_PASSKEYS) break;
+  }
+  return out;
+}
+
+function normalizeGoogle(raw: unknown): GoogleLink | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { sub, email, linkedAt } = raw as Partial<GoogleLink>;
+  if (typeof sub !== 'string' || !sub || sub.length > 255 || typeof linkedAt !== 'number') return undefined;
+  return typeof email === 'string' ? { sub, email, linkedAt } : { sub, linkedAt };
 }
 
 /**
@@ -345,6 +384,12 @@ function keepHistory(next: User, current: User | undefined): void {
   if (current.avatar) next.avatar = current.avatar;
   else delete next.avatar;
   if (current.createdAt !== undefined) next.createdAt = current.createdAt;
+  // Passkeys and the Google link belong to updateSignIn, so a password change
+  // or admin edit that read the account earlier can't drop or bring one back.
+  if (current.passkeys) next.passkeys = current.passkeys;
+  else delete next.passkeys;
+  if (current.google) next.google = current.google;
+  else delete next.google;
 }
 
 /** Throws if `next` may not replace `current`, the account stored under its username right now. */
@@ -568,6 +613,43 @@ export const userStore = {
     storeVersion += 1;
     void scheduleWrite(key);
     return choice ? { ...choice } : null;
+  },
+  /** The account holding the passkey with this credential ID, if any. */
+  byPasskeyId(credentialId: string): User | undefined {
+    for (const user of cache().values()) {
+      if (user.passkeys?.some((p) => p.id === credentialId)) return copy(user);
+    }
+    return undefined;
+  },
+  /** The account linked to this Google `sub`, if any. */
+  byGoogleSub(sub: string): User | undefined {
+    for (const user of cache().values()) {
+      if (user.google?.sub === sub) return copy(user);
+    }
+    return undefined;
+  },
+  /**
+   * Changes the account's passkeys or Google link in place and saves. `change`
+   * runs synchronously on the stored account (no await in between, so its
+   * checks see the latest state) and returns a value, or throws to change
+   * nothing. Resolves with that value once the save has run, or undefined
+   * when the account no longer exists. A failed write stays in memory and the
+   * next save of the account retries it (logged).
+   */
+  async updateSignIn<T>(userId: string, change: (methods: { passkeys: StoredPasskey[]; google: GoogleLink | undefined }) => T): Promise<T | undefined> {
+    const entry = entryById(userId);
+    if (!entry) return undefined;
+    const [key, user] = entry;
+    const methods = { passkeys: structuredClone(user.passkeys ?? []), google: user.google ? { ...user.google } : undefined };
+    const result = change(methods);
+    const passkeys = normalizePasskeys(methods.passkeys);
+    if (passkeys.length) user.passkeys = passkeys;
+    else delete user.passkeys;
+    const google = normalizeGoogle(methods.google);
+    if (google) user.google = google;
+    else delete user.google;
+    await enqueue(key, () => writeLatest(key));
+    return result;
   },
   /** The account's public avatar, without copying the account: cheap enough for every state broadcast. */
   avatarOf(userId: string): PublicAvatar | null {

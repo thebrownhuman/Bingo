@@ -56,6 +56,7 @@ authRouter.post(
         return;
       }
       passwordGuessLimiter.reset(ip, name);
+      console.log(`[auth] sign-in method="password" user=${JSON.stringify(result.user.username)} ip=${JSON.stringify(ip)}`);
       res.json(result);
     });
   })

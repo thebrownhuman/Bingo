@@ -135,6 +135,42 @@ export interface User {
   botRecord?: BotRecord;
   /** Badges earned: id -> epoch ms (0 when it was earned before badges were tracked). */
   badges?: Record<string, number>;
+  /**
+   * Passkeys (WebAuthn credentials) that sign in to this account. Public keys
+   * and metadata only. Missing means none. Owned by the sign-in routes (see
+   * server/src/signin); an account save keeps the stored list.
+   */
+  passkeys?: StoredPasskey[];
+  /** The Google account linked for "Sign in with Google", keyed on its `sub`. Missing means none. */
+  google?: GoogleLink;
+}
+
+/** One registered passkey. Never holds anything secret: the private key stays on the authenticator. */
+export interface StoredPasskey {
+  /** Credential ID, base64url. Unique across every account. */
+  id: string;
+  /** COSE public key, base64url. */
+  publicKey: string;
+  /** Signature counter last seen; a later sign-in must report a higher one (or 0 from authenticators that keep none). */
+  counter: number;
+  /** Hints the browser gave for reaching the authenticator ("internal", "hybrid", "usb"...). */
+  transports?: string[];
+  /** The player's own label, e.g. "Pixel phone". */
+  name: string;
+  /** Epoch ms. */
+  createdAt: number;
+  /** Epoch ms of the last sign-in with it; missing until then. */
+  lastUsedAt?: number;
+  /** Synced passkey (iCloud Keychain, Google Password Manager) rather than one bound to a single device. */
+  backedUp?: boolean;
+}
+
+/** A linked Google account. `sub` is the key; the email is for display only. */
+export interface GoogleLink {
+  sub: string;
+  email?: string;
+  /** Epoch ms. */
+  linkedAt: number;
 }
 
 /** One recent game: when it ended (epoch ms) and 1 if this player won it, else 0. A pair keeps the file small. */

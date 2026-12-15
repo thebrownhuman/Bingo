@@ -85,7 +85,7 @@ test('the installed app shell, every lazy chunk and the LAN lab open with no net
     } else {
       // No account offline: the shell lands on the sign-in screen rather than a browser error page.
       await expect(offline).toHaveURL(/\/bingo\/login/);
-      await expect(offline.getByRole('button', { name: 'Sign in' })).toBeVisible();
+      await expect(offline.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     }
     await offline.close();
   }

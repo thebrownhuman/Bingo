@@ -64,6 +64,18 @@ export class AuthService {
   }
 
   /**
+   * Keeps a session the server issued for another way in (passkey, Google):
+   * the same token and account shape as a password sign-in. Refuses anything
+   * that isn't an account session.
+   */
+  adoptSession(result: { token?: unknown; user?: AuthUser } | null | undefined): void {
+    if (!result || typeof result.token !== 'string' || !result.user || result.user.guest === true || typeof result.user.userId !== 'string') {
+      throw new Error('Unexpected sign-in reply.');
+    }
+    this.store({ token: result.token, user: result.user });
+  }
+
+  /**
    * Gets a guest pass for one room (invite links only): no account, no
    * password, just a display name. The server checks the room is open and
    * the name is free; the pass works for that room only, for a few hours.
