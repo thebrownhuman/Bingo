@@ -74,7 +74,7 @@ function writeRows(n: number): void {
         <h2 class="card__title" id="gn-h">Game nights</h2>
         <button type="button" class="btn btn--sm js-gn-schedule" (click)="schedule()"><svg icon="plus" />Schedule</button>
       </div>
-      <div class="gn__body js-gn-list" role="list">
+      <div class="gn__body js-gn-list" [attr.role]="shown().length ? 'list' : null">
         @if (loadError() && !loaded()) {
           <p class="gn__empty">Game nights aren't available right now.</p>
         } @else if (loaded() && !rows().length) {
