@@ -1,5 +1,6 @@
 import { Message } from './types';
 import { commonMessages } from './catalogue/common';
+import { settingsNoticeMessages } from './catalogue/sn';
 import { updateMessages } from './catalogue/upd';
 import { lanMessages } from './catalogue/lan';
 import { offlineMessages } from './catalogue/off';
@@ -58,6 +59,7 @@ import { serverMessages } from './catalogue/server';
  */
 export const MESSAGES = {
   ...commonMessages,
+  ...settingsNoticeMessages,
   ...updateMessages,
   ...lanMessages,
   ...offlineMessages,

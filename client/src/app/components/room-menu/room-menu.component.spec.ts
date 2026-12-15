@@ -261,7 +261,7 @@ describe('RoomMenuComponent', () => {
 
   it('offers Effects as Full / Reduced / Off, and remembers the choice', () => {
     open('in_progress');
-    const seg = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.cdk-overlay-container .fx__b'));
+    const seg = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.cdk-overlay-container .fx:not(.js-lang-group) .fx__b'));
     expect(seg().map((b) => b.textContent?.trim())).toEqual(['Full', 'Reduced', 'Off']);
     expect(seg().map((b) => b.getAttribute('role'))).toEqual(['menuitemradio', 'menuitemradio', 'menuitemradio']);
     expect(seg()[0].getAttribute('aria-checked')).toBe('true');

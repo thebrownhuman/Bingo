@@ -95,7 +95,7 @@ export const gamenightMessages = {
   'srv.gn.notConnected': { en: 'Not connected to the server. Try again in a moment.', hi: 'सर्वर से जुड़े नहीं हैं। थोड़ी देर बाद फिर कोशिश करें।' },
   'srv.gn.ev.invitedA': { en: '{name} invited you to a game night.', hi: '{name} ने आपको गेम नाइट में बुलाया है।' },
   'srv.gn.ev.invitedB': { en: '{name} invited you to "{title}".', hi: '{name} ने आपको "{title}" में बुलाया है।' },
-  'srv.gn.ev.updated': { en: '{name} changed {what} of {label}.', hi: '{name} ने {label} में बदलाव किए।' },
+  'srv.gn.ev.updated': { en: '{name} changed {what} of {label}.', hi: '{name} ने {label} का {what} बदला।' },
   'srv.gn.ev.cancelled': { en: '{name} cancelled {label}.', hi: '{name} ने {label} रद्द कर दी।' },
   'srv.gn.ev.in': { en: '{name} is in.', hi: '{name} आ रहे हैं।' },
   'srv.gn.ev.maybe': { en: '{name} might come.', hi: '{name} शायद आएँ।' },

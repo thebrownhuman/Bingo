@@ -2,10 +2,13 @@ import { Injectable, inject, signal } from '@angular/core';
 import { BROWSER_WINDOW, readStored, writeStored } from '../core/browser-window';
 import { MessageKey, PluralKey } from './messages';
 import { matchServerText } from './server-text';
+import { translateSettingsNotice } from './settings-notice';
 import { translate, translatePlural } from './translate';
 import { Lang, LANGS, MessageParams } from './types';
 
 export const LANG_KEY = 'bingo-party-lang';
+const CHANGE_WORDS: Record<string, string> = { 'the title': 'शीर्षक', 'the time': 'समय', 'the room settings': 'रूम सेटिंग' };
+const TEAM_WORDS: Record<string, string> = { Red: 'लाल', Blue: 'नीला' };
 
 /**
  * The app's language: English (default) or Hindi. The choice is a signal kept
@@ -46,7 +49,19 @@ export class I18nService {
     if (!text) return '';
     if (this._lang() === 'en') return text;
     const hit = matchServerText(text);
-    return hit ? this.t(hit.key, hit.params) : text;
+    if (hit) {
+      // the team name in "moved X to the Red team" is a word of its own
+      const team = hit.params?.['team'];
+      const what = hit.params?.['what'];
+      let params = hit.params;
+      if (hit.key === 'srv.teams.move' && typeof team === 'string') params = { ...params, team: TEAM_WORDS[team] ?? team };
+      if (hit.key === 'srv.gn.ev.updated' && typeof what === 'string') {
+        const words = what.split(/, | and /).map((w) => CHANGE_WORDS[w] ?? w);
+        params = { ...params, what: words.join(' और ') };
+      }
+      return this.t(hit.key, params);
+    }
+    return translateSettingsNotice(text) ?? text;
   }
 
   private applyToDocument(lang: Lang): void {

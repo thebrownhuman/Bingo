@@ -1,0 +1,26 @@
+import { Message } from '../types';
+
+export const settingsNoticeMessages = {
+  'sn.set': { en: '{host} set {things}', hi: '{host} ने {things} सेट किया' },
+  'sn.host': { en: '{host} {what}', hi: '{host} ने {what}' },
+  'sn.on': { en: 'turned {what} on', hi: '{what} चालू किया' },
+  'sn.offSwitch': { en: 'turned {what} off', hi: '{what} बंद किया' },
+  'sn.speed': { en: 'Speed', hi: 'स्पीड' },
+  'sn.blind': { en: 'Blind', hi: 'ब्लाइंड' },
+  'sn.turn': { en: 'the turn limit to {v} seconds', hi: 'बारी की सीमा {v} सेकंड' },
+  'sn.botSpeed': { en: 'bot speed to {v}', hi: 'बॉट की रफ़्तार {v}' },
+  'sn.bs.relaxed': { en: 'relaxed', hi: 'आराम से' },
+  'sn.bs.normal': { en: 'normal', hi: 'सामान्य' },
+  'sn.bs.fast': { en: 'fast', hi: 'तेज़' },
+  'sn.hints': { en: 'hints to {v}', hi: 'हिंट {v}' },
+  'sn.board': { en: 'the board to {v}x{v}', hi: 'कार्ड {v}x{v}' },
+  'sn.series': { en: 'the series to {v}', hi: 'सीरीज़ {v}' },
+  'sn.off': { en: 'off', hi: 'बंद' },
+  'sn.unlimited': { en: 'unlimited', hi: 'असीमित' },
+  'sn.perGame': { en: '{n} per game', hi: 'हर गेम में {n}' },
+  'sn.bestOf': { en: 'best of {n}', hi: 'बेस्ट ऑफ़ {n}' },
+  'srv.teams.on': { en: '{host} turned teams on.', hi: '{host} ने टीमें चालू कीं।' },
+  'srv.teams.off': { en: '{host} turned teams off.', hi: '{host} ने टीमें बंद कीं।' },
+  'srv.teams.shuffle': { en: '{host} shuffled the teams.', hi: '{host} ने टीमें फेंट दीं।' },
+  'srv.teams.move': { en: '{host} moved {name} to the {team} team.', hi: '{host} ने {name} को {team} टीम में भेजा।' },
+} satisfies Record<string, Message>;
