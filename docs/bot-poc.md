@@ -539,6 +539,57 @@ takes about 1.7 ms in the opening and 8 ms in the endgame. Tests in
 finish and stays legal on both sizes; `bot.strategy.test.ts` plays whole
 simulated 6×6 games at each level.
 
+### Teams
+
+In a teams game a bot seat gets what a person in that seat gets: every
+player's `team` and `yourTeammates`, its teammates' boards as of the last call
+(never an opponent's; a God mode swap since then never shows). Easy and
+Normal ignore them. Hard and Lethal play for the team:
+
+- **Hard** scores each number as before, adding its teammates' boards: a
+  number that finishes a teammate's board is taken like its own win, and the
+  team's lead in lines counts down the weight on opponents
+  (`teamScores`, `TEAM_LEAD_DECAY = 0.3`).
+- **Lethal** takes a number that finishes any teammate's board, drops its
+  teammates from the race (they are no threat), scores the opening over the
+  team's boards, and ends its endgame search when any team board finishes.
+- **Fair hints** (`server/src/hints`) see the same teammates' boards and play
+  for the team the same way. Blind + Teams: the other team's counts are
+  `null` to bots and hints alike; teammates' stay visible.
+
+Without teams, or with team labels but no teammates' boards, every level's
+picks are unchanged (tested in `server/src/bot/bot.teams.test.ts`).
+
+`npm run bot:teams` (server) plays team-aware bots against the old,
+team-blind ones. Turn order alternates teams; the aware team swaps colour
+every game. All-bot tables use random boards (with the bots' own tuned
+boards every bot needs the same numbers and most games are draws). In the
+`1p+…` tables each team has one simulated person (random board, half greedy,
+half low-number-first) and its bots on their tuned boards. 800-1500 games a
+row; the aware team's share of wins, a draw counting half:
+
+| level | table | size | Blind | aware win % | ±2se | draws |
+|---|---|---|---|---:|---:|---:|
+| hard | bots 2v2 | 5×5 | no / yes | 74.3 / 73.5 | 2.0 | 20-23% |
+| hard | bots 2v2 | 6×6 | no / yes | 80.0 / 81.5 | 1.8 | 14-15% |
+| hard | bots 3v3 | 5×5 | no / yes | 80.6 / 79.9 | 1.7 | 19-20% |
+| hard | bots 3v3 | 6×6 | no / yes | 85.8 / 86.8 | 1.5 | 14% |
+| hard | 1p+1b | 5×5 | no / yes | 57.4 / 56.1 | 2.0 | 40% |
+| hard | 1p+1b | 6×6 | no / yes | 57.2 / 56.5 | 2.1 | 32-35% |
+| hard | 1p+2b | 5×5 | no / yes | 57.5 / 55.1 | 1.8 | 49-50% |
+| hard | 1p+2b | 6×6 | no / yes | 58.1 / 60.9 | 1.9 | 42-46% |
+| lethal | bots 2v2 | 5×5 | no / yes | 80.1 / 81.6 | 1.7 | 19% |
+| lethal | bots 2v2 | 6×6 | no / yes | 88.7 / 88.6 | 1.4 | 9-10% |
+| lethal | bots 3v3 | 5×5 | no / yes | 86.1 / 85.8 | 2.0 | 17% |
+| lethal | bots 3v3 | 6×6 | no / yes | 93.1 / 92.7 | 1.6 | 8% |
+| lethal | 1p+1b | 5×5 | no / yes | 60.2 / 60.7 | 2.9 | 29-30% |
+| lethal | 1p+1b | 6×6 | no / yes | 61.9 / 61.4 | 3.0 | 22-24% |
+| lethal | 1p+2b | 5×5 | no / yes | 59.3 / 60.9 | 2.1 | 59-64% |
+| lethal | 1p+2b | 6×6 | no / yes | 59.2 / 59.7 | 2.2 | 59-60% |
+
+Blind costs the aware team nothing measurable: what it uses is its
+teammates' boards, which Blind leaves visible.
+
 ## 3. Elastic pool: one brain, many games
 
 ```

@@ -24,7 +24,7 @@ const games = Number(arg('games', '2000'));
 const levels = arg('levels', 'hard,lethal').split(',') as Level[];
 const sizes = arg('sizes', '5,6').split(',').map(Number) as (5 | 6)[];
 const blindArg = arg('blind', 'both');
-const blinds = blindArg === 'both' ? [false, true] : [blindArg === 'true'];
+const blinds = blindArg === 'both' ? [false, true] : [blindArg === 'true' || blindArg === 'yes'];
 const seed = Number(arg('seed', '1'));
 const tablesArg = arg('tables', 'all');
 const samples = Number(arg('samples', '120'));
