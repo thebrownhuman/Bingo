@@ -25,6 +25,9 @@ async function until(check: () => boolean, ms = 3000): Promise<void> {
 }
 
 class FakeSocket {
+  readonly connected = signal(true);
+  readonly gameNightEvent = signal<unknown>(null);
+  readonly openGameNight = jasmine.createSpy('openGameNight').and.resolveTo({ ok: true, roomCode: 'Q7RM', invited: 0 });
   readonly state = signal<PublicPartyState | null>(null);
   readonly liveRoomCode = signal<string | null>(null);
   readonly reconnecting = signal(false);

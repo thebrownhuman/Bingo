@@ -576,6 +576,21 @@ export class GameNightService {
     gameNightStore.prune(this.now());
   }
 
+  /**
+   * The e2e server only: moves one scheduled night's start to `startsInMs` from now (no 15-minute rule),
+   * owes it its reminder and start alert again, and re-arms its timers. Unlike `advanceClock` it touches
+   * that night alone, so parallel e2e tests on one server don't move each other's nights.
+   */
+  async moveStartForTests(id: string, startsInMs: number): Promise<boolean> {
+    const night = gameNightStore.get(id);
+    if (!night || night.status !== 'scheduled') return false;
+    const next: GameNight = { ...night, startsAt: this.now() + startsInMs, remindedAt: null, startAlertAt: null, updatedAt: this.now() };
+    const saved = gameNightStore.put(next);
+    this.arm(next);
+    await saved;
+    return true;
+  }
+
   /** Tests: drop every timer and the clock skew. */
   resetForTests(deps: Partial<GameNightDeps> = {}): void {
     this.stop();

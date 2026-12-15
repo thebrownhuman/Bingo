@@ -754,3 +754,17 @@ describe('silent notifier', () => {
     expect(() => silentNotifier.roomInvite('x', { userId: 'h', name: 'H' }, 'ROOM')).not.toThrow();
   });
 });
+
+describe('moveStartForTests (the e2e hook)', () => {
+  it('moves one night to a start near now, owes it the reminder again, and leaves other nights alone', async () => {
+    const night = await create({ startsAt: start(600) });
+    const other = await create({ startsAt: start(700) });
+    await service.rsvp(night.id, 'a', 'yes');
+    sent = [];
+    expect(await service.moveStartForTests(night.id, REMIND_BEFORE_MS + MINUTE_MS)).toBe(true);
+    await runTo(now + 2 * MINUTE_MS);
+    expect(sent.map((s) => [s.userId, s.event.id, s.event.kind])).toEqual([['a', night.id, 'reminder']]);
+    expect(gameNightStore.get(other.id)!.startsAt).toBe(other.startsAt);
+    expect(await service.moveStartForTests('nope', 1000)).toBe(false);
+  });
+});

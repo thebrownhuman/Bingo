@@ -14,6 +14,9 @@
  *    POST /restart (add ?dropRooms=1 to delete the saved rooms first): the
  *    server closes the way it does on SIGTERM and starts again on the same
  *    port, so restart.spec.ts can check that parties survive a restart.
+ *    POST /gamenight/start?id=<night>&inMs=<ms> moves one game night's start
+ *    to <ms> from now (game-night.spec.ts: no real waiting for reminders and
+ *    the start; other nights, and other tests' nights, are not touched).
  *
  * Playwright's webServer passes every value in through env (see playwright.config.ts).
  */
@@ -32,6 +35,7 @@ process.env.BINGO_PLAYERS_DIR = path.join(dataDir, 'players');
 process.env.BINGO_ROOMS_DIR = path.join(dataDir, 'rooms');
 process.env.BINGO_AVATARS_DIR = path.join(dataDir, 'avatars');
 process.env.BINGO_DAILY_FILE = path.join(dataDir, 'daily.json');
+process.env.BINGO_GAMENIGHT_FILE = path.join(dataDir, 'gamenights.json');
 // Every browser signs in from 127.0.0.1, several parties at once across the
 // test workers: lift the per-IP cap on password checks well clear of that.
 process.env.PASSWORD_JOBS_PER_IP ??= '1000';
@@ -65,6 +69,7 @@ const http = require('node:http');
 const { startServer } = serverRequire('./src/app.ts');
 const { installProcessHandlers } = serverRequire('./src/process.handlers.ts');
 const { roomsDirFromEnv } = serverRequire('./src/party/room.persistence.ts');
+const { gameNightService } = serverRequire('./src/gamenight/gamenight.service.ts');
 
 const port = Number(process.env.PORT) || 3000;
 const roomsDir = roomsDirFromEnv();
@@ -87,6 +92,13 @@ function listenForRestarts(controlPort) {
   http
     .createServer((req, res) => {
       const url = new URL(req.url, 'http://localhost');
+      if (req.method === 'POST' && url.pathname === '/gamenight/start') {
+        gameNightService.moveStartForTests(url.searchParams.get('id') ?? '', Number(url.searchParams.get('inMs'))).then(
+          (moved) => res.writeHead(moved ? 204 : 404).end(),
+          (err) => res.writeHead(500).end(String(err)),
+        );
+        return;
+      }
       if (req.method !== 'POST' || url.pathname !== '/restart') {
         res.writeHead(404).end();
         return;
