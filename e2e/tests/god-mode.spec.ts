@@ -252,6 +252,9 @@ test('God mode suggestions: the holder sees what to call, the other player sees 
   const tipCell = gameBoard(ava.page).locator('.cell.is-tip');
   await expect(tipCell).toHaveCount(1);
   await expect(tipCell).toHaveText(String(winning));
+  // Above her board, one action leads: the call and its chance.
+  await expect(ava.page.locator('.js-gm-act')).toHaveText(`Call ${winning} · 100%`);
+  await expect(ben.page.locator('.js-gm-act, .js-gm-swap')).toHaveCount(0);
 
   // The menu shows the switch on and names the tip; the swap switch is still off.
   await gameOptions(ava.page).click();

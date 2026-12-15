@@ -4,13 +4,19 @@
  * godSearch.golden.json were recorded with `npm run god:golden` on the
  * one-word search, under deterministic options (a fixed rollout cap, a
  * clock that never moves), across every bench table, swaps off and on.
+ *
+ * People are fitted with the plain prior (`plainHumanPrior`): the
+ * patterned-board prior and the greedy-caller strength came later and move
+ * only the human seats' models (godSearch.test.ts covers them). The swap
+ * planner's defaults (3 swaps, on the turn, no staging) give the old plans.
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { describe, expect, it } from 'vitest';
 import { SearchInput, SearchResult, searchSuggestion } from './godSearch';
 
-const OPTS = { maxRollouts: 1500, budgetMs: 1e9, now: () => 0 };
+const OPTS = { maxRollouts: 1500, budgetMs: 1e9, now: () => 0, plainHumanPrior: true };
+const plan = (s: SearchResult['swap']) => (s ? JSON.stringify({ a: s.a, b: s.b, left: s.left }) : 'null');
 const cases: { input: SearchInput; result: SearchResult }[] = JSON.parse(readFileSync(join(__dirname, 'godSearch.golden.json'), 'utf8'));
 
 describe('godSearch 5x5 golden answers', () => {
@@ -30,7 +36,7 @@ describe('godSearch 5x5 golden answers', () => {
         got.method === want.method &&
         got.work === want.work &&
         JSON.stringify(got.avoid) === JSON.stringify(want.avoid) &&
-        JSON.stringify(got.swap) === JSON.stringify(want.swap) &&
+        plan(got.swap) === plan(want.swap) &&
         (got.winChance === want.winChance || (got.winChance !== null && want.winChance !== null && Math.abs(got.winChance - want.winChance) < 1e-12));
       if (!same) diffs.push(`#${i}: want ${JSON.stringify(want)} got ${JSON.stringify(got)}`);
     });

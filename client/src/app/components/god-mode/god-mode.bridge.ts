@@ -11,4 +11,6 @@ export class GodModeBridge {
   readonly picked = signal<number | null>(null);
   /** Installed by the options component while it is shown. */
   tap: ((index: number) => void) | null = null;
+  /** Installed by the options component while it is shown: swaps two cells in one go (the suggested pair). */
+  swapPair: ((a: number, b: number) => void) | null = null;
 }

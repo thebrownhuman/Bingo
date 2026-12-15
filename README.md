@@ -209,11 +209,22 @@ admin can grant or revoke it for any player account with the **God mode** switch
 player's row in the lobby's **Manage players** card. In a running game a holder gets a
 game-options (⋯) menu where they can switch God mode on for that game; it starts off in
 every game. While it is on, tapping two numbers on their own board swaps them for the
-rest of the game, and a swap that completes the winning lines is a normal win that counts
-in stats and on the leaderboard. Nobody else is told: other players' screens, events and
+rest of the game, and a board a swap completes wins on the next call (with that call's
+co-winners), a normal win that counts in stats and on the leaderboard. Nobody else is told: other players' screens, events and
 the game's results and history stay exactly as they would without it.
 God mode Suggestions run the same deep search on 5×5 and 6×6 boards (win chance and swap
 plan included), and in Teams they play for the holder's team: a teammate finishing is a win.
+Above the board they lead with one action: the swap to make, with a one-tap **Swap** button
+and the swaps left in the plan (`Swap 14 ⇄ 22 · 3 swaps left`), or the number to call with
+its win chance and its lead over the next best call (`Call 14 · 63% · +12`). With God mode
+on, the planner keeps the holder's marked numbers on one smallest winning set of lines (16
+cells on 5×5, 24 on 6×6), one swap per call, then completes the board with the fewest
+swaps; it never suggests calling a number that completes anyone else's board. Swaps are
+suggested off the holder's turn too, only as many as the swap rate limit lets through at
+once (4 in a row, then 4 a second); on their turn, as many as fit in the turn timer. Bots
+are modelled by their real habits, and a player whose board is typed in order (1, 2, 3…)
+is expected to call greedily. Like the rest of God mode, the suggestions go to the holder
+alone.
 
 ## Game nights
 

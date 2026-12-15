@@ -4,8 +4,10 @@ import { userStore } from '../db/userStore';
 import { partyStore } from '../party/party.store';
 import { AckFn } from '../session/session.guard';
 import { PartyState, PlayerState } from '../types';
-import { TokenBucket } from '../socket/rateLimiter';
 import { suggestionFor } from './godSuggest';
+import { SWAP_BURST, SWAP_PER_SEC, SwapLimiter, suggestToggleLimiter, swapLimiter } from './swapLimit';
+
+export { SWAP_BURST, SWAP_PER_SEC, SwapLimiter, suggestToggleLimiter, swapLimiter };
 
 /**
  * The swap power ("God mode"): its holder may swap two numbers on their own
@@ -45,9 +47,6 @@ import { suggestionFor } from './godSuggest';
 setGodModeCheck((userId) => userStore.hasGodMode(userId));
 setGodSuggestProvider(suggestionFor);
 
-export const SWAP_BURST = 4;
-export const SWAP_PER_SEC = 4;
-
 /** Anyone without the power hears only this, whatever the reason. */
 export const GOD_MODE_DENIED_ERROR = 'Not allowed.';
 export const GOD_MODE_NO_GAME_ERROR = 'There is no game in progress.';
@@ -60,44 +59,6 @@ export const SWAP_RATE_ERROR = 'Too fast. Wait a moment.';
 function isCellIndex(value: unknown, cells: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < cells;
 }
-
-/** Buckets idle this long are full again, so they can be forgotten. */
-const IDLE_FORGET_MS = Math.ceil((SWAP_BURST / SWAP_PER_SEC) * 1_000);
-/** Sweep idle buckets once the map holds this many players. */
-const SWEEP_AT = 500;
-
-/** Per-account swap buckets, keyed by user id so a reconnect doesn't refill them. */
-export class SwapLimiter {
-  private readonly buckets = new Map<string, { bucket: TokenBucket; lastAt: number }>();
-
-  constructor(private readonly now: () => number = Date.now) {}
-
-  tryTake(userId: string): boolean {
-    const at = this.now();
-    let entry = this.buckets.get(userId);
-    if (!entry) {
-      if (this.buckets.size >= SWEEP_AT) this.sweep(at);
-      entry = { bucket: new TokenBucket(SWAP_BURST, SWAP_PER_SEC, this.now), lastAt: at };
-      this.buckets.set(userId, entry);
-    }
-    entry.lastAt = at;
-    return entry.bucket.tryTake();
-  }
-
-  clear(): void {
-    this.buckets.clear();
-  }
-
-  private sweep(at: number): void {
-    for (const [userId, entry] of this.buckets) {
-      if (at - entry.lastAt >= IDLE_FORGET_MS) this.buckets.delete(userId);
-    }
-  }
-}
-
-export const swapLimiter = new SwapLimiter();
-/** Suggestion toggles get their own buckets, at the swap rate: each one recomputes. */
-export const suggestToggleLimiter = new SwapLimiter();
 
 type Seated = { ok: true; party: PartyState; seat: PlayerState } | { ok: false; error: string };
 

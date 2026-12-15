@@ -43,6 +43,14 @@
  * 6x6 board gets the win chance and swap plans too). This engine reads the
  * size from the holder's board.
  *
+ * Swap plans (with the swap switch on too) are sized to what the holder can
+ * make before the next call (`swapMaxFor`): on the holder's turn, what the
+ * swap rate limit and the turn limit allow; off the turn, what the rate
+ * limit lets through at once (at most SWAP_BURST). Off the turn that is all
+ * that comes out: no number (the holder cannot call), only a plan that
+ * completes the board (it wins on the next call, whoever makes it) or a
+ * staging step (`stageStep` in godSearch.ts), worked out on the spot.
+ *
  * Teams: the holder's teammates are on the holder's side. A number that
  * finishes a teammate's board is a win for the holder (alone, or a co-win
  * if the other team finishes on it too), only the other team's boards count
@@ -52,8 +60,10 @@
 import { GRID_SIZE, NUMBERS_MIN, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
 import { BotView, CallEntry, Level, chooseCall, seededRng } from '../bot/bot.strategy';
 import type { BotLevel, PartyState } from '../types';
+import { BASE_TURN_SECONDS, turnSecondsOf } from '../party/room.settings';
 import { BUDGET_MS, SearchInput, SearchResult, decisive } from './godSearch';
 import { SearchPool, SearchRunner, StaleJob } from './godSuggestPool';
+import { SWAP_BURST, SWAP_PER_SEC, swapLimiter } from './swapLimit';
 
 export interface Suggestion {
   /** The number to call next, or null when none is left (or swaps alone win). */
@@ -62,8 +72,15 @@ export interface Suggestion {
   avoid: number[];
   /** The holder's chance to win after calling `best`, 0-100, when known well enough to show. */
   winPercent?: number;
-  /** Two of the holder's own cells (0-24, or 0-35 on 6x6) to swap first, and how many swaps the plan takes in all. */
-  swap?: { a: number; b: number; left: number };
+  /** How many points `winPercent` beats the next best number's by (with `winPercent` only). */
+  gainPercent?: number;
+  /**
+   * Two of the holder's own cells (0-24, or 0-35 on 6x6) to swap first, how
+   * many swaps the plan takes in all (this one included), and whether the
+   * plan wins (the board completes, or the call after it wins) or only
+   * lines the board up for a later win (staging, see godSearch.ts).
+   */
+  swap?: { a: number; b: number; left: number; wins: boolean };
 }
 
 /** One player still in the game, as the suggester sees them: board and all. */
@@ -489,6 +506,26 @@ export async function settleSuggestions(): Promise<void> {
 
 const EMPTY: Suggestion = { best: null, avoid: [] };
 
+/** Seconds a holder needs per swap with the one-tap button (two taps by hand). */
+export const SWAP_TAP_SECONDS = 0.5;
+/** Of the turn limit, kept back for the call after the swaps (and the round trip). */
+export const TURN_MARGIN_SECONDS = 3;
+/** Off the turn, swaps must go through at once: the rate limit's tokens now plus this much refill. */
+export const OFF_TURN_WINDOW_SECONDS = 0.5;
+
+/**
+ * The most swaps a plan may take now. On the holder's turn: as many as the
+ * rate limit (`tokens` now, then SWAP_PER_SEC) and the holder's own pace
+ * (SWAP_TAP_SECONDS each) fit in the turn limit, less a margin for the
+ * call. Off the turn: the next call can come any moment, so only what the
+ * rate limit lets through at once, never more than SWAP_BURST.
+ */
+export function swapMaxFor(onTurn: boolean, tokens: number, turnSeconds: number): number {
+  if (!onTurn) return Math.max(0, Math.min(SWAP_BURST, Math.floor(tokens + SWAP_PER_SEC * OFF_TURN_WINDOW_SECONDS)));
+  const t = Math.max(0, turnSeconds - TURN_MARGIN_SECONDS);
+  return Math.max(0, Math.min(Math.floor(tokens + SWAP_PER_SEC * t), Math.floor(t / SWAP_TAP_SECONDS)));
+}
+
 /** Players still in the game, in turn order. */
 function seatsOf(party: PartyState, holderId: string): SuggestSeat[] {
   const seats: SuggestSeat[] = [];
@@ -513,25 +550,34 @@ function keyOf(party: PartyState, holderId: string, seats: readonly SuggestSeat[
   return key;
 }
 
-function searchInputOf(holderId: string, seats: readonly SuggestSeat[], party: PartyState, swaps: boolean): SearchInput {
-  return {
+function searchInputOf(holderId: string, seats: readonly SuggestSeat[], party: PartyState, swaps: boolean, swapMax: number, onTurn = true): SearchInput {
+  const input: SearchInput = {
     holderId,
     seats: seats.map((s) => ({ userId: s.userId, layout: s.layout, model: s.bot ?? 'human', ...(s.teammate ? { teammate: true } : {}) })),
     calls: party.calls.map((c) => ({ number: c.number, byUserId: c.byUserId, auto: c.auto })),
     swaps,
   };
+  if (swaps) Object.assign(input, { swapMax, stage: true });
+  if (!onTurn) Object.assign(input, { onTurn: false, toCall: party.turnOrder[party.currentTurnIndex] });
+  return input;
 }
 
-/** What leaves the server: numbers, a percentage, and two of the holder's own cells. */
+/** What leaves the server: numbers, percentages, and two of the holder's own cells. */
 export function toSuggestion(r: SearchResult): Suggestion {
   const out: Suggestion = { best: r.best, avoid: [...r.avoid] };
   if (r.winChance !== null) out.winPercent = Math.round(r.winChance * 100);
-  if (r.swap) out.swap = { a: r.swap.a, b: r.swap.b, left: r.swap.left };
+  if (r.winChance !== null && r.gain !== null && r.gain !== undefined) out.gainPercent = Math.round(r.gain * 100);
+  if (r.swap) out.swap = { a: r.swap.a, b: r.swap.b, left: r.swap.left, wins: r.swap.wins === true };
   return out;
 }
 
 function copy(s: Suggestion): Suggestion {
   return { ...s, avoid: [...s.avoid], ...(s.swap ? { swap: { ...s.swap } } : {}) };
+}
+
+/** The swaps a plan may take for this holder now (see `swapMaxFor`). */
+function swapMaxNow(party: PartyState, holderId: string, onTurn: boolean): number {
+  return swapMaxFor(onTurn, swapLimiter.available(holderId), party.settings ? turnSecondsOf(party.settings) : BASE_TURN_SECONDS);
 }
 
 /**
@@ -547,14 +593,19 @@ function copy(s: Suggestion): Suggestion {
  * A position that moved on before its answer came is dropped.
  */
 export function suggestionFor(party: PartyState, holderId: string): Suggestion {
+  const swaps = party.players.get(holderId)?.godModeOn === true;
   if (party.turnOrder[party.currentTurnIndex] !== holderId) {
     // A search still running for the holder's last turn is of no use now.
     cache.get(party)?.delete(holderId);
-    return copy(EMPTY);
+    if (!swaps) return copy(EMPTY);
+    // Off the turn: only a swap step that fits before the next call, worked out here (no search).
+    const seats = seatsOf(party, holderId);
+    const r = decisive(searchInputOf(holderId, seats, party, swaps, swapMaxNow(party, holderId, false), false));
+    return r?.swap ? { best: null, avoid: [], swap: { a: r.swap.a, b: r.swap.b, left: r.swap.left, wins: r.swap.wins } } : copy(EMPTY);
   }
-  const swaps = party.players.get(holderId)?.godModeOn === true;
   const seats = seatsOf(party, holderId);
-  const key = keyOf(party, holderId, seats, swaps);
+  const swapMax = swaps ? swapMaxNow(party, holderId, true) : 0;
+  const key = `${keyOf(party, holderId, seats, swaps)}|${swapMax}`;
   let perRoom = cache.get(party);
   if (!perRoom) {
     perRoom = new Map();
@@ -564,7 +615,7 @@ export function suggestionFor(party: PartyState, holderId: string): Suggestion {
   const hit = room.get(holderId);
   if (hit && hit.key === key) return copy(hit.value ?? EMPTY);
 
-  const input = searchInputOf(holderId, seats, party, swaps);
+  const input = searchInputOf(holderId, seats, party, swaps, swapMax);
   const instant = decisive(input);
   if (instant) {
     const value = toSuggestion(instant);

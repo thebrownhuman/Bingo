@@ -292,8 +292,15 @@ export interface YourSuggestion {
   avoid: number[];
   /** The holder's chance to win after calling `best`, 0-100; only when it is known well. */
   winPercent?: number;
-  /** With swaps on: two of the holder's own cells (row-major indexes) to swap now, and the swaps the plan takes in all. */
-  swap?: { a: number; b: number; left: number };
+  /** How many points `winPercent` beats the next best number's by; only with `winPercent`. */
+  gainPercent?: number;
+  /**
+   * With swaps on: two of the holder's own cells (row-major indexes) to swap
+   * now, the swaps the plan takes in all, and whether the plan wins (false: it
+   * lines the board up for a later win). Off the holder's turn this is all
+   * there is (`best` null, no `avoid`).
+   */
+  swap?: { a: number; b: number; left: number; wins: boolean };
 }
 
 /**

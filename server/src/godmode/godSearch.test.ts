@@ -267,7 +267,7 @@ describe('fitHuman', () => {
   });
 
   it('with no calls seen, keeps close to the prior', () => {
-    const fit = fitHuman(IDENTITY, [], 'p');
+    const fit = fitHuman(shuffleWith([...IDENTITY], seededRng(4)), [], 'p');
     for (const k of ['greedy', 'chase', 'low', 'uniform'] as const) expect(fit[k]).toBeGreaterThan(0.05);
   });
 });

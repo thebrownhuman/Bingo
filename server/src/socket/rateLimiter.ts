@@ -21,6 +21,12 @@ export class TokenBucket {
     this.tokens -= 1;
     return true;
   }
+
+  /** Tokens there are now (fractional), without taking one. */
+  available(): number {
+    const elapsedSec = Math.max(0, this.now() - this.last) / 1000;
+    return Math.min(this.capacity, this.tokens + elapsedSec * this.refillPerSec);
+  }
 }
 
 export interface RateLimits {
