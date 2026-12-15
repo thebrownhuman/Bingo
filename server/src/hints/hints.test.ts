@@ -123,7 +123,8 @@ describe('fair hints: only what the asker can see', () => {
     const view = hintViewOf(party, 'ann');
     expect(Object.keys(view).sort()).toEqual(['calls', 'holderId', 'layout', 'players']);
     expect(view.layout).toEqual(IDENTITY);
-    for (const p of view.players) expect(Object.keys(p).sort()).toEqual(['linesCompleted', 'quit', 'userId']);
+    // `bot` is the public bot badge every client shows (null for a person).
+    for (const p of view.players) expect(Object.keys(p).sort()).toEqual(['bot', 'linesCompleted', 'quit', 'userId']);
     for (const c of view.calls) expect(Object.keys(c).sort()).toEqual(['byUserId', 'number']);
   });
 });

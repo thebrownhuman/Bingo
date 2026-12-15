@@ -61,6 +61,15 @@ function layoutFor(seats: readonly SeatKind[], i: number, rng: Rng, size: BoardS
 }
 
 /**
+ * A seat's public bot badge, as the live room shows it. Only for a bot on the
+ * board its level picks live: one forced onto another style would wear a
+ * badge that misdescribes its board, which can't happen in a real room.
+ */
+function badgeOf(seat: SeatKind): { level: Level } | null {
+  return seat.kind === 'bot' && seat.layout === undefined ? { level: seat.level } : null;
+}
+
+/**
  * Same information boundary as the live bot: each seat's strategy sees only
  * its own board, the called numbers, the call log and every player's public
  * line count. Other boards stay inside this function.
@@ -84,7 +93,7 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSi
         yourLayout: layouts[seatIndex],
         calledNumbers: called,
         calls,
-        players: ids.map((userId, i) => ({ userId, linesCompleted: linesOn(layouts[i], called), quit: false })),
+        players: ids.map((userId, i) => ({ userId, linesCompleted: linesOn(layouts[i], called), quit: false, bot: badgeOf(seats[i]) })),
       };
       n = chooseCall(view, ids[seatIndex], level, rng);
     } else if (seat.kind === 'lowFirst') {
@@ -195,6 +204,8 @@ export interface TeamSeat {
    * teammates' boards, so teammates look like opponents.
    */
   aware: boolean;
+  /** This seat's lethal options, over TeamSimOptions.lethal (e.g. `badges: false`). */
+  lethal?: LethalOptions;
 }
 
 export interface TeamSimOptions {
@@ -209,6 +220,8 @@ export interface TeamSimOptions {
    * 16 numbers, so nearly every game is a draw on call 16 whatever they call.
    */
   layouts?: 'bot' | 'random';
+  /** false: no seat shows its bot badge (lethal then models every seat as a person). Default true. */
+  badges?: boolean;
 }
 
 export interface TeamSimResult {
@@ -254,6 +267,8 @@ export function simulateTeamGame(seats: readonly TeamSeat[], rng: Rng, opts: Tea
       userId,
       linesCompleted: opts.blind && seats[i].team !== seat.team ? null : lines[i],
       quit: false,
+      // Public bot badges, unless the bots were put on random boards (then a badge would misdescribe them).
+      bot: seats[i].level !== 'person' && opts.layouts !== 'random' && opts.badges !== false ? { level: seats[i].level as Level } : null,
       ...(seat.aware ? { team: seats[i].team } : {}),
     }));
     const view: BotView = {
@@ -264,7 +279,7 @@ export function simulateTeamGame(seats: readonly TeamSeat[], rng: Rng, opts: Tea
       ...(seat.aware ? { yourTeammates: ids.map((userId, i) => ({ userId, layout: layouts[i] })).filter((_, i) => i !== me && seats[i].team === seat.team) } : {}),
     };
     let n: number;
-    if (seat.level !== 'person') n = chooseCall(view, ids[me], seat.level, rng, opts.lethal);
+    if (seat.level !== 'person') n = chooseCall(view, ids[me], seat.level, rng, { ...opts.lethal, ...seat.lethal });
     else if (rng() < BIASED_GREEDY_SHARE) n = chooseCall(view, ids[me], 'normal', rng);
     else {
       const left = uncalledNumbers(called, size);

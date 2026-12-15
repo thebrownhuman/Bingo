@@ -65,6 +65,7 @@ export function hintViewOf(party: PartyState, userId: string): HintView {
       userId: p.userId,
       linesCompleted: linesSeenBy(party, userId, p),
       quit: p.quit,
+      bot: p.bot,
       ...(teams ? { team: p.team ?? null } : {}),
     })),
     ...(teammates.length > 0 ? { teammates: teammates.map((t) => ({ userId: t.userId, layout: [...t.layout] })) } : {}),

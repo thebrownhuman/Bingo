@@ -308,6 +308,16 @@ export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit', size: Boa
 }
 
 /**
+ * The smallest line sets of a board size (16 cells on 5x5), as cell lists:
+ * an 'exploit' or 'edge' board puts 1..(their size) on one of them. Public
+ * knowledge of how every bot arranges its board; `lethal` samples other
+ * bots' boards from it.
+ */
+export function exploitLineSets(size: BoardSize): readonly (readonly number[])[] {
+  return geometry(size).minUnions;
+}
+
+/**
  * Boards a human is likely to type when they don't bother to arrange one:
  * 1..25 by rows, by columns, snaking, or reversed. The `hard` bot keeps a
  * small belief that each opponent has one of these. (5x5's; a 6x6 room's
@@ -339,8 +349,13 @@ export interface BotView {
   readonly yourLayout: readonly (number | null)[];
   readonly calledNumbers: readonly number[];
   readonly calls: readonly CallEntry[];
-  /** `team` only in a teams game (public: everyone sees who is on which team). */
-  readonly players: readonly (Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'> & { readonly team?: TeamId | null })[];
+  /**
+   * `team` only in a teams game (public: everyone sees who is on which team).
+   * `bot`: the seat's public bot badge (its level), null or absent for a
+   * person. `lethal` uses it to model that seat's board style (see
+   * bot.lethal.ts); the other levels ignore it.
+   */
+  readonly players: readonly (Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'> & { readonly team?: TeamId | null; readonly bot?: { readonly level: Level } | null })[];
   /** A teams game: this seat's teammates' boards, as a person in the seat sees them (never an opponent's). */
   readonly yourTeammates?: readonly { readonly userId: string; readonly layout: readonly (number | null)[] }[];
 }

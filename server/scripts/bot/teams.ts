@@ -1,5 +1,5 @@
 /**
- * npm run bot:teams [-- games=2000 levels=hard,lethal sizes=5,6 blind=both tables=all seed=1 samples=120]
+ * npm run bot:teams [-- games=2000 levels=hard,lethal sizes=5,6 blind=both tables=all seed=1 samples=120 compare=aware]
  *
  * Teams win rate of team-aware bots against the bots as they were before
  * (no team labels, no teammates' boards: teammates looked like opponents).
@@ -11,6 +11,10 @@
  *                   boards make nearly every all-bot game a draw on call 16)
  *   1p+1b, 1p+2b    each team is a person (label-biased human-like caller)
  *                   and one or two bots on the boards bots pick live
+ *
+ * compare=badges instead puts team-aware bots on both teams, one team's
+ * Lethal reading the bot badges and the other's not (`badges: false`); only
+ * the 1p+ tables show a difference, since all-bot tables use random boards.
  *
  * Pure simulation, no engine: see simulateTeamGame in bot.sim.ts.
  */
@@ -28,6 +32,8 @@ const blinds = blindArg === 'both' ? [false, true] : [blindArg === 'true' || bli
 const seed = Number(arg('seed', '1'));
 const tablesArg = arg('tables', 'all');
 const samples = Number(arg('samples', '120'));
+/** compare=badges: both teams team-aware; one team's lethal reads the bot badges, the other's doesn't (badges: false). */
+const compare = arg('compare', 'aware');
 
 /** Per team: how many people, how many bots, and the bots' boards. */
 const TABLES: { name: string; people: number; bots: number; layouts: TeamSimOptions['layouts'] }[] = [
@@ -37,7 +43,11 @@ const TABLES: { name: string; people: number; bots: number; layouts: TeamSimOpti
   { name: '1p+2b', people: 1, bots: 2, layouts: 'bot' },
 ];
 
-console.log(`Teams: team-aware bots vs the old bots, ${games} games per row (the aware team's share of wins; a draw counts half)\n`);
+console.log(
+  compare === 'badges'
+    ? `Teams: bots reading the bot badges vs the same bots without them (both team-aware), ${games} games per row (the badge-reading team's share; a draw counts half)\n`
+    : `Teams: team-aware bots vs the old bots, ${games} games per row (the aware team's share of wins; a draw counts half)\n`,
+);
 console.log('level   table      size  blind   aware win%   ±2se   draws   calls');
 const started = Date.now();
 for (const level of levels) {
@@ -54,7 +64,10 @@ for (const level of levels) {
           const seats: TeamSeat[] = [];
           for (const team of ['red', 'blue'] as TeamId[]) {
             for (let i = 0; i < table.people; i++) seats.push({ level: 'person', team, aware: false });
-            for (let i = 0; i < table.bots; i++) seats.push({ level, team, aware: team === awareTeam });
+            for (let i = 0; i < table.bots; i++) {
+              if (compare === 'badges') seats.push({ level, team, aware: true, ...(team === awareTeam ? {} : { lethal: { badges: false } }) });
+              else seats.push({ level, team, aware: team === awareTeam });
+            }
           }
           const r = simulateTeamGame(seats, rng, { size, blind, layouts: table.layouts, lethal: { budgetMs: Infinity, maxSamples: samples } });
           const s = awareTeam === 'red' ? r.red : r.blue;

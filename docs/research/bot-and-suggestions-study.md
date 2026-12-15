@@ -439,6 +439,14 @@ modes-polish branch lands):
    at the multi-bot tables and not move at the 2p/people tables. The
    current Lethal tests must stay green.
 
+**Follow-up (feature/lethal-upgrade).** L1 is done; see docs/bot-poc.md,
+"Lethal v2". Measured gains: +12.5 / +20.9 at 5x5 / 6x6 4p vs 3 hard, +4.0 /
++14.7 at 8p vs 7 hard, +5.4 / +6.9 at the 4p mixed tables, +9 at Teams 1p+2b.
+Nothing moved at the 2p and people tables. Lethal now matches `ref` at the
+multi-bot ceiling tables. Still open: 4p vs 3 lazy, where the pattern
+posterior does not detect typed-in-order players. L5 was not folded in (not
+free). L2 run pending.
+
 ### God mode suggestions
 
 | # | change | expected gain (win-share points) | cost | risk | go? |

@@ -34,13 +34,16 @@
  *    not see. With the exact endgame on top it plays as well as the oracle
  *    early on; greedy openings cost about 3 points.
  *
- * 4. Opponent finish times come from sampled boards. For each opponent we
- *    sample boards consistent with their calls: their own calls are placed
- *    where a greedy caller would have put them (exactly the posterior for a
- *    greedy caller that breaks ties at random), other calls anywhere, and
- *    samples that disagree with their public line count are retried. Each
- *    sample then plays on to see when it finishes. This makes the bot
- *    sharper when an opponent is close to winning.
+ * 4. Opponent finish times come from sampled worlds (`sampleWorlds`): one
+ *    board per opponent, consistent with the calls so far. A person's own
+ *    calls are placed where a greedy caller would have put them (exactly the
+ *    posterior for a greedy caller that breaks ties at random), other calls
+ *    anywhere; a bot's board follows its known style (point 7). Samples that
+ *    disagree with a public line count are retried. Each world then plays on
+ *    to the end, every seat calling by its model on its own sampled board and
+ *    we greedily on ours, all boards marked together, to see when the first
+ *    opponent finishes. This makes the bot sharper when an opponent is close
+ *    to winning.
  *
  * 5. Humans are label-biased: many reach for low numbers. Per opponent we
  *    fit, from this game's call log, a mixture "with probability m, the k-th
@@ -56,15 +59,31 @@
  *    sampled for their finish times, and candidates that would complete
  *    lines on them are penalised.
  *
- * 7. Point 1 assumes opponent boards are random arrangements. The other
- *    bot levels' boards are not: they all put 1-16 on their five lines, so
- *    two of them mostly co-win on call 16. Against exactly one such bot
- *    lethal arranges its board differently (`layoutStyleFor` in
- *    bot.strategy.ts), and point 5 then notices the bot calls low numbers,
- *    so lethal leaves those to it and calls its own late numbers, which do
- *    nothing for the bot's board. Against two or more of them nothing we
- *    tried helped (not even sampling their boards from the true layout
- *    distribution); see docs/bot-poc.md.
+ * 7. Point 1 assumes opponent boards are random arrangements. Bots' boards
+ *    are not: every bot puts 1..k (k = 16 of 25, 24 of 36) on a smallest
+ *    line set ('exploit'; 'edge' trades two of them for late numbers, and is
+ *    what lethal plays against exactly one other bot, see `layoutStyleFor`
+ *    in bot.strategy.ts). That is public knowledge about bots, and a seat's
+ *    bot badge (`BotView.players[].bot`) is public too, as it is to any
+ *    person at the table; we never see a bot's actual board. So:
+ *    - A badged seat's sampled board puts each called number only on a cell
+ *      of its class (on the line set, or off it), the set itself drawn per
+ *      sample (and the traded numbers for 'edge'); a greedy bot's own calls
+ *      go on its best such cell. It never gets hard's typed-in-order prior.
+ *    - Endgame: numbers that would finish a rival bot's board right now are
+ *      avoided (the worlds count how often each does).
+ *    - With two or more rival bots, point 1 no longer holds: every number of
+ *      1..k we call brings all of them closer at once, and they tend to
+ *      finish together. So each number we could call now gets its own finish
+ *      curve (the world replayed with that number first) and its own endgame
+ *      run (`perCandidateValues`), and on 6x6, where the race is mostly
+ *      settled before the endgame, the opening favours numbers that hold the
+ *      bots back (`OPENING_DELAY_POW`). Against one bot this lost points and
+ *      is off (the shared curve plus point 5 already leave the bot's numbers
+ *      to it).
+ *    Measured with `npm run bot:study` (docs/bot-poc.md, "Lethal v2"): +4 to
+ *    +21 points at tables with 2+ other hard or normal bots, +5 to +7 at the
+ *    4p mixed tables, nothing lost one-on-one or against people.
  *
  * Board sizes. Everything above is written for 5x5 (25 cells, 12 lines, 5
  * to win) and runs unchanged on a 6x6 board (36 cells, 14 lines, 6 to win,
@@ -91,8 +110,8 @@
 import { GRID_SIZE, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
 import type { BoardSize } from '../types';
 import { Rng } from './bot.rng';
-import { teammateLayouts, teammatesOf } from './bot.strategy';
-import type { BotView } from './bot.strategy';
+import { EDGE_SWAPS, exploitLineSets, layoutStyleFor, teammateLayouts, teammatesOf } from './bot.strategy';
+import type { BotView, Level } from './bot.strategy';
 
 /** Cells 0..LO_BITS-1 go in a set's `lo` word, the rest (6x6 only) in `hi`. */
 const LO_BITS = 30;
@@ -122,6 +141,10 @@ interface Geo {
   cellCombos: readonly Uint16Array[];
   /** SOFT_W^k for k = 0..cells. */
   pw: Float64Array;
+  /** The smallest line sets (an 'exploit' board's 1..k go on one), as a 0/1 flag per cell, cells-long each. */
+  lineSets: readonly Uint8Array[];
+  /** Their size k (16 on 5x5). */
+  lineSetSize: number;
 }
 
 function loBit(cell: number): number {
@@ -167,6 +190,12 @@ function geo(size: BoardSize): Geo {
   });
   const pw = new Float64Array(cells + 1);
   for (let k = 0; k <= cells; k++) pw[k] = Math.pow(SOFT_W, k);
+  const sets = exploitLineSets(size);
+  const lineSets = sets.map((set) => {
+    const flags = new Uint8Array(cells);
+    for (const c of set) flags[c] = 1;
+    return flags;
+  });
   g = {
     size,
     cells,
@@ -183,6 +212,8 @@ function geo(size: BoardSize): Geo {
     comboHi: Int32Array.from(comboHi),
     cellCombos,
     pw,
+    lineSets,
+    lineSetSize: sets[0].length,
   };
   GEOS.set(size, g);
   return g;
@@ -216,16 +247,34 @@ const OPP_SAMPLES_MIN = 48;
 const OPP_SAMPLES_FLOOR = 8;
 /** Retries per sampled board to match the opponent's public line count. */
 const SAMPLE_RETRIES = 4;
+/** The same for a bot's board, whose line set makes a mismatch likelier. */
+const BOT_SAMPLE_RETRIES = 8;
 /** Endgame penalty, in win probability, per line handed to an opponent who may have typed a patterned board. */
 const PATTERN_LINE_PENALTY = 0.02;
 /** Opening: fraction of a candidate's score lost per line it hands such an opponent. */
 const PATTERN_LINE_DISCOUNT = 0.25;
+/** With 2+ rival bots, every number left gets its own endgame run up to this many left, else only the top few. */
+const PER_CANDIDATE_ALL = 11;
+const PER_CANDIDATE_TOP = 5;
+/**
+ * Opening, per board size: scores are multiplied by (calls the rival bots
+ * still need after this number / on average)^this. Tuned on 6x6 (2, 4, 8, 12,
+ * 16 and 30 tried; 8 best). On 5x5 the opening is only 10 calls and it did
+ * not help.
+ */
+const OPENING_DELAY_POW: Readonly<Record<number, number>> = { 5: 0, 6: 8 };
+/** Per-number finish curves need this many rival bots (with one, the shared curve plays as well; see bot-poc.md). */
+const PER_CANDIDATE_MIN_BOTS = 2;
+/** Endgame: a tie-break against numbers likely to finish a rival's board now (far below any real difference in win chance). */
+const WIN_TIE_BREAK = 1e-9;
 
 export const LETHAL_BUDGET_MS = 20;
 
 export interface LethalOptions {
   /** Wall-clock budget in ms for sampling opponents' boards (the endgame programme itself is a fixed few ms). */
   budgetMs?: number;
+  /** false: ignore the public bot badges and model every seat as a person (the study's ablation). Default true. */
+  badges?: boolean;
   /** Cap on sampled boards per opponent (the iteration cap). */
   maxSamples?: number;
   /** Clock, injectable for tests. */
@@ -361,10 +410,20 @@ function markCell(g: Geo, marks: Int8Array, done: number, cell: number): number 
 // The decision
 // ---------------------------------------------------------------------------
 
+/** How a seat with a bot badge plays, as anyone can know it: its level's known board style and calling habit. */
+interface BotModel {
+  /** Its board is 'edge' (EDGE_SWAPS of 1..k traded for late numbers), else 'exploit'. */
+  edge: boolean;
+  /** It calls the best cell of its own board (normal, hard, lethal), else at random (easy). */
+  greedy: boolean;
+}
+
 interface Seat {
   userId: string;
   /** On our team (a teams game): not a rival, its board (if we see it) is one of ours. */
   mate: boolean;
+  /** A seat with a bot badge; null for a person. */
+  bot: BotModel | null;
   /** Their public line count; null in a Blind game, where the sampled boards can't be checked against it. */
   linesCompleted: number | null;
   label: LabelModel;
@@ -385,6 +444,21 @@ interface Game {
   patternPos: readonly Int8Array[];
   /** Our teammates' boards we can see, as number -> cell (a teams game; empty otherwise). */
   matePos: readonly Int8Array[];
+  /** Our board, number -> cell. */
+  myPos: Int8Array;
+}
+
+/**
+ * The public model of a seat with a bot badge, or null for a person. Its
+ * board style follows from its level and who else is seated, exactly as the
+ * bot itself picks it (`layoutStyleFor`): a fact about bots anyone can know.
+ * Seats that left still count: they were there when boards were arranged.
+ */
+function botModel(view: BotView, userId: string): BotModel | null {
+  const level: Level | undefined = view.players.find((p) => p.userId === userId)?.bot?.level;
+  if (!level) return null;
+  const othersBot = view.players.filter((p) => p.userId !== userId).map((p) => !!p.bot);
+  return { edge: layoutStyleFor(level, othersBot) === 'edge', greedy: level !== 'easy' };
 }
 
 /**
@@ -444,7 +518,16 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
     .filter((p) => p.userId !== selfId && !p.quit)
     .map((p) => {
       const mate = mates.has(p.userId);
-      return { userId: p.userId, mate, linesCompleted: p.linesCompleted, label: fitLabelModel(g, view, p.userId), patterns: mate ? undefined : patterns?.beliefs.get(p.userId) };
+      const bot = opts.badges === false ? null : botModel(view, p.userId);
+      return {
+        userId: p.userId,
+        mate,
+        bot,
+        linesCompleted: p.linesCompleted,
+        label: fitLabelModel(g, view, p.userId),
+        // A bot never types a board in order: hard's pattern posterior is for people.
+        patterns: mate || bot ? undefined : patterns?.beliefs.get(p.userId),
+      };
     });
   // Calling order after us: whoever called longest ago goes next.
   const lastCall = new Map<string, number>();
@@ -459,17 +542,31 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
     board.forEach((n, c) => (pos[n] = c));
     return pos;
   });
-  const game: Game = { g, view, seats, rot, c0: view.calledNumbers.length, remaining, patternPos, matePos };
+  const game: Game = { g, view, seats, rot, c0: view.calledNumbers.length, remaining, patternPos, matePos, myPos };
   const threat = patternThreat(game);
 
   let values: Float64Array;
   if (left > DP_MAX_LEFT) {
+    // (No bot can be one number short this early: its line set needs at least 16 of 25, 24 of 36.)
     values = openingScores(game, myLo, myHi, myPos);
     for (let i = 0; i < left; i++) values[i] *= (1 - threat.win[i]) * Math.max(0, 1 - PATTERN_LINE_DISCOUNT * threat.lines[i]);
+    // 6x6 with rival bots: the race against them is mostly decided before the endgame programme
+    // starts (they need 24 numbers; it starts at 15 left), so favour numbers that hold them back.
+    const alpha = OPENING_DELAY_POW[g.size] ?? 0;
+    if (alpha > 0 && seats.filter((s) => s.bot && !s.mate).length >= PER_CANDIDATE_MIN_BOTS) {
+      const worlds = sampleWorlds(game, rng, () => now() - started > budgetMs, opts.maxSamples);
+      const base = curveMass(worlds.V, game.c0);
+      if (worlds.Vby && base > 0) for (let i = 0; i < left; i++) values[i] *= Math.pow(curveMass(worlds.Vby[i], game.c0) / base, alpha);
+    }
   } else {
-    const finish = finishValues(game, rng, () => now() - started > budgetMs, opts.maxSamples);
-    values = endgameValues(game, myPos, finish);
-    for (let i = 0; i < left; i++) values[i] = values[i] * (1 - threat.win[i]) - PATTERN_LINE_PENALTY * threat.lines[i];
+    const worlds = sampleWorlds(game, rng, () => now() - started > budgetMs, opts.maxSamples);
+    values = endgameValues(game, myPos, worlds.V);
+    if (worlds.Vby) values = perCandidateValues(game, myPos, worlds.V, worlds.Vby, values);
+    for (let i = 0; i < left; i++) {
+      const win = 1 - (1 - threat.win[i]) * (1 - worlds.win[i]);
+      // The last term only breaks ties, e.g. in a lost position: still never hand a rival the win outright.
+      values[i] = values[i] * (1 - win) - PATTERN_LINE_PENALTY * threat.lines[i] - WIN_TIE_BREAK * win;
+    }
   }
 
   // Best value, ties (relative to the scale: opening scores can be ~1e-15) broken with the rng.
@@ -562,135 +659,352 @@ function openingScores(game: Game, myLo: number, myHi: number, myPos: Int8Array)
   return out;
 }
 
+/** What the sampled worlds say: the finish curve and, per candidate, what it hands rival bots now. */
+interface Worlds {
+  /**
+   * V[t] = value of us completing the winning lines (5, or 6 on 6x6) after
+   * exactly t calls: the chance that every rival is still short of them by
+   * then, plus half the chance that one completes on that same call (a
+   * co-win).
+   */
+  V: Float64Array;
+  /** Per remaining number: the chance that calling it now completes a rival bot's board. */
+  win: Float64Array;
+  /** With rival bots: V per remaining number, if we call it now (index as `remaining`). */
+  Vby: Float64Array[] | null;
+}
+
 /**
- * V[t] = value of us completing the winning lines (5, or 6 on 6x6) after
- * exactly t calls: the chance that every opponent is still short of them by
- * then, plus half the chance that someone completes on that same call (a
- * co-win).
+ * Samples whole worlds: one board per rival, consistent with the calls so
+ * far and its public line count, then the rest of the game with every seat
+ * calling by its model, all boards marked together.
+ *
+ * Boards. A person's board is a random arrangement: their own calls go
+ * where a greedy caller would have put them (or anywhere, when the sampled
+ * label bias says the call was about its label), other calls anywhere; or,
+ * with hard's posterior, one of the boards typed in order. A seat with a bot
+ * badge arranged its board the way every bot does ('exploit', or 'edge' for
+ * lethal facing exactly one other bot, see `layoutStyleFor`): a smallest
+ * line set holds 1..k (two of them traded for late numbers on 'edge'). So
+ * each sample draws a line set (and the traded numbers), and every called
+ * number goes on a free cell of its own class: on the set or off it. A
+ * greedy bot's own calls go on the best such cell.
+ *
+ * Play-on. Bots call the best cell of their sampled board (easy: at random),
+ * people by their sampled label bias or else their sampled board, teammates
+ * by label or at random, and we play our own board greedily. Since all seats
+ * share one sequence of calls, the bots' shared habit (every bot needs
+ * 1..k) shows: their calls advance each other and they finish together,
+ * which independent per-seat samples cannot see.
  */
-function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples: number | undefined): Float64Array {
-  const { g, view, seats, rot, c0, remaining, patternPos } = game;
+function sampleWorlds(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples: number | undefined): Worlds {
+  const { g, view, seats, rot, c0, remaining, patternPos, myPos } = game;
   const { cells: CELLS, nn: NN, nl: NL } = g;
   const H = g.max + 2;
+  const left = remaining.length;
   const V = new Float64Array(H);
-  // Teammates are no rivals: only the other team's finish times count.
-  const rivals = seats.filter((s) => !s.mate).length;
-  if (rivals === 0) {
+  const win = new Float64Array(left);
+  // Teammates are no rivals: only the other team's boards are sampled.
+  const rivals = seats.map((s, i) => i).filter((i) => !seats[i].mate);
+  if (rivals.length === 0) {
     // Nobody left to race: sooner is simply better.
-    for (let t = 0; t < H; t++) V[t] = 1 - t / H;
-    return V;
+    for (let t = 0; t < V.length; t++) V[t] = 1 - t / H;
+    return { V, win, Vby: null };
   }
   const P = seats.length + 1;
-  const perSeat = Math.max(1, Math.min(maxSamples ?? Infinity, Math.max(OPP_SAMPLES_MIN, Math.floor(OPP_SAMPLES_TOTAL / rivals))));
-  const survive = new Float64Array(H).fill(1);
-  const surviveOrTie = new Float64Array(H).fill(1);
-  const pos = new Int8Array(NN);
-  const marks = new Int8Array(NL);
-  const startMarks = new Int8Array(NL);
+  const worldCap = Math.max(1, Math.min(maxSamples ?? Infinity, Math.max(OPP_SAMPLES_MIN, Math.floor(OPP_SAMPLES_TOTAL / rivals.length))));
+  const R = rivals.length;
+  // Per rival (index into `rivals`): its sampled board, marks and lines.
+  const pos = rivals.map(() => new Int8Array(NN));
+  const startMarks = rivals.map(() => new Int8Array(NL));
+  const marks = rivals.map(() => new Int8Array(NL));
+  const startDone = new Int32Array(R);
+  const done = new Int32Array(R);
+  const rivalOf = new Int32Array(P).fill(-1);
+  rivals.forEach((si, r) => (rivalOf[si + 1] = r));
+  const winHits = rivals.map(() => new Float64Array(left));
+  // Per seat (1-based, 0 = us): its sampled label bias this world.
+  const lgs: (typeof LABEL_GRID)[number][] = new Array(P);
+  const seatOf = new Map(seats.map((s, i) => [s.userId, i + 1]));
+  // Scratch.
   const taken = new Uint8Array(CELLS);
   const free = new Int8Array(CELLS);
+  const freeOn = new Int8Array(CELLS);
+  const freeOff = new Int8Array(CELLS);
+  const seen = new Uint8Array(NN);
+  const onSet = new Uint8Array(NN);
   const pool = new Uint8Array(g.max);
   const inPool = new Uint8Array(NN);
-  const seen = new Uint8Array(NN);
   const poolCells = new Int8Array(g.max);
+  const ourStart = new Int8Array(NL);
+  const ourMarks = new Int8Array(NL);
+  let ourStartDone = 0;
+  for (const n of view.calledNumbers) if (myPos[n] >= 0) ourStartDone = markCell(g, ourStart, ourStartDone, myPos[n]);
   const hist = new Float64Array(H);
-  const seatOf = new Map(seats.map((s, i) => [s.userId, i + 1]));
+  const k = g.lineSetSize;
+  // With rival bots, the play-on runs to the end and is replayed once per number we could call now.
+  const perCandidate = rivals.filter((si) => seats[si].bot).length >= PER_CANDIDATE_MIN_BOTS;
+  const histBy = perCandidate ? remaining.map(() => new Float64Array(H)) : [];
+  const seq = new Uint8Array(left);
+  const rmarks = new Int8Array(NL);
 
-  seats.forEach((seat, si) => {
-    if (seat.mate) return;
-    const b = si + 1;
-    hist.fill(0);
+  /** A person's board, into pos[r] / startMarks[r]; returns its lines. */
+  const samplePerson = (r: number, b: number, seat: Seat, lg: (typeof LABEL_GRID)[number]): number => {
+    const p = pos[r];
+    const sm = startMarks[r];
     const patternTotal = seat.patterns ? seat.patterns.reduce((a, w) => a + w, 0) : 0;
-    let samples = 0;
-    while (samples < perSeat && (samples < OPP_SAMPLES_FLOOR || !outOfTime())) {
-      samples++;
-      const lg = LABEL_GRID[sampleIndex(seat.label.post, 1, rng)];
-      let done = 0;
-      if (patternTotal > 0 && rng() < patternTotal) {
-        // One of the boards they may have typed in order.
-        pos.set(patternPos[sampleIndex(seat.patterns!, patternTotal, rng)]);
-        startMarks.fill(0);
-        for (const n of view.calledNumbers) done = markCell(g, startMarks, done, pos[n]);
-      } else {
-        for (let attempt = 0; attempt < SAMPLE_RETRIES; attempt++) {
-          taken.fill(0);
-          seen.fill(0);
-          startMarks.fill(0);
-          done = 0;
-          for (const call of view.calls) {
-            if (seen[call.number]) continue;
-            let nFree = 0;
-            for (let c = 0; c < CELLS; c++) if (!taken[c]) free[nFree++] = c;
-            let cell = free[Math.floor(rng() * nFree)];
-            if (seatOf.get(call.byUserId) === b && !call.auto) {
-              // Was this call about their board, or about its label?
-              let rank = 0;
-              for (let n = 1; n < call.number; n++) if (!seen[n]) rank++;
-              const labelP = lg.m * rankProb(lg.lambda, rank, nFree);
-              const boardP = (1 - lg.m) / nFree;
-              if (rng() * (labelP + boardP) < boardP) cell = free[greedyIndex(g, free, nFree, startMarks, done, rng)];
-            }
-            seen[call.number] = 1;
-            taken[cell] = 1;
-            pos[call.number] = cell;
-            done = markCell(g, startMarks, done, cell);
-          }
-          // A Blind game hides their count: all we know is they haven't won yet.
-          if (seat.linesCompleted === null ? done < g.linesToWin : done === seat.linesCompleted) break;
-        }
+    let d = 0;
+    if (patternTotal > 0 && rng() < patternTotal) {
+      // One of the boards they may have typed in order.
+      p.set(patternPos[sampleIndex(seat.patterns!, patternTotal, rng)]);
+      sm.fill(0);
+      for (const n of view.calledNumbers) d = markCell(g, sm, d, p[n]);
+      return d;
+    }
+    for (let attempt = 0; attempt < SAMPLE_RETRIES; attempt++) {
+      taken.fill(0);
+      seen.fill(0);
+      sm.fill(0);
+      d = 0;
+      for (const call of view.calls) {
+        if (seen[call.number]) continue;
         let nFree = 0;
         for (let c = 0; c < CELLS; c++) if (!taken[c]) free[nFree++] = c;
-        for (const n of remaining) {
-          const j = Math.floor(rng() * nFree);
-          pos[n] = free[j];
-          free[j] = free[--nFree];
+        let cell = free[Math.floor(rng() * nFree)];
+        if (seatOf.get(call.byUserId) === b && !call.auto) {
+          // Was this call about their board, or about its label?
+          let rank = 0;
+          for (let n = 1; n < call.number; n++) if (!seen[n]) rank++;
+          const labelP = lg.m * rankProb(lg.lambda, rank, nFree);
+          const boardP = (1 - lg.m) / nFree;
+          if (rng() * (labelP + boardP) < boardP) cell = free[greedyIndex(g, free, nFree, sm, d, rng)];
         }
+        seen[call.number] = 1;
+        taken[cell] = 1;
+        p[call.number] = cell;
+        d = markCell(g, sm, d, cell);
       }
-      // Play on: their turns greedy (or by label, per the sampled bias),
-      // everyone else's calls uniform as far as their board is concerned.
-      marks.set(startMarks);
-      let nPool = 0;
-      inPool.fill(0);
-      for (const n of remaining) {
-        pool[nPool++] = n;
-        inPool[n] = 1;
-      }
-      let t = H - 1;
-      for (let j = c0; nPool > 0; j++) {
-        const caller = j === c0 ? 0 : rot[(j - c0 - 1) % P];
-        let i: number;
-        if (caller !== b) {
-          i = Math.floor(rng() * nPool);
-        } else if (lg.m > 0 && rng() < lg.m) {
-          const r = sampleRank(lg.lambda, nPool, rng);
-          let n = 0;
-          for (let rank = -1; rank < r; ) if (inPool[++n]) rank++;
-          i = pool.indexOf(n);
-        } else {
-          for (let q = 0; q < nPool; q++) poolCells[q] = pos[pool[q]];
-          i = greedyIndex(g, poolCells, nPool, marks, done, rng);
-        }
-        const x = pool[i];
-        pool[i] = pool[--nPool];
-        inPool[x] = 0;
-        done = markCell(g, marks, done, pos[x]);
-        if (done >= g.linesToWin) {
-          t = j + 1;
-          break;
-        }
-      }
-      hist[t]++;
+      // A Blind game hides their count: all we know is they haven't won yet.
+      if (seat.linesCompleted === null ? d < g.linesToWin : d === seat.linesCompleted) break;
     }
+    let nFree = 0;
+    for (let c = 0; c < CELLS; c++) if (!taken[c]) free[nFree++] = c;
+    for (const n of remaining) {
+      const j = Math.floor(rng() * nFree);
+      p[n] = free[j];
+      free[j] = free[--nFree];
+    }
+    return d;
+  };
+
+  /** A bot's 'exploit'/'edge' board, into pos[r] / startMarks[r]; returns its lines. */
+  const sampleBot = (r: number, b: number, seat: Seat, bot: BotModel): number => {
+    const p = pos[r];
+    const sm = startMarks[r];
+    let d = 0;
+    let nOn = 0;
+    let nOff = 0;
+    for (let attempt = 0; attempt < BOT_SAMPLE_RETRIES; attempt++) {
+      const set = g.lineSets[Math.floor(rng() * g.lineSets.length)];
+      for (let n = 1; n <= g.max; n++) onSet[n] = n <= k ? 1 : 0;
+      if (bot.edge) {
+        // EDGE_SWAPS numbers of 1..k traded for as many late ones (which, we can't know).
+        for (let s = 0; s < EDGE_SWAPS; s++) {
+          let out = 1 + Math.floor(rng() * k);
+          while (!onSet[out]) out = 1 + Math.floor(rng() * k);
+          let into = k + 1 + Math.floor(rng() * (g.max - k));
+          while (onSet[into]) into = k + 1 + Math.floor(rng() * (g.max - k));
+          onSet[out] = 0;
+          onSet[into] = 1;
+        }
+      }
+      nOn = 0;
+      nOff = 0;
+      for (let c = 0; c < CELLS; c++) {
+        if (set[c]) freeOn[nOn++] = c;
+        else freeOff[nOff++] = c;
+      }
+      seen.fill(0);
+      sm.fill(0);
+      d = 0;
+      for (const call of view.calls) {
+        const n = call.number;
+        if (seen[n]) continue;
+        seen[n] = 1;
+        const on = onSet[n] === 1;
+        const list = on ? freeOn : freeOff;
+        const len = on ? nOn : nOff;
+        const j = bot.greedy && !call.auto && seatOf.get(call.byUserId) === b ? greedyIndex(g, list, len, sm, d, rng) : Math.floor(rng() * len);
+        const cell = list[j];
+        list[j] = list[len - 1];
+        if (on) nOn--;
+        else nOff--;
+        p[n] = cell;
+        d = markCell(g, sm, d, cell);
+      }
+      if (seat.linesCompleted === null ? d < g.linesToWin : d === seat.linesCompleted) break;
+    }
+    for (const n of remaining) {
+      if (onSet[n]) {
+        const j = Math.floor(rng() * nOn);
+        p[n] = freeOn[j];
+        freeOn[j] = freeOn[--nOn];
+      } else {
+        const j = Math.floor(rng() * nOff);
+        p[n] = freeOff[j];
+        freeOff[j] = freeOff[--nOff];
+      }
+    }
+    return d;
+  };
+
+  /** Index into pool[0..nPool) of the k-th lowest number, k from the label model's geometric. */
+  const labelPick = (lg: (typeof LABEL_GRID)[number], nPool: number): number => {
+    const want = sampleRank(lg.lambda, nPool, rng);
+    let n = 0;
+    for (let rank = -1; rank < want; ) if (inPool[++n]) rank++;
+    return pool.indexOf(n);
+  };
+
+  let worlds = 0;
+  while (worlds < worldCap && (worlds < OPP_SAMPLES_FLOOR || !outOfTime())) {
+    worlds++;
+    for (let s = 1; s < P; s++) lgs[s] = LABEL_GRID[sampleIndex(seats[s - 1].label.post, 1, rng)];
+    for (let r = 0; r < R; r++) {
+      const si = rivals[r];
+      const seat = seats[si];
+      startDone[r] = seat.bot ? sampleBot(r, si + 1, seat, seat.bot) : samplePerson(r, si + 1, seat, lgs[si + 1]);
+      if (!seat.bot) continue;
+      // What each number would do for this bot right now.
+      const hits = winHits[r];
+      for (let i = 0; i < left; i++) {
+        const cell = pos[r][remaining[i]];
+        let gain = 0;
+        const end = g.cellLineStart[cell + 1];
+        for (let q = g.cellLineStart[cell]; q < end; q++) if (startMarks[r][g.cellLineIds[q]] === g.size - 1) gain++;
+        if (gain > 0 && startDone[r] + gain >= g.linesToWin) hits[i]++;
+      }
+    }
+
+    // Play on, every board at once.
+    for (let r = 0; r < R; r++) {
+      marks[r].set(startMarks[r]);
+      done[r] = startDone[r];
+    }
+    ourMarks.set(ourStart);
+    let ourDone = ourStartDone;
+    let nPool = 0;
+    inPool.fill(0);
+    for (const n of remaining) {
+      pool[nPool++] = n;
+      inPool[n] = 1;
+    }
+    let t = H - 1;
+    let nSeq = 0;
+    for (let j = c0; nPool > 0; j++) {
+      const caller = j === c0 ? 0 : rot[(j - c0 - 1) % P];
+      let i: number;
+      if (caller === 0) {
+        for (let q = 0; q < nPool; q++) poolCells[q] = myPos[pool[q]];
+        i = greedyIndex(g, poolCells, nPool, ourMarks, ourDone, rng);
+      } else {
+        const seat = seats[caller - 1];
+        const r = rivalOf[caller];
+        const lg = lgs[caller];
+        if (seat.bot) {
+          if (seat.bot.greedy && r >= 0) {
+            for (let q = 0; q < nPool; q++) poolCells[q] = pos[r][pool[q]];
+            i = greedyIndex(g, poolCells, nPool, marks[r], done[r], rng);
+          } else i = Math.floor(rng() * nPool);
+        } else if (lg.m > 0 && rng() < lg.m) {
+          i = labelPick(lg, nPool);
+        } else if (r >= 0) {
+          for (let q = 0; q < nPool; q++) poolCells[q] = pos[r][pool[q]];
+          i = greedyIndex(g, poolCells, nPool, marks[r], done[r], rng);
+        } else i = Math.floor(rng() * nPool);
+      }
+      const x = pool[i];
+      pool[i] = pool[--nPool];
+      inPool[x] = 0;
+      seq[nSeq++] = x;
+      ourDone = markCell(g, ourMarks, ourDone, myPos[x]);
+      let finished = false;
+      for (let r = 0; r < R; r++) {
+        done[r] = markCell(g, marks[r], done[r], pos[r][x]);
+        if (done[r] >= g.linesToWin) finished = true;
+      }
+      if (finished && t === H - 1) {
+        t = j + 1;
+        if (!perCandidate) break;
+      }
+    }
+    hist[t]++;
+    // Each number we could call now: called first, the rest in the same order.
+    for (let ci = 0; ci < histBy.length; ci++) {
+      const first = remaining[ci];
+      let tc = H - 1;
+      for (let r = 0; r < R; r++) {
+        rmarks.set(startMarks[r]);
+        let d = markCell(g, rmarks, startDone[r], pos[r][first]);
+        let at = c0 + 1;
+        for (let q = 0; q < nSeq && d < g.linesToWin && at < tc; q++) {
+          const x = seq[q];
+          if (x === first) continue;
+          at++;
+          d = markCell(g, rmarks, d, pos[r][x]);
+        }
+        if (d >= g.linesToWin && at < tc) tc = at;
+      }
+      histBy[ci][tc]++;
+    }
+  }
+
+  // P(no rival bot is handed the win by this number), over the bots.
+  const keep = new Float64Array(left).fill(1);
+  winHits.forEach((hits, r) => {
+    if (!seats[rivals[r]].bot) return;
+    for (let i = 0; i < left; i++) keep[i] *= 1 - hits[i] / worlds;
+  });
+  for (let i = 0; i < left; i++) win[i] = 1 - keep[i];
+  const curve = (h: Float64Array, out: Float64Array) => {
     let cum = 0;
     for (let t = 0; t < H; t++) {
-      const atLeast = 1 - cum / samples;
-      cum += hist[t];
-      survive[t] *= 1 - cum / samples;
-      surviveOrTie[t] *= atLeast;
+      const atLeast = 1 - cum / worlds;
+      cum += h[t];
+      const after = 1 - cum / worlds;
+      out[t] = after + 0.5 * (atLeast - after);
     }
-  });
-  for (let t = 0; t < H; t++) V[t] = survive[t] + 0.5 * (surviveOrTie[t] - survive[t]);
-  return V;
+    return out;
+  };
+  curve(hist, V);
+  return { V, win, Vby: perCandidate ? histBy.map((h) => curve(h, new Float64Array(H))) : null };
+}
+
+/** Sum of V over the calls still to come: the expected number of calls before the rivals finish (a co-win counting half). */
+function curveMass(V: Float64Array, c0: number): number {
+  let m = 0;
+  for (let t = c0 + 1; t < V.length; t++) m += V[t];
+  return m;
+}
+
+/**
+ * With rival bots, each number we could call now has its own finish curve:
+ * the programme is run again below that number, with its curve. To bound
+ * the cost (2^(k-1) states each), only the most promising numbers get their
+ * own run when many are left: ranked by the shared run's value times how
+ * much later the rivals finish after that number. The others keep that
+ * estimate.
+ */
+function perCandidateValues(game: Game, myPos: Int8Array, V: Float64Array, Vby: readonly Float64Array[], shared: Float64Array): Float64Array {
+  const { remaining, c0 } = game;
+  const k = remaining.length;
+  const base = curveMass(V, c0);
+  const out = new Float64Array(k);
+  for (let i = 0; i < k; i++) out[i] = base > 0 ? (shared[i] * curveMass(Vby[i], c0)) / base : 0;
+  const order = Array.from({ length: k }, (_, i) => i).sort((a, b) => out[b] - out[a]);
+  const runs = k <= PER_CANDIDATE_ALL ? k : PER_CANDIDATE_TOP;
+  for (const i of order.slice(0, runs)) out[i] = endgameValues(game, myPos, Vby[i], 1 << i)[i];
+  return out;
 }
 
 /**
@@ -707,7 +1021,7 @@ function finishValues(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
  * the programme never builds a cell mask: at most DP_MAX_LEFT bits, on any
  * board size.
  */
-function endgameValues(game: Game, myPos: Int8Array, V: Float64Array): Float64Array {
+function endgameValues(game: Game, myPos: Int8Array, V: Float64Array, only = 0): Float64Array {
   const { g, remaining, seats, rot, c0, matePos } = game;
   const k = remaining.length;
   const P = seats.length + 1;
@@ -733,6 +1047,8 @@ function endgameValues(game: Game, myPos: Int8Array, V: Float64Array): Float64Ar
   const NN = g.nn;
   const val = new Float64Array(size);
   for (let s = size - 1; s >= 1; s--) {
+    // `only`: just the states below calling that number first (the rest stay 0).
+    if (only && !(s & only)) continue;
     const t = c0 + marked[s];
     let lines = 0;
     for (let l = 0; l < nl; l++) if ((s & need[l]) === need[l]) lines++;

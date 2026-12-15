@@ -36,8 +36,8 @@ export interface HintView {
   readonly layout: readonly (number | null)[];
   /** Every call so far, oldest first. */
   readonly calls: readonly CallEntry[];
-  /** Every seat's public line count, holder included, and its team in a teams game. */
-  readonly players: readonly (Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'> & { readonly team?: TeamId | null })[];
+  /** Every seat's public line count, holder included, its team in a teams game, and its public bot badge (so the hint models a bot's known board style). */
+  readonly players: readonly (Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'> & { readonly team?: TeamId | null; readonly bot?: PublicPlayer['bot'] })[];
   /** Teams only: the holder's teammates' boards, as on the holder's screen (as of the last call). */
   readonly teammates?: readonly Readonly<TeammateBoard>[];
 }
