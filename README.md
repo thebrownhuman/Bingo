@@ -330,10 +330,12 @@ lobby runs. Each page is audited 3 times with phone emulation, and
 `lighthouserc.json` asserts on the median:
 
 - performance ≥ 0.8, accessibility and best practices = 1, LCP ≤ 2.5 s, CLS ≤ 0.1;
-- transfer budgets: login script ≤ 540 kB and total ≤ 655 kB, lobby script ≤
-  570 kB and total ≤ 700 kB. nginx serves the files uncompressed, so these are raw
-  sizes, about 5% above today's. If a change really needs more, raise the budget
-  in the same PR so the growth shows up in review.
+- transfer budgets: login script ≤ 900 kB and total ≤ 1030 kB, lobby script ≤
+  950 kB and total ≤ 1100 kB. nginx serves the files uncompressed, so these are raw
+  sizes, about 5% above today's. The Hindi catalogue (English and Hindi side by
+  side, about 1,500 messages) added roughly 300 kB raw to the initial bundle; Cloudflare
+  compresses it to about a fifth of that. Loading Hindi lazily would win most of it back.
+  If a change really needs more, raise the budget in the same PR so the growth shows up in review.
 
 The HTML and JSON reports are uploaded as the run's `lighthouse-reports`
 artifact; nothing is sent to a public report server. To run it locally (needs
