@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { cspViolations, enforceProductionCsp } from '../support/csp';
+import { expectShareCard } from '../support/share';
 import { expect, test } from '../support/fixtures';
 import {
   arrange,
@@ -66,5 +67,9 @@ test('two players: tap-to-swap, ready up, play to a single winner', async ({ pla
 
   // The winner's big burst and the light one for Ben both fire with nothing refused.
   for (const p of [ava, ben]) await expect.poll(() => burstFired(p.page)).toBe(true);
+
+  // Share result: the winner's and the loser's own card is a PNG, saved here (no file sharing) or
+  // handed to the share sheet (file sharing), and the production CSP refuses none of it.
+  for (const p of [ava, ben]) await expectShareCard(p.page, 'Share result');
   expect(violations.flat()).toEqual([]);
 });

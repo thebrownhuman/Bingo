@@ -523,6 +523,7 @@ function stampTilt(n: number): string {
             [yourLayout]="s.yourLayout"
             [calledNumbers]="s.calledNumbers"
             [linesToWin]="linesToWin()"
+            [settings]="s.settings ?? null"
             [series]="s.series ?? null"
             [daily]="s.daily ?? null"
             (dailyPractice)="practiceDaily()"

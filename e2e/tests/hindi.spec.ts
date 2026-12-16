@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures';
 import { gameBoard, overHeading } from '../support/game';
+import { expectShareCard } from '../support/share';
 
 /*
  * Hindi: the language switch on the login page and in the lobby, the choice kept on the device,
@@ -97,6 +98,8 @@ test('a practice game against a bot, played in Hindi', async ({ players }) => {
   await expect(page.locator('.js-practice')).toContainText('बॉट के साथ प्रैक्टिस गेम');
   await expect(page.getByRole('button', { name: 'फिर खेलें' })).toBeVisible();
   await expectFits(page, 'game over');
+  // The share card button and picture in Hindi too (the canvas draws Devanagari from the system fonts).
+  await expectShareCard(page, 'नतीजा शेयर करें');
 
   await expect(page.locator('html')).toHaveAttribute('lang', 'hi');
 });
