@@ -156,6 +156,7 @@ export const roomMessages = {
   'srv.room.goBack': { en: 'Could not go back to rearranging.', hi: 'फिर सजाने के लिए वापस नहीं जा सके।' },
   'srv.hint.wins': { en: 'wins the game', hi: 'गेम जिता देता है' },
   'srv.hint.options': { en: 'keeps your options open', hi: 'आपके मौके खुले रखता है' },
+  'srv.hint.patternCell': { en: 'marks a pattern cell ({have} of {need})', hi: 'पैटर्न का एक खाना काटता है ({need} में से {have})' },
   'srv.hint.completesN': { en: 'completes {n} lines at once', hi: 'एक साथ {n} लाइन पूरी करता है' },
   'srv.hint.ord1': { en: 'completes your 1st line', hi: 'आपकी पहली लाइन पूरी करता है' },
   'srv.hint.ord2': { en: 'completes your 2nd line', hi: 'आपकी दूसरी लाइन पूरी करता है' },

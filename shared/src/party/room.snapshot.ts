@@ -1,4 +1,5 @@
-import { BoardSpec, boardSpec, countCompletedLines, isBoardSize } from '../game/board.util';
+import { BoardSpec, boardSpec, isBoardSize } from '../game/board.util';
+import { isWinPattern, progressOn, winRule } from '../game/win.pattern';
 import { BotInfo, CallRecord, DailyRoom, LayoutHistory, LayoutSwap, PartyState, PartyStatus, PlayerState, Role, RoomSettings, SeriesScore, SeriesState, TeamId } from '../types';
 import { MAX_SERIES_SCORES, seriesTarget } from './series';
 import { defaultRoomSettings, isBotSpeed, isHintsSetting, isTurnSeconds } from './room.settings';
@@ -136,6 +137,8 @@ export function snapshotBody(party: PartyState): RoomSnapshotBody {
       ...(party.settings.speed === true ? { speed: true as const } : {}),
       // Only a Blind room writes it: a normal room's file stays exactly as before.
       ...(party.settings.blind === true ? { blind: true as const } : {}),
+      // Only a pattern room writes it: a Classic room's file stays exactly as before.
+      ...(party.settings.pattern !== undefined ? { pattern: party.settings.pattern } : {}),
     },
     ...(party.autoStartHeld ? { autoStartHeld: true } : {}),
     ...(party.hintsLocked ? { hintsLocked: true } : {}),
@@ -244,9 +247,10 @@ function parseLayout(value: unknown, label: string, spec: BoardSpec): (number | 
 }
 
 /** A saved public line count (at most the board's rows, columns and two diagonals), or null when the file has none. */
-function savedLines(value: unknown, label: string, spec: BoardSpec): number | null {
+/** A saved public count: lines, or pattern cells marked in a pattern room (at most `most`). */
+function savedLines(value: unknown, label: string, most: number): number | null {
   if (value === undefined) return null;
-  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > spec.lines) fail(`${label} is invalid`);
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > most) fail(`${label} is invalid`);
   return value as number;
 }
 
@@ -374,6 +378,11 @@ function parseBody(room: unknown, now: number): PartyState {
       if (typeof raw['blind'] !== 'boolean') fail('settings.blind is unknown');
       if (raw['blind'] === true) settings.blind = true;
     }
+    // Files from before patterns have none: Classic. A Classic room leaves it out.
+    if (raw['pattern'] !== undefined) {
+      if (!isWinPattern(raw['pattern'])) fail('settings.pattern is unknown');
+      if (raw['pattern'] !== 'classic') settings.pattern = raw['pattern'];
+    }
   }
   // Every board, call and line count is checked against the room's size.
   const spec = boardSpec(settings.boardSize === 6 ? 6 : 5);
@@ -385,6 +394,8 @@ function parseBody(room: unknown, now: number): PartyState {
   const daily = room['daily'] === undefined ? undefined : parseDaily(room['daily'], byId);
   if (daily && spec.size !== 5) fail('a daily room is 5x5');
   if (daily && settings.speed) fail('a daily room has no Speed');
+  if (daily && settings.pattern) fail('a daily room plays Classic');
+  const rule = winRule(spec.size, settings.pattern ?? 'classic');
   const hostLeft = room['hostLeft'] === undefined ? false : bool(room['hostLeft'], 'hostLeft');
   let adminUserId: string;
   if (hostLeft) {
@@ -481,8 +492,8 @@ function parseBody(room: unknown, now: number): PartyState {
   // The public count as of the last call: as saved (a swap since must not
   // show), or from the board in a file from before it was saved.
   players.forEach((p, i) => {
-    const saved = savedLines((room['players'] as Record<string, unknown>[])[i]['linesCompleted'], `players[${i}].linesCompleted`, spec);
-    p.linesCompleted = status === 'setup' ? 0 : (saved ?? countCompletedLines(p.layout, calledNumbers));
+    const saved = savedLines((room['players'] as Record<string, unknown>[])[i]['linesCompleted'], `players[${i}].linesCompleted`, rule.lines.length);
+    p.linesCompleted = status === 'setup' ? 0 : (saved ?? progressOn(p.layout, calledNumbers, rule.pattern));
   });
   // A teams game: swaps since the last call stay hidden from teammates (see PlayerSnapshot.pendingSwaps).
   players.forEach((p, i) => {

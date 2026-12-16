@@ -46,6 +46,8 @@ export interface RoomSettingsChange {
   speed?: unknown;
   /** Blind mode on or off (a boolean); the engine checks it. */
   blind?: unknown;
+  /** The winning pattern ('classic', 'corners'...); the engine checks it. */
+  pattern?: unknown;
 }
 
 /** A seat to take back after a dropped link: the id and the secret the host gave with it. */
@@ -108,6 +110,7 @@ function argOf(op: GuestOp, arg: unknown): unknown {
         ...(arg['boardSize'] === undefined ? {} : { boardSize: arg['boardSize'] }),
         ...(arg['speed'] === undefined ? {} : { speed: arg['speed'] }),
         ...(arg['blind'] === undefined ? {} : { blind: arg['blind'] }),
+        ...(arg['pattern'] === undefined ? {} : { pattern: arg['pattern'] }),
       };
     default:
       return null;

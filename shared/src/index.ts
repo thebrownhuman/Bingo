@@ -6,6 +6,7 @@
  */
 export * from './types';
 export * from './game/board.util';
+export * from './game/win.pattern';
 export * from './game/game.engine';
 export * from './party/party.store';
 export * from './party/room.settings';

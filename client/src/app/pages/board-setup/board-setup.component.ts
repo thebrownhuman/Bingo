@@ -4,7 +4,8 @@ import { ButtonComponent } from '../../ui/button.component';
 import { IconComponent } from '../../ui/icon.component';
 import { OverlayCloseGuard } from '../../ui/overlay-close-guard';
 import { BOARD_SIZE, cellPosition, moveFocus, swapCells, tapCell } from './board-arrange';
-import { BoardSize } from '../../core/models';
+import { BoardSize, WinPattern } from '../../core/models';
+import { patternCells, patternNameKey } from '../../core/patterns';
 import { boardRows } from '../../core/game-rules';
 import { I18nService } from '../../i18n/i18n.service';
 import { TPipe } from '../../i18n/t.pipe';
@@ -68,6 +69,7 @@ function randomFullLayout(size: number = BOARD_SIZE): number[] {
                   [attr.data-index]="i"
                   [class.is-selected]="selected() === i"
                   [class.is-drop]="dragOverIndex() === i"
+                  [class.is-pat]="patternSet.has(i)"
                   [attr.aria-pressed]="selected() === i"
                   [attr.tabindex]="focusIndex() === i ? 0 : -1"
                   [attr.aria-label]="cellLabel(cells()[i], i)"
@@ -87,7 +89,7 @@ function randomFullLayout(size: number = BOARD_SIZE): number[] {
     </section>
     <div class="setup__tools">
       <button type="button" class="btn btn--sm" (click)="randomize()"><svg icon="shuffle" />{{ 'bs.shuffle' | t }}</button>
-      <span class="sm muted js-numbers">{{ 'bs.numbers' | t: { n: size * size } }}</span>
+      <span class="sm muted js-numbers">{{ 'bs.numbers' | t: { n: size * size } }}@if (pattern !== 'classic') {<span class="js-setup-pattern"> · {{ 'pat.wonWith' | t: { name: (patternKey | t) } }}</span>}</span>
     </div>
     <div class="setup__acts">
       <button type="button" class="btn btn--primary btn--block" [busy]="busy" (click)="confirmReady()">
@@ -104,6 +106,18 @@ export class BoardSetupComponent implements OnInit, OnChanges {
   @Input() size: BoardSize = BOARD_SIZE;
   /** True while the ready request is in flight: the button shows busy and ignores repeat taps. */
   @Input() busy = false;
+  /** The room's winning shape: its cells get a faint outline while you arrange (Classic: none). */
+  @Input() pattern: WinPattern = 'classic';
+  /** Cells of the pattern on this board size. */
+  get patternSet(): ReadonlySet<number> {
+    const key = `${this.size}:${this.pattern}`;
+    if (this.patternMemo?.key !== key) this.patternMemo = { key, cells: new Set(this.pattern === 'classic' ? [] : patternCells(this.pattern, this.size)) };
+    return this.patternMemo.cells;
+  }
+  private patternMemo: { key: string; cells: ReadonlySet<number> } | null = null;
+  get patternKey() {
+    return patternNameKey(this.pattern);
+  }
   @Output() ready = new EventEmitter<(number | null)[]>();
 
   rows: readonly (readonly number[])[] = boardRows(BOARD_SIZE);
@@ -159,7 +173,8 @@ export class BoardSetupComponent implements OnInit, OnChanges {
 
   cellLabel(value: number, index: number): string {
     const key = index === this.selected() ? 'bs.cellSelected' : 'bs.cell';
-    return this.i18n.t(key, { value, pos: cellPosition(index, this.size, this.i18n.lang()) });
+    const base = this.i18n.t(key, { value, pos: cellPosition(index, this.size, this.i18n.lang()) });
+    return this.patternSet.has(index) ? base + this.i18n.t('pat.cellInPattern') : base;
   }
 
   /** Pointer or keyboard click on a cell; drops the ghost of a tap that just closed an overlay. */

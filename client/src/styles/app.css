@@ -249,6 +249,8 @@ button{cursor:pointer}
 .cell.is-hit::before{content:"";position:absolute;inset:6%;border-radius:47% 53% 49% 51%/52% 46% 54% 48%;transform:rotate(var(--r,0deg));
   background:radial-gradient(circle at 34% 30%,rgba(255,255,255,.22),transparent 48%),var(--red);animation:t-stamp var(--dur-3) var(--ease-stamp) both}
 .cell.is-hit>span{color:#fff}
+/* Patterns: the cells of the room's winning shape, faintly outlined (core/patterns.ts). */
+.cell.is-pat{outline:2px dashed color-mix(in srgb,var(--ink-2) 50%,transparent);outline-offset:1px}
 .cell.is-latest::after{content:"";position:absolute;inset:-5px;border-radius:15px;border:3px solid var(--mus);pointer-events:none}
 .cell.is-pending{background:var(--warn-bg);border:var(--bw-edge) solid var(--edge);color:var(--warn-fg);transform:translateY(3px)}
 .cell.is-pending::after{content:"";position:absolute;inset:-5px;border-radius:15px;border:3px dashed var(--mus);animation:t-spin 4s linear infinite}

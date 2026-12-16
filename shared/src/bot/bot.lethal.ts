@@ -106,11 +106,23 @@
  * the numbers left it needs). Teammates' own calls are still chance nodes
  * by their label model. In a Blind game nothing changes here: teammates'
  * counts are visible anyway, and opponents' are handled as above.
+ *
+ * Patterns (game/win.pattern.ts). A pattern room's geometry has one
+ * single-cell "line" per pattern cell, all of them needed (`winRule`), so
+ * everything above targets the pattern: the soft-min has one combination
+ * (the pattern), counts are pattern cells, a bot's line set is the pattern
+ * (its 1..k sit there), and the endgame programme counts the pattern cells
+ * a state holds. One change of plan: a pattern can be won long before the
+ * endgame programme starts (Four corners in 4 calls), so in a pattern game
+ * the opening always samples the worlds too: it never hands a rival bot the
+ * win when another number is left, and it favours numbers that hold rival
+ * bots back (`PATTERN_DELAY_POW`, per-number curves with one rival bot too).
  */
-import { GRID_SIZE, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
-import type { BoardSize } from '../types';
+import { GRID_SIZE, boardSizeOfCells, boardSpec } from '../game/board.util';
+import { patternOf, winRule } from '../game/win.pattern';
+import type { BoardSize, WinPattern } from '../types';
 import { Rng } from './bot.rng';
-import { EDGE_SWAPS, exploitLineSets, layoutStyleFor, teammateLayouts, teammatesOf } from './bot.strategy';
+import { exploitLineSets, edgeSwapsFor, layoutStyleFor, teammateLayouts, teammatesOf } from './bot.strategy';
 import type { BotView, Level } from './bot.strategy';
 
 /** Cells 0..LO_BITS-1 go in a set's `lo` word, the rest (6x6 only) in `hi`. */
@@ -119,6 +131,8 @@ const LO_BITS = 30;
 /** One board size's lines and line combinations, as two-word cell masks. Built once per size. */
 interface Geo {
   size: number;
+  /** Classic, or the pattern whose cells are the lines (one each). */
+  pattern: WinPattern;
   cells: number;
   /** The highest number (25 or 36). */
   max: number;
@@ -129,6 +143,8 @@ interface Geo {
   nl: number;
   /** Cells of each line. */
   lineCells: readonly (readonly number[])[];
+  /** Cells per line: `size` in Classic, 1 in a pattern game. */
+  lineLen: Int8Array;
   lineLo: Int32Array;
   lineHi: Int32Array;
   /** Lines through each cell, flattened: cellLineIds[cellLineStart[c] .. cellLineStart[c + 1]). */
@@ -155,14 +171,16 @@ function hiBit(cell: number): number {
   return cell < LO_BITS ? 0 : 1 << (cell - LO_BITS);
 }
 
-const GEOS = new Map<BoardSize, Geo>();
+const GEOS = new Map<string, Geo>();
 
-function geo(size: BoardSize): Geo {
-  let g = GEOS.get(size);
+function geo(size: BoardSize, pattern: WinPattern = 'classic'): Geo {
+  const key = `${size}:${pattern}`;
+  let g = GEOS.get(key);
   if (g) return g;
   const spec = boardSpec(size);
+  const rule = winRule(size, pattern);
   const cells = spec.cells;
-  const lineCells = boardLines(size);
+  const lineCells = rule.lines;
   const lineLo = Int32Array.from(lineCells.map((line) => line.reduce((m, c) => m | loBit(c), 0)));
   const lineHi = Int32Array.from(lineCells.map((line) => line.reduce((m, c) => m | hiBit(c), 0)));
   const nl = lineCells.length;
@@ -175,12 +193,13 @@ function geo(size: BoardSize): Geo {
   const comboLo: number[] = [];
   const comboHi: number[] = [];
   const pick = (start: number, k: number, lo: number, hi: number) => {
-    if (k === spec.linesToWin) {
+    if (k === rule.need) {
       comboLo.push(lo);
       comboHi.push(hi);
       return;
     }
-    for (let l = start; l < nl; l++) pick(l + 1, k + 1, lo | lineLo[l], hi | lineHi[l]);
+    // Stop when too few lines are left (a pattern needs every one of its cells).
+    for (let l = start; l <= nl - (rule.need - k); l++) pick(l + 1, k + 1, lo | lineLo[l], hi | lineHi[l]);
   };
   pick(0, 0, 0, 0);
   const cellCombos = Array.from({ length: cells }, (_, c) => {
@@ -190,7 +209,7 @@ function geo(size: BoardSize): Geo {
   });
   const pw = new Float64Array(cells + 1);
   for (let k = 0; k <= cells; k++) pw[k] = Math.pow(SOFT_W, k);
-  const sets = exploitLineSets(size);
+  const sets = exploitLineSets(size, pattern);
   const lineSets = sets.map((set) => {
     const flags = new Uint8Array(cells);
     for (const c of set) flags[c] = 1;
@@ -198,12 +217,14 @@ function geo(size: BoardSize): Geo {
   });
   g = {
     size,
+    pattern,
     cells,
     max: spec.max,
     nn: spec.max + 1,
-    linesToWin: spec.linesToWin,
+    linesToWin: rule.need,
     nl,
     lineCells,
+    lineLen: Int8Array.from(lineCells.map((line) => line.length)),
     lineLo,
     lineHi,
     cellLineStart: Int8Array.from(starts),
@@ -215,7 +236,7 @@ function geo(size: BoardSize): Geo {
     lineSets,
     lineSetSize: sets[0].length,
   };
-  GEOS.set(size, g);
+  GEOS.set(key, g);
   return g;
 }
 
@@ -263,6 +284,8 @@ const PER_CANDIDATE_TOP = 5;
  * not help.
  */
 const OPENING_DELAY_POW: Readonly<Record<number, number>> = { 5: 0, 6: 8 };
+/** The same in a pattern game, any size, with one rival bot or more (tuned with `npm run bot:patterns`). */
+export const PATTERN_DELAY_POW = 8;
 /** Per-number finish curves need this many rival bots (with one, the shared curve plays as well; see bot-poc.md). */
 const PER_CANDIDATE_MIN_BOTS = 2;
 /** Endgame: a tie-break against numbers likely to finish a rival's board now (far below any real difference in win chance). */
@@ -377,8 +400,9 @@ function greedyScore(g: Geo, marks: Int8Array, done: number, cell: number): numb
   let shape = 0;
   const end = g.cellLineStart[cell + 1];
   for (let k = g.cellLineStart[cell]; k < end; k++) {
-    const m = marks[g.cellLineIds[k]];
-    if (m === g.size - 1) gain++;
+    const l = g.cellLineIds[k];
+    const m = marks[l];
+    if (m === g.lineLen[l] - 1) gain++;
     else shape += SHAPE_WEIGHT[m + 1];
   }
   return (done + gain >= g.linesToWin ? 1e6 : 0) + gain * 1000 + shape + (end - g.cellLineStart[cell]) * 0.01;
@@ -402,7 +426,10 @@ function greedyIndex(g: Geo, cells: ArrayLike<number>, n: number, marks: Int8Arr
 
 function markCell(g: Geo, marks: Int8Array, done: number, cell: number): number {
   const end = g.cellLineStart[cell + 1];
-  for (let k = g.cellLineStart[cell]; k < end; k++) if (++marks[g.cellLineIds[k]] === g.size) done++;
+  for (let k = g.cellLineStart[cell]; k < end; k++) {
+    const l = g.cellLineIds[k];
+    if (++marks[l] === g.lineLen[l]) done++;
+  }
   return done;
 }
 
@@ -471,8 +498,8 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
   const started = now();
   const budgetMs = opts.budgetMs ?? LETHAL_BUDGET_MS;
 
-  // The board size is the bot's own board's: 25 cells for 5x5, 36 for 6x6.
-  const g = geo(boardSizeOfCells(view.yourLayout.length) ?? GRID_SIZE);
+  // The board size is the bot's own board's: 25 cells for 5x5, 36 for 6x6; the pattern is the room's.
+  const g = geo(boardSizeOfCells(view.yourLayout.length) ?? GRID_SIZE, patternOf(view.settings));
   const NN = g.nn;
   const called = new Uint8Array(NN);
   for (const n of view.calledNumbers) called[n] = 1;
@@ -552,11 +579,24 @@ export function chooseLethalCall(view: BotView, selfId: string, rng: Rng, opts: 
     for (let i = 0; i < left; i++) values[i] *= (1 - threat.win[i]) * Math.max(0, 1 - PATTERN_LINE_DISCOUNT * threat.lines[i]);
     // 6x6 with rival bots: the race against them is mostly decided before the endgame programme
     // starts (they need 24 numbers; it starts at 15 left), so favour numbers that hold them back.
-    const alpha = OPENING_DELAY_POW[g.size] ?? 0;
-    if (alpha > 0 && seats.filter((s) => s.bot && !s.mate).length >= PER_CANDIDATE_MIN_BOTS) {
+    const rivalBots = seats.filter((s) => s.bot && !s.mate).length;
+    if (g.pattern !== 'classic') {
+      // A pattern can be won this early: never hand a rival the win, and hold rival bots back.
       const worlds = sampleWorlds(game, rng, () => now() - started > budgetMs, opts.maxSamples);
       const base = curveMass(worlds.V, game.c0);
-      if (worlds.Vby && base > 0) for (let i = 0; i < left; i++) values[i] *= Math.pow(curveMass(worlds.Vby[i], game.c0) / base, alpha);
+      for (let i = 0; i < left; i++) {
+        values[i] *= 1 - worlds.win[i];
+        if (worlds.Vby && base > 0) values[i] *= Math.pow(curveMass(worlds.Vby[i], game.c0) / base, PATTERN_DELAY_POW);
+        // Lowest of all, but still ordered: a number that hands the win over only when nothing else is left.
+        values[i] -= WIN_TIE_BREAK * worlds.win[i];
+      }
+    } else {
+      const alpha = OPENING_DELAY_POW[g.size] ?? 0;
+      if (alpha > 0 && rivalBots >= PER_CANDIDATE_MIN_BOTS) {
+        const worlds = sampleWorlds(game, rng, () => now() - started > budgetMs, opts.maxSamples);
+        const base = curveMass(worlds.V, game.c0);
+        if (worlds.Vby && base > 0) for (let i = 0; i < left; i++) values[i] *= Math.pow(curveMass(worlds.Vby[i], game.c0) / base, alpha);
+      }
     }
   } else {
     const worlds = sampleWorlds(game, rng, () => now() - started > budgetMs, opts.maxSamples);
@@ -743,7 +783,8 @@ function sampleWorlds(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
   const hist = new Float64Array(H);
   const k = g.lineSetSize;
   // With rival bots, the play-on runs to the end and is replayed once per number we could call now.
-  const perCandidate = rivals.filter((si) => seats[si].bot).length >= PER_CANDIDATE_MIN_BOTS;
+  // In a pattern game one rival bot is enough (see the header).
+  const perCandidate = rivals.filter((si) => seats[si].bot).length >= (g.pattern !== 'classic' ? 1 : PER_CANDIDATE_MIN_BOTS);
   const histBy = perCandidate ? remaining.map(() => new Float64Array(H)) : [];
   const seq = new Uint8Array(left);
   const rmarks = new Int8Array(NL);
@@ -808,8 +849,8 @@ function sampleWorlds(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
       const set = g.lineSets[Math.floor(rng() * g.lineSets.length)];
       for (let n = 1; n <= g.max; n++) onSet[n] = n <= k ? 1 : 0;
       if (bot.edge) {
-        // EDGE_SWAPS numbers of 1..k traded for as many late ones (which, we can't know).
-        for (let s = 0; s < EDGE_SWAPS; s++) {
+        // EDGE_SWAPS numbers of 1..k traded for as many late ones (which, we can't know; none in Full house).
+        for (let s = 0; s < edgeSwapsFor(g.max - k); s++) {
           let out = 1 + Math.floor(rng() * k);
           while (!onSet[out]) out = 1 + Math.floor(rng() * k);
           let into = k + 1 + Math.floor(rng() * (g.max - k));
@@ -881,7 +922,10 @@ function sampleWorlds(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
         const cell = pos[r][remaining[i]];
         let gain = 0;
         const end = g.cellLineStart[cell + 1];
-        for (let q = g.cellLineStart[cell]; q < end; q++) if (startMarks[r][g.cellLineIds[q]] === g.size - 1) gain++;
+        for (let q = g.cellLineStart[cell]; q < end; q++) {
+          const l = g.cellLineIds[q];
+          if (startMarks[r][l] === g.lineLen[l] - 1) gain++;
+        }
         if (gain > 0 && startDone[r] + gain >= g.linesToWin) hits[i]++;
       }
     }

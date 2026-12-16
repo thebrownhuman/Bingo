@@ -15,7 +15,10 @@ import {
   TURN_SECONDS_OPTIONS,
   TeamsSetting,
   TurnSeconds,
+  WIN_PATTERNS,
+  WinPattern,
 } from '../../core/models';
+import { goalOf, patternCells, patternNameKey, patternOf } from '../../core/patterns';
 import { GameTransport } from '../../core/game-transport';
 import { IconComponent } from '../../ui/icon.component';
 import { I18nService } from '../../i18n/i18n.service';
@@ -59,14 +62,30 @@ export function boardSizeDetail(size: BoardSize, lang: Lang = 'en'): string {
  * One line for the game screen: "30 s turns", plus the bot pace when bots play ("15 s turns · Fast bots").
  * A 6x6 room leads with its board: "6×6 · 6 lines to win · 30 s turns". A Speed room: "Speed · 10 s turns · Fast bots".
  * A Blind room says so after Speed: "Speed · Blind · 10 s turns".
+ * A pattern room names its shape before the turns: "Four corners to win · 30 s turns".
  */
 export function roomSettingsSummary(settings: RoomSettings, withBots: boolean, lang: Lang = 'en'): string {
   const size = boardSizeOf(settings);
   const blind = settings.blind === true ? `${translate(lang, 'rs.blindWord')} · ` : '';
   const board = size === 6 ? `${boardSizeLabel(size)} · ${translate(lang, 'rs.linesToWin', { n: size })} · ` : '';
   const speed = isSpeed(settings) ? `${translate(lang, 'rs.speedWord')} · ` : '';
-  const turns = `${speed}${blind}${board}${translate(lang, 'rs.turns', { n: turnSecondsOf(settings) })}`;
+  const pattern = patternOf(settings);
+  const shape = pattern === 'classic' ? '' : `${translate(lang, 'pat.toWin', { name: translate(lang, patternNameKey(pattern)) })} · `;
+  const turns = `${speed}${blind}${board}${shape}${translate(lang, 'rs.turns', { n: turnSecondsOf(settings) })}`;
   return withBots ? `${turns} · ${translate(lang, 'rs.botsSuffix', { speed: botSpeedLabel(botSpeedOf(settings), lang) })}` : turns;
+}
+
+/** A pattern's mini board for the picker: which cells light up. Classic shows an example of lines (a row, a column, a diagonal). */
+export function patternPreview(pattern: WinPattern, size: BoardSize): boolean[] {
+  const on = new Set<number>(
+    pattern === 'classic' ? Array.from({ length: size }, (_, i) => [i, i * size + 1, i * size + i]).flat() : patternCells(pattern, size),
+  );
+  return Array.from({ length: size * size }, (_, c) => on.has(c));
+}
+
+/** Under the pattern picker: what wins. */
+export function patternNote(pattern: WinPattern, size: BoardSize, lang: Lang = 'en'): string {
+  return pattern === 'classic' ? translate(lang, 'pat.noteClassic', { n: size }) : translate(lang, 'pat.note', { n: goalOf(size, pattern) });
 }
 
 const BLIND_OPTIONS = ['off', 'on'] as const;
@@ -81,7 +100,7 @@ export function blindNoteIn(lang: Lang): string {
 let nextId = 0;
 
 /**
- * The "Room settings" card on the setup screen. The host picks the board size, turn limit,
+ * The "Room settings" card on the setup screen. The host picks the board size, pattern, turn limit,
  * bot speed, hints, series, teams and Blind mode with segmented buttons; everyone else reads them. The server
  * pushes the new state to everyone, so nothing changes here until it does.
  */
@@ -106,6 +125,21 @@ let nextId = 0;
             }
           </div>
           <p class="sm muted js-board-note" [id]="id + '-board-note'">{{ boardDetailOf(boardNow()) }} {{ 'rs.clears' | t }}</p>
+        </div>
+        }
+        @if (showPattern()) {
+        <div class="rs__field">
+          <span class="rs__label" [id]="id + '-pattern'">{{ 'pat.label' | t }}</span>
+          <div class="rs__pats" role="group" [attr.aria-labelledby]="id + '-pattern'" [attr.aria-describedby]="id + '-pattern-note'">
+            @for (o of patternOptions(); track o.pattern) {
+              <button type="button" class="rs__pat js-pattern" [attr.data-pattern]="o.pattern" [attr.aria-pressed]="patternNow() === o.pattern"
+                      [disabled]="pending()" (click)="pick({ pattern: o.pattern })">
+                <span class="pp" [class.pp--6]="boardNow() === 6" aria-hidden="true">@for (on of o.cells; track $index) {<i [class.on]="on"></i>}</span>
+                <span class="rs__pat-t">{{ o.key | t }}</span>
+              </button>
+            }
+          </div>
+          <p class="sm muted js-pattern-note" [id]="id + '-pattern-note'">{{ patternNoteNow() }}</p>
         </div>
         }
         @if (showSpeed()) {
@@ -195,6 +229,7 @@ let nextId = 0;
       } @else {
         <dl class="rs__list">
           @if (showBoard()) {<div><dt>{{ 'rs.board' | t }}</dt><dd class="js-board-ro" [title]="boardDetailOf(boardNow())">{{ boardLabelOf(boardNow()) }} · {{ 'rs.linesToWin' | t: { n: boardNow() } }}</dd></div>}
+          @if (showPattern()) {<div><dt>{{ 'pat.label' | t }}</dt><dd class="js-pattern-ro rs__pat-ro" [title]="patternNoteNow()"><span class="pp pp--sm" [class.pp--6]="boardNow() === 6" aria-hidden="true">@for (on of previewNow(); track $index) {<i [class.on]="on"></i>}</span>{{ patternKeyNow() | t }}</dd></div>}
           @if (showSpeed()) {<div><dt>{{ 'rs.speed' | t }}</dt><dd class="js-speed-ro">{{ (speedOn() ? 'common.on' : 'common.off') | t }}</dd></div>}
           <div><dt>{{ 'rs.turnTime' | t }}</dt><dd class="js-turn-ro">{{ 'rs.secondsN' | t: { n: turnNow() } }}</dd></div>
           <div><dt>{{ 'rs.botSpeed' | t }}</dt><dd class="js-bots-ro">{{ label(botNow()) }}</dd></div>
@@ -219,6 +254,18 @@ let nextId = 0;
     .rs__list{display:flex;flex-direction:column;gap:6px;margin:0}
     .rs__list div{display:flex;justify-content:space-between;gap:12px}
     .rs__list dd{margin:0;font-weight:700}
+    .rs__pats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--inset);border:var(--bw-line) solid var(--line);border-radius:14px;padding:4px}
+    .rs__pat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;height:68px;padding:6px 4px;border:var(--bw-line) solid transparent;border-radius:10px;background:none;color:var(--ink-2);font:inherit;font-weight:600;font-size:var(--fs-sm);cursor:pointer;min-width:0}
+    .rs__pat[aria-pressed="true"]{background:var(--paper);color:var(--ink);border-color:var(--edge);box-shadow:var(--lift-1)}
+    .rs__pat:disabled{opacity:.6;cursor:default}
+    .rs__pat-t{line-height:1.1;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    .pp{display:grid;grid-template-columns:repeat(5,6px);grid-auto-rows:6px;gap:2px;flex:none}
+    .pp--6{grid-template-columns:repeat(6,5px);grid-auto-rows:5px;gap:2px}
+    .pp i{display:block;border-radius:1px;background:var(--line)}
+    .pp i.on{background:var(--ink)}
+    .pp--sm{grid-template-columns:repeat(5,4px);grid-auto-rows:4px;gap:1px;margin-inline-end:6px}
+    .pp--sm.pp--6{grid-template-columns:repeat(6,3px);grid-auto-rows:3px}
+    .rs__pat-ro{display:inline-flex;align-items:center}
     @container app (min-width:880px){:host(.rs--mobile){display:none}}
   `,
 })
@@ -246,6 +293,8 @@ export class RoomSettingsComponent {
   readonly showTeams = input(true);
   /** False in a room that never plays Blind (a daily challenge): the Blind row isn't shown at all. */
   readonly showBlind = input(true);
+  /** False in a room that always plays Classic (a daily challenge): the Pattern row isn't shown at all. */
+  readonly showPattern = input(true);
 
   protected readonly id = `rs-${nextId++}`;
   protected readonly turnOptions = TURN_SECONDS_OPTIONS;
@@ -281,6 +330,14 @@ export class RoomSettingsComponent {
   }
   protected readonly teamsOptions = TEAMS_SETTINGS;
   protected readonly teamsNow = computed<TeamsSetting>(() => (this.teams() ? 'on' : 'off'));
+  protected readonly patternNow = computed<WinPattern>(() => patternOf(this.current()));
+  protected readonly patternOptions = computed(() => {
+    const size = this.boardNow();
+    return WIN_PATTERNS.map((pattern) => ({ pattern, key: patternNameKey(pattern), cells: patternPreview(pattern, size) }));
+  });
+  protected readonly previewNow = computed(() => patternPreview(this.patternNow(), this.boardNow()));
+  protected readonly patternKeyNow = computed(() => patternNameKey(this.patternNow()));
+  protected readonly patternNoteNow = computed(() => patternNote(this.patternNow(), this.boardNow(), this.i18n.lang()));
   protected readonly blindOptions = BLIND_OPTIONS;
   protected readonly blindNow = computed<'on' | 'off'>(() => (this.current().blind === true ? 'on' : 'off'));
   protected readonly blindNote = computed(() => blindNoteIn(this.i18n.lang()));
@@ -298,6 +355,7 @@ export class RoomSettingsComponent {
     speed?: boolean;
     teams?: TeamsSetting;
     blind?: boolean;
+    pattern?: WinPattern;
   }): Promise<void> {
     const now = this.current();
     const unchanged =
@@ -308,7 +366,8 @@ export class RoomSettingsComponent {
       (patch.hints ?? this.hintsNow()) === this.hintsNow() &&
       (patch.series ?? this.seriesNow()) === this.seriesNow() &&
       (patch.teams ?? this.teamsNow()) === this.teamsNow() &&
-      (patch.blind ?? this.blindNow() === 'on') === (this.blindNow() === 'on');
+      (patch.blind ?? this.blindNow() === 'on') === (this.blindNow() === 'on') &&
+      (patch.pattern ?? this.patternNow()) === this.patternNow();
     if (unchanged || this.pending()) return;
     await this.send(patch);
   }

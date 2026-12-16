@@ -1,7 +1,7 @@
 import express, { ErrorRequestHandler, Router } from 'express';
 import { AuthedRequest, requireAuth } from '../auth/auth.middleware';
 import { userStore } from '../db/userStore';
-import { BOT_LEVELS, BotLevel, GameRecord, PublicAvatar, User } from '../types';
+import { BOT_LEVELS, BotLevel, GameRecord, PublicAvatar, StoredPattern, User } from '../types';
 import { BADGES } from './badges';
 import { PHOTO_TOKEN, SAFE_USER_ID, parseAvatarChoice, publicAvatar } from './avatar';
 import { MAX_PHOTO_BYTES, avatarPhotos, sniffPhotoType } from './avatar.photos';
@@ -35,6 +35,8 @@ export interface ProfileRecentGame {
   speed?: true;
   /** Only on a Blind game (line counts hidden until the end). */
   blind?: true;
+  /** Only on a pattern game (`lines` is then pattern cells marked); absent means Classic. */
+  pattern?: StoredPattern;
 }
 
 export interface ProfileRival {
@@ -96,6 +98,7 @@ function recentGame(g: GameRecord): ProfileRecentGame {
     ...(g.boardSize === 6 ? { boardSize: 6 as const } : {}),
     ...(g.speed === true ? { speed: true as const } : {}),
     ...(g.blind === true ? { blind: true as const } : {}),
+    ...(g.pattern !== undefined ? { pattern: g.pattern } : {}),
   };
 }
 

@@ -43,6 +43,8 @@ export interface GameRecord {
   speed?: true;
   /** Set only for a Blind game (line counts hidden until the end); absent means a normal game. */
   blind?: true;
+  /** Set only for a game played to a pattern (see game/win.pattern.ts); absent means Classic. `lines` is then pattern cells marked. */
+  pattern?: StoredPattern;
 }
 
 /** The emoji avatar every account and guest can pick; `color` is a key of AVATAR_COLORS (see profile/avatar.ts). */
@@ -209,6 +211,15 @@ export const HINTS_PER_GAME = 3;
 export type BoardSize = 5 | 6;
 export const BOARD_SIZES: readonly BoardSize[] = [5, 6];
 
+/**
+ * The shape that wins (see game/win.pattern.ts): 'classic' is today's rule
+ * (5 lines, 6 on 6x6); the others win when every cell of the shape is marked.
+ */
+export type WinPattern = 'classic' | 'corners' | 'x' | 'plus' | 'frame' | 'full';
+export const WIN_PATTERNS: readonly WinPattern[] = ['classic', 'corners', 'x', 'plus', 'frame', 'full'];
+/** A pattern as settings and records store it: Classic is left out. */
+export type StoredPattern = Exclude<WinPattern, 'classic'>;
+
 /** Per-room choices the host makes in setup. Locked once the game starts, kept on Play again. */
 export interface RoomSettings {
   turnSeconds: TurnSeconds;
@@ -237,6 +248,14 @@ export interface RoomSettings {
    * existed. See party/blind.ts.
    */
   blind?: true;
+  /**
+   * The winning pattern, left out for Classic (the default), so a Classic
+   * room's settings, public state and snapshot look exactly as they did
+   * before patterns existed. Read it with `patternOf` (game/win.pattern.ts).
+   * In a pattern game each player's `linesCompleted` is the pattern cells
+   * they have marked.
+   */
+  pattern?: StoredPattern;
 }
 
 /** The turn limit in a Speed room. Not a picker option: only Speed uses it. */
@@ -533,7 +552,7 @@ export interface PublicPlayer {
   /** Grace ran out mid-game: still playing, turns auto-called. See the contract on PublicPartyState. */
   away: boolean;
   /**
-   * Completed lines. Null while a Blind game runs and this viewer may not
+   * Completed lines, or in a pattern game the pattern cells marked. Null while a Blind game runs and this viewer may not
    * see this player's count (anyone but themselves and their teammates).
    * See the contract on PublicPartyState.
    */
@@ -646,7 +665,7 @@ export interface PublicSeries {
  * Room settings (`settings`): the turn limit (15, 30, 60 or 90 s) and the
  * practice bot pace ('relaxed', 'normal', 'fast'). Only the host changes
  * them, only in setup:
- *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, boardSize?, speed?, blind? }`  ack `{ ok: true }` | `{ ok: false, error }`
+ *   emit `party:settings` `{ roomCode, turnSeconds?, botSpeed?, boardSize?, speed?, blind?, pattern? }`  ack `{ ok: true }` | `{ ok: false, error }`
  * Unknown values are refused. Everyone else in the room hears `party:notice`.
  * They stay for Play again and End game. Away players keep the short
  * auto-call delay whatever the limit.
@@ -711,6 +730,14 @@ export interface PublicSeries {
  * Called numbers stay public. Once the game is finished every count shows
  * (results, How it ended). Bots and God mode: unchanged rules (a God mode
  * holder's suggestions still read every board).
+ *
+ * Patterns (`settings.pattern`, left out for 'classic'): the host picks the
+ * winning shape in setup, `party:settings` `{ roomCode, pattern }` with
+ * 'classic' | 'corners' | 'x' | 'plus' | 'frame' | 'full' (see
+ * game/win.pattern.ts for the cells on 5x5 and 6x6). Not in a daily
+ * challenge. A pattern game is won when every cell of the pattern is
+ * marked (co-winners and teams as usual), and every `linesCompleted` is the
+ * pattern cells marked instead of lines (Blind hides it the same way).
  *
  * Hints (`settings.hints`): 'off', 'three' (HINTS_PER_GAME per player per
  * game) or 'unlimited'. The host sets it with `party:settings` `{ roomCode, hints }`

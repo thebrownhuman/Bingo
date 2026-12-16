@@ -42,7 +42,7 @@ describe('RoomSettingsComponent', () => {
     expect(pressed('.js-turn')).toEqual(['60 s']);
     expect(pressed('.js-bots')).toEqual(['Relaxed']);
     const groups = Array.from(el.querySelectorAll('[role="group"]'));
-    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Board', 'Speed', 'Turn time', 'Bot speed', 'Hints', 'Series', 'Teams', 'Blind']);
+    expect(groups.map((g) => el.querySelector('#' + g.getAttribute('aria-labelledby'))?.textContent)).toEqual(['Board', 'Pattern', 'Speed', 'Turn time', 'Bot speed', 'Hints', 'Series', 'Teams', 'Blind']);
     expect(buttons('.js-hints').map((b) => b.textContent!.trim())).toEqual(['Off', '3 per game', 'Unlimited']);
     expect(pressed('.js-hints')).toEqual(['Off']);
     expect(buttons('.js-turn')[0].getAttribute('aria-label')).toBe('15 seconds');
@@ -443,5 +443,68 @@ describe('RoomSettingsComponent: Speed', () => {
     expect(roomSettingsSummary({ turnSeconds: 60, botSpeed: 'relaxed', speed: true }, false)).toBe('Speed · 10 s turns');
     expect(roomSettingsSummary({ turnSeconds: 30, botSpeed: 'normal', boardSize: 6, speed: true }, false)).toBe('Speed · 6×6 · 6 lines to win · 10 s turns');
     expect(roomSettingsSummary({ turnSeconds: 60, botSpeed: 'relaxed', speed: true, blind: true }, true)).toBe('Speed · Blind · 10 s turns · Fast bots');
+  });
+});
+
+describe('RoomSettingsComponent: Pattern', () => {
+  let socket: { emitWithAck: jasmine.Spy };
+  let fixture: ComponentFixture<RoomSettingsComponent>;
+  let el: HTMLElement;
+
+  beforeEach(() => {
+    socket = { emitWithAck: jasmine.createSpy('emitWithAck').and.resolveTo({ ok: true }) };
+    TestBed.configureTestingModule({
+      imports: [RoomSettingsComponent],
+      providers: [
+        { provide: SocketService, useValue: socket },
+        { provide: ToastService, useValue: jasmine.createSpyObj<ToastService>('ToastService', ['error']) },
+      ],
+    });
+  });
+
+  function render(settings: RoomSettings, canEdit: boolean, showPattern = true): void {
+    fixture = TestBed.createComponent(RoomSettingsComponent);
+    fixture.componentRef.setInput('roomCode', 'ABCD');
+    fixture.componentRef.setInput('settings', settings);
+    fixture.componentRef.setInput('canEdit', canEdit);
+    fixture.componentRef.setInput('showPattern', showPattern);
+    fixture.detectChanges();
+    el = fixture.nativeElement;
+  }
+  const patterns = () => Array.from(el.querySelectorAll<HTMLButtonElement>('.js-pattern'));
+
+  it('offers every pattern with a preview, Classic pressed by default', () => {
+    render({ turnSeconds: 30, botSpeed: 'normal' }, true);
+    expect(patterns().map((b) => b.textContent!.trim())).toEqual(['Classic', 'Four corners', 'X', 'Plus', 'Frame', 'Full house']);
+    expect(patterns().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset['pattern'])).toEqual(['classic']);
+    // Four corners lights 4 of 25 preview cells.
+    expect(patterns()[1].querySelectorAll('.pp i.on').length).toBe(4);
+    expect(patterns()[1].querySelectorAll('.pp i').length).toBe(25);
+    expect(el.querySelector('.js-pattern-note')?.textContent).toContain('5 lines win');
+  });
+
+  it('sends the pick, and not the one already set', async () => {
+    render({ turnSeconds: 30, botSpeed: 'normal', pattern: 'x' }, true);
+    expect(el.querySelector('.js-pattern-note')?.textContent).toContain('Mark all 9 cells');
+    patterns()[5].click();
+    await fixture.whenStable();
+    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', pattern: 'full' });
+    socket.emitWithAck.calls.reset();
+    patterns()[2].click();
+    expect(socket.emitWithAck).not.toHaveBeenCalled();
+  });
+
+  it('6x6 previews have 36 cells', () => {
+    render({ turnSeconds: 30, botSpeed: 'normal', boardSize: 6 }, true);
+    expect(patterns()[3].querySelectorAll('.pp i').length).toBe(36);
+    expect(patterns()[3].querySelectorAll('.pp i.on').length).toBe(20);
+  });
+
+  it('others read the pattern; a daily has no Pattern row', () => {
+    render({ turnSeconds: 30, botSpeed: 'normal', pattern: 'frame' }, false);
+    expect(el.querySelector('.js-pattern-ro')?.textContent?.trim()).toBe('Frame');
+    render({ turnSeconds: 30, botSpeed: 'normal' }, true, false);
+    expect(patterns().length).toBe(0);
+    expect(el.querySelector('.js-pattern-ro')).toBeNull();
   });
 });

@@ -1,7 +1,8 @@
 import { BotLevel, LayoutHistory, PartyState, PlayerState, PublicAvatar, PublicPartyState, PublicPlayer, Role, TeammateBoard } from '../types';
 import { partyStore } from '../party/party.store';
 import { isBlind, linesSeenBy } from '../party/blind';
-import { NUMBERS_MIN, boardSizeOf, boardSpec, countCompletedLines, hasWon, isFullBoard, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
+import { NUMBERS_MIN, boardSizeOf, boardSpec, isFullBoard, pickRandomRemaining, randomFullLayout, shuffle } from './board.util';
+import { hasWonPattern, patternOf, progressOn } from './win.pattern';
 import {
   GUEST_BOT_NAME_ERROR,
   GUEST_CREATE_ERROR,
@@ -483,7 +484,7 @@ function startBlock(party: PartyState): string | null {
 
 /** What an auto-start countdown was started for: the seats (in order) and the settings. */
 function autoStartKey(party: PartyState): string {
-  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings), isSpeed(party.settings), teamsKey(party), isBlind(party.settings)]);
+  return JSON.stringify([[...party.players.keys()], party.settings.turnSeconds, party.settings.botSpeed, seriesSettingOf(party.series), boardSizeOf(party.settings), isSpeed(party.settings), teamsKey(party), isBlind(party.settings), patternOf(party.settings)]);
 }
 
 /** A person (account or guest) still in the room, quit or not (quit players still watch the results). */
@@ -762,7 +763,8 @@ export const gameEngine = {
       rest['hints'] !== undefined ||
       rest['boardSize'] !== undefined ||
       rest['speed'] !== undefined ||
-      rest['blind'] !== undefined;
+      rest['blind'] !== undefined ||
+      rest['pattern'] !== undefined;
     const changes = others || rawSeries === undefined ? parseSettingsPatch(rest, (message) => new GameError(message)) : {};
     // A mode that forbids hints (see PartyState.hintsLocked) keeps them off.
     if (party.hintsLocked === true && changes.hints !== undefined && changes.hints !== 'off') throw new GameError(HINTS_LOCKED_ERROR);
@@ -1421,12 +1423,13 @@ export const gameEngine = {
   resolveCall(party: PartyState, number: number, byUserId: string, auto: boolean): void {
     party.calledNumbers.push(number);
     party.calls.push({ number, byUserId, auto, at: Date.now() });
+    const pattern = patternOf(party.settings);
     for (const player of party.players.values()) {
-      player.linesCompleted = countCompletedLines(player.layout, party.calledNumbers);
+      player.linesCompleted = progressOn(player.layout, party.calledNumbers, pattern);
     }
     const finishers = [...party.players.values()]
       .filter((p) => !p.quit)
-      .filter((p) => hasWon(p.layout, party.calledNumbers))
+      .filter((p) => hasWonPattern(p.layout, party.calledNumbers, pattern))
       .map((p) => p.userId);
     if (finishers.length > 0) {
       // In a teams game the first teammate to finish wins for the whole team.
@@ -1528,7 +1531,7 @@ export const gameEngine = {
       // you alone; it is the stored count in any game without one. In a
       // Blind game anyone else's is null unless you may see it (a teammate's;
       // see party/blind.ts).
-      linesCompleted: inGame && p.userId === forUserId ? countCompletedLines(p.layout, party.calledNumbers) : linesSeenBy(party, forUserId, p),
+      linesCompleted: inGame && p.userId === forUserId ? progressOn(p.layout, party.calledNumbers, patternOf(party.settings)) : linesSeenBy(party, forUserId, p),
       quit: p.quit,
       guest: isGuestSeat(p),
       bot: p.bot ? { level: p.bot.level } : null,

@@ -54,12 +54,15 @@ export function applyRecord(totals: PlayerTotals, record: GameRecord, userId: st
     totals.currentStreak += 1;
     totals.bestStreak = Math.max(totals.bestStreak, totals.currentStreak);
     if (record.coWin) totals.coWins += 1;
-    if (typeof record.calls === 'number' && record.calls > 0) {
+    // A pattern game (Four corners can be won in 4 calls) counts for neither
+    // the fastest win nor a comeback: both are measured in Classic lines.
+    const classic = record.pattern === undefined;
+    if (classic && typeof record.calls === 'number' && record.calls > 0) {
       // Each board size keeps its own: a 6x6 win takes at least 24 calls, a 5x5 one 16.
       if (record.boardSize === 6) totals.fastestWin6 = Math.min(totals.fastestWin6 ?? Infinity, record.calls);
       else totals.fastestWin = totals.fastestWin === null ? record.calls : Math.min(totals.fastestWin, record.calls);
     }
-    if ((record.trailedBy ?? 0) >= 2) totals.comebacks += 1;
+    if (classic && (record.trailedBy ?? 0) >= 2) totals.comebacks += 1;
   } else {
     totals.currentStreak = 0;
   }
@@ -120,7 +123,7 @@ export function totalsFromHistory(games: GameRecord[], userId: string): PlayerTo
 function fastestKept(games: readonly GameRecord[], six: boolean): number | null {
   let best: number | null = null;
   for (const g of games) {
-    if (!g.won || typeof g.calls !== 'number' || g.calls <= 0 || (g.boardSize === 6) !== six) continue;
+    if (!g.won || g.pattern !== undefined || typeof g.calls !== 'number' || g.calls <= 0 || (g.boardSize === 6) !== six) continue;
     best = best === null ? g.calls : Math.min(best, g.calls);
   }
   return best;

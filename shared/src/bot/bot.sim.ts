@@ -5,7 +5,8 @@
  * co-winners.
  */
 import { GRID_SIZE, boardSpec } from '../game/board.util';
-import type { BoardSize, TeamId } from '../types';
+import { goalOf } from '../game/win.pattern';
+import type { BoardSize, TeamId, WinPattern } from '../types';
 import type { LethalOptions } from './bot.lethal';
 import { BotView, CallEntry, Level, LayoutStyle, Rng, chooseCall, chooseLayout, layoutStyleFor, linesOn, patternedBoards, shuffleWith, uncalledNumbers } from './bot.strategy';
 
@@ -46,12 +47,12 @@ export interface SimResult {
 const BIASED_GREEDY_SHARE = 0.5;
 const BIASED_SPREAD = 1.5;
 
-function layoutFor(seats: readonly SeatKind[], i: number, rng: Rng, size: BoardSize): number[] {
+function layoutFor(seats: readonly SeatKind[], i: number, rng: Rng, size: BoardSize, pattern: WinPattern = 'classic'): number[] {
   const seat = seats[i];
   if (seat.kind === 'bot') {
     // Like the live bot: the default style depends only on which other seats are bots.
     const opponentIsBot = seats.filter((_, j) => j !== i).map((s) => s.kind === 'bot');
-    return chooseLayout(rng, seat.layout ?? layoutStyleFor(seat.level, opponentIsBot), size);
+    return chooseLayout(rng, seat.layout ?? layoutStyleFor(seat.level, opponentIsBot), size, pattern);
   }
   if (seat.kind === 'lazy') {
     const patterned = patternedBoards(size);
@@ -72,12 +73,15 @@ function badgeOf(seat: SeatKind): { level: Level } | null {
 /**
  * Same information boundary as the live bot: each seat's strategy sees only
  * its own board, the called numbers, the call log and every player's public
- * line count. Other boards stay inside this function.
+ * line count. Other boards stay inside this function. `pattern` plays a
+ * pattern game (counts are then pattern cells marked).
  */
-export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSize = GRID_SIZE): SimResult {
-  const { max, linesToWin } = boardSpec(size);
+export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSize = GRID_SIZE, pattern: WinPattern = 'classic'): SimResult {
+  const { max } = boardSpec(size);
+  const linesToWin = goalOf(size, pattern);
+  const settings = pattern === 'classic' ? {} : { settings: { pattern } };
   const ids = seats.map((_, i) => `p${i}`);
-  const layouts = seats.map((_, i) => layoutFor(seats, i, rng, size));
+  const layouts = seats.map((_, i) => layoutFor(seats, i, rng, size, pattern));
   const order = shuffleWith(seats.map((_, i) => i), rng);
   const called: number[] = [];
   const calls: CallEntry[] = [];
@@ -93,7 +97,8 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSi
         yourLayout: layouts[seatIndex],
         calledNumbers: called,
         calls,
-        players: ids.map((userId, i) => ({ userId, linesCompleted: linesOn(layouts[i], called), quit: false, bot: badgeOf(seats[i]) })),
+        players: ids.map((userId, i) => ({ userId, linesCompleted: linesOn(layouts[i], called, pattern), quit: false, bot: badgeOf(seats[i]) })),
+        ...settings,
       };
       n = chooseCall(view, ids[seatIndex], level, rng);
     } else if (seat.kind === 'lowFirst') {
@@ -107,7 +112,7 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSi
     }
     called.push(n);
     calls.push({ number: n, byUserId: ids[seatIndex] });
-    const winners = layouts.map((l, i) => (linesOn(l, called) >= linesToWin ? i : -1)).filter((i) => i >= 0);
+    const winners = layouts.map((l, i) => (linesOn(l, called, pattern) >= linesToWin ? i : -1)).filter((i) => i >= 0);
     if (winners.length > 0) {
       const score = seats.map((_, i) => (winners.includes(i) ? 1 / winners.length : 0));
       return { score, order, winners: winners.length, calls: called.length, layouts };
@@ -132,11 +137,11 @@ export interface SeatStats {
  * average win share per seat, with a 95% CI (normal approximation on
  * per-game scores; seats with the same label are pooled per game first).
  */
-export function runTable(seats: readonly SeatKind[], games: number, rng: Rng): SeatStats[] {
+export function runTable(seats: readonly SeatKind[], games: number, rng: Rng, size: BoardSize = GRID_SIZE, pattern: WinPattern = 'classic'): SeatStats[] {
   const labels = [...new Set(seats.map(seatLabel))];
   const perLabel = labels.map(() => ({ sum: 0, sumSq: 0 }));
   for (let g = 0; g < games; g++) {
-    const { score } = simulateGame(seats, rng);
+    const { score } = simulateGame(seats, rng, size, pattern);
     labels.forEach((label, li) => {
       const idx = seats.map((s, i) => (seatLabel(s) === label ? i : -1)).filter((i) => i >= 0);
       const v = idx.reduce((a, i) => a + score[i], 0) / idx.length;
@@ -222,6 +227,8 @@ export interface TeamSimOptions {
   layouts?: 'bot' | 'random';
   /** false: no seat shows its bot badge (lethal then models every seat as a person). Default true. */
   badges?: boolean;
+  /** The winning pattern (default Classic). */
+  pattern?: WinPattern;
 }
 
 export interface TeamSimResult {
@@ -242,11 +249,13 @@ export interface TeamSimResult {
  */
 export function simulateTeamGame(seats: readonly TeamSeat[], rng: Rng, opts: TeamSimOptions = {}): TeamSimResult {
   const size = opts.size ?? GRID_SIZE;
-  const { max, linesToWin } = boardSpec(size);
+  const pattern = opts.pattern ?? 'classic';
+  const { max } = boardSpec(size);
+  const linesToWin = goalOf(size, pattern);
   const ids = seats.map((_, i) => `p${i}`);
   const layouts = seats.map((s, i) => {
     if (s.level === 'person' || opts.layouts === 'random') return chooseLayout(rng, 'random', size);
-    return chooseLayout(rng, layoutStyleFor(s.level, seats.filter((_, j) => j !== i).map((o) => o.level !== 'person')), size);
+    return chooseLayout(rng, layoutStyleFor(s.level, seats.filter((_, j) => j !== i).map((o) => o.level !== 'person')), size, pattern);
   });
   const side = (team: TeamId) => shuffleWith(seats.map((s, i) => (s.team === team ? i : -1)).filter((i) => i >= 0), rng);
   const red = side('red');
@@ -262,7 +271,7 @@ export function simulateTeamGame(seats: readonly TeamSeat[], rng: Rng, opts: Tea
   for (let turn = 0; called.length < max; turn++) {
     const me = order[turn % order.length];
     const seat = seats[me];
-    const lines = layouts.map((l) => linesOn(l, called));
+    const lines = layouts.map((l) => linesOn(l, called, pattern));
     const players = ids.map((userId, i) => ({
       userId,
       linesCompleted: opts.blind && seats[i].team !== seat.team ? null : lines[i],
@@ -277,6 +286,7 @@ export function simulateTeamGame(seats: readonly TeamSeat[], rng: Rng, opts: Tea
       calls,
       players,
       ...(seat.aware ? { yourTeammates: ids.map((userId, i) => ({ userId, layout: layouts[i] })).filter((_, i) => i !== me && seats[i].team === seat.team) } : {}),
+      ...(pattern === 'classic' ? {} : { settings: { pattern } }),
     };
     let n: number;
     if (seat.level !== 'person') n = chooseCall(view, ids[me], seat.level, rng, { ...opts.lethal, ...seat.lethal });
@@ -287,7 +297,7 @@ export function simulateTeamGame(seats: readonly TeamSeat[], rng: Rng, opts: Tea
     }
     called.push(n);
     calls.push({ number: n, byUserId: ids[me] });
-    const won = new Set(layouts.map((l, i) => (linesOn(l, called) >= linesToWin ? seats[i].team : null)).filter((t): t is TeamId => t !== null));
+    const won = new Set(layouts.map((l, i) => (linesOn(l, called, pattern) >= linesToWin ? seats[i].team : null)).filter((t): t is TeamId => t !== null));
     if (won.size > 0) {
       const share = 1 / won.size;
       return { red: won.has('red') ? share : 0, blue: won.has('blue') ? share : 0, calls: called.length };

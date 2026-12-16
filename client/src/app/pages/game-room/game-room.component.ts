@@ -20,7 +20,8 @@ import { emptyTeam, teamName } from '../../core/teams';
 import { TeamBoardsComponent, TeamBoardsData } from '../../components/team-boards/team-boards.component';
 import { FlashService } from '../../core/flash.service';
 import { turnRemainingMs } from '../../core/socket-utils';
-import { boardRows, boardSizeOf, boardSizeOfLayout, completedLines, isPaused, isSpeed, lettersFor, linesToWinFor, newCalls, presenceOf, turnSecondsOf } from '../../core/game-rules';
+import { boardRows, boardSizeOf, boardSizeOfLayout, completedLines, isPaused, isSpeed, lettersFor, newCalls, presenceOf, turnSecondsOf } from '../../core/game-rules';
+import { goalOf, patternCells, patternOf } from '../../core/patterns';
 import { ConnectionBannerComponent } from '../../core/connection-banner.component';
 import { BoardSetupComponent } from '../board-setup/board-setup.component';
 import {
@@ -94,6 +95,8 @@ export interface GameCell {
   avoid: boolean;
   /** God mode suggestions: one of the two cells to swap first. */
   swapTip: boolean;
+  /** On the room's pattern (a pattern game only): drawn with a faint outline. */
+  pat?: boolean;
   /** The fair hint I asked for this turn. */
   hint: boolean;
 }
@@ -314,7 +317,7 @@ function stampTilt(n: number): string {
                   (invite)="openInvite()"
                 />
               </section>
-              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" />
+              <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" [showPattern]="!s.daily" />
               @if (!s.daily && !offline) {
               <section class="card card--flat card--tight room__invite-m">
                 <div class="row">
@@ -361,14 +364,14 @@ function stampTilt(n: number): string {
             </main>
           } @else {
             <main class="main setup">
-              <app-board-setup [initialLayout]="s.yourLayout" [size]="boardSize()" [busy]="busy()" (ready)="submitReady($event)" />
+              <app-board-setup [initialLayout]="s.yourLayout" [size]="boardSize()" [pattern]="pattern()" [busy]="busy()" (ready)="submitReady($event)" />
               @if (canInviteOnline()) {
                 <!-- Phones: the side column is hidden while arranging, so the host can call people in from here. -->
                 <section class="card card--flat card--tight setup__invite-m" [attr.aria-label]="'room.invitePlayers' | t">
                   <app-invite-online [roomCode]="s.roomCode" />
                 </section>
               }
-              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" />
+              <app-room-settings class="rs--mobile" [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" [showPattern]="!s.daily" />
               <aside class="setup__side">
                 <section class="card" aria-labelledby="ready-h">
                   <div class="card__head">
@@ -393,7 +396,7 @@ function stampTilt(n: number): string {
                     (moveTeam)="moveTeam($event)"
                   />
                 </section>
-                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" />
+                <app-room-settings [roomCode]="s.roomCode" [settings]="s.settings" [canEdit]="isHost()" [series]="s.series" [showHints]="!s.daily && !offline" [showBoard]="!s.daily" [showSpeed]="!s.daily" [teams]="s.teams === true" [showTeams]="!s.daily" [showBlind]="!s.daily" [showPattern]="!s.daily" />
                 @if (!s.daily && !offline) {<app-room-invite [code]="s.roomCode" />}
               </aside>
             </main>
@@ -431,9 +434,9 @@ function stampTilt(n: number): string {
               <div class="board-head" [class.is-frozen]="frozen()">
                 <span class="board-head__t">{{ 'room.yourBoard' | t }}</span>
                 <div class="letters" [class.letters--6]="boardSize() === 6" role="img" [attr.aria-label]="lettersLabel()">
-                  @for (l of letters(); track $index) {<span class="letter" [class.is-on]="$index < myLines()">{{ l }}</span>}
+                  @for (l of letters(); track $index) {<span class="letter" [class.is-on]="$index < litLetters()">{{ l }}</span>}
                 </div>
-                <span class="board-head__lines" [class.vh]="godOn() || !!godAction() || !!activeHint()"><b>{{ myLines() }}</b> {{ 'room.ofLines' | t: { max: linesToWin() } }}</span>
+                <span class="board-head__lines" [class.vh]="godOn() || !!godAction() || !!activeHint()"><b>{{ myLines() }}</b> {{ (patternGame() ? 'pat.ofCells' : 'room.ofLines') | t: { max: linesToWin() } }}</span>
                 @if (!activeHint()) {
                   @if (godAction(); as act) {
                     <p class="gm-hint gm-act js-gm-act" role="status">{{ act.text }}</p>
@@ -469,6 +472,7 @@ function stampTilt(n: number): string {
                             [class.is-avoid]="c.avoid"
                             [class.is-swap-tip]="c.swapTip"
                             [class.is-hint]="c.hint"
+                            [class.is-pat]="c.pat"
                             [class.is-near]="fx.nearCells().has(c.index)"
                             [class.is-key]="fx.keyCells().has(c.index)"
                             [class.is-spark]="fx.sparkCells().has(c.index)"
@@ -501,6 +505,7 @@ function stampTilt(n: number): string {
               [teamBoards]="s.yourTeammates?.length ?? 0"
               [myTeam]="me()?.team ?? null"
               [linesToWin]="linesToWin()"
+              [cells]="patternGame()"
               (open)="openPlayers()"
               (openTeam)="openTeamBoards()"
             />
@@ -523,6 +528,7 @@ function stampTilt(n: number): string {
             [yourLayout]="s.yourLayout"
             [calledNumbers]="s.calledNumbers"
             [linesToWin]="linesToWin()"
+            [pattern]="pattern()"
             [series]="s.series ?? null"
             [daily]="s.daily ?? null"
             (dailyPractice)="practiceDaily()"
@@ -538,6 +544,7 @@ function stampTilt(n: number): string {
               [meId]="meId()"
               [replay]="s.yourReplay ?? null"
               [yourLayout]="s.yourLayout"
+              [pattern]="pattern()"
             />
           </app-game-over>
         }
@@ -591,7 +598,18 @@ export class GameRoomComponent implements OnInit {
   readonly minPlayers = MIN_PLAYERS;
   /** The room's board: 5x5 (5 lines win) or 6x6 (6 lines win). */
   readonly boardSize = computed(() => boardSizeOf(this.state()?.settings));
-  readonly linesToWin = computed(() => linesToWinFor(this.boardSize()));
+  /** The room's winning shape (Classic unless the host picked a pattern). */
+  readonly pattern = computed(() => patternOf(this.state()?.settings));
+  readonly patternGame = computed(() => this.pattern() !== 'classic');
+  /** What the progress counts up to: lines to win, or the pattern's cells. */
+  readonly linesToWin = computed(() => goalOf(this.boardSize(), this.pattern()));
+  /** Cells of the pattern on my board (empty in Classic). */
+  private readonly patternSet = computed(() => new Set(this.patternGame() ? patternCells(this.pattern(), this.boardSize()) : []));
+  /** BINGO letters lit: one per line, or in step with the pattern cells marked. */
+  readonly litLetters = computed(() => {
+    const n = this.myLines();
+    return this.patternGame() ? Math.floor((n * this.letters().length) / Math.max(1, this.linesToWin())) : n;
+  });
   readonly letters = computed(() => lettersFor(this.boardSize()));
 
   roomCode = '';
@@ -772,6 +790,7 @@ export class GameRoomComponent implements OnInit {
     const avoid = new Set(suggestion?.avoid ?? []);
     const swapTip = swapping && suggestion?.swap ? [suggestion.swap.a, suggestion.swap.b] : [];
     const hinted = this.activeHint()?.number ?? null;
+    const patternSet = this.patternSet();
     return s.yourLayout.map((n, index) => {
       const number = n ?? 0;
       let kind: GameCell['kind'];
@@ -798,7 +817,9 @@ export class GameRoomComponent implements OnInit {
       const shun = uncalled && !tip && avoid.has(number);
       const hint = uncalled && hinted === number;
       if (hint && !swapping) label += this.i18n.t('room.cellHint');
-      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun, swapTip: swapTip.includes(index), hint };
+      const pat = patternSet.has(index);
+      if (pat) label += this.i18n.t('pat.cellInPattern');
+      return { index, number, kind, latest: number === latest, rotate: stampTilt(number), label, picked, tip, avoid: shun, swapTip: swapTip.includes(index), hint, pat };
     });
   });
   readonly gameRows = computed(() => {
@@ -808,12 +829,14 @@ export class GameRoomComponent implements OnInit {
   });
   readonly strikes = computed(() => {
     const s = this.state();
-    return s ? completedLines(s.yourLayout, s.calledNumbers) : [];
+    // A pattern game's lines don't count: no strikes, the outline shows what does.
+    return s && !this.patternGame() ? completedLines(s.yourLayout, s.calledNumbers) : [];
   });
   readonly myLines = computed(() => Math.min(this.me()?.linesCompleted ?? 0, this.linesToWin()));
   readonly lettersLabel = computed(() => {
     const n = this.myLines();
     const of = this.linesToWin();
+    if (this.patternGame()) return this.i18n.t('pat.cellsOf', { n, max: of });
     return n ? this.i18n.t('room.lettersLabel', { n, of, letters: this.letters().slice(0, n).join(', ') }) : this.i18n.t('room.lettersZero', { of });
   });
   readonly boardLabel = computed(() => {
@@ -823,7 +846,8 @@ export class GameRoomComponent implements OnInit {
     else if (this.paused()) tail = ` ${this.i18n.t('room.tailPaused')}`;
     else if (this.pendingNumber() !== null) tail = ` ${this.i18n.t('room.tailCalling', { n: this.pendingNumber() })}`;
     else if (this.isMyTurn() && !this.hasQuit()) tail = ` ${this.i18n.t('room.tailTurn')}`;
-    return `${this.i18n.tn('room.boardLines', n)}${tail}`;
+    const head = this.patternGame() ? this.i18n.t('pat.boardCells', { n, max: this.linesToWin() }) : this.i18n.tn('room.boardLines', n);
+    return `${head}${tail}`;
   });
 
   /** Ticks every second while the countdown is on screen, driving the ring. */

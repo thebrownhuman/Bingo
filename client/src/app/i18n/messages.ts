@@ -50,6 +50,7 @@ import { statsMessages } from './catalogue/stats';
 import { lobbyMessages } from './catalogue/lobby';
 import { loginMessages } from './catalogue/login';
 import { serverMessages } from './catalogue/server';
+import { patternMessages } from './catalogue/pat';
 
 /**
  * Every message of the app, English and Hindi side by side. Each area of the
@@ -60,6 +61,7 @@ import { serverMessages } from './catalogue/server';
 export const MESSAGES = {
   ...commonMessages,
   ...settingsNoticeMessages,
+  ...patternMessages,
   ...updateMessages,
   ...lanMessages,
   ...offlineMessages,

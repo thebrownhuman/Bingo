@@ -5,6 +5,7 @@
  * Defaults are exactly the behaviour before settings existed.
  */
 import { boardSizeOf, isBoardSize } from '../game/board.util';
+import { PATTERN_NAMES, isWinPattern, patternOf, storedPattern } from '../game/win.pattern';
 import { isBlind } from './blind';
 import {
   BOT_SPEEDS,
@@ -18,6 +19,7 @@ import {
   SPEED_TURN_SECONDS,
   TURN_SECONDS_OPTIONS,
   TurnSeconds,
+  WinPattern,
 } from '../types';
 
 export const SETTINGS_HOST_ONLY_ERROR = 'Only the host can change room settings.';
@@ -30,7 +32,8 @@ export const BOARD_SIZE_ERROR = 'Board size must be 5x5 or 6x6.';
 export const BLIND_SETTING_ERROR = 'Blind mode must be on or off.';
 export const SPEED_ERROR = 'Speed must be on or off.';
 export const SPEED_LOCKED_ERROR = 'The turn limit and bot speed are locked while Speed is on.';
-export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints, board size, Speed, Blind mode or series to change.';
+export const PATTERN_ERROR = 'Pattern must be Classic, Four corners, X, Plus, Frame or Full house.';
+export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints, board size, Speed, Blind mode, pattern or series to change.';
 
 /** The turn limit the server's base turn timeout (`timing.turnTimeoutMs`) stands for. */
 export const BASE_TURN_SECONDS = 30;
@@ -90,8 +93,8 @@ export function defaultRoomSettings(): RoomSettings {
   return { ...DEFAULT_ROOM_SETTINGS };
 }
 
-/** The changes a host asked for. Like `Partial<RoomSettings>`, except `blind: false` turns Blind mode off. */
-export type SettingsPatch = Partial<Omit<RoomSettings, 'blind'>> & { blind?: boolean };
+/** The changes a host asked for. Like `Partial<RoomSettings>`, except `blind: false` turns Blind mode off and `pattern: 'classic'` goes back to Classic. */
+export type SettingsPatch = Partial<Omit<RoomSettings, 'blind' | 'pattern'>> & { blind?: boolean; pattern?: WinPattern };
 
 /** The changes a host asked for, if every value given is known. Throws `makeError(message)` otherwise. */
 export function parseSettingsPatch(raw: unknown, makeError: (message: string) => Error): SettingsPatch {
@@ -122,22 +125,27 @@ export function parseSettingsPatch(raw: unknown, makeError: (message: string) =>
     if (typeof input['blind'] !== 'boolean') throw makeError(BLIND_SETTING_ERROR);
     patch.blind = input['blind'];
   }
+  if (input['pattern'] !== undefined) {
+    if (!isWinPattern(input['pattern'])) throw makeError(PATTERN_ERROR);
+    patch.pattern = input['pattern'];
+  }
   if (Object.keys(patch).length === 0) throw makeError(SETTINGS_EMPTY_ERROR);
   return patch;
 }
 
 /**
  * Settings with a patch applied, in their stored form: a 5x5 board leaves
- * `boardSize` out, a room with Speed off leaves `speed` out and Blind mode off leaves `blind` out.
+ * `boardSize` out, a room with Speed off leaves `speed` out, Blind mode off leaves `blind` out and Classic leaves `pattern` out.
  * Speed keeps `turnSeconds` and `botSpeed` as they were, so turning it off brings them back.
  */
 export function applySettingsPatch(before: RoomSettings, patch: SettingsPatch): RoomSettings {
-  const { boardSize, speed, blind, ...rest } = { ...before, ...patch };
+  const { boardSize, speed, blind, pattern, ...rest } = { ...before, ...patch };
   return {
     ...rest,
     ...(boardSizeOf({ boardSize }) === 6 ? { boardSize: 6 as const } : {}),
     ...(speed === true ? { speed: true as const } : {}),
     ...(blind === true ? { blind: true as const } : {}),
+    ...storedPattern(patternOf({ pattern })),
   };
 }
 
@@ -172,6 +180,7 @@ export function describeSettingsChange(hostName: string, before: RoomSettings, a
   if (before.hints !== after.hints) parts.push(`hints to ${HINTS_LABEL[after.hints]}`);
   const size = boardSizeOf(after);
   if (boardSizeOf(before) !== size) parts.push(`the board to ${size}x${size}`);
+  if (patternOf(before) !== patternOf(after)) parts.push(`the pattern to ${PATTERN_NAMES[patternOf(after)]}`);
   parts.push(...extra);
   const switches: string[] = [];
   if (isSpeed(before) !== isSpeed(after)) switches.push(`turned Speed ${isSpeed(after) ? 'on' : 'off'}`);
