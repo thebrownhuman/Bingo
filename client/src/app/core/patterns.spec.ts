@@ -70,6 +70,8 @@ describe('patterns (client)', () => {
     expect(patternNote('classic', 6)).toBe('6 lines win: rows, columns or diagonals.');
     expect(roomSettingsSummary({ ...DEFAULT_ROOM_SETTINGS, pattern: 'corners' }, false)).toBe('Four corners to win · 30 s turns');
     expect(roomSettingsSummary(DEFAULT_ROOM_SETTINGS, false)).toBe('30 s turns');
+    // A 6x6 pattern room names the board alone: lines don't win it.
+    expect(roomSettingsSummary({ ...DEFAULT_ROOM_SETTINGS, boardSize: 6, pattern: 'plus' }, false)).toBe('6×6 · Plus to win · 30 s turns');
   });
 
   it('the settings notice and server text read in Hindi', () => {

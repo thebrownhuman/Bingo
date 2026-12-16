@@ -53,6 +53,23 @@ design export the visual language was pulled from.
   on 5×5 and 6×6, with Teams, in a series, against offline bots and in the hotspot game, but
   not in the daily challenge. God mode is unchanged. A Blind game counts like any other in
   stats; its record carries `blind: true`, and recent games on the profile mark it.
+- **Patterns:** in setup the host picks the winning shape in Room settings: **Classic**
+  (5 lines, 6 on 6×6, as before), **Four corners**, **X** (both diagonals), **Plus** (the
+  middle row and column; on 6×6 the two middle rows and columns), **Frame** (the outer ring)
+  or **Full house** (every cell). Each choice shows a small preview grid. A pattern game is
+  won by the first player to mark every cell of the shape (same call, co-winners; in Teams,
+  any teammate completing it wins for the team). The shape is outlined faintly on every
+  board, the progress reads "3 of 4 cells" (BINGO letters and pips light in step), and the
+  room notice ("Ava set the pattern to Four corners."), the result screen, the TV view,
+  How it ended and recent games on the profile name it. Blind hides the cell counts the same
+  way it hides lines. Bots (every level, Lethal included) lay their early numbers on the
+  shape and play for it; fair hints and God mode (search and swap planner) aim at it too.
+  It works on 5×5 and 6×6, with Speed, Blind, Teams, series, offline bots and the hotspot
+  game, but not in the daily challenge. Only a non-Classic choice is stored
+  (`settings.pattern`); rooms saved before it load as Classic. The record carries
+  `pattern`, and pattern games don't count toward fastest win, Speedster, Perfect card or
+  comebacks (they're a different race). `npm run bot:patterns` (server) measures Lethal
+  against Hard in every pattern; `npm run god:bench -- pattern=corners` the God mode lift.
 - **Host controls:** the host can kick a player (mid-game that counts as the player
   quitting) and can **End game** at any time: everyone goes back to setup with no winner
   and nothing written to anyone's game history, and the room stays open.

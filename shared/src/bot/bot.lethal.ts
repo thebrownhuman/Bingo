@@ -122,7 +122,7 @@ import { GRID_SIZE, boardSizeOfCells, boardSpec } from '../game/board.util';
 import { patternOf, winRule } from '../game/win.pattern';
 import type { BoardSize, WinPattern } from '../types';
 import { Rng } from './bot.rng';
-import { exploitLineSets, edgeSwapsFor, layoutStyleFor, teammateLayouts, teammatesOf } from './bot.strategy';
+import { exploitLineSets, layoutStyleFor, layoutSwapsFor, teammateLayouts, teammatesOf } from './bot.strategy';
 import type { BotView, Level } from './bot.strategy';
 
 /** Cells 0..LO_BITS-1 go in a set's `lo` word, the rest (6x6 only) in `hi`. */
@@ -439,7 +439,7 @@ function markCell(g: Geo, marks: Int8Array, done: number, cell: number): number 
 
 /** How a seat with a bot badge plays, as anyone can know it: its level's known board style and calling habit. */
 interface BotModel {
-  /** Its board is 'edge' (EDGE_SWAPS of 1..k traded for late numbers), else 'exploit'. */
+  /** Its board is 'edge' (EDGE_SWAPS of 1..k traded for late numbers), else 'exploit' (one traded in a pattern room). */
   edge: boolean;
   /** It calls the best cell of its own board (normal, hard, lethal), else at random (easy). */
   greedy: boolean;
@@ -848,9 +848,10 @@ function sampleWorlds(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
     for (let attempt = 0; attempt < BOT_SAMPLE_RETRIES; attempt++) {
       const set = g.lineSets[Math.floor(rng() * g.lineSets.length)];
       for (let n = 1; n <= g.max; n++) onSet[n] = n <= k ? 1 : 0;
-      if (bot.edge) {
-        // EDGE_SWAPS numbers of 1..k traded for as many late ones (which, we can't know; none in Full house).
-        for (let s = 0; s < edgeSwapsFor(g.max - k); s++) {
+      {
+        // 'edge': EDGE_SWAPS numbers of 1..k traded for as many late ones; 'exploit' in a pattern room: one
+        // (which, we can't know; none in Full house).
+        for (let s = 0; s < layoutSwapsFor(bot.edge ? 'edge' : 'exploit', g.max - k, g.pattern); s++) {
           let out = 1 + Math.floor(rng() * k);
           while (!onSet[out]) out = 1 + Math.floor(rng() * k);
           let into = k + 1 + Math.floor(rng() * (g.max - k));

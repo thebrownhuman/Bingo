@@ -316,9 +316,7 @@ export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit', size: Boa
   const early = shuffleWith(g.early, rng);
   const earlySet = new Set(g.early);
   const late = shuffleWith(g.allNumbers.filter((n) => !earlySet.has(n)), rng);
-  if (style === 'edge') {
-    for (let i = 0; i < edgeSwapsFor(late.length); i++) [early[i], late[i]] = [late[i], early[i]];
-  }
+  for (let i = 0; i < layoutSwapsFor(style, late.length, pattern); i++) [early[i], late[i]] = [late[i], early[i]];
   const layout = new Array<number>(g.cells);
   shuffleWith(union, rng).forEach((cell, i) => (layout[cell] = early[i]));
   others.forEach((cell, i) => (layout[cell] = late[i]));
@@ -338,6 +336,22 @@ export function exploitLineSets(size: BoardSize, pattern: WinPattern = 'classic'
 /** Early numbers an 'edge' board trades: EDGE_SWAPS, or fewer when there aren't that many late ones (Full house has none). */
 export function edgeSwapsFor(lateCount: number): number {
   return Math.min(EDGE_SWAPS, lateCount);
+}
+
+/**
+ * Early numbers an 'exploit' board trades for late ones in a pattern room:
+ * one. Every bot puts the lowest numbers on the same shape, so without it two
+ * bots hold the very same numbers there and every all-bot pattern game ends
+ * in a co-win (one swap each makes them need different late numbers). Classic
+ * needs none: there the line sets differ. Full house has no late numbers.
+ */
+export const PATTERN_EXPLOIT_SWAPS = 1;
+
+/** How many early numbers a board of this style trades for late ones. */
+export function layoutSwapsFor(style: LayoutStyle, lateCount: number, pattern: WinPattern = 'classic'): number {
+  if (style === 'edge') return edgeSwapsFor(lateCount);
+  if (style === 'exploit' && pattern !== 'classic') return Math.min(PATTERN_EXPLOIT_SWAPS, lateCount);
+  return 0;
 }
 
 /**

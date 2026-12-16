@@ -67,9 +67,10 @@ export function boardSizeDetail(size: BoardSize, lang: Lang = 'en'): string {
 export function roomSettingsSummary(settings: RoomSettings, withBots: boolean, lang: Lang = 'en'): string {
   const size = boardSizeOf(settings);
   const blind = settings.blind === true ? `${translate(lang, 'rs.blindWord')} · ` : '';
-  const board = size === 6 ? `${boardSizeLabel(size)} · ${translate(lang, 'rs.linesToWin', { n: size })} · ` : '';
-  const speed = isSpeed(settings) ? `${translate(lang, 'rs.speedWord')} · ` : '';
   const pattern = patternOf(settings);
+  // A pattern game is won by its shape, not lines: the board then names its size alone.
+  const board = size === 6 ? `${boardSizeLabel(size)} · ${pattern === 'classic' ? `${translate(lang, 'rs.linesToWin', { n: size })} · ` : ''}` : '';
+  const speed = isSpeed(settings) ? `${translate(lang, 'rs.speedWord')} · ` : '';
   const shape = pattern === 'classic' ? '' : `${translate(lang, 'pat.toWin', { name: translate(lang, patternNameKey(pattern)) })} · `;
   const turns = `${speed}${blind}${board}${shape}${translate(lang, 'rs.turns', { n: turnSecondsOf(settings) })}`;
   return withBots ? `${turns} · ${translate(lang, 'rs.botsSuffix', { speed: botSpeedLabel(botSpeedOf(settings), lang) })}` : turns;
@@ -228,7 +229,7 @@ let nextId = 0;
         <p class="sm muted">{{ 'rs.timeout' | t }}</p>
       } @else {
         <dl class="rs__list">
-          @if (showBoard()) {<div><dt>{{ 'rs.board' | t }}</dt><dd class="js-board-ro" [title]="boardDetailOf(boardNow())">{{ boardLabelOf(boardNow()) }} · {{ 'rs.linesToWin' | t: { n: boardNow() } }}</dd></div>}
+          @if (showBoard()) {<div><dt>{{ 'rs.board' | t }}</dt><dd class="js-board-ro" [title]="boardDetailOf(boardNow())">{{ boardLabelOf(boardNow()) }}@if (patternNow() === 'classic') { · {{ 'rs.linesToWin' | t: { n: boardNow() } }}}</dd></div>}
           @if (showPattern()) {<div><dt>{{ 'pat.label' | t }}</dt><dd class="js-pattern-ro rs__pat-ro" [title]="patternNoteNow()"><span class="pp pp--sm" [class.pp--6]="boardNow() === 6" aria-hidden="true">@for (on of previewNow(); track $index) {<i [class.on]="on"></i>}</span>{{ patternKeyNow() | t }}</dd></div>}
           @if (showSpeed()) {<div><dt>{{ 'rs.speed' | t }}</dt><dd class="js-speed-ro">{{ (speedOn() ? 'common.on' : 'common.off') | t }}</dd></div>}
           <div><dt>{{ 'rs.turnTime' | t }}</dt><dd class="js-turn-ro">{{ 'rs.secondsN' | t: { n: turnNow() } }}</dd></div>

@@ -76,7 +76,7 @@ function badgeOf(seat: SeatKind): { level: Level } | null {
  * line count. Other boards stay inside this function. `pattern` plays a
  * pattern game (counts are then pattern cells marked).
  */
-export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSize = GRID_SIZE, pattern: WinPattern = 'classic'): SimResult {
+export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSize = GRID_SIZE, pattern: WinPattern = 'classic', lethal?: LethalOptions): SimResult {
   const { max } = boardSpec(size);
   const linesToWin = goalOf(size, pattern);
   const settings = pattern === 'classic' ? {} : { settings: { pattern } };
@@ -100,7 +100,7 @@ export function simulateGame(seats: readonly SeatKind[], rng: Rng, size: BoardSi
         players: ids.map((userId, i) => ({ userId, linesCompleted: linesOn(layouts[i], called, pattern), quit: false, bot: badgeOf(seats[i]) })),
         ...settings,
       };
-      n = chooseCall(view, ids[seatIndex], level, rng);
+      n = chooseCall(view, ids[seatIndex], level, rng, lethal);
     } else if (seat.kind === 'lowFirst') {
       n = uncalledNumbers(called, size)[0];
     } else if (seat.kind === 'biased') {
@@ -137,11 +137,11 @@ export interface SeatStats {
  * average win share per seat, with a 95% CI (normal approximation on
  * per-game scores; seats with the same label are pooled per game first).
  */
-export function runTable(seats: readonly SeatKind[], games: number, rng: Rng, size: BoardSize = GRID_SIZE, pattern: WinPattern = 'classic'): SeatStats[] {
+export function runTable(seats: readonly SeatKind[], games: number, rng: Rng, size: BoardSize = GRID_SIZE, pattern: WinPattern = 'classic', lethal?: LethalOptions): SeatStats[] {
   const labels = [...new Set(seats.map(seatLabel))];
   const perLabel = labels.map(() => ({ sum: 0, sumSq: 0 }));
   for (let g = 0; g < games; g++) {
-    const { score } = simulateGame(seats, rng, size, pattern);
+    const { score } = simulateGame(seats, rng, size, pattern, lethal);
     labels.forEach((label, li) => {
       const idx = seats.map((s, i) => (seatLabel(s) === label ? i : -1)).filter((i) => i >= 0);
       const v = idx.reduce((a, i) => a + score[i], 0) / idx.length;

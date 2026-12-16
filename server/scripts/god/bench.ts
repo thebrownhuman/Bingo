@@ -1,5 +1,5 @@
 /**
- * npm run god:bench [-- games=2000 modes=lethal,v1,v2 pairs=v2-v1 tables=0,1,.. rollouts=6000 dp=16 workers=N size=6]
+ * npm run god:bench [-- games=2000 modes=lethal,v1,v2 pairs=v2-v1 tables=0,1,.. rollouts=6000 dp=16 workers=N size=6 pattern=corners]
  * npm run hints:bench [-- games=2000 ...]: modes none,greedy,hint, pairs hint-greedy,hint-none
  * God mode suggestion bench: see src/godmode/godSuggest.bench.ts.
  * Plays every table in parallel worker threads and prints win rates per
@@ -22,6 +22,7 @@ const workerCount = Number(args.workers ?? Math.max(1, os.cpus().length - 4));
 const CHUNK = Number(args.chunk ?? 25);
 const seedBase = Number(args.seed ?? 20261213);
 const size = args.size === '6' ? 6 : 5;
+const pattern = (args.pattern ?? 'classic') as Task['pattern'];
 
 interface Game { seed: number; won: boolean; solo: boolean; share: number; calls: number; swaps: number; decisions: { called: number; method: string; winChance: number | null; ms: number }[] }
 
@@ -30,7 +31,7 @@ for (const table of tables)
   for (const mode of modes)
     for (let g = 0; g < games; g += CHUNK) {
       const seeds = Array.from({ length: Math.min(CHUNK, games - g) }, (_, i) => seedBase + table * 1_000_003 + g + i);
-      tasks.push({ id: tasks.length, table, mode, seeds, search, size });
+      tasks.push({ id: tasks.length, table, mode, seeds, search, size, pattern });
     }
 const results = new Map<string, Game[]>();
 const started = Date.now();
@@ -41,7 +42,7 @@ function report(): void {
   const pct = (x: number) => (100 * x).toFixed(1);
   const ci = (p: number, n: number) => 1.96 * Math.sqrt((p * (1 - p)) / n);
   const out: string[] = [];
-  out.push(`${size}x${size} board. Games per table and mode: ${games}. Same deals (boards, turn order, seeds) in every mode. Search: ${search.maxRollouts} rollouts max, exact endgame at <= ${search.dpMaxLeft} numbers left.`);
+  out.push(`${size}x${size} board${pattern && pattern !== 'classic' ? `, pattern ${pattern}` : ''}. Games per table and mode: ${games}. Same deals (boards, turn order, seeds) in every mode. Search: ${search.maxRollouts} rollouts max, exact endgame at <= ${search.dpMaxLeft} numbers left.`);
   out.push(`Win = alone or co-winner. Share = 1 alone, 1/k for k co-winners. ± = 95% CI. Diffs are paired on win, per deal: ${pairs.map(([a, b]) => `${a} - ${b}`).join(', ') || 'none'}.`);
   out.push('');
   out.push(`| table | fair % | ${modes.map((m) => `${m} win %`).join(' | ')} | ${modes.map((m) => `${m} share %`).join(' | ')} |${pairs.map(([a, b]) => ` ${a} - ${b} (win pts) |`).join('')}`);
