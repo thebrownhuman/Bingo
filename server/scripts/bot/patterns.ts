@@ -59,7 +59,7 @@ function report(): void {
         };
         const [lm, lc] = stat(s.lethal);
         const [hm, hc] = stat(s.hard);
-        const fair = table === '1v1' ? 0.5 : 0.25;
+        const fair = 1 / ({ '1v1': 2, 'L+H+2p': 4, 'L+2H': 3 } as Record<string, number>)[table];
         const pct = (x: number) => (100 * x).toFixed(1).padStart(6);
         console.log(
           `${table.padEnd(8)} ${String(size).padEnd(5)} ${pattern.padEnd(9)} ${pct(lm)}  ${pct(lc)}  ${pct(hm)}  ${pct(hc)}  ${pct(fair)}  ${(hm > 0 ? lm / hm : Infinity).toFixed(2).padStart(5)}  ${(s.calls / s.n).toFixed(1).padStart(5)}`,
