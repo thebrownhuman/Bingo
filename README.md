@@ -247,6 +247,22 @@ versions with a toast instead of reloading mid-game. Sounds, Voice and Vibration
 in the room menu; Voice starts off. Installing needs
 HTTPS (or `localhost`). Details, limits and how it is built: [docs/PHONE-APP.md](docs/PHONE-APP.md).
 
+## Share result
+
+The result screen has a **Share result** button (online games, bot games played offline and
+the hotspot game alike). It draws a PNG on a canvas in your browser: "Bingo Party" and the
+date, the winner(s), your own place, the number of calls, how it was played (5x5 or 6x6,
+Teams, Speed, Blind) and **your own final board** with its completed lines highlighted. The
+text follows your language (Hindi included; it uses the system fonts for Devanagari). Where the
+browser can share files (Web Share API, most phones) it opens the share sheet with the picture;
+otherwise it downloads `bingo-party-result.png`. Nothing is uploaded and there is no public link.
+
+The card never shows another player's board, and never anything about God mode: a God mode
+holder's card is their final board like anyone's, with no swaps and no suggestions. This is
+by construction: the drawer only receives `ShareCardInput` (`client/src/app/core/share-card.ts`),
+which has no field for another board or for God mode data, and a unit test checks that stray
+fields never reach it.
+
 ## Languages
 
 The app is in **English** and **हिन्दी**. Switch on the login page, in the lobby or in the room
