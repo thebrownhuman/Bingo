@@ -33,6 +33,7 @@ import { howItEndedMessages } from './catalogue/hie';
 import { calledMessages } from './catalogue/ca';
 import { coachMessages } from './catalogue/coach';
 import { gameOverMessages } from './catalogue/go';
+import { shareCardMessages } from './catalogue/sh';
 import { menuMessages } from './catalogue/menu';
 import { playerListMessages } from './catalogue/pl';
 import { roomMessages } from './catalogue/room';
@@ -94,6 +95,7 @@ export const MESSAGES = {
   ...calledMessages,
   ...coachMessages,
   ...gameOverMessages,
+  ...shareCardMessages,
   ...menuMessages,
   ...playerListMessages,
   ...roomMessages,

@@ -15,10 +15,12 @@ import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { ConfettiService } from '../../core/confetti.service';
 import { EffectsSettingsService } from '../../core/effects-settings.service';
-import { CallRecord, PublicDaily, PublicPlayer, PublicSeries, WinPattern } from '../../core/models';
+import { CallRecord, PublicDaily, PublicPlayer, PublicSeries, RoomSettings, WinPattern } from '../../core/models';
 import { DailyResultsComponent } from '../daily/daily-results.component';
-import { LINES_TO_WIN, completedLines, presenceOf } from '../../core/game-rules';
+import { LINES_TO_WIN, completedLines, isSpeed, presenceOf } from '../../core/game-rules';
 import { patternCells, patternNameKey } from '../../core/patterns';
+import { ShareCardData, buildShareCardData } from '../../core/share-card';
+import { ShareResultButtonComponent } from './share-result-button.component';
 
 const LINE_COUNT_WORDS: Record<number, string> = { 5: 'five', 6: 'six' };
 const LINE_COUNT_WORDS_HI: Record<number, string> = { 5: 'पाँच', 6: 'छह' };
@@ -65,7 +67,7 @@ const CONFETTI = [
 /** End-of-game screen: winners, final standings, Play again (host) and Back to lobby. */
 @Component({
   selector: 'app-game-over',
-  imports: [TPipe, NgTemplateOutlet, RouterLink, AvatarComponent, IconComponent, SeriesTableComponent, DailyResultsComponent],
+  imports: [TPipe, NgTemplateOutlet, RouterLink, AvatarComponent, IconComponent, SeriesTableComponent, DailyResultsComponent, ShareResultButtonComponent],
   host: { style: 'display:contents' },
   template: `
     <main class="main over" [class.over--still]="!burstDrawn" aria-labelledby="over-heading">
@@ -164,6 +166,9 @@ const CONFETTI = [
             <span>{{ (seriesWon() ? 'go.hostNewSeries' : 'go.hostNewRound') | t: { host: hostName() || i18n.t('room.theHost') } }}</span>
           </p>
         }
+        @if (shareData(); as card) {
+          <app-share-result-button [data]="card" />
+        }
         <button type="button" class="btn btn--block js-lobby" (click)="backToLobby.emit()">{{ (guest() ? 'go.leaveRoom' : offline() ? 'go.backOffline' : 'go.backLobby') | t }}</button>
       </div>
     </main>
@@ -218,6 +223,9 @@ export class GameOverComponent implements AfterViewInit {
   readonly calledNumbers = input<number[]>([]);
   /** The room's best-of series with this game counted, or null when series play is off. */
   readonly series = input<PublicSeries | null>(null);
+
+  /** The room's settings, for the modes on the share card (Speed, Blind). */
+  readonly settings = input<RoomSettings | null>(null);
 
   /** Set in a daily challenge room: shows the daily result instead of next-round controls. */
   readonly daily = input<PublicDaily | null>(null);
@@ -450,6 +458,33 @@ export class GameOverComponent implements AfterViewInit {
         bot: botTag(p, this.i18n.lang()),
         detail: lines + note + hints,
       };
+    });
+  });
+
+  /**
+   * The share card's content: the result everyone sees plus MY final board.
+   * Built from this component's own inputs only, and none of those carries
+   * another player's board or any God mode data. Null when I have no board here.
+   */
+  readonly shareData = computed<ShareCardData | null>(() => {
+    const layout = this.yourLayout();
+    const meId = this.meId();
+    if (!meId || (layout.length !== 25 && layout.length !== 36) || !this.players().some((p) => p.userId === meId)) return null;
+    const lang = this.i18n.lang();
+    const teams = this.winTeams();
+    return buildShareCardData({
+      lang,
+      date: new Date(),
+      winnerNames: teams.length ? teams.map((t) => teamTag(t, lang)) : this.winners().map((w) => w.displayName),
+      rank: this.standings().find((s) => s.isMe)?.rank ?? null,
+      playerCount: this.players().length,
+      calls: this.calls().length || this.calledNumbers().length,
+      teams: this.teams(),
+      speed: isSpeed(this.settings()),
+      blind: this.settings()?.blind === true,
+      pattern: this.pattern(),
+      layout,
+      called: this.calledNumbers(),
     });
   });
 

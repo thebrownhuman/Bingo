@@ -529,6 +529,7 @@ function stampTilt(n: number): string {
             [calledNumbers]="s.calledNumbers"
             [linesToWin]="linesToWin()"
             [pattern]="pattern()"
+            [settings]="s.settings ?? null"
             [series]="s.series ?? null"
             [daily]="s.daily ?? null"
             (dailyPractice)="practiceDaily()"
