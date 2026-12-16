@@ -11,9 +11,23 @@ import { MessageKey } from '../../i18n/messages';
 import { TPipe, TnPipe, TrPipe } from '../../i18n/t.pipe';
 import { translate, translatePlural } from '../../i18n/translate';
 import { Lang } from '../../i18n/types';
-import { Leaderboard, LeaderboardPeriod, LeaderboardRow, LeaderboardService } from './leaderboard.service';
+import { LeaderboardPeriod, LeaderboardRow, LeaderboardService, SeasonList, istMonthKey } from './leaderboard.service';
+import { seasonMonthName } from './season-label';
 
-export const PERIODS: readonly { id: LeaderboardPeriod; label: string; labelKey: MessageKey }[] = [
+/** The tabs: the monthly season first (the default), then the rolling periods. */
+export type LeaderboardView = 'season' | LeaderboardPeriod;
+
+/** What every tab's answer has in common. */
+interface Board {
+  rows: LeaderboardRow[];
+  me: LeaderboardRow | null;
+}
+
+/** Games a player needs to be ranked in a season until the server says (it sends the number with every season board). */
+const DEFAULT_MIN_GAMES = 3;
+
+export const PERIODS: readonly { id: LeaderboardView; label: string; labelKey: MessageKey }[] = [
+  { id: 'season', label: 'This season', labelKey: 'lb.season' },
   { id: 'all', label: 'All time', labelKey: 'lb.all' },
   { id: 'month', label: 'This month', labelKey: 'lb.month' },
   { id: 'week', label: 'This week', labelKey: 'lb.week' },
@@ -35,7 +49,8 @@ export function rowDetail(row: LeaderboardRow, lang: Lang = 'en'): string {
 
 /**
  * Friends leaderboard: every account ranked by wins, then win rate, then
- * games played, for all time, the last 30 days or the last 7. Your own row
+ * games played, for this month's season (the default, with a picker for past
+ * seasons, read-only), all time, the last 30 days or the last 7. Your own row
  * is highlighted, and shown under the list when it is past the rows sent.
  * Loaded lazily from the lobby and the finished room's menu.
  */
@@ -71,6 +86,19 @@ export function rowDetail(row: LeaderboardRow, lang: Lang = 'en'): string {
         }
       </div>
 
+      @if (period() === 'season') {
+        <div class="lb__pick">
+          <label class="lb__pl" for="lb-season">{{ 'lb.seasonPick' | t }}</label>
+          <select id="lb-season" class="js-season" (change)="pickSeason($any($event.target).value)">
+            <option value="" [selected]="pick() === ''">{{ currentOptionLabel() }}</option>
+            @for (s of seasonList()?.seasons ?? []; track s.key) {
+              <option [value]="s.key" [selected]="pick() === s.key">{{ monthName(s.key) }}</option>
+            }
+          </select>
+        </div>
+        <p class="lb__note js-season-note">{{ seasonNote() }}</p>
+      }
+
       <section class="card lb__card" id="lb-panel" role="tabpanel" [attr.aria-labelledby]="'lb-tab-' + period()"
                [attr.aria-busy]="loading()">
         @if (error(); as err) {
@@ -101,9 +129,9 @@ export function rowDetail(row: LeaderboardRow, lang: Lang = 'en'): string {
     </main>
 
     <ng-template #row let-r let-i="i">
-      <li class="lb__row js-row" [class.lb__row--you]="r.you" [class.lb__row--medal]="r.rank <= 3"
+      <li class="lb__row js-row" [class.lb__row--you]="r.you" [class.lb__row--medal]="r.rank >= 1 && r.rank <= 3" [class.lb__row--unranked]="r.rank === 0"
           [attr.aria-current]="r.you ? 'true' : null">
-        <span class="lb__rank lb__rank--{{ r.rank <= 3 ? r.rank : 'n' }}" aria-hidden="true">{{ r.rank }}</span>
+        <span class="lb__rank lb__rank--{{ r.rank >= 1 && r.rank <= 3 ? r.rank : 'n' }}" aria-hidden="true">{{ r.rank || '–' }}</span>
         <span class="vh">{{ rankLabel(r) }}</span>
         @if (r.userId) {
           <a class="lb__who js-profile-link" [routerLink]="['/profile', r.userId]" [attr.aria-label]="'lb.profileOf' | t: { name: r.displayName }">
@@ -129,6 +157,12 @@ export function rowDetail(row: LeaderboardRow, lang: Lang = 'en'): string {
     .lb{max-width:640px;width:100%;margin:0 auto}
     .lb__hello{display:flex;flex-direction:column;gap:4px;padding:4px 2px 0}
     .brand .ic{color:var(--red-text)}
+    .lb__pick{display:flex;flex-direction:column;gap:4px;min-height:68px}
+    .lb__pl{font-size:var(--fs-sm);font-weight:600;color:var(--ink-2)}
+    .lb__pick select{width:100%;height:44px;padding:0 var(--s-3);border:var(--bw-line) solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink)}
+    .lb__note{margin:0;min-height:3.9em;font-size:var(--fs-sm);line-height:1.3;color:var(--ink-2)}
+    @media (min-width:480px){.lb__note{min-height:2.7em}}
+    .lb__row--unranked .lb__rank{color:var(--ink-3, var(--ink-2));opacity:.7}
     .lb__card{gap:0;padding:var(--s-2) var(--s-4)}
     .lb__wait{min-height:160px}
     .lb__list{display:flex;flex-direction:column}
@@ -161,25 +195,38 @@ export class LeaderboardComponent implements OnInit {
   private readonly i18n = inject(I18nService);
 
   readonly periods = PERIODS;
-  readonly period = signal<LeaderboardPeriod>('all');
-  /** Boards fetched on this visit, by period: switching back to a tab shows it at once while it refreshes. */
-  private readonly boards = signal<Partial<Record<LeaderboardPeriod, Leaderboard>>>({});
+  readonly period = signal<LeaderboardView>('season');
+  /** The season picked in the season view: a `YYYY-MM` key, or '' for the running one. */
+  readonly pick = signal('');
+  /** Past seasons the picker offers; null until the server answers (the running season is always an option). */
+  readonly seasonList = signal<SeasonList | null>(null);
+  /** Boards fetched on this visit, by tab (and season): switching back shows one at once while it refreshes. */
+  private readonly boards = signal<Record<string, Board>>({});
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   /** Guards against a slow answer for a tab the player already left. */
   private requestSeq = 0;
 
-  readonly board = computed(() => this.boards()[this.period()] ?? null);
+  readonly board = computed(() => this.boards()[this.boardKey(this.period(), this.pick())] ?? null);
+  /** The running season's key: the server's word once it has spoken, the IST month meanwhile. */
+  readonly currentSeason = computed(() => this.seasonList()?.current ?? istMonthKey(Date.now()));
+  readonly currentOptionLabel = computed(() => this.i18n.t('lb.seasonNow', { month: this.monthName(this.currentSeason()) }));
+  readonly seasonNote = computed(() => {
+    const n = this.seasonList()?.minGames ?? DEFAULT_MIN_GAMES;
+    return this.pick() === ''
+      ? this.i18n.t('lb.seasonRules', { n })
+      : this.i18n.t('lb.seasonFinal', { month: this.monthName(this.pick()), n });
+  });
   /** Your row, when the server sent it but it is past the rows in the list. */
   readonly meBelow = computed(() => {
     const b = this.board();
     return b?.me && !b.rows.some((r) => r.you) ? b.me : null;
   });
-  readonly emptyHint = computed(() =>
-    this.period() === 'all'
-      ? this.i18n.t('lb.emptyAll')
-      : this.i18n.t('lb.emptyDays', { n: this.period() === 'week' ? 7 : 30 })
-  );
+  readonly emptyHint = computed(() => {
+    const view = this.period();
+    if (view === 'season') return this.i18n.t(this.pick() === '' ? 'lb.emptySeason' : 'lb.emptyPast');
+    return view === 'all' ? this.i18n.t('lb.emptyAll') : this.i18n.t('lb.emptyDays', { n: view === 'week' ? 7 : 30 });
+  });
 
   detail(row: LeaderboardRow): string {
     return rowDetail(row, this.i18n.lang());
@@ -187,18 +234,45 @@ export class LeaderboardComponent implements OnInit {
 
   ngOnInit(): void {
     void this.load(this.period());
+    void this.loadSeasons();
+  }
+
+  /** "November 2026" / "नवंबर 2026", from Intl in the chosen language. */
+  monthName(key: string): string {
+    return seasonMonthName(key, this.i18n.lang());
+  }
+
+  private boardKey(view: LeaderboardView, pick: string): string {
+    return view === 'season' ? `season:${pick}` : view;
   }
 
   rankLabel(r: LeaderboardRow): string {
+    if (r.rank === 0) return this.i18n.t('lb.unranked');
     return r.rank <= 3
       ? this.i18n.t('lb.medalRank', { medal: this.i18n.t(MEDAL_KEYS[r.rank - 1]), n: r.rank })
       : this.i18n.t('lb.rank', { n: r.rank });
   }
 
-  select(period: LeaderboardPeriod): void {
+  select(period: LeaderboardView): void {
     if (period === this.period()) return;
     this.period.set(period);
     void this.load(period);
+  }
+
+  /** The season picker: '' is the running season. Past seasons are final, so this only reads. */
+  pickSeason(key: string): void {
+    if (key === this.pick()) return;
+    this.pick.set(key);
+    void this.load('season');
+  }
+
+  /** The seasons the picker offers. A failure leaves just the running season, which still works. */
+  async loadSeasons(): Promise<void> {
+    try {
+      this.seasonList.set(await this.service.seasons());
+    } catch {
+      // The picker keeps its one option.
+    }
   }
 
   /** Arrow keys, Home and End move between the period tabs (WAI-ARIA tabs pattern). */
@@ -218,14 +292,15 @@ export class LeaderboardComponent implements OnInit {
     tab?.focus();
   }
 
-  async load(period: LeaderboardPeriod): Promise<void> {
+  async load(period: LeaderboardView): Promise<void> {
     const seq = ++this.requestSeq;
+    const pick = this.pick();
     this.loading.set(true);
     this.error.set(null);
     try {
-      const board = await this.service.get(period);
+      const board = period === 'season' ? await this.service.season(pick || null, this.currentSeason()) : await this.service.get(period);
       if (seq !== this.requestSeq) return;
-      this.boards.update((all) => ({ ...all, [period]: board }));
+      this.boards.update((all) => ({ ...all, [this.boardKey(period, pick)]: board }));
     } catch {
       if (seq !== this.requestSeq) return;
       this.error.set('Could not load the leaderboard. Check your connection and try again.');

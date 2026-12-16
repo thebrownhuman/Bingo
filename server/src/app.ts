@@ -14,6 +14,7 @@ import { dailyRouter } from './daily/daily.routes';
 import { installDailyHooks } from './daily/daily.service';
 import { gameNightRouter } from './gamenight/gamenight.routes';
 import { gameNightService } from './gamenight/gamenight.service';
+import { seasonService } from './seasons/season.service';
 import { pushService } from './push/push.service';
 import { pushStore } from './push/push.store';
 import { onSessionsRevoked } from './auth/sessionRevocation';
@@ -153,6 +154,7 @@ export function createBingoServer(options: ServerOptions = {}): BingoServer {
         stopPushRevocations();
         stopDailyHooks();
         gameNightService.stop();
+        seasonService.stop();
         stopFlushOnClose?.();
         // Bots stop first: their seats stay in the rooms (and the snapshots).
         bots.shutdown();
@@ -232,6 +234,8 @@ export async function startServer(port: number, options: ServerOptions = {}): Pr
   await server.restoreRooms();
   // Game night timers come back from the saved file; nothing stale is sent (see GameNightService.process).
   await gameNightService.recover().catch((err) => console.error('[gamenight] could not rebuild timers:', err));
+  // Seasons that ended while the server was down are frozen now, and the month rollover timer starts.
+  await seasonService.start().catch((err) => console.error('[seasons] could not start:', err));
   return new Promise((resolve) => {
     server.httpServer.listen(port, '0.0.0.0', () => {
       const address = server.httpServer.address();

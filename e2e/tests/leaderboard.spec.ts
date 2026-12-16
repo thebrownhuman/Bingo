@@ -32,6 +32,8 @@ test('the winner of a game shows up on the leaderboard, highlighted, with the wi
   // Before any game: Ava has no row on the board.
   await ava.page.getByRole('button', { name: 'Leaderboard', exact: true }).click();
   await expect(ava.page).toHaveURL(/\/leaderboard$/);
+  await expect(ava.page.getByRole('tab', { name: 'This season' })).toHaveAttribute('aria-selected', 'true');
+  await ava.page.getByRole('tab', { name: 'All time' }).click();
   await expect(ava.page.getByRole('tab', { name: 'All time' })).toHaveAttribute('aria-selected', 'true');
   await expect(ava.page.locator('.js-row, .js-empty').first()).toBeVisible();
   await expect(myRow(ava.page)).toHaveCount(0);
