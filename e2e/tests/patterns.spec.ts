@@ -134,4 +134,22 @@ test('the pattern stays for the next round, reads in Hindi, and fits the screen'
   await onScreen(ava.page, '.js-pattern[data-pattern="classic"]').click();
   await expect(toastIn(ben.page, 'Ava ने पैटर्न क्लासिक सेट किया।')).toBeVisible();
   await expect(ben.page.locator('.board--setup .is-pat')).toHaveCount(0);
+
+  // The host's picker in Hindi on the narrowest phone: every label wraps inside its button, none cut off.
+  await ava.page.setViewportSize({ width: 320, height: 568 });
+  await ava.page.evaluate(() => localStorage.setItem('bingo-party-lang', 'hi'));
+  await ava.page.reload();
+  await expect(ava.page.locator('html')).toHaveAttribute('lang', 'hi');
+  await expect(onScreen(ava.page, '.js-pattern[data-pattern="corners"] .rs__pat-t')).toHaveText('चारों कोने');
+  const labels = await ava.page.locator('.js-pattern:visible .rs__pat-t').evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      const b = el.closest('.js-pattern')!.getBoundingClientRect();
+      const inside = r.left >= b.left - 0.5 && r.right <= b.right + 0.5 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5;
+      return { text: el.textContent, ok: inside && el.scrollWidth <= el.clientWidth + 1 && r.right <= window.innerWidth + 0.5 };
+    }),
+  );
+  expect(labels).toHaveLength(6);
+  for (const l of labels) expect(l.ok, `${l.text} fits its button at 320 px`).toBe(true);
+  expect(await ava.page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'Hindi picker: no sideways scroll').toBe(true);
 });
