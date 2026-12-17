@@ -1,7 +1,9 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, Signal, computed, inject } from '@angular/core';
-import { boardSizeOf, linesToWinFor } from '../../core/game-rules';
-import { PublicPartyState, TeamId } from '../../core/models';
+import { boardSizeOf } from '../../core/game-rules';
+import { goalOf, patternCells, patternOf } from '../../core/patterns';
+import { BoardSize, PublicPartyState, TeamId } from '../../core/models';
+import { MessageKey } from '../../i18n/messages';
 import { teamOf, teamTag } from '../../core/teams';
 import { I18nService } from '../../i18n/i18n.service';
 import { TPipe } from '../../i18n/t.pipe';
@@ -28,7 +30,10 @@ export interface TeamBoardView {
   quit: boolean;
   /** Board width in cells: 5, or 6 on a 6x6 board. */
   size: number;
-  cells: { n: number | null; hit: boolean }[];
+  /** "3 of 5 lines", or "3 of 4 cells" in a pattern game. */
+  countKey: MessageKey;
+  /** `pat`: on the room's pattern (a pattern game only), outlined. */
+  cells: { n: number | null; hit: boolean; pat: boolean }[];
   /** "Ann's board: 3 of 5 lines. Marked: 4, 9, 17." */
   label: string;
 }
@@ -41,7 +46,11 @@ export interface TeamBoardView {
 export function teamBoardViews(state: PublicPartyState | null, meId: string | null, lang: Lang = 'en'): TeamBoardView[] {
   if (!state?.yourTeammates?.length) return [];
   const called = new Set(state.calledNumbers);
-  const toWin = linesToWinFor(boardSizeOf(state.settings));
+  const pattern = patternOf(state.settings);
+  const toWin = goalOf(boardSizeOf(state.settings), pattern);
+  const countKey: MessageKey = pattern === 'classic' ? 'pl.linesOf' : 'pat.cellsOf';
+  const size: BoardSize = boardSizeOf(state.settings);
+  const patternSet = new Set(pattern === 'classic' ? [] : patternCells(pattern, size));
   return state.yourTeammates.flatMap((b) => {
     const seat = state.players.findIndex((p) => p.userId === b.userId);
     const p = state.players[seat];
@@ -51,7 +60,7 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
     const marked = b.layout.filter((n): n is number => n !== null && called.has(n)).sort((x, y) => x - y);
     const label = translate(lang, marked.length ? 'tb.labelMarked' : 'tb.labelNone', {
       name: p.displayName,
-      lines: translate(lang, 'pl.linesOf', { n: lines, max: toWin }),
+      lines: translate(lang, countKey, { n: lines, max: toWin }),
       list: marked.join(', '),
     });
     return [
@@ -64,7 +73,8 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
         toWin,
         quit: p.quit,
         size: Math.max(1, Math.round(Math.sqrt(b.layout.length))),
-        cells: b.layout.map((n) => ({ n, hit: n !== null && called.has(n) })),
+        countKey,
+        cells: b.layout.map((n, i) => ({ n, hit: n !== null && called.has(n), pat: patternSet.has(i) })),
         label: p.quit ? `${label} ${translate(lang, 'tb.quitGame')}` : label,
       },
     ];
@@ -85,10 +95,10 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
                 <div class="tb__who">
                   <app-avatar size="sm" [name]="b.name" [seat]="b.seat" [avatar]="b.avatar" [away]="b.quit" />
                   <b class="tb__name">{{ b.name }}</b>
-                  <span class="tb__lines js-team-lines">{{ (b.quit ? 'tb.quitLines' : 'pl.linesOf') | t: { n: b.lines, max: b.toWin } }}</span>
+                  <span class="tb__lines js-team-lines">{{ (b.quit ? 'tb.quitLines' : b.countKey) | t: { n: b.lines, max: b.toWin } }}</span>
                 </div>
                 <div class="tb__board" role="img" [attr.aria-label]="b.label" [style.--n]="b.size">
-                  @for (c of b.cells; track $index) {<i [class.h]="c.hit">{{ c.n }}</i>}
+                  @for (c of b.cells; track $index) {<i [class.h]="c.hit" [class.p]="c.pat">{{ c.n }}</i>}
                 </div>
               </li>
             }
@@ -113,6 +123,7 @@ export function teamBoardViews(state: PublicPartyState | null, meId: string | nu
     .tb__board{display:grid;grid-template-columns:repeat(var(--n,5),1fr);gap:4px;padding:6px;background:var(--paper);border:var(--bw-line) solid var(--edge);border-radius:12px}
     .tb__board i{aspect-ratio:1;border-radius:6px;background:var(--inset);display:grid;place-items:center;font:600 15px/1 var(--font-display);font-style:normal;color:var(--ink-2)}
     .tb__board i.h{background:var(--red);color:#fff;border-radius:50%}
+    .tb__board i.p{outline:2px dashed color-mix(in srgb,var(--ink-2) 45%,transparent);outline-offset:1px}
     .tb__swipe{margin:0;text-align:center}
   `,
 })

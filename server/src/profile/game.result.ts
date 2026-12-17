@@ -1,5 +1,6 @@
 import { BotLevel, GameRecord, PartyState, PlayerState, PublicAvatar } from '../types';
-import { boardSizeOf, countCompletedLines } from '../game/board.util';
+import { boardSizeOf } from '../game/board.util';
+import { patternOf, progressOn } from '../game/win.pattern';
 import { isBlind } from '../party/blind';
 import { isSpeed } from '../party/room.settings';
 import { userStore } from '../db/userStore';
@@ -42,16 +43,18 @@ export function announce(userId: string, roomCode: string, ids: string[] | undef
 }
 
 /**
- * The most lines `player` was ever behind the leader, replaying the calls in
- * order on everyone's board. Cheap: at most 36 calls x 8 boards x 14 lines.
+ * The most lines `player` was ever behind the leader (pattern cells in a
+ * pattern game), replaying the calls in order on everyone's board. Cheap: at
+ * most 36 calls x 8 boards x 36 lines.
  */
 export function mostLinesBehind(party: PartyState, player: PlayerState, upTo = party.calledNumbers.length): number {
   const others = [...party.players.values()].filter((p) => p.userId !== player.userId);
+  const pattern = patternOf(party.settings);
   let worst = 0;
   for (let n = 1; n <= upTo; n++) {
     const called = party.calledNumbers.slice(0, n);
-    const mine = countCompletedLines(player.layout, called);
-    for (const other of others) worst = Math.max(worst, countCompletedLines(other.layout, called) - mine);
+    const mine = progressOn(player.layout, called, pattern);
+    for (const other of others) worst = Math.max(worst, progressOn(other.layout, called, pattern) - mine);
   }
   return worst;
 }
@@ -73,7 +76,7 @@ export function buildRecord(party: PartyState, player: PlayerState, won: boolean
     coWin: won && sides > 1,
     winners: winners.map((p) => p.displayName),
     winnerIds: winners.filter(isAccount).map((p) => p.userId),
-    lines: countCompletedLines(player.layout, party.calledNumbers),
+    lines: progressOn(player.layout, party.calledNumbers, patternOf(party.settings)),
     opponentIds: others.filter(isAccount).map((p) => p.userId),
     turns: party.calls.filter((c) => c.byUserId === player.userId).length,
     trailedBy: mostLinesBehind(party, player),
@@ -83,6 +86,8 @@ export function buildRecord(party: PartyState, player: PlayerState, won: boolean
   if (boardSizeOf(party.settings) === 6) record.boardSize = 6;
   if (isSpeed(party.settings)) record.speed = true;
   if (isBlind(party.settings)) record.blind = true;
+  const pattern = patternOf(party.settings);
+  if (pattern !== 'classic') record.pattern = pattern;
   return record;
 }
 

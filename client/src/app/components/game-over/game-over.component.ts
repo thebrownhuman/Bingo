@@ -15,9 +15,10 @@ import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { ConfettiService } from '../../core/confetti.service';
 import { EffectsSettingsService } from '../../core/effects-settings.service';
-import { CallRecord, PublicDaily, PublicPlayer, PublicSeries, RoomSettings } from '../../core/models';
+import { CallRecord, PublicDaily, PublicPlayer, PublicSeries, RoomSettings, WinPattern } from '../../core/models';
 import { DailyResultsComponent } from '../daily/daily-results.component';
 import { LINES_TO_WIN, completedLines, isSpeed, presenceOf } from '../../core/game-rules';
+import { patternCells, patternNameKey } from '../../core/patterns';
 import { ShareCardData, buildShareCardData } from '../../core/share-card';
 import { ShareResultButtonComponent } from './share-result-button.component';
 
@@ -96,6 +97,7 @@ const CONFETTI = [
         }
         <h1 id="over-heading" class="over__h" tabindex="-1" #heading>{{ headline() }}</h1>
         <p class="over__sub" [innerHTML]="subline()"></p>
+        @if (pattern() !== 'classic') {<p class="sm muted over__pattern js-over-pattern">{{ 'pat.wonWith' | t: { name: (patternKey() | t) } }}</p>}
         <ng-content select="[overExtra]" />
         @if (seriesNext(); as next) {
           <p class="sm muted over__series js-series-next">{{ next }}</p>
@@ -215,6 +217,9 @@ export class GameOverComponent implements AfterViewInit {
   readonly yourLayout = input<(number | null)[]>([]);
   /** Lines that win this room's board: 5 on 5x5, 6 on 6x6. */
   readonly linesToWin = input(LINES_TO_WIN);
+  /** The room's winning shape; in a pattern game `linesToWin` is its cell count and every count is cells. */
+  readonly pattern = input<WinPattern>('classic');
+  protected readonly patternKey = computed(() => patternNameKey(this.pattern()));
   readonly calledNumbers = input<number[]>([]);
   /** The room's best-of series with this game counted, or null when series play is off. */
   readonly series = input<PublicSeries | null>(null);
@@ -398,11 +403,18 @@ export class GameOverComponent implements AfterViewInit {
     const toWin = this.linesToWin();
     const lines = Math.min(me.linesCompleted ?? 0, toWin);
     const lang = this.i18n.lang();
-    const had = translate(lang, 'go.had', { n: lines, max: toWin });
+    const pattern = this.pattern();
+    const had = translate(lang, pattern === 'classic' ? 'go.had' : 'go.hadCells', { n: lines, max: toWin });
     const layout = this.yourLayout();
     const called = this.calledNumbers();
     if (lines !== toWin - 1 || !layout.length) return had;
     const calledSet = new Set(called);
+    if (pattern !== 'classic') {
+      // The one pattern cell still open.
+      const size = layout.length === 36 ? 6 : 5;
+      const open = patternCells(pattern, size).map((c) => layout[c]).filter((n): n is number => n !== null && !calledSet.has(n));
+      return open.length === 1 ? translate(lang, 'go.hadCellsFinish', { n: lines, max: toWin, number: open[0] }) : had;
+    }
     const finishing = layout
       .filter((n): n is number => n !== null && !calledSet.has(n))
       .filter((n) => completedLines(layout, [...called, n]).length >= toWin)
@@ -432,7 +444,7 @@ export class GameOverComponent implements AfterViewInit {
       if (!tied) rank = i + 1;
       const toWin = this.linesToWin();
       const lang = this.i18n.lang();
-      const lines = translate(lang, 'pl.linesOf', { n: Math.min(p.linesCompleted ?? 0, toWin), max: toWin });
+      const lines = translate(lang, this.pattern() === 'classic' ? 'pl.linesOf' : 'pat.cellsOf', { n: Math.min(p.linesCompleted ?? 0, toWin), max: toWin });
       const note = p.quit ? ` · ${translate(lang, 'go.quit')}` : presenceOf(p) === 'away' ? ` · ${translate(lang, 'go.away')}` : '';
       const used = p.hintsUsed ?? 0;
       const hints = used > 0 ? ` · ${translatePlural(lang, 'go.usedHints', used)}` : '';
@@ -470,6 +482,7 @@ export class GameOverComponent implements AfterViewInit {
       teams: this.teams(),
       speed: isSpeed(this.settings()),
       blind: this.settings()?.blind === true,
+      pattern: this.pattern(),
       layout,
       called: this.calledNumbers(),
     });

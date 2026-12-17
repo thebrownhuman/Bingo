@@ -184,7 +184,8 @@ export function linesCount(page: Page): Locator {
 }
 
 function calledCell(page: Page, n: number): Locator {
-  return page.getByRole('button', { name: `${n}, called`, exact: true });
+  // A pattern game adds ", in the pattern" to the pattern's cells.
+  return page.getByRole('button', { name: new RegExp(`^${n}, called(, in the pattern)?$`) });
 }
 
 /** The player whose board currently offers numbers to call. */
@@ -207,7 +208,7 @@ export async function expectCalled(page: Page, n: number, timeout = 10_000): Pro
 /** `caller` taps "Call n" (retried past dropped taps); waits for every watcher to see it. */
 export async function callNumber(caller: Player, n: number, watchers: Player[] = [caller]): Promise<void> {
   await expect(async () => {
-    const cell = caller.page.getByRole('button', { name: `Call ${n}`, exact: true });
+    const cell = caller.page.getByRole('button', { name: new RegExp(`^Call ${n}(, in the pattern)?$`) });
     if (await cell.count()) await cell.click({ timeout: 2000 });
     await expectCalled(caller.page, n, 2000);
   }).toPass(TAP_RETRY);

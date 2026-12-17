@@ -1,5 +1,6 @@
 import { BoardLine, LINES_TO_WIN, allLines, boardSizeOfLayout, completedLines, linesToWinFor } from './game-rules';
-import { PublicPlayer } from './models';
+import { PublicPlayer, WinPattern } from './models';
+import { goalOf, patternCells, patternProgress } from './patterns';
 
 /**
  * Pure helpers for the "edge of your seat" effects. They only read what the
@@ -29,8 +30,14 @@ export interface OneAway {
  * already have the winning lines (a win is not "one away"). The board's
  * size (5x5 or 6x6) comes from its cell count.
  */
-export function oneAway(layout: readonly (number | null)[], called: readonly number[], linesToWin = linesToWinFor(boardSizeOfLayout(layout))): OneAway | null {
+export function oneAway(
+  layout: readonly (number | null)[],
+  called: readonly number[],
+  linesToWin = linesToWinFor(boardSizeOfLayout(layout)),
+  pattern: WinPattern = 'classic',
+): OneAway | null {
   if ((layout.length !== 25 && layout.length !== 36) || layout.some((n) => n === null || n === undefined)) return null;
+  if (pattern !== 'classic') return patternOneAway(layout as number[], called, pattern);
   if (completedLines(layout, called).length >= linesToWin) return null;
   const calledSet = new Set(called);
   const numbers = (layout as number[])
@@ -50,6 +57,17 @@ export function oneAway(layout: readonly (number | null)[], called: readonly num
     if (open.length === 1 && missing.has(layout[open[0]] as number)) line.cells.forEach((i) => cells.add(i));
   }
   return { numbers, cells: [...cells].sort((a, b) => a - b), keys: keys.sort((a, b) => a - b) };
+}
+
+/** A pattern game: one away when exactly one pattern cell is left; the glow is the whole pattern. */
+function patternOneAway(layout: readonly number[], called: readonly number[], pattern: WinPattern): OneAway | null {
+  const size = boardSizeOfLayout(layout);
+  const cells = patternCells(pattern, size);
+  if (patternProgress(layout, called, pattern, size) !== goalOf(size, pattern) - 1) return null;
+  const calledSet = new Set(called);
+  const key = cells.find((c) => !calledSet.has(layout[c]));
+  if (key === undefined) return null;
+  return { numbers: [layout[key]], cells: [...cells], keys: [key] };
 }
 
 /** Lines in `next` that were not complete in `prev` (for the sparkle). */

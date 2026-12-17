@@ -23,11 +23,15 @@
  * the view, so the same public position always gets the same hint.
  *
  * The reason is a short phrase about the holder's own board only.
+ *
+ * Patterns: the room's pattern is public (`pattern`), and the bot plays it
+ * (see bot.lethal.ts); the reason then speaks of pattern cells.
  */
 import { boardLines, boardSizeOfCells, boardSpec, isFullBoard } from '../game/board.util';
+import { winRule } from '../game/win.pattern';
 import { BotView, CallEntry, chooseCall, uncalledNumbers } from '../bot/bot.strategy';
 import { seededRng } from '../bot/bot.rng';
-import type { PublicPlayer, TeamId, TeammateBoard } from '../types';
+import type { PublicPlayer, TeamId, TeammateBoard, WinPattern } from '../types';
 
 /** Everything a hint may depend on. */
 export interface HintView {
@@ -40,6 +44,8 @@ export interface HintView {
   readonly players: readonly (Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'> & { readonly team?: TeamId | null; readonly bot?: PublicPlayer['bot'] })[];
   /** Teams only: the holder's teammates' boards, as on the holder's screen (as of the last call). */
   readonly teammates?: readonly Readonly<TeammateBoard>[];
+  /** The room's pattern (public, in the settings); missing means Classic. */
+  readonly pattern?: WinPattern;
 }
 
 export interface Hint {
@@ -77,6 +83,8 @@ export function hintSeed(view: HintView): number {
   for (const p of view.players) add(`${p.userId}:${p.linesCompleted}:${p.quit ? 1 : 0}${p.team ? `:${p.team}` : ''}`);
   // Outside teams nothing is added, so those seeds (and hints) are as before.
   for (const t of view.teammates ?? []) add(`${t.userId}=${t.layout.join(',')}`);
+  // Likewise a Classic room adds nothing.
+  if (view.pattern && view.pattern !== 'classic') add(`pattern=${view.pattern}`);
   return h >>> 0;
 }
 
@@ -102,6 +110,7 @@ export function fairHint(view: HintView, opts: HintOptions = {}): Hint | null {
     calls: view.calls,
     players: view.players,
     ...(view.teammates ? { yourTeammates: view.teammates } : {}),
+    ...(view.pattern && view.pattern !== 'classic' ? { settings: { pattern: view.pattern } } : {}),
   };
   const pick = chooseCall(botView, view.holderId, 'lethal', seededRng(hintSeed(view)), {
     budgetMs: opts.budgetMs ?? HINT_BUDGET_MS,
@@ -109,7 +118,7 @@ export function fairHint(view: HintView, opts: HintOptions = {}): Hint | null {
   });
   // The bot only ever returns an uncalled number; this is the promise made to players, so check it.
   const number = left.includes(pick) ? pick : left[0];
-  return { number, reason: hintReason(view.layout, calledNumbers, number) };
+  return { number, reason: hintReason(view.layout, calledNumbers, number, view.pattern) };
 }
 
 const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th', '6th'];
@@ -118,11 +127,20 @@ const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th', '6th'];
  * What calling `number` does for the holder's own board, in a few words:
  * "wins the game", "completes your 3rd line", "completes 2 lines at once",
  * "gets 2 lines to 4 marks", "gets a line to 3 marks", "starts 2 new lines".
+ * In a pattern game: "wins the game", "marks a pattern cell (3 of 4)", or,
+ * off the pattern, "keeps your options open".
  */
-export function hintReason(layout: readonly (number | null)[], called: readonly number[], number: number): string {
+export function hintReason(layout: readonly (number | null)[], called: readonly number[], number: number, pattern: WinPattern = 'classic'): string {
   const cell = layout.indexOf(number);
   const size = boardSizeOfCells(layout.length);
   if (cell < 0 || size === null) return 'keeps your options open';
+  if (pattern !== 'classic') {
+    const cells = winRule(size, pattern).lines.map((line) => line[0]);
+    if (!cells.includes(cell)) return 'keeps your options open';
+    const calledSet = new Set(called);
+    const have = cells.filter((c) => c === cell || calledSet.has(layout[c] as number)).length;
+    return have >= cells.length ? 'wins the game' : `marks a pattern cell (${have} of ${cells.length})`;
+  }
   const LINES = boardLines(size);
   const LINES_TO_WIN = boardSpec(size).linesToWin;
   const calledSet = new Set(called);

@@ -1,5 +1,6 @@
 import { CallRecord, PartyStatus, RoomSettings, TeamId } from './models';
-import { boardSizeOf, linesToWinFor } from './game-rules';
+import { boardSizeOf } from './game-rules';
+import { goalOf, patternOf } from './patterns';
 import { ReactionId } from './reactions';
 
 /**
@@ -107,9 +108,9 @@ export function parseTvScan(raw: string | null | undefined, baseUri: string): st
 /** Lines a player needs for BINGO on a 5x5 board. */
 export const TV_LINES_TO_WIN = 5;
 
-/** Lines a player needs for BINGO in this room: 5, or 6 on a 6x6 board. */
+/** What a player's count must reach for BINGO in this room: 5 lines, 6 on a 6x6 board, or a pattern's cells. */
 export function tvLinesToWin(state: Pick<TvState, 'settings'>): number {
-  return linesToWinFor(boardSizeOf(state.settings));
+  return goalOf(boardSizeOf(state.settings), patternOf(state.settings));
 }
 
 /** One line from BINGO, in a game still being played. */

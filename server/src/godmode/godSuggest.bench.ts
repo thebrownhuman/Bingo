@@ -42,7 +42,8 @@ import { fairHint } from '../hints/fairHint';
 import { SearchInput, SearchOptions, SearchResult, SearchSeat, decisive, searchSuggestion } from './godSearch';
 import { SWAP_TAP_SECONDS, swapMaxFor } from './godSuggest';
 import { SWAP_BURST, SWAP_PER_SEC } from './swapLimit';
-import type { BoardSize, BotLevel } from '../types';
+import type { BoardSize, BotLevel, WinPattern } from '../types';
+import { goalOf } from '../game/win.pattern';
 
 export type HolderMode = 'lethal' | 'v1' | 'v2' | 'v2swap' | 'swapmax' | 'swapturn' | 'v2plain' | 'none' | 'greedy' | 'hint';
 
@@ -82,8 +83,8 @@ function biasedPick(called: readonly number[], rng: Rng, size: BoardSize = 5): n
   return left[Math.min(left.length - 1, Math.floor(-BIASED_SPREAD * Math.log(1 - rng())))];
 }
 
-function layoutFor(kind: SeatKind, opponentIsBot: boolean[], rng: Rng, size: BoardSize = 5): number[] {
-  if (kind.kind === 'bot') return chooseLayout(rng, kind.layout ?? layoutStyleFor(kind.level, opponentIsBot), size);
+function layoutFor(kind: SeatKind, opponentIsBot: boolean[], rng: Rng, size: BoardSize = 5, pattern: WinPattern = 'classic'): number[] {
+  if (kind.kind === 'bot') return chooseLayout(rng, kind.layout ?? layoutStyleFor(kind.level, opponentIsBot), size, pattern);
   const patterned = patternedBoards(size);
   if (kind.kind === 'lazy') return [...patterned[Math.floor(rng() * patterned.length)]];
   return chooseLayout(rng, 'random', size);
@@ -97,6 +98,8 @@ export interface GodGameOptions {
   onSearch?: (input: SearchInput) => void;
   /** Board size (default 5). */
   size?: BoardSize;
+  /** The winning pattern (default Classic). */
+  pattern?: WinPattern;
 }
 
 /** The public bot badge a seat wears, or null for a person (and the holder). */
@@ -112,11 +115,14 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
   const setup = seededRng(seed);
   const rng = seededRng(seed ^ 0x5bd1e995);
   const size = opts.size ?? 5;
-  const { max, linesToWin } = boardSpec(size);
+  const pattern = opts.pattern ?? 'classic';
+  const { max } = boardSpec(size);
+  const linesToWin = goalOf(size, pattern);
+  const pat = pattern === 'classic' ? {} : { pattern };
   const kinds: (SeatKind | 'holder')[] = ['holder', ...opponents];
   const ids = kinds.map((_, i) => (i === 0 ? 'god' : `p${i}`));
   const isBot = kinds.map((k) => k !== 'holder' && k.kind === 'bot');
-  const layouts = kinds.map((k, i) => (k === 'holder' ? chooseLayout(setup, 'random', size) : layoutFor(k, isBot.filter((_, j) => j !== i), setup, size)));
+  const layouts = kinds.map((k, i) => (k === 'holder' ? chooseLayout(setup, 'random', size) : layoutFor(k, isBot.filter((_, j) => j !== i), setup, size, pattern)));
   const order = shuffleWith(kinds.map((_, i) => i), setup);
   const called: number[] = [];
   const calls: CallEntry[] = [];
@@ -149,14 +155,15 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
     const l = layouts[0];
     [l[a], l[b]] = [l[b], l[a]];
     swaps++;
-    if (linesOn(l, called) >= linesToWin) complete = true;
+    if (linesOn(l, called, pattern) >= linesToWin) complete = true;
   };
   const viewFor = (i: number): BotView => ({
     yourLayout: layouts[i],
     calledNumbers: called,
     calls,
     // Bot seats wear their public badge, as in a live room (Lethal reads it).
-    players: ids.map((userId, j) => ({ userId, linesCompleted: linesOn(layouts[j], called), quit: false, bot: badgeOf(kinds[j]) })),
+    players: ids.map((userId, j) => ({ userId, linesCompleted: linesOn(layouts[j], called, pattern), quit: false, bot: badgeOf(kinds[j]) })),
+    ...(pattern === 'classic' ? {} : { settings: { pattern } }),
   });
   const searchSeats = (): SearchSeat[] =>
     order.map((i) => {
@@ -167,7 +174,7 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
     const won = winners.includes(0);
     return { won, solo: won && winners.length === 1, share: won ? 1 / winners.length : 0, calls: called.length, swaps, decisions };
   };
-  const winnersNow = () => layouts.map((l, i) => (linesOn(l, called) >= linesToWin ? i : -1)).filter((i) => i >= 0);
+  const winnersNow = () => layouts.map((l, i) => (linesOn(l, called, pattern) >= linesToWin ? i : -1)).filter((i) => i >= 0);
 
   for (let turn = 0; called.length < max; turn++) {
     const seatIndex = order[turn % order.length];
@@ -180,7 +187,7 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
         if (opts.log) decisions.push({ called: called.length, method: mode, winChance: null, ms: performance.now() - started });
       } else if (mode === 'hint') {
         const view = viewFor(0);
-        const hint = fairHint({ holderId: ids[0], layout: view.yourLayout, calls, players: view.players }, { budgetMs: Infinity });
+        const hint = fairHint({ holderId: ids[0], layout: view.yourLayout, calls, players: view.players, ...pat }, { budgetMs: Infinity });
         n = hint?.number ?? uncalledNumbers(called, size)[0];
         if (opts.log) decisions.push({ called: called.length, method: 'hint', winChance: null, ms: performance.now() - started });
       } else if (mode === 'lethal') {
@@ -194,12 +201,13 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
             return { userId: ids[i], layout: layouts[i], bot: k !== 'holder' && k.kind === 'bot' ? (k.level as BotLevel) : null };
           }),
           calls,
+          ...pat,
         });
         n = s.best ?? uncalledNumbers(called, size)[0];
         if (opts.log) decisions.push({ called: called.length, method: 'v1', winChance: null, ms: performance.now() - started });
       } else if (planner) {
         // The planner on the holder's turn: swaps the turn limit fits, then the call.
-        const inputNow = (): SearchInput => ({ holderId: ids[0], seats: searchSeats(), calls, swaps: true, stage: true, swapMax: swapMaxFor(true, tokensNow(), TURN_S - (clock - turnStart)) });
+        const inputNow = (): SearchInput => ({ holderId: ids[0], seats: searchSeats(), calls, ...pat, swaps: true, stage: true, swapMax: swapMaxFor(true, tokensNow(), TURN_S - (clock - turnStart)) });
         const turnStart = clock;
         let s: SearchResult = complete ? { best: null, avoid: [], winChance: 1, swap: null, gain: null, method: 'none', work: 0 } : searchSuggestion(inputNow(), opts.search);
         if (opts.log) decisions.push({ called: called.length, method: s.method, winChance: s.winChance, ms: performance.now() - started });
@@ -213,7 +221,7 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
         n = s.best ?? (decisive({ ...inputNow(), swaps: false })?.best ?? null) ?? uncalledNumbers(called, size)[0];
       } else {
         const swapsOn = mode === 'v2swap';
-        const input: SearchInput = { holderId: ids[0], seats: searchSeats(), calls, swaps: swapsOn };
+        const input: SearchInput = { holderId: ids[0], seats: searchSeats(), calls, ...pat, swaps: swapsOn };
         opts.onSearch?.(input);
         let s: SearchResult = searchSuggestion(input, mode === 'v2plain' ? { ...opts.search, plainHumanPrior: true } : opts.search);
         if (opts.log) decisions.push({ called: called.length, method: s.method, winChance: s.winChance, ms: performance.now() - started });
@@ -223,8 +231,8 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
           const l = layouts[0];
           [l[s.swap.a], l[s.swap.b]] = [l[s.swap.b], l[s.swap.a]];
           swaps++;
-          if (linesOn(l, called) >= linesToWin) return finish(winnersNow());
-          s = searchSuggestion({ holderId: ids[0], seats: searchSeats(), calls, swaps: swapsOn }, opts.search);
+          if (linesOn(l, called, pattern) >= linesToWin) return finish(winnersNow());
+          s = searchSuggestion({ holderId: ids[0], seats: searchSeats(), calls, ...pat, swaps: swapsOn }, opts.search);
         }
         n = s.best ?? uncalledNumbers(called, size)[0];
       }
@@ -255,7 +263,7 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
         let used = 0;
         let guard = 0;
         while (guard++ < SWAP_BURST && used + SWAP_TAP_SECONDS <= window) {
-          const r = decisive({ holderId: ids[0], seats: searchSeats(), calls, swaps: true, stage: true, onTurn: false, toCall: ids[next], swapMax: swapMaxFor(false, tokensNow(), TURN_S) });
+          const r = decisive({ holderId: ids[0], seats: searchSeats(), calls, ...pat, swaps: true, stage: true, onTurn: false, toCall: ids[next], swapMax: swapMaxFor(false, tokensNow(), TURN_S) });
           if (!r?.swap || !takeToken()) break;
           swapCells(r.swap.a, r.swap.b);
           used += SWAP_TAP_SECONDS;

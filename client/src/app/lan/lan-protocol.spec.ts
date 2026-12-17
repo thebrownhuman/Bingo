@@ -52,6 +52,17 @@ describe('LAN game messages', () => {
       }
     });
 
+    it('carries the pattern along when sent, for the engine to check', () => {
+      for (const pattern of ['corners', 'full', 'diamond', 3]) {
+        expect(parseToHost({ t: 'do', id: 8, op: 'settings', arg: { pattern } })).toEqual({
+          t: 'do',
+          id: 8,
+          op: 'settings',
+          arg: { turnSeconds: undefined, botSpeed: undefined, series: undefined, teams: undefined, shuffleTeams: undefined, teamMove: undefined, pattern },
+        });
+      }
+    });
+
     it('carries the Speed switch along when sent, for the engine to check', () => {
       expect(parseToHost({ t: 'do', id: 7, op: 'settings', arg: { speed: true } })).toEqual({
         t: 'do',

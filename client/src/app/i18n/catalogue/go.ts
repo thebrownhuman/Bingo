@@ -43,6 +43,8 @@ export const gameOverMessages = {
   'go.by': { en: '{n} by {by}', hi: '{n}, {by} ने बुलाया' },
   'go.lastCall': { en: 'Last call: {what} (call {n}).', hi: 'आखिरी कॉल: {what} (कॉल {n})।' },
   'go.had': { en: 'You had {n} of {max} lines.', hi: 'आपकी {max} में से {n} लाइन थीं।' },
+  'go.hadCells': { en: 'You had {n} of {max} pattern cells.', hi: 'आपके पैटर्न के {max} में से {n} खाने कटे थे।' },
+  'go.hadCellsFinish': { en: 'You had {n} of {max} pattern cells: {number} would have finished it.', hi: 'आपके पैटर्न के {max} में से {n} खाने कटे थे: {number} आता तो पैटर्न पूरा हो जाता।' },
   'go.hadFinish': { en: 'You had {n} of {max} lines: {numbers} would have made your {ord}.', hi: 'आपकी {max} में से {n} लाइन थीं: {numbers} आता तो आपकी {ord} लाइन बन जाती।' },
   'go.ord5': { en: 'fifth', hi: 'पाँचवीं' },
   'go.ord6': { en: 'sixth', hi: 'छठी' },

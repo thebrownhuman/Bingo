@@ -56,7 +56,16 @@ export interface RoomSettings {
    * your teammates'); everyone's shows at the end. Left out when off.
    */
   blind?: true;
+  /**
+   * Patterns: the shape that wins (core/patterns.ts). Left out for Classic
+   * (5 lines, 6 on 6x6), the default and every older room. In a pattern
+   * room every `linesCompleted` is pattern cells marked.
+   */
+  pattern?: Exclude<WinPattern, 'classic'>;
 }
+/** The winning shapes the host can pick. Classic is the usual 5 lines (6 on 6x6). */
+export type WinPattern = 'classic' | 'corners' | 'x' | 'plus' | 'frame' | 'full';
+export const WIN_PATTERNS: readonly WinPattern[] = ['classic', 'corners', 'x', 'plus', 'frame', 'full'];
 /** The turn limit in a Speed room. Not a picker option. */
 export const SPEED_TURN_SECONDS = 10;
 export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };

@@ -21,9 +21,18 @@
  *
  * All randomness goes through an injected `Rng` so tests and the benchmark
  * are reproducible.
+ *
+ * Patterns (game/win.pattern.ts). A room playing a pattern reads as a board
+ * whose "lines" are the pattern's cells, one cell each, all of them needed
+ * (`winRule`). Everything below then plays the pattern as it is: progress
+ * is pattern cells marked, a win is the whole pattern, 'exploit' puts the
+ * early numbers on the pattern, and the danger models count pattern cells
+ * handed to an opponent. The pattern comes from the view's public
+ * `settings`; none means Classic.
  */
-import { GRID_SIZE, NUMBERS_MIN, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
-import type { BoardSize, CallRecord, PublicPlayer, TeamId } from '../types';
+import { GRID_SIZE, NUMBERS_MIN, boardSizeOfCells, boardSpec } from '../game/board.util';
+import { patternOf, winRule } from '../game/win.pattern';
+import type { BoardSize, CallRecord, PublicPlayer, TeamId, WinPattern } from '../types';
 import { LethalOptions, chooseLethalCall } from './bot.lethal';
 import { Rng, shuffleWith } from './bot.rng';
 
@@ -40,12 +49,15 @@ export { seededRng, shuffleWith } from './bot.rng';
 /** Everything the strategy needs about one board size, built once per size. */
 interface Geometry {
   size: BoardSize;
+  pattern: WinPattern;
   cells: number;
   max: number;
   linesToWin: number;
   allNumbers: readonly number[];
   /** The lines as lists of cell indices (row-major, index = row * size + col). */
   lines: readonly (readonly number[])[];
+  /** Cells per line: `size` in Classic, 1 for a pattern's single-cell lines. */
+  lineLen: Int8Array;
   /** For each cell, the indices of the lines through it. */
   cellLines: readonly (readonly number[])[];
   /** The smallest sets of cells that hold `linesToWin` complete lines (see `minUnions`). */
@@ -74,7 +86,8 @@ function lineCombos(lines: readonly (readonly number[])[], linesToWin: number): 
       hi.push(h);
       return;
     }
-    for (let i = start; i < lines.length; i++) pick(i + 1, k + 1, l | lineLo[i], h | lineHi[i]);
+    // Not enough lines left to reach linesToWin: a pattern needs all of its up to 36.
+    for (let i = start; i <= lines.length - (linesToWin - k); i++) pick(i + 1, k + 1, l | lineLo[i], h | lineHi[i]);
   };
   pick(0, 0, 0, 0);
   return { lo: Int32Array.from(lo), hi: Int32Array.from(hi) };
@@ -100,7 +113,7 @@ function minUnions(lines: readonly (readonly number[])[], linesToWin: number): n
       if (cells.size === bestSize) best.push([...cells].sort((a, b) => a - b));
       return;
     }
-    for (let l = start; l < lines.length; l++) pick(l + 1, [...chosen, l]);
+    for (let l = start; l <= lines.length - (linesToWin - chosen.length); l++) pick(l + 1, [...chosen, l]);
   };
   pick(0, []);
   return best;
@@ -125,22 +138,26 @@ function patternedLayouts(size: number, max: number): number[][] {
   return [rowMajor, colMajor, snakeRows, snakeCols, rev(rowMajor), rev(colMajor)];
 }
 
-const GEOMETRY = new Map<BoardSize, Geometry>();
+const GEOMETRY = new Map<string, Geometry>();
 
-function geometry(size: BoardSize): Geometry {
-  let g = GEOMETRY.get(size);
+function geometry(size: BoardSize, pattern: WinPattern = 'classic'): Geometry {
+  const key = `${size}:${pattern}`;
+  let g = GEOMETRY.get(key);
   if (!g) {
     const spec = boardSpec(size);
-    const lines = boardLines(size);
-    const unions = minUnions(lines, spec.linesToWin);
+    const rule = winRule(size, pattern);
+    const lines = rule.lines;
+    const unions = minUnions(lines, rule.need);
     const patterned = patternedLayouts(size, spec.max);
     g = {
       size,
+      pattern,
       cells: spec.cells,
       max: spec.max,
-      linesToWin: spec.linesToWin,
+      linesToWin: rule.need,
       allNumbers: Array.from({ length: spec.max - NUMBERS_MIN + 1 }, (_, i) => i + NUMBERS_MIN),
       lines,
+      lineLen: Int8Array.from(lines.map((line) => line.length)),
       cellLines: Array.from({ length: spec.cells }, (_, cell) => lines.map((line, i) => (line.includes(cell) ? i : -1)).filter((i) => i >= 0)),
       minUnions: unions,
       early: Array.from({ length: unions[0].length }, (_, i) => i + 1),
@@ -149,19 +166,19 @@ function geometry(size: BoardSize): Geometry {
       comboLo: new Int32Array(0),
       comboHi: new Int32Array(0),
     };
-    const combos = lineCombos(lines, spec.linesToWin);
+    const combos = lineCombos(lines, rule.need);
     g.comboLo = combos.lo;
     g.comboHi = combos.hi;
     const built = g;
     g.patternPos = patterned.map((l) => positions(built, l));
-    GEOMETRY.set(size, g);
+    GEOMETRY.set(key, g);
   }
   return g;
 }
 
-/** The geometry of the board a layout belongs to (25 cells: 5x5, 36: 6x6). */
-function geometryOf(layout: readonly (number | null)[]): Geometry {
-  return geometry(boardSizeOfCells(layout.length) ?? GRID_SIZE);
+/** The geometry of the board a layout belongs to (25 cells: 5x5, 36: 6x6) under a pattern (Classic by default). */
+function geometryOf(layout: readonly (number | null)[], pattern: WinPattern = 'classic'): Geometry {
+  return geometry(boardSizeOfCells(layout.length) ?? GRID_SIZE, pattern);
 }
 
 const G5 = geometry(5);
@@ -193,7 +210,7 @@ function lineMarks(g: Geometry, pos: Int8Array, called: Iterable<number>): Int8A
 
 function completedLines(g: Geometry, marks: Int8Array): number {
   let done = 0;
-  for (let l = 0; l < marks.length; l++) if (marks[l] === g.size) done++;
+  for (let l = 0; l < marks.length; l++) if (marks[l] === g.lineLen[l]) done++;
   return done;
 }
 
@@ -202,7 +219,7 @@ function gainOf(g: Geometry, pos: Int8Array, marks: Int8Array, n: number): numbe
   const cell = pos[n];
   if (cell < 0) return 0;
   let gain = 0;
-  for (const l of g.cellLines[cell]) if (marks[l] === g.size - 1) gain++;
+  for (const l of g.cellLines[cell]) if (marks[l] === g.lineLen[l] - 1) gain++;
   return gain;
 }
 
@@ -219,7 +236,7 @@ function shapeOf(g: Geometry, pos: Int8Array, marks: Int8Array, n: number): numb
   let shape = 0;
   for (const l of g.cellLines[cell]) {
     const m = marks[l];
-    if (m < g.size - 1) shape += SHAPE_WEIGHT[m + 1];
+    if (m < g.lineLen[l] - 1) shape += SHAPE_WEIGHT[m + 1];
   }
   return shape;
 }
@@ -287,10 +304,11 @@ export function layoutStyleFor(level: Level, opponentIsBot: readonly boolean[]):
  * late ones; `lethal` plays it against exactly one other bot (see layoutStyleFor).
  *
  * `size` 6 arranges a 6x6 board (1-36) the same way, on its smallest
- * six-line set.
+ * six-line set. A pattern room puts the early numbers on the pattern (all of
+ * them for Full house, where 'exploit' is a random board).
  */
-export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit', size: BoardSize = GRID_SIZE): number[] {
-  const g = geometry(size);
+export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit', size: BoardSize = GRID_SIZE, pattern: WinPattern = 'classic'): number[] {
+  const g = geometry(size, pattern);
   if (style === 'random') return shuffleWith(g.allNumbers, rng);
   const union = g.minUnions[Math.floor(rng() * g.minUnions.length)];
   const inUnion = new Set(union);
@@ -298,9 +316,7 @@ export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit', size: Boa
   const early = shuffleWith(g.early, rng);
   const earlySet = new Set(g.early);
   const late = shuffleWith(g.allNumbers.filter((n) => !earlySet.has(n)), rng);
-  if (style === 'edge') {
-    for (let i = 0; i < EDGE_SWAPS; i++) [early[i], late[i]] = [late[i], early[i]];
-  }
+  for (let i = 0; i < layoutSwapsFor(style, late.length, pattern); i++) [early[i], late[i]] = [late[i], early[i]];
   const layout = new Array<number>(g.cells);
   shuffleWith(union, rng).forEach((cell, i) => (layout[cell] = early[i]));
   others.forEach((cell, i) => (layout[cell] = late[i]));
@@ -313,8 +329,29 @@ export function chooseLayout(rng: Rng, style: LayoutStyle = 'exploit', size: Boa
  * knowledge of how every bot arranges its board; `lethal` samples other
  * bots' boards from it.
  */
-export function exploitLineSets(size: BoardSize): readonly (readonly number[])[] {
-  return geometry(size).minUnions;
+export function exploitLineSets(size: BoardSize, pattern: WinPattern = 'classic'): readonly (readonly number[])[] {
+  return geometry(size, pattern).minUnions;
+}
+
+/** Early numbers an 'edge' board trades: EDGE_SWAPS, or fewer when there aren't that many late ones (Full house has none). */
+export function edgeSwapsFor(lateCount: number): number {
+  return Math.min(EDGE_SWAPS, lateCount);
+}
+
+/**
+ * Early numbers an 'exploit' board trades for late ones in a pattern room:
+ * one. Every bot puts the lowest numbers on the same shape, so without it two
+ * bots hold the very same numbers there and every all-bot pattern game ends
+ * in a co-win (one swap each makes them need different late numbers). Classic
+ * needs none: there the line sets differ. Full house has no late numbers.
+ */
+export const PATTERN_EXPLOIT_SWAPS = 1;
+
+/** How many early numbers a board of this style trades for late ones. */
+export function layoutSwapsFor(style: LayoutStyle, lateCount: number, pattern: WinPattern = 'classic'): number {
+  if (style === 'edge') return edgeSwapsFor(lateCount);
+  if (style === 'exploit' && pattern !== 'classic') return Math.min(PATTERN_EXPLOIT_SWAPS, lateCount);
+  return 0;
 }
 
 /**
@@ -358,6 +395,8 @@ export interface BotView {
   readonly players: readonly (Pick<PublicPlayer, 'userId' | 'linesCompleted' | 'quit'> & { readonly team?: TeamId | null; readonly bot?: { readonly level: Level } | null })[];
   /** A teams game: this seat's teammates' boards, as a person in the seat sees them (never an opponent's). */
   readonly yourTeammates?: readonly { readonly userId: string; readonly layout: readonly (number | null)[] }[];
+  /** The room's public settings: only the pattern is read (none, or no settings: Classic). */
+  readonly settings?: { readonly pattern?: WinPattern };
 }
 
 /** Internal, normalised form of a BotView for one seat. */
@@ -402,7 +441,7 @@ function toCtx(view: BotView, selfId: string): Ctx {
   const mateIds = teammatesOf(view, selfId);
   const mates = new Set(mateIds);
   return {
-    g: geometryOf(view.yourLayout),
+    g: geometryOf(view.yourLayout, patternOf(view.settings)),
     selfId,
     layout: view.yourLayout,
     called: view.calledNumbers,
@@ -462,9 +501,9 @@ function normalScores(view: Ctx, candidates: readonly number[]): number[] {
  */
 export const TEAM_LEAD_DECAY = 0.3;
 
-/** Fewest unmarked cells between this board and the winning lines (0: finished). */
-export function cellsShort(layout: readonly (number | null)[], called: Iterable<number>): number {
-  const g = geometryOf(layout);
+/** Fewest unmarked cells between this board and the winning lines, or the pattern (0: finished). */
+export function cellsShort(layout: readonly (number | null)[], called: Iterable<number>, pattern: WinPattern = 'classic'): number {
+  const g = geometryOf(layout, pattern);
   const pos = positions(g, layout);
   let lo = 0;
   let hi = 0;
@@ -494,7 +533,7 @@ function teamScores(view: Ctx, candidates: readonly number[]): number[] {
   const boards = [view.layout, ...view.mateBoards].map((layout) => {
     const pos = positions(g, layout);
     const marks = lineMarks(g, pos, view.called);
-    return { pos, marks, done: completedLines(g, marks), short: cellsShort(layout, view.called) };
+    return { pos, marks, done: completedLines(g, marks), short: cellsShort(layout, view.called, g.pattern) };
   });
   const lead = Math.min(...boards.map((b) => b.short));
   const weight = boards.map((b) => Math.pow(TEAM_LEAD_DECAY, b.short - lead));
@@ -691,8 +730,8 @@ export function chooseCall(publicView: BotView, selfId: string, level: Level, rn
   return argmaxWithTies(candidates, scores, rng);
 }
 
-/** How many lines a layout has given the called numbers (re-exported for sims, avoids importing the engine). */
-export function linesOn(layout: readonly number[], called: Iterable<number>): number {
-  const g = geometryOf(layout);
+/** How many lines (pattern cells, in a pattern game) a layout has given the called numbers (for sims, avoids importing the engine). */
+export function linesOn(layout: readonly number[], called: Iterable<number>, pattern: WinPattern = 'classic'): number {
+  const g = geometryOf(layout, pattern);
   return completedLines(g, lineMarks(g, positions(g, layout), called));
 }

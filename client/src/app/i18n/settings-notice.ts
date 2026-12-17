@@ -12,8 +12,18 @@ const SETS: { re: RegExp; key: MessageKey; map?: (v: string) => string }[] = [
   { re: /^bot speed to (relaxed|normal|fast)$/, key: 'sn.botSpeed', map: (v) => translate('hi', `sn.bs.${v}` as MessageKey) },
   { re: /^hints to (off|unlimited|\d+ per game)$/, key: 'sn.hints', map: hintsWord },
   { re: /^the board to (\d+)x\d+$/, key: 'sn.board' },
+  { re: /^the pattern to (Classic|Four corners|X|Plus|Frame|Full house)$/, key: 'sn.pattern', map: (v) => translate('hi', PATTERN_KEYS[v]) },
   { re: /^the series to (off|best of \d+)$/, key: 'sn.series', map: (v) => (v === 'off' ? translate('hi', 'sn.off') : translate('hi', 'sn.bestOf', { n: v.slice(8) })) },
 ];
+
+const PATTERN_KEYS: Record<string, MessageKey> = {
+  Classic: 'pat.classic',
+  'Four corners': 'pat.corners',
+  X: 'pat.x',
+  Plus: 'pat.plus',
+  Frame: 'pat.frame',
+  'Full house': 'pat.full',
+};
 
 function hintsWord(v: string): string {
   if (v === 'off') return translate('hi', 'sn.off');

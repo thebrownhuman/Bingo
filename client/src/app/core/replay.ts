@@ -1,5 +1,6 @@
 import { BoardLine, allLines, boardSizeOfLayout, completedLines, linesToWinFor } from './game-rules';
-import { CallRecord, YourReplay } from './models';
+import { CallRecord, WinPattern, YourReplay } from './models';
+import { goalOf, patternProgress } from './patterns';
 import { listWithIn, translate, translatePlural } from '../i18n/translate';
 import { Lang } from '../i18n/types';
 
@@ -53,10 +54,11 @@ export function replayStart(replay: YourReplay, calls: readonly unknown[]): numb
  * (those already marked) for a game resumed after a restart. Five lines show
  * only on the last frame, and only if you `won`.
  */
-export function replaySteps(replay: YourReplay, calls: readonly CallRecord[], won: boolean): ReplayStep[] {
+export function replaySteps(replay: YourReplay, calls: readonly CallRecord[], won: boolean, pattern: WinPattern = 'classic'): ReplayStep[] {
   const steps: ReplayStep[] = [];
   const start = replayStart(replay, calls);
   const layout = [...replay.initialLayout];
+  if (pattern !== 'classic') return patternSteps(layout, calls, start, won, pattern);
   const toWin = toWinOf(layout);
   let previous: BoardLine[] = [];
   for (let k = start; k <= calls.length; k++) {
@@ -74,6 +76,31 @@ export function replaySteps(replay: YourReplay, calls: readonly CallRecord[], wo
       lineCount: Math.min(lines.length, toWin),
     });
     previous = lines;
+  }
+  return steps;
+}
+
+/**
+ * A pattern game's frames: no lines (they don't count), and the count is the
+ * pattern cells marked, held one short of the whole pattern until the last
+ * frame of a game you won (a God mode swap can complete it between calls).
+ */
+function patternSteps(layout: (number | null)[], calls: readonly CallRecord[], start: number, won: boolean, pattern: WinPattern): ReplayStep[] {
+  const size = boardSizeOfLayout(layout);
+  const goal = goalOf(size, pattern);
+  const steps: ReplayStep[] = [];
+  for (let k = start; k <= calls.length; k++) {
+    const called = calls.slice(0, k).map((c) => c.number);
+    const cap = won && k === calls.length ? goal : goal - 1;
+    steps.push({
+      callsMade: k,
+      call: k > start ? calls[k - 1] : null,
+      layout,
+      called,
+      lines: [],
+      newLines: [],
+      lineCount: Math.min(patternProgress(layout, called, pattern, size), cap),
+    });
   }
   return steps;
 }

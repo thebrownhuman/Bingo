@@ -21,6 +21,7 @@
     "god:golden": "ts-node --transpile-only scripts/god/golden.ts",
     "god:speed": "ts-node --transpile-only scripts/god/speed.ts",
     "bot:teams": "ts-node --transpile-only scripts/bot/teams.ts",
+    "bot:patterns": "ts-node --transpile-only scripts/bot/patterns.ts",
     "badges:fast": "ts-node --transpile-only scripts/profile/fastWins.ts"
   },
   "dependencies": {
