@@ -417,7 +417,7 @@ export interface HistorySummary {
   /** Games won, counted the same way. */
   gamesWon: number;
   /** The kept history (capped at GAME_HISTORY_LIMIT), newest first: when each game ended and whether this player won it. */
-  results: { at: number; won: boolean }[];
+  results: { at: number; won: boolean; /** Seats at the table, this player included (an older record: its opponents plus one). */ seats: number }[];
   /** Every game of the last RECENT_RESULTS_WINDOW_MS (up to RECENT_RESULTS_LIMIT), newest first, the same shape: what week and month boards count. */
   recent: { at: number; won: boolean }[];
   /** The account's avatar, or null for the default look. */
@@ -441,7 +441,7 @@ export const userStore = {
         displayName: user.displayName,
         gamesPlayed: user.gamesPlayed ?? user.games.length,
         gamesWon: user.gamesWon ?? user.games.filter((g) => g.won).length,
-        results: user.games.map((g) => ({ at: Date.parse(g.playedAt), won: g.won })),
+        results: user.games.map((g) => ({ at: Date.parse(g.playedAt), won: g.won, seats: g.seats ?? (g.opponents?.length ?? 0) + 1 })),
         recent: (user.recent ?? []).map(([at, won]) => ({ at, won: won === 1 })),
         avatar: publicAvatar(user.id, user.avatar),
       };
@@ -598,6 +598,22 @@ export const userStore = {
     storeVersion += 1;
     void scheduleWrite(key);
     return fresh;
+  },
+  /**
+   * Gives the account a badge that is not derived from its totals (a season
+   * podium, see seasons/). `at` is when it was earned. Returns true when it is
+   * new; false when the account already holds it or doesn't exist, so a second
+   * award is a no-op. Saves in the background.
+   */
+  grantBadge(userId: string, badgeId: string, at: number): boolean {
+    const entry = entryById(userId);
+    if (!entry) return false;
+    const [key, user] = entry;
+    user.badges ??= {};
+    if (badgeId in user.badges) return false;
+    user.badges[badgeId] = at;
+    void scheduleWrite(key);
+    return true;
   },
   /**
    * Sets (or, with null, clears) the account's avatar in memory and saves it

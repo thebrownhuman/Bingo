@@ -2,7 +2,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Location } from '@angular/common';
 import { Router, provideRouter } from '@angular/router';
 import { LeaderboardComponent, percent, rowDetail } from './leaderboard.component';
-import { Leaderboard, LeaderboardPeriod, LeaderboardRow, LeaderboardService } from './leaderboard.service';
+import { Leaderboard, LeaderboardPeriod, LeaderboardRow, LeaderboardService, SeasonBoard, SeasonList } from './leaderboard.service';
+import { LeaderboardView } from './leaderboard.component';
 
 function row(rank: number, displayName: string, extra: Partial<LeaderboardRow> = {}): LeaderboardRow {
   return { rank, displayName, games: 4, wins: 5 - rank, winRate: 0.5, streak: 0, you: false, ...extra };
@@ -12,18 +13,41 @@ function board(period: LeaderboardPeriod, rows: LeaderboardRow[], me: Leaderboar
   return { period, generatedAt: 1, rows, me };
 }
 
+function seasonBoard(key: string, rows: LeaderboardRow[], current = true): SeasonBoard {
+  return { key, label: key, current, minGames: 3, generatedAt: 1, rows, me: rows.find((r) => r.you) ?? null };
+}
+
+const LIST: SeasonList = { current: '2026-12', minGames: 3, seasons: [{ key: '2026-11', label: 'Nov 2026' }, { key: '2026-10', label: 'Oct 2026' }] };
+
 describe('LeaderboardComponent', () => {
   let fixture: ComponentFixture<LeaderboardComponent>;
   let el: HTMLElement;
   let service: jasmine.SpyObj<LeaderboardService>;
   let router: Router;
 
-  async function setup(answers: Partial<Record<LeaderboardPeriod, Leaderboard | Error>>): Promise<void> {
-    service = jasmine.createSpyObj<LeaderboardService>('LeaderboardService', ['get']);
+  /**
+   * Opens the page on its default tab (This season); `startOn` then clicks
+   * another tab, so the rolling-period tests read as they always did.
+   */
+  async function setup(
+    answers: Partial<Record<LeaderboardPeriod, Leaderboard | Error>>,
+    options: { startOn?: LeaderboardView; seasons?: Record<string, SeasonBoard | Error>; list?: SeasonList | Error } = {}
+  ): Promise<void> {
+    const { startOn = 'all', seasons = {}, list = LIST } = options;
+    service = jasmine.createSpyObj<LeaderboardService>('LeaderboardService', ['get', 'season', 'seasons']);
     service.get.and.callFake(async (period: LeaderboardPeriod) => {
       const answer = answers[period] ?? board(period, []);
       if (answer instanceof Error) throw answer;
       return answer;
+    });
+    service.season.and.callFake(async (key: string | null) => {
+      const answer = seasons[key ?? ''] ?? seasonBoard(key ?? '2026-12', [], key === null);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    service.seasons.and.callFake(async () => {
+      if (list instanceof Error) throw list;
+      return list;
     });
     await TestBed.configureTestingModule({
       imports: [LeaderboardComponent],
@@ -34,6 +58,11 @@ describe('LeaderboardComponent', () => {
     el = fixture.nativeElement;
     fixture.detectChanges();
     await settle();
+    if (startOn !== 'season') {
+      tabs().find((t) => t.id === `lb-tab-${startOn}`)!.click();
+      await settle();
+      service.get.calls.reset();
+    }
   }
 
   async function settle(): Promise<void> {
@@ -45,7 +74,7 @@ describe('LeaderboardComponent', () => {
   const rows = () => Array.from(el.querySelectorAll('.js-row'));
   const tabs = () => Array.from(el.querySelectorAll<HTMLButtonElement>('.js-tab'));
 
-  it('loads all time first and ranks the rows with medals for the top 3', async () => {
+  it('ranks the rows with medals for the top 3', async () => {
     await setup({
       all: board('all', [
         row(1, 'Asha', { wins: 9, games: 12, winRate: 0.75, streak: 3 }),
@@ -54,7 +83,6 @@ describe('LeaderboardComponent', () => {
         row(4, 'Dev', { wins: 1, games: 1, winRate: 1 }),
       ]),
     });
-    expect(service.get).toHaveBeenCalledOnceWith('all');
     expect(rows().length).toBe(4);
     expect(text(rows()[0].querySelector('.lb__n'))).toBe('Asha');
     expect(text(rows()[0].querySelector('.lb__s'))).toBe('12 games · 75% won · 3 in a row');
@@ -97,24 +125,24 @@ describe('LeaderboardComponent', () => {
       all: board('all', [row(1, 'Asha')]),
       week: board('week', [row(1, 'Ben', { you: true })]),
     });
-    expect(tabs().map((t) => text(t))).toEqual(['All time', 'This month', 'This week']);
-    expect(tabs().map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false']);
-    expect(tabs().map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+    expect(tabs().map((t) => text(t))).toEqual(['This season', 'All time', 'This month', 'This week']);
+    expect(tabs().map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false', 'false']);
+    expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0, -1, -1]);
 
-    tabs()[2].click();
+    tabs()[3].click();
     await settle();
     expect(service.get).toHaveBeenCalledWith('week');
-    expect(tabs()[2].getAttribute('aria-selected')).toBe('true');
+    expect(tabs()[3].getAttribute('aria-selected')).toBe('true');
     expect(el.querySelector('[role="tabpanel"]')!.getAttribute('aria-labelledby')).toBe('lb-tab-week');
     expect(text(rows()[0].querySelector('.lb__n'))).toBe('Ben You');
 
-    tabs()[1].click();
+    tabs()[2].click();
     await settle();
     expect(text(el.querySelector('.js-empty p'))).toBe('No finished games in the last 30 days yet.');
   });
 
   it('moves between tabs with the arrow keys', async () => {
-    await setup({});
+    await setup({}, { startOn: 'season' });
     const list = el.querySelector('[role="tablist"]')!;
     list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     await settle();
@@ -131,8 +159,8 @@ describe('LeaderboardComponent', () => {
     service.get.and.callFake((period: LeaderboardPeriod) =>
       period === 'month' ? new Promise<Leaderboard>((resolve) => (finishMonth = resolve)) : Promise.resolve(board(period, [row(1, 'Weekly')]))
     );
-    tabs()[1].click();
     tabs()[2].click();
+    tabs()[3].click();
     await settle();
     finishMonth(board('month', [row(1, 'Late')]));
     await settle();
@@ -156,6 +184,107 @@ describe('LeaderboardComponent', () => {
     el.querySelector<HTMLButtonElement>('.js-back')!.click();
     expect(navigate).toHaveBeenCalledWith(['/lobby']);
     expect(back).not.toHaveBeenCalled();
+  });
+});
+
+describe('LeaderboardComponent seasons', () => {
+  let fixture: ComponentFixture<LeaderboardComponent>;
+  let el: HTMLElement;
+  let service: jasmine.SpyObj<LeaderboardService>;
+
+  async function open(options: { current?: SeasonBoard | Error; past?: Record<string, SeasonBoard>; list?: SeasonList | Error } = {}): Promise<void> {
+    service = jasmine.createSpyObj<LeaderboardService>('LeaderboardService', ['get', 'season', 'seasons']);
+    service.get.and.resolveTo(board('all', []));
+    service.season.and.callFake(async (key: string | null) => {
+      const answer = key === null || key === '2026-12' ? (options.current ?? seasonBoard('2026-12', [])) : options.past?.[key];
+      if (answer instanceof Error) throw answer;
+      return answer ?? seasonBoard(key ?? '2026-12', [], false);
+    });
+    service.seasons.and.callFake(async () => {
+      if (options.list instanceof Error) throw options.list;
+      return options.list ?? LIST;
+    });
+    await TestBed.configureTestingModule({ imports: [LeaderboardComponent], providers: [provideRouter([]), { provide: LeaderboardService, useValue: service }] }).compileComponents();
+    fixture = TestBed.createComponent(LeaderboardComponent);
+    el = fixture.nativeElement;
+    fixture.detectChanges();
+    await settle();
+  }
+
+  async function settle(): Promise<void> {
+    await new Promise((r) => setTimeout(r));
+    fixture.detectChanges();
+  }
+
+  const text = (node: Element | null) => node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+  const rows = () => Array.from(el.querySelectorAll('.js-row'));
+  const select = () => el.querySelector<HTMLSelectElement>('.js-season')!;
+  async function choose(value: string): Promise<void> {
+    select().value = value;
+    select().dispatchEvent(new Event('change'));
+    await settle();
+  }
+
+  it('opens on This season, the default, and asks only for the season', async () => {
+    await open({ current: seasonBoard('2026-12', [row(1, 'Asha', { you: true })]) });
+    expect(el.querySelector('#lb-tab-season')!.getAttribute('aria-selected')).toBe('true');
+    expect(service.season).toHaveBeenCalled();
+    expect(service.get).not.toHaveBeenCalled();
+    expect(rows().length).toBe(1);
+  });
+
+  it('shows a player below the minimum games as not ranked, with no medal', async () => {
+    await open({ current: seasonBoard('2026-12', [row(1, 'Asha', { games: 5 }), row(0, 'Newbie', { games: 2, wins: 2, winRate: 1 })]) });
+    expect(rows()[1].querySelector('.lb__rank')!.textContent!.trim()).toBe('–');
+    expect(rows()[1].classList).not.toContain('lb__row--medal');
+    expect(rows()[1].classList).toContain('lb__row--unranked');
+    expect(text(rows()[1].querySelector('.vh'))).toBe('Not ranked yet');
+    expect(text(rows()[0].querySelector('.vh'))).toBe('Gold, rank 1');
+  });
+
+  it('offers the running season and the past ones in the picker, named by Intl', async () => {
+    await open();
+    const options = Array.from(select().options).map((o) => [o.value, text(o)]);
+    expect(options).toEqual([
+      ['', 'This season · December 2026'],
+      ['2026-11', 'November 2026'],
+      ['2026-10', 'October 2026'],
+    ]);
+  });
+
+  it('shows a past season read-only: its final standings, with a note saying so', async () => {
+    await open({ past: { '2026-11': seasonBoard('2026-11', [row(1, 'Asha'), row(2, 'Ben', { you: true })], false) } });
+    expect(text(el.querySelector('.js-season-note'))).toContain('A season is one calendar month');
+    await choose('2026-11');
+    expect(service.season).toHaveBeenCalledWith('2026-11', '2026-12');
+    expect(rows().length).toBe(2);
+    expect(text(el.querySelector('.js-season-note'))).toBe('Final standings for November 2026. You needed 3 games to be ranked.');
+    // Nothing on a past row can be changed: it only links to a profile.
+    expect(el.querySelectorAll('.lb__card button, .lb__card input').length).toBe(0);
+    await choose('');
+    expect(text(el.querySelector('.js-season-note'))).toContain('A season is one calendar month');
+  });
+
+  it('says so when a season has no games', async () => {
+    await open({ current: seasonBoard('2026-12', []) });
+    expect(text(el.querySelector('.js-empty p'))).toContain('No finished games this month yet');
+    await choose('2026-10');
+    expect(text(el.querySelector('.js-empty p'))).toBe('No games were played that month.');
+  });
+
+  it('keeps the running season working when the list of past seasons fails', async () => {
+    await open({ list: new Error('down'), current: seasonBoard('2026-12', [row(1, 'Asha')]) });
+    expect(rows().length).toBe(1);
+    expect(select().options.length).toBe(1);
+  });
+
+  it('offers a retry when the season fails to load', async () => {
+    await open({ current: new Error('offline') });
+    expect(text(el.querySelector('.js-error'))).toContain('Could not load the leaderboard');
+    service.season.and.resolveTo(seasonBoard('2026-12', [row(1, 'Asha')]));
+    el.querySelector<HTMLButtonElement>('.js-retry')!.click();
+    await settle();
+    expect(rows().length).toBe(1);
   });
 });
 

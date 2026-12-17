@@ -1,6 +1,23 @@
 import { Message } from '../types';
 
 export const leaderboardMessages = {
+  'lb.season': { en: 'This season', hi: 'इस सीज़न' },
+  'lb.seasonPick': { en: 'Season', hi: 'सीज़न' },
+  'lb.seasonNow': { en: 'This season · {month}', hi: 'इस सीज़न · {month}' },
+  'lb.seasonRules': {
+    en: 'A season is one calendar month. Ranked by wins, then win rate. You need {n} games to be ranked. Practice games and guests don’t count.',
+    hi: 'सीज़न यानी एक कैलेंडर महीना। रैंक जीत से, फिर जीत की दर से तय होती है। रैंक पाने के लिए {n} गेम चाहिए। प्रैक्टिस गेम और मेहमान नहीं गिने जाते।',
+  },
+  'lb.seasonFinal': {
+    en: 'Final standings for {month}. You needed {n} games to be ranked.',
+    hi: '{month} की अंतिम रैंकिंग। रैंक पाने के लिए {n} गेम चाहिए थे।',
+  },
+  'lb.emptySeason': {
+    en: 'No finished games this month yet. Games with friends count; practice games and guests don’t.',
+    hi: 'इस महीने अभी कोई पूरा गेम नहीं हुआ। दोस्तों के साथ खेले गेम गिने जाते हैं; प्रैक्टिस गेम और मेहमान नहीं।',
+  },
+  'lb.emptyPast': { en: 'No games were played that month.', hi: 'उस महीने कोई गेम नहीं खेला गया।' },
+  'lb.unranked': { en: 'Not ranked yet', hi: 'अभी रैंक नहीं' },
   'lb.all': { en: 'All time', hi: 'अब तक' },
   'lb.month': { en: 'This month', hi: 'इस महीने' },
   'lb.week': { en: 'This week', hi: 'इस हफ़्ते' },
