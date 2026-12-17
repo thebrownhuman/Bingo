@@ -3,6 +3,7 @@ import { AuthedRequest, requireAuth } from '../auth/auth.middleware';
 import { userStore } from '../db/userStore';
 import { BOT_LEVELS, BotLevel, GameRecord, PublicAvatar, StoredPattern, User } from '../types';
 import { BADGES } from './badges';
+import { seasonBadgesHeld } from '../seasons/season.badges';
 import { PHOTO_TOKEN, SAFE_USER_ID, parseAvatarChoice, publicAvatar } from './avatar';
 import { MAX_PHOTO_BYTES, avatarPhotos, sniffPhotoType } from './avatar.photos';
 import { emptyTotals } from './stats';
@@ -141,7 +142,11 @@ export function buildProfile(user: User, viewerId: string): ProfileResponse {
       fastestWin6: totals.fastestWin6 ?? null,
       bots,
     },
-    badges: BADGES.map((b) => ({ id: b.id, name: b.name, icon: b.icon, how: b.how, earnedAt: b.id in held ? held[b.id] : null })),
+    badges: [
+      ...BADGES.map((b) => ({ id: b.id, name: b.name, icon: b.icon, how: b.how, earnedAt: b.id in held ? held[b.id] : null })),
+      // Season podium badges: one per finish, shown only once earned (there is no end to the list of seasons to lock).
+      ...seasonBadgesHeld(held),
+    ],
     recent: user.games.slice(0, PROFILE_RECENT_GAMES).map(recentGame),
     // Stored on the profile owner's side, so flipped to the viewer's.
     versus: vs ? { wins: vs[1], losses: vs[0], games: vs[2] } : null,

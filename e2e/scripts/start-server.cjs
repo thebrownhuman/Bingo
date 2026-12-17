@@ -17,6 +17,10 @@
  *    POST /gamenight/start?id=<night>&inMs=<ms> moves one game night's start
  *    to <ms> from now (game-night.spec.ts: no real waiting for reminders and
  *    the start; other nights, and other tests' nights, are not touched).
+ *    POST /seasons/seed?user=<id>&month=<YYYY-MM>&day=<1-28>&won=<0|1>&n=<count>
+ *    records <count> finished two-player games for that account in a past IST
+ *    month, then freezes that season (seasons.spec.ts: no waiting for a month
+ *    to end). Only that season's archive is replaced.
  *
  * Playwright's webServer passes every value in through env (see playwright.config.ts).
  */
@@ -36,6 +40,7 @@ process.env.BINGO_ROOMS_DIR = path.join(dataDir, 'rooms');
 process.env.BINGO_AVATARS_DIR = path.join(dataDir, 'avatars');
 process.env.BINGO_DAILY_FILE = path.join(dataDir, 'daily.json');
 process.env.BINGO_GAMENIGHT_FILE = path.join(dataDir, 'gamenights.json');
+process.env.BINGO_SEASONS_FILE = path.join(dataDir, 'seasons.json');
 // Every browser signs in from 127.0.0.1, several parties at once across the
 // test workers: lift the per-IP cap on password checks well clear of that.
 process.env.PASSWORD_JOBS_PER_IP ??= '1000';
@@ -72,6 +77,8 @@ const { startServer } = serverRequire('./src/app.ts');
 const { installProcessHandlers } = serverRequire('./src/process.handlers.ts');
 const { roomsDirFromEnv } = serverRequire('./src/party/room.persistence.ts');
 const { gameNightService } = serverRequire('./src/gamenight/gamenight.service.ts');
+const { seasonService } = serverRequire('./src/seasons/season.service.ts');
+const { seasonStart } = serverRequire('./src/seasons/season.time.ts');
 
 const port = Number(process.env.PORT) || 3000;
 const roomsDir = roomsDirFromEnv();
@@ -89,6 +96,28 @@ async function restart(dropRooms) {
   await start();
 }
 
+/** Test-only: past-month games for one account, then that season frozen with its badges. */
+async function seedSeason(params) {
+  const userId = params.get('user') ?? '';
+  const month = params.get('month') ?? '';
+  const day = Math.min(28, Math.max(1, Number(params.get('day')) || 10));
+  const won = params.get('won') === '1';
+  const count = Math.min(20, Math.max(1, Number(params.get('n')) || 1));
+  if (!userStore.byId(userId)) throw new Error('no such user');
+  // Noon IST on that day of that month: well inside it, whatever the machine's time zone.
+  const at = seasonStart(month) + (day - 1) * 86_400_000 + 12 * 3_600_000;
+  for (let i = 0; i < count; i++) {
+    userStore.recordGame(userId, {
+      roomCode: `S${month.replace('-', '')}${day}${i}${randomUUID().slice(0, 4)}`.toUpperCase(),
+      playedAt: new Date(at + i * 60_000).toISOString(),
+      opponents: ['Seed Opponent'],
+      seats: 2,
+      won,
+    });
+  }
+  await seasonService.refreezeForTests(month);
+}
+
 /** Test-only control: POST /restart, on localhost (see the header comment). */
 function listenForRestarts(controlPort) {
   http
@@ -97,6 +126,13 @@ function listenForRestarts(controlPort) {
       if (req.method === 'POST' && url.pathname === '/gamenight/start') {
         gameNightService.moveStartForTests(url.searchParams.get('id') ?? '', Number(url.searchParams.get('inMs'))).then(
           (moved) => res.writeHead(moved ? 204 : 404).end(),
+          (err) => res.writeHead(500).end(String(err)),
+        );
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/seasons/seed') {
+        seedSeason(url.searchParams).then(
+          () => res.writeHead(204).end(),
           (err) => res.writeHead(500).end(String(err)),
         );
         return;

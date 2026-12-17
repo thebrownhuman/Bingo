@@ -242,12 +242,17 @@ export const HUMAN_PRIOR_STRENGTH = 3;
 const CHASE_BETA = 2;
 const LOW_SPREAD = 1.5;
 
-/** Bots: exact where their code is simple, fitted on their real calls where it isn't. */
+/**
+ * Bots: exact where their code is simple, fitted on their real calls where it isn't.
+ * hard and lethal: `npm run god:fit`, pooled over 2/4/8 players, both board
+ * sizes and both table kinds, with the bots seeing each other's public
+ * badges as in a live room (Lethal v2 reads them). Refit when a bot changes.
+ */
 export const BOT_MODELS: Readonly<Record<Exclude<SeatModel, 'human'>, ModelWeights>> = {
   easy: { greedy: 0, chase: 0, low: 0, uniform: 1 },
   normal: { greedy: 1, chase: 0, low: 0, uniform: 0 },
-  hard: { greedy: 0.95, chase: 0.04, low: 0, uniform: 0.01 },
-  lethal: { greedy: 0.45, chase: 0.5, low: 0, uniform: 0.05 },
+  hard: { greedy: 0.97, chase: 0.025, low: 0, uniform: 0.005 },
+  lethal: { greedy: 0.35, chase: 0.62, low: 0, uniform: 0.03 },
 };
 
 // ---------------------------------------------------------------------------

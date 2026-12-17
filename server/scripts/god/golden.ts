@@ -12,7 +12,7 @@ import { join } from 'path';
 import { GOD_TABLES, simulateGodGame } from '../../src/godmode/godSuggest.bench';
 import { SearchInput, SearchOptions, searchSuggestion } from '../../src/godmode/godSearch';
 
-export const GOLDEN_OPTS: SearchOptions = { maxRollouts: 1500, budgetMs: 1e9, now: () => 0 };
+export const GOLDEN_OPTS: SearchOptions = { maxRollouts: 1500, budgetMs: 1e9, now: () => 0, plainHumanPrior: true };
 const GAMES_PER_TABLE = 2;
 /** Every n-th holder turn, so the file stays small but covers rollouts, exact and decisive positions. */
 const EVERY = 2;

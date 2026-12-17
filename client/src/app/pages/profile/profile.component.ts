@@ -4,6 +4,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { BotLevel } from '../../core/models';
 import { BOT_LEVELS } from '../../components/shared/bots';
+import { seasonBadgeOf, seasonMonthName } from '../leaderboard/season-label';
 import { Profile, ProfileBadge, ProfileRecentGame, ProfileService } from '../../core/profile.service';
 import { SocketService } from '../../core/socket.service';
 import { ThemeService } from '../../core/theme.service';
@@ -387,6 +388,9 @@ export class ProfileComponent {
 
   /** The server names badges in English; Hindi has its own by id (an unknown id keeps the server's text). */
   protected badgeName(b: ProfileBadge): string {
+    // A season badge names its month, in the chosen language, by Intl.
+    const season = seasonBadgeOf(b.id);
+    if (season) return this.i18n.t(`badge.season-${season.place}.name`, { month: seasonMonthName(season.key, this.i18n.lang(), 'short') });
     const key = `badge.${b.id}.name`;
     return this.i18n.lang() === 'hi' && hasMessage(key) ? this.i18n.t(key) : b.name;
   }

@@ -71,7 +71,7 @@ function report(): void {
     out.push(`| ${GOD_TABLES[t].name} | ${pct(1 / n)} | ${cells.join(' | ')} | ${shares.join(' | ')} |${diffs.join('')}`);
   }
   // Calibration and timing of v2's decisions.
-  for (const m of modes.filter((x) => x.startsWith('v2') || x === 'hint')) {
+  for (const m of modes.filter((x) => x.startsWith('v2') || x.startsWith('swap') || x === 'hint')) {
     const bins = Array.from({ length: 10 }, () => ({ n: 0, p: 0, w: 0 }));
     const byMethod = new Map<string, number[]>();
     let swapsUsed = 0;

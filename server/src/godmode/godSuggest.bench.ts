@@ -102,6 +102,11 @@ export interface GodGameOptions {
   pattern?: WinPattern;
 }
 
+/** The public bot badge a seat wears, or null for a person (and the holder). */
+function badgeOf(k: SeatKind | 'holder'): { level: Level } | null {
+  return k !== 'holder' && k.kind === 'bot' ? { level: k.level } : null;
+}
+
 /**
  * One game. Seat 0 is the holder, `opponents` the others. Boards and turn
  * order come from `seed` only, so every mode plays the same deal.
@@ -156,7 +161,8 @@ export function simulateGodGame(opponents: readonly SeatKind[], mode: HolderMode
     yourLayout: layouts[i],
     calledNumbers: called,
     calls,
-    players: ids.map((userId, j) => ({ userId, linesCompleted: linesOn(layouts[j], called, pattern), quit: false })),
+    // Bot seats wear their public badge, as in a live room (Lethal reads it).
+    players: ids.map((userId, j) => ({ userId, linesCompleted: linesOn(layouts[j], called, pattern), quit: false, bot: badgeOf(kinds[j]) })),
     ...(pattern === 'classic' ? {} : { settings: { pattern } }),
   });
   const searchSeats = (): SearchSeat[] =>
@@ -315,7 +321,7 @@ function playOutReal(kinds: readonly (SeatKind | 'holder')[], layouts: number[][
   for (let turn = turn0; called.length < 25; turn++) {
     const s = order[turn % order.length];
     const kind = kinds[s];
-    const view: BotView = { yourLayout: layouts[s], calledNumbers: called, calls, players: ids.map((userId, j) => ({ userId, linesCompleted: linesOn(layouts[j], called), quit: false })) };
+    const view: BotView = { yourLayout: layouts[s], calledNumbers: called, calls, players: ids.map((userId, j) => ({ userId, linesCompleted: linesOn(layouts[j], called), quit: false, bot: badgeOf(kinds[j]) })) };
     let n: number;
     if (kind === 'holder' || kind.kind === 'lazy' || (kind.kind === 'biased' && rng() < BIASED_GREEDY_SHARE)) n = chooseCall(view, ids[s], 'normal', rng);
     else if (kind.kind === 'bot') n = chooseCall(view, ids[s], kind.level, rng, { maxSamples: 24 });

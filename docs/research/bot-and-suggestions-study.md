@@ -614,11 +614,102 @@ Milliseconds.
 
 ### Left for later
 
-- Re-fit `BOT_MODELS` with `npm run god:fit` once `feature/lethal-upgrade`
-  lands. Lethal's policy changes there.
+- ~~Re-fit `BOT_MODELS` once `feature/lethal-upgrade` lands.~~ Done, see
+  "Follow-up: bot models re-fit" below.
 - swapmax assumes the holder swaps before each next call. A measure of
   real holders' swap pace would tell how close live play gets to it
   (swapturn is the floor).
+
+### Follow-up: bot models re-fit (Lethal v2)
+
+Lethal now reads the public bot badges (`feature/lethal-upgrade`). Two
+things were stale, not just the weights:
+
+- `god:bench` and `god:fit` built the bots' view without the badges, so
+  the Lethal seats played the old policy. Both now pass each seat's badge,
+  as a live room does. This also shifts the bench's "before" numbers for
+  Lethal tables, so the numbers below are not comparable with the tables
+  above.
+- `god:fit` fitted 5x5 only. It now takes `size=5|6`, `seats=2,4,8`, and
+  fits two table kinds per seat count: `mix` (one hard bot, people who call
+  at random) and `same` (every other seat the same level).
+
+**Fit** (`npm run god:fit -- games=1500 size=5`, `games=1000 size=6`):
+mean log-likelihood of the bot's real calls, per call. "Now" is the old
+`BOT_MODELS`.
+
+| level | table | fit (5x5) | LL fit / now | fit (6x6) | LL fit / now |
+|---|---|---|---:|---|---:|
+| lethal | 2p mix | .45 / .55 / 0 / 0 | -1.546 / -1.552 | .40 / .60 / 0 / .01 | -1.751 / -1.757 |
+| lethal | 4p mix | .44 / .49 / 0 / .08 | -1.759 / -1.760 | .41 / .57 / 0 / .03 | -1.901 / -1.903 |
+| lethal | 8p mix | .37 / .44 / 0 / .19 | -1.978 / -2.002 | .39 / .57 / 0 / .04 | -2.045 / -2.049 |
+| lethal | 4p same | .20 / .64 / 0 / .16 | -2.148 / -2.249 | .07 / .83 / 0 / .10 | -2.463 / -2.636 |
+| lethal | 8p same | .18 / .66 / 0 / .16 | -2.199 / -2.310 | .09 / .85 / 0 / .06 | -2.455 / -2.610 |
+| lethal | pooled | .38 / .58 / 0 / .04 | -1.757 / -1.762 | .32 / .66 / 0 / .02 | -1.969 / -1.985 |
+| hard | pooled | .967 / .033 / 0 / 0 | -0.320 / -0.327 | .982 / .018 / 0 / 0 | -0.401 / -0.414 |
+
+Weights are greedy / chase / low / uniform. Normal stays exactly greedy.
+
+- **The old model was close for the table people play** (Lethal with
+  people): the gain in likelihood is under 0.01 per call at 2p and 4p mix.
+- **It was off for bots against bots.** At 4p and 8p with only Lethal
+  seats, Lethal chases more (0.64-0.85 against 0.5) and is greedy less.
+  The log-likelihood gain there is 0.1-0.17 per call. That table kind is
+  the badge reader's own: it adapts to other bots' boards, which a
+  mixture of fixed callers can only approximate.
+- **Hard** was and is nearly pure greedy (0.97-0.98).
+
+**New `BOT_MODELS`** (one set for both sizes, pooled over every cell, call
+weighted): hard 0.97 / 0.025 / 0 / 0.005, lethal 0.35 / 0.62 / 0 / 0.03.
+Sizes differ by 8 points at most (Lethal chase 0.58 vs 0.66), less than the spread between table kinds,
+so there is no per-size table. A model that depends on the table kind
+(people or only bots) would catch the large gap above: left for later.
+
+**Bench** (`god:bench`, same deals before and after, 800 deals per cell on
+5x5 and 500 on 6x6, tables 2p vs lethal, 2p vs hard, 4p vs lethal+hard+
+biased, 4p vs 3 lethal, 4p vs 3 hard, 8p mixed). Holder win %, 95% CI. 2p
+tables are 100% in every mode, before and after.
+
+| 5x5 table | v2 before | v2 after | v2swap before | v2swap after | swapmax |
+|---|---:|---:|---:|---:|---:|
+| 4p lethal, hard, biased | 83.4 ± 2.6 | 83.6 ± 2.6 | 97.1 ± 1.2 | 98.4 ± 0.9 | 100.0 |
+| 4p 3 lethal | 66.3 ± 3.3 | 69.3 ± 3.2 | 93.0 ± 1.8 | 95.0 ± 1.5 | 100.0 |
+| 4p 3 hard | 93.5 ± 1.7 | 93.9 ± 1.7 | 98.6 ± 0.8 | 98.8 ± 0.8 | 100.0 |
+| 8p mixed | 44.4 ± 3.4 | 43.4 ± 3.4 | 62.6 ± 3.4 | 61.6 ± 3.4 | 100.0 |
+
+| 6x6 table | v2 before | v2 after | v2swap before | v2swap after | swapmax |
+|---|---:|---:|---:|---:|---:|
+| 4p lethal, hard, biased | 88.4 ± 2.8 | 88.2 ± 2.8 | 99.4 ± 0.7 | 99.6 ± 0.6 | 100.0 |
+| 4p 3 lethal | 69.8 ± 4.0 | 72.4 ± 3.9 | 97.6 ± 1.3 | 97.8 ± 1.3 | 100.0 |
+| 4p 3 hard | 99.2 ± 0.8 | 98.0 ± 1.2 | 100.0 | 100.0 | 100.0 |
+| 8p mixed | 40.2 ± 4.3 | 40.2 ± 4.3 | 69.2 ± 4.0 | 68.8 ± 4.1 | 100.0 |
+
+The wins are within the noise (the +3.0 on 5x5 4p vs 3 lethal and the +2.6
+on 6x6 are the largest, each about one CI). swapmax wins every game before
+and after.
+
+**Calibration** of the shown win % (v2, searched decisions, all tables).
+Mean gap between predicted and actual, weighted by decisions, bands below
+90% (the 90-100% band is 98-99% either way):
+
+| board | before | after |
+|---|---:|---:|
+| 5x5 | 5.1 points | 3.1 points |
+| 6x6 | 5.5 points | 3.0 points |
+
+Before, the win % was 4-7 points high in the 60-90% bands (5x5: predicted
+65.3 / 75.3 / 85.5, actual 58.9 / 68.2 / 81.0). After: 65.3 / 75.4 / 85.2
+predicted, 62.4 / 73.9 / 82.1 actual. 6x6 follows the same pattern
+(70-80%: 75.3 vs 69.1 before, 75.3 vs 74.3 after).
+
+**Cost.** `god:timing`, one thread, idle machine: search p95 54.9 ms on 5x5
+(max 81) and 93.3 ms on 6x6 (max 97); main thread p95 0.2 / 0.4 ms. Under
+the 150 ms budget, unchanged.
+
+**Decision.** Kept: wins are within noise, and calibration improves on both
+sizes. The golden file (`godSearch.golden.json`) was re-recorded, since
+the models and the bench's bot view changed; `god:golden` now sets
+`plainHumanPrior` like the test does.
 
 ## Files
 

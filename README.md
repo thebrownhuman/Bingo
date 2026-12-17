@@ -243,6 +243,24 @@ are modelled by their real habits, and a player whose board is typed in order (1
 is expected to call greedily. Like the rest of God mode, the suggestions go to the holder
 alone.
 
+## Seasons
+
+The **Leaderboard** opens on **This season**: a season is one calendar month in India time
+(IST, Asia/Kolkata), ranked by wins, then win rate, then games. A player needs **3 games** that
+month to be ranked; with fewer they are listed below, unranked. Only finished online games with
+at least 2 human players count (bot-only, practice and offline games never do, and guests have no
+account to rank). **All time**, **This month** and **This week** are unchanged beside it.
+
+The picker under the tabs opens any past season, read-only. At the month's end (a minute after
+midnight IST) the final standings are frozen into `seasons.json` in the data directory (override:
+`BINGO_SEASONS_FILE`), written atomically, never rewritten, and filled in on the next start if
+the server was down at midnight. The top 3 earn a **Season champion / runner-up / third place**
+badge for that month, once, shown on their profile (ties share a place; a player with no win
+gets none). Month names follow the chosen language (Hindi included). API (signed-in accounts,
+like the rest of the leaderboard): `GET /api/leaderboard/seasons` and
+`GET /api/leaderboard/seasons/:key` (`YYYY-MM`; malformed or future keys answer 400, a month
+before the first recorded game 404). Details: [docs/seasons.md](docs/seasons.md).
+
 ## Game nights
 
 Plan a game for later from the lobby's **Game nights** card: pick a time (in your own time
