@@ -2,7 +2,8 @@ import { DestroyRef, Signal, computed, effect, inject, signal, untracked } from 
 import { BROWSER_WINDOW } from '../../core/browser-window';
 import { EffectsSettingsService } from '../../core/effects-settings.service';
 import { HAPTIC_TICK_SECOND, OneAway, RivalWatch, WARM_SECONDS, newLines, oneAway, rivalsClose } from '../../core/edge-effects';
-import { BoardLine, boardSizeOf, completedLines, linesToWinFor } from '../../core/game-rules';
+import { BoardLine, boardSizeOf, completedLines } from '../../core/game-rules';
+import { goalOf, patternOf } from '../../core/patterns';
 import { HapticsService } from '../../core/haptics.service';
 import { PublicPartyState } from '../../core/models';
 import { SoundService } from '../../core/sound.service';
@@ -77,14 +78,16 @@ export class EdgeEffects {
     });
     this.oneAway = computed(() => {
       const s = playing();
-      return s ? oneAway(s.yourLayout, s.calledNumbers) : null;
+      if (!s) return null;
+      const pattern = patternOf(s.settings);
+      return oneAway(s.yourLayout, s.calledNumbers, goalOf(boardSizeOf(s.settings), pattern), pattern);
     });
     this.nearCells = computed(() => new Set(this.oneAway()?.cells ?? []));
     this.keyCells = computed(() => new Set(this.oneAway()?.keys ?? []));
     this.hotIds = computed(() => {
       const s = inputs.state();
       if (!this.settings.on() || s?.status !== 'in_progress') return [];
-      return rivalsClose(s.players, inputs.meId(), linesToWinFor(boardSizeOf(s.settings))).map((p) => p.userId);
+      return rivalsClose(s.players, inputs.meId(), goalOf(boardSizeOf(s.settings), patternOf(s.settings))).map((p) => p.userId);
     });
     const seconds = computed(() => {
       const left = inputs.secondsLeft();
@@ -117,15 +120,21 @@ export class EdgeEffects {
 
     // "X has 4 lines!" is news only while the game runs: gone the moment it ends, and none on the results.
     if (!gameKey) this.clearRivalToasts();
-    const toWin = linesToWinFor(boardSizeOf(s?.settings));
+    const pattern = patternOf(s?.settings);
+    const toWin = goalOf(boardSizeOf(s?.settings), pattern);
     for (const rival of this.rivals.update(gameKey, s?.players ?? [], meId, toWin)) {
       if (!this.settings.on()) continue;
-      this.rivalToasts.push(this.toasts.warn(`${rival.displayName} has ${toWin - 1} lines!`, { icon: 'bolt', detail: 'One more line and they win.' }));
+      const toast =
+        pattern === 'classic'
+          ? this.toasts.warn(`${rival.displayName} has ${toWin - 1} lines!`, { icon: 'bolt', detail: 'One more line and they win.' })
+          : this.toasts.warn(`${rival.displayName} needs one more cell!`, { icon: 'bolt', detail: 'One more pattern cell and they win.' });
+      this.rivalToasts.push(toast);
     }
 
     const playingKey = gameKey && me && !me.quit ? gameKey : null;
     // Lines I just finished sparkle (not on the first state seen: a reload is not news).
-    const lines = playingKey && s ? completedLines(s.yourLayout, s.calledNumbers) : [];
+    // A pattern game's lines don't count: nothing sparkles for them.
+    const lines = playingKey && s && pattern === 'classic' ? completedLines(s.yourLayout, s.calledNumbers) : [];
     const prevLines = this.lastLines;
     this.lastLines = playingKey ? { key: playingKey, lines } : null;
     if (playingKey && prevLines?.key === playingKey) {

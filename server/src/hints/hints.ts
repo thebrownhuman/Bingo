@@ -17,6 +17,7 @@ import { gameEngine, isBotSeat } from '../game/game.engine';
 import { partyStore } from '../party/party.store';
 import { hintsLeft, hintsSettingOf } from '../party/room.settings';
 import { linesSeenBy } from '../party/blind';
+import { isPatternGame, patternOf } from '../game/win.pattern';
 import { teammateBoards } from '../party/teams';
 import { AckFn } from '../session/session.guard';
 import { PartyState, PlayerState } from '../types';
@@ -69,6 +70,8 @@ export function hintViewOf(party: PartyState, userId: string): HintView {
       ...(teams ? { team: p.team ?? null } : {}),
     })),
     ...(teammates.length > 0 ? { teammates: teammates.map((t) => ({ userId: t.userId, layout: [...t.layout] })) } : {}),
+    // The room's pattern is public (everyone sees it in the settings).
+    ...(isPatternGame(party.settings) ? { pattern: patternOf(party.settings) } : {}),
   };
 }
 

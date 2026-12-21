@@ -207,6 +207,7 @@ export class LanGuestTransport implements GameTransport {
       boardSize: payload['boardSize'],
       speed: payload['speed'],
       blind: payload['blind'],
+      pattern: payload['pattern'],
       teams: payload['teams'],
       shuffleTeams: payload['shuffleTeams'],
       teamMove: payload['teamMove'],

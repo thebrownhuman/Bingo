@@ -20,6 +20,7 @@ import { I18nService } from '../../i18n/i18n.service';
 import { hasMessage, localeOf, translate } from '../../i18n/translate';
 import { Lang } from '../../i18n/types';
 import { TPipe, TrPipe } from '../../i18n/t.pipe';
+import { goalOf, patternNameKey } from '../../core/patterns';
 
 const BOT_ORDER: BotLevel[] = ['easy', 'normal', 'hard', 'lethal'];
 
@@ -47,6 +48,7 @@ export function gameResult(g: ProfileRecentGame, lang: Lang = 'en'): string {
   if (g.quit) return translate(lang, 'pf.leftEarly');
   if (g.won && g.coWin) return g.calls ? translate(lang, 'pf.sharedCalls', { n: g.calls }) : translate(lang, 'pf.shared');
   if (g.won) return g.calls ? translate(lang, 'pf.wonCalls', { n: g.calls }) : translate(lang, 'pf.wonWord');
+  if (g.lines !== null && g.pattern) return translate(lang, 'pat.cellsOf', { n: g.lines, max: goalOf(g.boardSize === 6 ? 6 : 5, g.pattern) });
   if (g.lines !== null) return translate(lang, 'pf.linesOf', { n: g.lines, max: g.boardSize === 6 ? 6 : 5 });
   return translate(lang, 'pf.lostWord');
 }
@@ -196,7 +198,7 @@ export function percent(rate: number): string {
                   <span class="pf__gm" aria-hidden="true">{{ g.won ? (g.coWin ? '🤝' : '🏆') : g.quit ? '🚪' : '🎲' }}</span>
                   <span class="pf__gt">
                     <b>{{ result(g) }}</b>
-                    <small>{{ g.opponents.length ? ('pf.vs' | t: { names: g.opponents.join(', ') }) : ('pf.solo' | t) }}@if (g.blind) {<span class="js-game-blind"> · {{ 'gn.blind' | t }}</span>}</small>
+                    <small>{{ g.opponents.length ? ('pf.vs' | t: { names: g.opponents.join(', ') }) : ('pf.solo' | t) }}@if (g.blind) {<span class="js-game-blind"> · {{ 'gn.blind' | t }}</span>}@if (g.pattern) {<span class="js-game-pattern"> · {{ patternKey(g.pattern) | t }}</span>}</small>
                   </span>
                   <span class="pf__gd sm muted">{{ when(g.playedAt) }}</span>
                 </li>
@@ -373,6 +375,8 @@ export class ProfileComponent {
       );
     }
   }
+
+  protected readonly patternKey = patternNameKey;
 
   protected result(g: ProfileRecentGame): string {
     return gameResult(g, this.i18n.lang());

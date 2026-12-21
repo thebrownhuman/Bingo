@@ -1,4 +1,5 @@
-import { BoardSize } from './models';
+import { BoardSize, WinPattern } from './models';
+import { patternCells, patternNameKey } from './patterns';
 import { boardSizeOfLayout, completedLines } from './game-rules';
 import { joinNamesIn, localeOf, translate, translatePlural } from '../i18n/translate';
 import { Lang } from '../i18n/types';
@@ -26,6 +27,8 @@ export interface ShareCardInput {
   teams: boolean;
   speed: boolean;
   blind: boolean;
+  /** The room's winning shape (public, like the modes); missing means Classic. */
+  pattern?: WinPattern;
   /** The player's own final board and the numbers called. */
   layout: readonly (number | null)[];
   called: readonly number[];
@@ -41,14 +44,14 @@ export interface ShareCardData {
   /** "Your place: 2 of 4", or null when the player has no rank. */
   placeLine: string | null;
   callsLine: string;
-  /** "5x5 · Teams · Speed · Blind": the board size, then each mode that was on. */
+  /** "5x5 · Teams · Speed · Blind · Four corners": the board size, each mode that was on, then a pattern. */
   modeLine: string;
   boardCaption: string;
   size: BoardSize;
   cells: (number | null)[];
   /** Board cell indexes whose number was called. */
   markedCells: number[];
-  /** Board cell indexes on a completed line: drawn highlighted. */
+  /** Board cell indexes on a completed line (in a pattern game: the pattern's marked cells): drawn highlighted. */
   lineCells: number[];
 }
 
@@ -74,9 +77,15 @@ export function buildShareCardData(input: ShareCardInput): ShareCardData {
   if (input.teams) modes.push(translate(lang, 'gn.teams'));
   if (input.speed) modes.push(translate(lang, 'gn.speed'));
   if (input.blind) modes.push(translate(lang, 'gn.blind'));
+  const pattern = input.pattern ?? 'classic';
+  if (pattern !== 'classic') modes.push(translate(lang, patternNameKey(pattern)));
   const called = new Set(input.called);
   const cells = [...input.layout];
-  const lineCells = new Set(completedLines(input.layout, input.called).flatMap((line) => line.cells));
+  const lineCells = new Set(
+    pattern === 'classic'
+      ? completedLines(input.layout, input.called).flatMap((line) => line.cells)
+      : patternCells(pattern, size).filter((i) => { const n = input.layout[i]; return n !== null && n !== undefined && called.has(n); }),
+  );
   return {
     lang,
     title: translate(lang, 'share.title'),

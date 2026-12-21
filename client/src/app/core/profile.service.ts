@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from './auth.service';
 import { serverUrl } from './server.config';
 import { PublicAvatar } from './avatars';
-import { BotLevel } from './models';
+import { BotLevel, WinPattern } from './models';
 
 export interface ProfileBadge {
   id: string;
@@ -30,6 +30,8 @@ export interface ProfileRecentGame {
   speed?: true;
   /** Only on a Blind mode game. */
   blind?: true;
+  /** Only on a pattern game (`lines` is then pattern cells marked); absent means Classic. */
+  pattern?: Exclude<WinPattern, 'classic'>;
 }
 
 export interface ProfileRival {

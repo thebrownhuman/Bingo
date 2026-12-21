@@ -14,6 +14,7 @@ export const settingsNoticeMessages = {
   'sn.bs.fast': { en: 'fast', hi: 'तेज़' },
   'sn.hints': { en: 'hints to {v}', hi: 'हिंट {v}' },
   'sn.board': { en: 'the board to {v}x{v}', hi: 'कार्ड {v}x{v}' },
+  'sn.pattern': { en: 'the pattern to {v}', hi: 'पैटर्न {v}' },
   'sn.series': { en: 'the series to {v}', hi: 'सीरीज़ {v}' },
   'sn.off': { en: 'off', hi: 'बंद' },
   'sn.unlimited': { en: 'unlimited', hi: 'असीमित' },

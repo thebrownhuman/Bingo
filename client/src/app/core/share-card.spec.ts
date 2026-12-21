@@ -35,6 +35,13 @@ function recorder() {
 }
 
 describe('share card data', () => {
+  it('a pattern game names its shape and highlights the marked pattern cells, not lines', () => {
+    const d = buildShareCardData({ ...base, pattern: 'corners', called: [1, 2, 3, 4, 5, 21] });
+    expect(d.modeLine).toBe('5x5 · Four corners');
+    expect(d.lineCells).toEqual([0, 4, 20]);
+    expect(buildShareCardData({ ...base, pattern: 'corners', lang: 'hi' }).modeLine).toBe('5x5 · चारों कोने');
+  });
+
   it('holds the result, the player\'s own place, the calls, the way to play and their board', () => {
     const d = buildShareCardData({ ...base, teams: true, speed: true, blind: true });
     expect(d.title).toBe('Bingo Party');

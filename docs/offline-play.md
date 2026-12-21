@@ -449,6 +449,13 @@ allowlist adds the key only when it is sent), and the engine checks it. Each
 phone already gets `toPublicState(party, itsSeat)`, so in a Blind game no phone
 receives another seat's line count (teammates' aside) until the game ends.
 
+### 5e Patterns offline and on a hotspot
+
+**Patterns** travel the same road: the offline transport and a guest's
+`settings` message pass `pattern` along (the allowlist adds it only when it is
+sent), and the engine refuses anything but the known shapes. Offline bots read
+the pattern from the public settings, lay their boards for it and play it.
+
 ## 6. Platform limits
 
 | Topic | Android Chrome | iOS Safari |

@@ -712,6 +712,93 @@ roughly p95 48 ms, p99 71 ms and max 100 ms, well under the fast pace's
 a slow device.
 
 
+### Patterns
+
+A pattern room (Four corners, X, Plus, Frame) is won by marking
+every cell of the shape. The bots see it in the public settings, and every
+geometry (bot.strategy's `geometry(size, pattern)`, Lethal's line sets, the
+fair hint, God mode's search) treats each pattern cell as a one-cell "line"
+that needs all of them, so line counts become pattern cells marked.
+
+- **Boards.** 'exploit' puts the lowest numbers on the pattern's cells. In a
+  pattern room it also trades one of them for a late number
+  (`PATTERN_EXPLOIT_SWAPS = 1`): without it every bot holds the very same
+  numbers on the shape and every all-bot game was a co-win (Lethal + 2 Hard:
+  exactly 33.3% each over 2000 games in every pattern). 'edge' trades two as
+  before. Lethal's model of other bots' boards applies the same swaps.
+- **Lethal** opens with sampled worlds in pattern games (a pattern can be won
+  within a few calls) and holds rival bots back with `PATTERN_DELAY_POW = 8`.
+  4, 8 and 12 measured the same within noise (1000 games, 5x5 corners, X and
+  Frame, 1v1 and L+2H: every row within ±1.5 points), so 8 stays.
+
+`npm run bot:patterns -- games=2000` (server; 4 worker threads, Lethal capped
+at 120 samples so the numbers don't depend on load). Win share per seat, ±
+is the 95% CI; a co-win counts its share. 1v1 is Lethal vs Hard; L+H+2p adds
+two label-biased people; L+2H is Lethal vs two Hards.
+
+| table | size | pattern | Lethal % | Hard % | fair % | calls |
+|---|---|---|---:|---:|---:|---:|
+| 1v1 | 5 | classic | 54.8 ± 1.8 | 45.2 ± 1.8 | 50 | 17.6 |
+| 1v1 | 5 | corners | 77.7 ± 1.5 | 22.3 ± 1.5 | 50 | 5.5 |
+| 1v1 | 5 | x | 73.0 ± 1.5 | 27.0 ± 1.5 | 50 | 10.7 |
+| 1v1 | 5 | plus | 73.2 ± 1.5 | 26.9 ± 1.5 | 50 | 10.7 |
+| 1v1 | 5 | frame | 69.4 ± 1.5 | 30.6 ± 1.5 | 50 | 17.9 |
+| 1v1 | 6 | classic | 55.3 ± 1.9 | 44.7 ± 1.9 | 50 | 26.2 |
+| 1v1 | 6 | corners | 78.2 ± 1.5 | 21.8 ± 1.5 | 50 | 5.5 |
+| 1v1 | 6 | x | 70.5 ± 1.5 | 29.5 ± 1.5 | 50 | 13.9 |
+| 1v1 | 6 | plus | 68.5 ± 1.5 | 31.5 ± 1.5 | 50 | 22.0 |
+| 1v1 | 6 | frame | 68.5 ± 1.5 | 31.5 ± 1.5 | 50 | 22.1 |
+| L+H+2p | 5 | classic | 43.6 ± 1.8 | 38.5 ± 1.7 | 25 | 18.8 |
+| L+H+2p | 5 | corners | 54.9 ± 1.9 | 35.6 ± 1.8 | 25 | 7.3 |
+| L+H+2p | 5 | x | 67.0 ± 1.6 | 30.1 ± 1.5 | 25 | 13.6 |
+| L+H+2p | 5 | plus | 69.5 ± 1.6 | 27.8 ± 1.5 | 25 | 13.4 |
+| L+H+2p | 5 | frame | 60.0 ± 1.5 | 31.1 ± 1.4 | 25 | 20.4 |
+| L+H+2p | 6 | classic | 46.9 ± 1.8 | 41.3 ± 1.8 | 25 | 28.1 |
+| L+H+2p | 6 | corners | 61.0 ± 1.9 | 33.4 ± 1.8 | 25 | 7.6 |
+| L+H+2p | 6 | x | 71.2 ± 1.5 | 28.4 ± 1.5 | 25 | 17.4 |
+| L+H+2p | 6 | plus | 66.3 ± 1.3 | 32.9 ± 1.3 | 25 | 26.1 |
+| L+H+2p | 6 | frame | 66.1 ± 1.4 | 33.0 ± 1.4 | 25 | 26.0 |
+| L+2H | 5 | classic | 46.8 ± 1.6 | 26.6 ± 0.8 | 33.3 | 17.1 |
+| L+2H | 5 | corners | 53.8 ± 1.7 | 23.1 ± 0.9 | 33.3 | 5.3 |
+| L+2H | 5 | x | 48.9 ± 1.6 | 25.5 ± 0.8 | 33.3 | 10.6 |
+| L+2H | 5 | plus | 50.6 ± 1.6 | 24.7 ± 0.8 | 33.3 | 10.6 |
+| L+2H | 5 | frame | 44.4 ± 1.4 | 27.8 ± 0.7 | 33.3 | 17.9 |
+| L+2H | 6 | classic | 51.8 ± 1.9 | 24.1 ± 0.9 | 33.3 | 26.9 |
+| L+2H | 6 | corners | 53.2 ± 1.8 | 23.4 ± 0.9 | 33.3 | 5.3 |
+| L+2H | 6 | x | 49.7 ± 1.6 | 25.2 ± 0.8 | 33.3 | 13.7 |
+| L+2H | 6 | plus | 45.7 ± 1.4 | 27.1 ± 0.7 | 33.3 | 21.9 |
+| L+2H | 6 | frame | 46.0 ± 1.4 | 27.0 ± 0.7 | 33.3 | 21.9 |
+
+There is no Full house pattern: every board holds the same numbers, so the last
+call completes them all and every game would be a co-win for everyone.
+Lethal's edge grows in patterns: a short race rewards knowing which numbers
+the other bot needs.
+
+**God mode lift per pattern.** `npm run god:bench -- games=300 modes=none,v2,swapmax
+tables=0,1,2,5 rollouts=2000 pattern=...` (same deals in every mode). The
+holder's win %: `none` is a label-biased person, `v2` the search's next-call
+tips (no swaps), `swapmax` the swap planner within the rate limit.
+
+| size | pattern | vs Lethal none / v2 / swapmax | vs Hard none / v2 / swapmax | vs biased person none / v2 / swapmax |
+|---|---|---|---|---|
+| 5 | classic | 11.7 / 100 / 100 | 12.0 / 100 / 100 | 60.3 / 100 / 100 |
+| 5 | corners | 9.3 / 77.0 / 100 | 5.7 / 78.7 / 100 | 51.7 / 98.0 / 100 |
+| 5 | x | 3.0 / 100 / 100 | 3.3 / 100 / 100 | 51.0 / 100 / 100 |
+| 5 | plus | 2.7 / 99.3 / 100 | 4.3 / 98.7 / 100 | 54.0 / 99.7 / 100 |
+| 5 | frame | 4.7 / 100 / 100 | 7.7 / 100 / 100 | 55.7 / 100 / 100 |
+| 6 | classic | 5.0 / 100 / 100 | 7.7 / 100 / 100 | 54.7 / 100 / 100 |
+| 6 | corners | 5.7 / 69.0 / 100 | 7.0 / 66.3 / 100 | 53.7 / 97.0 / 100 |
+| 6 | x | 1.0 / 100 / 100 | 2.0 / 99.7 / 100 | 53.0 / 100 / 100 |
+| 6 | plus | 0.7 / 100 / 100 | 2.3 / 100 / 100 | 54.3 / 100 / 100 |
+| 6 | frame | 0.0 / 100 / 100 | 0.3 / 100 / 100 | 52.3 / 100 / 100 |
+
+4 players (vs Lethal, Hard and a biased person, fair 25%), 5x5, none / v2 /
+swapmax: classic 12.0 / 82.0 / 100, corners 3.0 / 30.7 / 100, X 1.7 / 42.3 /
+100, Plus 2.3 / 42.3 / 100, Frame 5.3 / 86.3 / 100. Four corners is the one
+shape where calls alone can't carry the holder (four cells, often won in four
+or five calls, before the holder's second turn); the swap planner still wins
+every game.
+
 ## 3. Elastic pool: one brain, many games
 
 ```

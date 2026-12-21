@@ -17,6 +17,8 @@ import { BotPublicState, BotSeat } from './bot.adapter';
 import { BotView, Level, LayoutStyle, Rng, chooseCall, chooseLayout, layoutStyleFor } from './bot.strategy';
 import { BOT_SPEED_FACTOR, botSpeedOf } from '../party/room.settings';
 import { boardSizeOf } from '../game/board.util';
+import { patternOf } from '../game/win.pattern';
+import type { WinPattern } from '../types';
 
 /** Picks a number from the same public view the strategy gets. */
 export type Chooser = (view: BotView, selfId: string, rng: Rng) => number;
@@ -55,6 +57,8 @@ export class BotAgent {
   private busy = false;
   /** Style of the board this agent last arranged; null until it arranges one. */
   private arrangedStyle: LayoutStyle | null = null;
+  /** The pattern the board was arranged for: the host changing it re-arranges (early numbers go on the pattern). */
+  private arrangedPattern: WinPattern | null = null;
 
   constructor(readonly options: BotAgentOptions) {}
 
@@ -127,12 +131,14 @@ export class BotAgent {
       const style = this.styleFor(s);
       const ready = this.me(s)?.ready ?? false;
       // Re-arrange a board we arranged in a style that no longer fits who is seated.
-      const stale = ready && this.arrangedStyle !== null && this.arrangedStyle !== style;
+      const pattern = patternOf(s.settings);
+      const stale = ready && this.arrangedStyle !== null && (this.arrangedStyle !== style || this.arrangedPattern !== pattern);
       if (!ready || stale) {
         if (stale) await seat.unready();
         // The room's board size (a size change in setup un-readies everyone, so we re-arrange).
-        await seat.setLayout(this.options.layout ? [...this.options.layout] : chooseLayout(this.options.rng, style, boardSizeOf(s.settings)));
+        await seat.setLayout(this.options.layout ? [...this.options.layout] : chooseLayout(this.options.rng, style, boardSizeOf(s.settings), pattern));
         this.arrangedStyle = style;
+        this.arrangedPattern = pattern;
         await seat.ready();
       }
       const now = seat.snapshot();
@@ -157,7 +163,7 @@ export class BotAgent {
       const after = seat.snapshot();
       // The game may have started, or a bot joined or left, while we were busy
       // (after a failed step, wait for the next room change rather than retry at once).
-      const restyle = !failed && after !== null && after.status === 'setup' && this.arrangedStyle !== null && this.styleFor(after) !== this.arrangedStyle;
+      const restyle = !failed && after !== null && after.status === 'setup' && this.arrangedStyle !== null && (this.styleFor(after) !== this.arrangedStyle || patternOf(after.settings) !== this.arrangedPattern);
       if (after === null || after.status !== 'setup' || restyle) this.react(after);
     }
   }

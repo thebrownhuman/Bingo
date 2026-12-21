@@ -57,7 +57,9 @@
  * as threats, and the potential of the side is its best board's. Both
  * engines get each seat's `teammate` flag from `seatsOf`.
  */
-import { GRID_SIZE, NUMBERS_MIN, boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
+import { GRID_SIZE, NUMBERS_MIN, boardSizeOfCells, boardSpec } from '../game/board.util';
+import { isPatternGame, patternOf, winRule } from '../game/win.pattern';
+import type { WinPattern } from '../types';
 import { BotView, CallEntry, Level, chooseCall, seededRng } from '../bot/bot.strategy';
 import type { BotLevel, PartyState } from '../types';
 import { BASE_TURN_SECONDS, turnSecondsOf } from '../party/room.settings';
@@ -99,6 +101,8 @@ export interface SuggestInput {
   seats: readonly SuggestSeat[];
   /** The call log so far, in order (its numbers are the called numbers). */
   calls: readonly CallEntry[];
+  /** The room's winning pattern; missing means Classic. */
+  pattern?: WinPattern;
 }
 
 export const LOOKAHEAD_CANDIDATES = 8;
@@ -111,19 +115,23 @@ interface Geo {
   max: number;
   linesToWin: number;
   lineCount: number;
+  /** Cells per line: `size` in Classic, 1 for a pattern's single-cell lines (see game/win.pattern.ts). */
+  lineLen: Int8Array;
   cellLines: readonly (readonly number[])[];
 }
 
-const GEOS = new Map<number, Geo>();
+const GEOS = new Map<string, Geo>();
 
-function geoFor(size: 5 | 6): Geo {
-  let g = GEOS.get(size);
+function geoFor(size: 5 | 6, pattern: WinPattern = 'classic'): Geo {
+  const key = `${size}:${pattern}`;
+  let g = GEOS.get(key);
   if (!g) {
     const spec = boardSpec(size);
-    const lines = boardLines(size);
+    const rule = winRule(size, pattern);
+    const lines = rule.lines;
     const cellLines = Array.from({ length: spec.cells }, (_, cell) => lines.map((line, i) => (line.includes(cell) ? i : -1)).filter((i) => i >= 0));
-    g = { size, max: spec.max, linesToWin: spec.linesToWin, lineCount: lines.length, cellLines };
-    GEOS.set(size, g);
+    g = { size, max: spec.max, linesToWin: rule.need, lineCount: lines.length, lineLen: Int8Array.from(lines.map((l) => l.length)), cellLines };
+    GEOS.set(key, g);
   }
   return g;
 }
@@ -169,7 +177,7 @@ function makeBoard(g: Geo, seat: SuggestSeat, called: readonly number[], ally: b
     if (cell >= 0) for (const l of g.cellLines[cell]) marks[l]++;
   }
   let done = 0;
-  for (let l = 0; l < g.lineCount; l++) if (marks[l] === g.size) done++;
+  for (let l = 0; l < g.lineCount; l++) if (marks[l] === g.lineLen[l]) done++;
   return { g, userId: seat.userId, ally, bot: seat.bot, layout: seat.layout, pos, marks, done };
 }
 
@@ -178,7 +186,7 @@ function gainOf(board: Board, n: number): number {
   const cell = board.pos[n];
   if (cell < 0) return 0;
   let gain = 0;
-  for (const l of board.g.cellLines[cell]) if (board.marks[l] === board.g.size - 1) gain++;
+  for (const l of board.g.cellLines[cell]) if (board.marks[l] === board.g.lineLen[l] - 1) gain++;
   return gain;
 }
 
@@ -190,24 +198,24 @@ function wins(board: Board, n: number): boolean {
 function mark(board: Board, n: number): void {
   const cell = board.pos[n];
   if (cell < 0) return;
-  for (const l of board.g.cellLines[cell]) if (++board.marks[l] === board.g.size) board.done++;
+  for (const l of board.g.cellLines[cell]) if (++board.marks[l] === board.g.lineLen[l]) board.done++;
 }
 
 function unmark(board: Board, n: number): void {
   const cell = board.pos[n];
   if (cell < 0) return;
-  for (const l of board.g.cellLines[cell]) if (board.marks[l]-- === board.g.size) board.done--;
+  for (const l of board.g.cellLines[cell]) if (board.marks[l]-- === board.g.lineLen[l]) board.done--;
 }
 
 /** How close a board is to winning, as one number. */
 function potential(board: Board): number {
-  const { size, lineCount, linesToWin } = board.g;
+  const { lineLen, lineCount, linesToWin } = board.g;
   let value = board.done * LINE_POTENTIAL;
   let oneShortLine = false;
   for (let l = 0; l < lineCount; l++) {
     const m = board.marks[l];
-    if (m < size) value += PROGRESS[m];
-    if (m === size - 1) oneShortLine = true;
+    if (m < lineLen[l]) value += PROGRESS[m];
+    if (m === lineLen[l] - 1) oneShortLine = true;
   }
   if (board.done === linesToWin - 1 && oneShortLine) value += ONE_CALL_FROM_WIN;
   return value;
@@ -236,7 +244,7 @@ function greedyCall(board: Board, uncalled: readonly number[]): number {
     const gain = gainOf(board, n);
     let score = (board.done + gain >= board.g.linesToWin ? 1e6 : 0) + gain * 1_000;
     const cell = board.pos[n];
-    if (cell >= 0) for (const l of board.g.cellLines[cell]) if (board.marks[l] < board.g.size - 1) score += PROGRESS[board.marks[l] + 1];
+    if (cell >= 0) for (const l of board.g.cellLines[cell]) if (board.marks[l] < board.g.lineLen[l] - 1) score += PROGRESS[board.marks[l] + 1];
     if (score > bestScore) {
       bestScore = score;
       best = n;
@@ -367,7 +375,7 @@ export function computeSuggestion(input: SuggestInput, now: () => number = () =>
   const holderIndex = input.seats.findIndex((s) => s.userId === input.holderId);
   if (holderIndex < 0) return { best: null, avoid: [] };
   // Everyone plays the room's size: the holder's board says which.
-  const g = geoFor(boardSizeOfCells(input.seats[holderIndex].layout.length) ?? GRID_SIZE);
+  const g = geoFor(boardSizeOfCells(input.seats[holderIndex].layout.length) ?? GRID_SIZE, input.pattern);
   const boards = input.seats.map((s, i) => makeBoard(g, s, called, i === holderIndex || s.teammate === true));
   const holder = boards[holderIndex];
   const team = boards.filter((b) => b.ally);
@@ -545,7 +553,7 @@ function seatsOf(party: PartyState, holderId: string): SuggestSeat[] {
  * in play, and whether swap tips are wanted.
  */
 function keyOf(party: PartyState, holderId: string, seats: readonly SuggestSeat[], swaps: boolean): string {
-  let key = `${holderId}|${swaps ? 's' : '-'}|${party.calls.map((c) => c.number).join(',')}|${party.currentTurnIndex}`;
+  let key = `${holderId}|${swaps ? 's' : '-'}|${patternOf(party.settings)}|${party.calls.map((c) => c.number).join(',')}|${party.currentTurnIndex}`;
   for (const s of seats) key += `|${s.userId}${s.teammate ? '+' : ''}:${s.layout.join(',')}`;
   return key;
 }
@@ -556,6 +564,7 @@ function searchInputOf(holderId: string, seats: readonly SuggestSeat[], party: P
     seats: seats.map((s) => ({ userId: s.userId, layout: s.layout, model: s.bot ?? 'human', ...(s.teammate ? { teammate: true } : {}) })),
     calls: party.calls.map((c) => ({ number: c.number, byUserId: c.byUserId, auto: c.auto })),
     swaps,
+    ...(isPatternGame(party.settings) ? { pattern: patternOf(party.settings) } : {}),
   };
   if (swaps) Object.assign(input, { swapMax, stage: true });
   if (!onTurn) Object.assign(input, { onTurn: false, toCall: party.turnOrder[party.currentTurnIndex] });
@@ -631,7 +640,7 @@ export function suggestionFor(party: PartyState, holderId: string): Suggestion {
     job = currentRunner()(input, { budgetMs: BUDGET_MS }, () => !current()).then(toSuggestion, (err) => {
       if (err instanceof StaleJob || !current()) return null;
       console.warn('[godmode] suggestion search failed, using the simple engine:', err instanceof Error ? err.message : err);
-      return computeSuggestion({ holderId, seats, calls: party.calls });
+      return computeSuggestion({ holderId, seats, calls: party.calls, ...(isPatternGame(party.settings) ? { pattern: patternOf(party.settings) } : {}) });
     }).then((value) => {
       if (!value || !current()) return;
       entry.value = value;
@@ -639,7 +648,7 @@ export function suggestionFor(party: PartyState, holderId: string): Suggestion {
     });
   } catch (err) {
     console.warn('[godmode] suggestion search failed, using the simple engine:', err instanceof Error ? err.message : err);
-    entry.value = computeSuggestion({ holderId, seats, calls: party.calls });
+    entry.value = computeSuggestion({ holderId, seats, calls: party.calls, ...(isPatternGame(party.settings) ? { pattern: patternOf(party.settings) } : {}) });
     return copy(entry.value);
   }
   const tracked = job.catch((err) => console.error('[godmode] suggestion listener failed:', err)).finally(() => inFlight.delete(tracked));

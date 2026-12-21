@@ -28,7 +28,7 @@ export interface HowToPlayData {
         <li><span><b>{{ 'htp.s1h' | t }}</b><p>{{ 'htp.s1' | t }}</p></span></li>
         <li><span><b>{{ 'htp.s2h' | t }}</b><p>{{ 'htp.s2' | t }}</p></span></li>
         <li><span><b>{{ 'htp.s3h' | t }}</b><p>{{ 'htp.s3' | t }}</p></span></li>
-        <li><span><b>{{ 'htp.s4h' | t }}</b><p>{{ 'htp.s4' | t }}</p></span></li>
+        <li><span><b>{{ 'htp.s4h' | t }}</b><p>{{ 'htp.s4' | t }}</p><p class="js-htp-pattern">{{ 'htp.s4p' | t }}</p></span></li>
         <li><span><b>{{ 'htp.s5h' | t }}</b><p>{{ 'htp.s5' | t }}</p></span></li>
         <li><span><b>{{ 'htp.s6h' | t }}</b><p>{{ 'htp.s6' | t }}</p></span></li>
       </ol>

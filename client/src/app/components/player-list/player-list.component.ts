@@ -6,7 +6,8 @@ import { I18nService } from '../../i18n/i18n.service';
 import { TPipe, TnPipe } from '../../i18n/t.pipe';
 import { translate, translatePlural } from '../../i18n/translate';
 import { Lang } from '../../i18n/types';
-import { LINES_TO_WIN, Presence, boardSizeOf, linesToWinFor, presenceOf } from '../../core/game-rules';
+import { LINES_TO_WIN, Presence, boardSizeOf, presenceOf } from '../../core/game-rules';
+import { goalOf, isPatternGame, patternOf } from '../../core/patterns';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
 import { IconComponent } from '../../ui/icon.component';
@@ -29,6 +30,8 @@ export interface PlayerRow {
   lines: number | null;
   /** Lines that win this room's board (5, or 6 on 6x6). */
   toWin: number;
+  /** A pattern game: `lines` counts pattern cells, and `toWin` is the pattern's size. */
+  cells?: boolean;
   /** Teams mode: Red or Blue; null outside teams. */
   team: TeamId | null;
 }
@@ -46,7 +49,7 @@ export function groupByTeam(rows: PlayerRow[]): PlayerGroup[] {
 
 export function playerRows(
   players: readonly PublicPlayer[],
-  opts: { meId: string | null; adminUserId: string | null; currentTurnUserId: string | null; status: PartyStatus; linesToWin?: number; lang?: Lang },
+  opts: { meId: string | null; adminUserId: string | null; currentTurnUserId: string | null; status: PartyStatus; linesToWin?: number; cells?: boolean; lang?: Lang },
 ): PlayerRow[] {
   const inGame = opts.status === 'in_progress';
   const toWin = opts.linesToWin ?? LINES_TO_WIN;
@@ -62,6 +65,7 @@ export function playerRows(
     quit: p.quit,
     lines: p.linesCompleted === null ? null : Math.min(p.linesCompleted, toWin),
     toWin,
+    ...(opts.cells ? { cells: true } : {}),
     team: p.team ?? null,
   }));
 }
@@ -82,9 +86,10 @@ export function stripLabel(r: PlayerRow, lang: Lang = 'en'): string {
   return `${who}${host}${guest}${r.bot ? `, ${r.bot.toLowerCase()}` : ''}${team}. ${gameStatus(r, lang)}. ${linesLabel(r, lang)}.`;
 }
 
-/** "3 of 5 lines", or "Lines hidden until the end" in a Blind game. */
-export function linesLabel(r: Pick<PlayerRow, 'lines' | 'toWin'>, lang: Lang = 'en'): string {
-  return r.lines === null ? translate(lang, 'pl.linesHidden') : translate(lang, 'pl.linesOf', { n: r.lines, max: r.toWin });
+/** "3 of 5 lines" ("3 of 4 cells" in a pattern game), or "Lines hidden until the end" in a Blind game. */
+export function linesLabel(r: Pick<PlayerRow, 'lines' | 'toWin' | 'cells'>, lang: Lang = 'en'): string {
+  if (r.lines === null) return translate(lang, 'pl.linesHidden');
+  return translate(lang, r.cells ? 'pat.cellsOf' : 'pl.linesOf', { n: r.lines, max: r.toWin });
 }
 
 /**
@@ -99,14 +104,24 @@ export function hostBlock(p: PublicPlayer, lang: Lang = 'en'): string | null {
 }
 
 const PIPS: Record<number, readonly number[]> = {};
-/** One pip per winning line: [0..4] on 5x5, [0..5] on 6x6. */
+/** Most pips a row shows: a bigger goal (a pattern's cells) is shown in steps. */
+export const MAX_PIPS = 6;
+
+/** One pip per winning line: [0..4] on 5x5, [0..5] on 6x6; at most MAX_PIPS for a pattern's cells. */
 export function pipsFor(toWin: number): readonly number[] {
-  return (PIPS[toWin] ??= Array.from({ length: toWin }, (_, i) => i));
+  const n = Math.min(toWin, MAX_PIPS);
+  return (PIPS[n] ??= Array.from({ length: n }, (_, i) => i));
 }
 
-/** Lines that win in this room (absent settings: 5). */
-export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | undefined): number {
-  return linesToWinFor(boardSizeOf(state?.settings));
+/** Pips lit for `lines` of `toWin`: one each up to MAX_PIPS, in proportion beyond. */
+export function pipsLit(lines: number | null, toWin: number): number {
+  const n = lines ?? 0;
+  return toWin <= MAX_PIPS ? n : Math.floor((n * MAX_PIPS) / toWin);
+}
+
+/** What the room's counts go up to (lines, or a pattern's cells; absent settings: 5). */
+export function goalOfState(state: Pick<PublicPartyState, 'settings'> | null | undefined): number {
+  return goalOf(boardSizeOf(state?.settings), patternOf(state?.settings));
 }
 
 /**
@@ -166,7 +181,7 @@ export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | 
           } @else {
             <span class="row pips-wrap" [class.js-lines-hidden]="r.lines === null" [attr.aria-label]="linesText(r)">
               @if (r.lines === null) {<b class="pips__q" aria-hidden="true">?</b>}
-              <span class="pips" [class.pips--hidden]="r.lines === null" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < (r.lines ?? 0)"></i>}</span>
+              <span class="pips" [class.pips--hidden]="r.lines === null" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < lit(r.lines, r.toWin)"></i>}</span>
             </span>
           }
           @if (showTeamMove() && inSetup() && r.team; as t) {
@@ -268,6 +283,9 @@ export class PlayerListComponent {
   readonly showTeamMove = input(false);
   readonly moveTeam = output<{ userId: string; team: TeamId }>();
   readonly pips = pipsFor;
+  protected readonly lit = pipsLit;
+  /** A pattern game: the counts are pattern cells. */
+  readonly cells = input(false);
   protected readonly i18n = inject(I18nService);
   protected readonly other = otherTeam;
   protected linesText(r: PlayerRow): string {
@@ -292,6 +310,7 @@ export class PlayerListComponent {
       currentTurnUserId: this.currentTurnUserId(),
       status: this.status(),
       linesToWin: this.linesToWin(),
+      cells: this.cells(),
       lang: this.i18n.lang(),
     }),
   );
@@ -345,7 +364,7 @@ export class PlayerListComponent {
             <span class="pl__t">
               <span class="pl__n">@if (r.team) {<i class="pl__dot" [attr.data-team]="r.team" aria-hidden="true"></i>}{{ r.isMe ? i18n.t('pl.you') : r.player.displayName }}</span>
               <span class="pl__s" [class.js-lines-hidden]="r.lines === null">{{ status(r) }} · {{ 'pf.badgeCount' | t: { n: r.lines ?? '?', max: r.toWin } }}</span>
-              <span class="pips" [class.pips--hidden]="r.lines === null" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < (r.lines ?? 0)"></i>}</span>
+              <span class="pips" [class.pips--hidden]="r.lines === null" aria-hidden="true">@for (i of pips(r.toWin); track i) {<i [class.on]="i < lit(r.lines, r.toWin)"></i>}</span>
               @if (r.quit) {
                 <span class="chip">{{ 'pl.quit' | t }}</span>
               } @else if (r.presence === 'away') {
@@ -419,6 +438,9 @@ export class PlayersStripComponent {
     return translatePlural(lang, 'pl.seeBoard', n, { team: team ? teamTag(team, lang) : translate(lang, 'pl.teamWord') });
   });
   readonly pips = pipsFor;
+  protected readonly lit = pipsLit;
+  /** A pattern game: the counts are pattern cells. */
+  readonly cells = input(false);
 
   readonly rows = computed(() =>
     playerRows(this.players(), {
@@ -427,6 +449,7 @@ export class PlayersStripComponent {
       currentTurnUserId: this.currentTurnUserId(),
       status: 'in_progress',
       linesToWin: this.linesToWin(),
+      cells: this.cells(),
       lang: this.i18n.lang(),
     }),
   );
@@ -468,6 +491,7 @@ export interface PlayersDialogData {
             [currentTurnUserId]="s.currentTurnUserId"
             [championIds]="s.series?.championUserIds ?? []"
             [linesToWin]="toWinOf(s)"
+            [cells]="cellsOf(s)"
             [showKick]="data.isHost() && s.status !== 'finished'"
             [showMakeHost]="data.isHost()"
             [showTeamMove]="!!data.moveTeam && data.isHost() && s.teams === true"
@@ -489,7 +513,10 @@ export class PlayersDialogComponent {
   protected readonly data = inject<PlayersDialogData>(DIALOG_DATA);
   protected readonly ref = inject(DialogRef);
   readonly state = this.data.state;
-  protected readonly toWinOf = linesToWinOf;
+  protected readonly toWinOf = goalOfState;
+  protected cellsOf(s: Pick<PublicPartyState, 'settings'>): boolean {
+    return isPatternGame(s.settings);
+  }
 }
 
 export interface HostPickerData {

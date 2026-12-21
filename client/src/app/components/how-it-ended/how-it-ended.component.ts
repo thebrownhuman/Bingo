@@ -1,7 +1,9 @@
 import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { boardRows, boardSizeOfLayout, lettersFor, linesToWinFor } from '../../core/game-rules';
-import { CallRecord, PublicPlayer, YourReplay } from '../../core/models';
+import { boardRows, boardSizeOfLayout, lettersFor } from '../../core/game-rules';
+import { goalOf, patternCells } from '../../core/patterns';
+import { MessageKey } from '../../i18n/messages';
+import { CallRecord, PublicPlayer, WinPattern, YourReplay } from '../../core/models';
 import { ReplayStep, coachTips, replayStart, replaySteps } from '../../core/replay';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
@@ -27,6 +29,8 @@ export interface HowItEndedData {
   replay: YourReplay | null;
   /** The final board, used when there is no history. */
   yourLayout: (number | null)[];
+  /** The room's winning shape: in a pattern game the count is its cells, no lines are drawn and there is no coach. */
+  pattern?: WinPattern;
 }
 
 /** Time per frame while playing. */
@@ -81,7 +85,7 @@ export const REPLAY_FRAME_MS = 1_200;
           <div class="board" [class.board--6]="size === 6" role="img" [attr.aria-label]="boardLabel()">
             @for (row of rows(); track $index) {
               @for (c of row; track c.index) {
-                <span class="cell" aria-hidden="true" [class.is-hit]="c.hit" [class.is-latest]="c.latest" [style.--r]="c.rotate"
+                <span class="cell" aria-hidden="true" [class.is-hit]="c.hit" [class.is-latest]="c.latest" [class.is-pat]="c.pat" [style.--r]="c.rotate"
                   ><span>{{ c.number }}</span></span
                 >
               }
@@ -96,9 +100,9 @@ export const REPLAY_FRAME_MS = 1_200;
 
         <p class="hie__lines">
           <span class="letters" [class.letters--6]="size === 6" aria-hidden="true">
-            @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < step().lineCount">{{ l }}</span>}
+            @for (l of letters; track $index) {<span class="letter" [class.is-on]="$index < lit(step().lineCount)">{{ l }}</span>}
           </span>
-          <span class="js-lines"><b>{{ step().lineCount }}</b> {{ 'hie.ofLines' | t: { max: linesToWin } }}</span>
+          <span class="js-lines"><b>{{ step().lineCount }}</b> {{ countKey | t: { max: linesToWin } }}</span>
           @if (step().newLines.length) {<span class="hie__new js-new-line">{{ 'hie.newLine' | tn: step().newLines.length }}</span>}
         </p>
 
@@ -149,12 +153,19 @@ export class HowItEndedComponent {
   /** 5 or 6, from your board: a 6x6 board has 36 cells. */
   readonly size = boardSizeOfLayout(this.replay.initialLayout);
   readonly letters = lettersFor(this.size);
-  readonly linesToWin = linesToWinFor(this.size);
+  readonly pattern: WinPattern = this.data.pattern ?? 'classic';
+  readonly linesToWin = goalOf(this.size, this.pattern);
+  private readonly patternSet = new Set(this.pattern === 'classic' ? [] : patternCells(this.pattern, this.size));
+  /** BINGO letters lit: one per line, or in step with the pattern cells. */
+  protected lit(count: number): number {
+    return this.pattern === 'classic' ? count : Math.floor((count * this.letters.length) / Math.max(1, this.linesToWin));
+  }
+  protected readonly countKey: MessageKey = this.pattern === 'classic' ? 'hie.ofLines' : 'pat.ofCells';
   private readonly rowIndexes = boardRows(this.size);
   private readonly finisherIds = this.data.finisherUserIds ?? this.data.winnerUserIds;
   /** My own board got BINGO (in teams, a teammate's BINGO wins the game but not my board). */
   private readonly iWon = this.data.meId !== null && this.finisherIds.includes(this.data.meId);
-  readonly steps: ReplayStep[] = replaySteps(this.replay, this.data.calls, this.iWon);
+  readonly steps: ReplayStep[] = replaySteps(this.replay, this.data.calls, this.iWon, this.pattern);
   /** Calls made before the replay starts: more than 0 only for a game resumed after a server restart. */
   readonly start = replayStart(this.replay, this.data.calls);
   readonly lastIndex = signal(this.steps.length - 1);
@@ -165,8 +176,9 @@ export class HowItEndedComponent {
 
   readonly step = computed(() => this.steps[this.index()]);
   readonly isLast = computed(() => this.index() === this.lastIndex());
+  // The coach reads lines: a pattern game has none to coach.
   readonly tips = computed(() =>
-    this.data.meId
+    this.data.meId && this.pattern === 'classic'
       ? coachTips({ replay: this.replay, calls: this.data.calls, meId: this.data.meId, iWon: this.iWon, lang: this.i18n.lang() })
       : [],
   );
@@ -178,7 +190,7 @@ export class HowItEndedComponent {
     return this.rowIndexes.map((row) =>
       row.map((index) => {
         const number = s.layout[index] ?? 0;
-        return { index, number, hit: called.has(number), latest: number === latest, rotate: `${((number * 37) % 29) - 14}deg` };
+        return { index, number, hit: called.has(number), latest: number === latest, rotate: `${((number * 37) % 29) - 14}deg`, pat: this.patternSet.has(index) };
       }),
     );
   });
@@ -235,7 +247,7 @@ export class HowItEndedComponent {
     const s = this.step();
     const marked = [...s.called].filter((n) => s.layout.includes(n)).sort((a, b) => a - b);
     const lang = this.i18n.lang();
-    const lines = translate(lang, 'pl.linesOf', { n: s.lineCount, max: this.linesToWin });
+    const lines = translate(lang, this.pattern === 'classic' ? 'pl.linesOf' : 'pat.cellsOf', { n: s.lineCount, max: this.linesToWin });
     return marked.length
       ? translate(lang, 'hie.boardMarked', { lines, list: marked.join(', ') })
       : translate(lang, 'hie.boardNone', { lines });
@@ -246,7 +258,7 @@ export class HowItEndedComponent {
     const parts = [this.stepTitle()];
     if (s.call) parts.push(this.callText().replace(/<\/?b>/g, ''));
     const lang = this.i18n.lang();
-    parts.push(translate(lang, 'pl.linesOf', { n: s.lineCount, max: this.linesToWin }));
+    parts.push(translate(lang, this.pattern === 'classic' ? 'pl.linesOf' : 'pat.cellsOf', { n: s.lineCount, max: this.linesToWin }));
     if (s.newLines.length) parts.push(translatePlural(lang, 'hie.doneA11y', s.newLines.length));
     if (this.isLast() && this.endText()) parts.push(this.endText());
     return parts.join('. ') + '.';

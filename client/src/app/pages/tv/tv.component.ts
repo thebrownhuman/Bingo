@@ -30,6 +30,7 @@ import { TPipe } from '../../i18n/t.pipe';
 import { joinNamesIn } from '../../i18n/translate';
 import { MessageKey } from '../../i18n/messages';
 import { TvSocketService } from './tv-socket.service';
+import { patternNameKey, patternOf } from '../../core/patterns';
 
 const NUMBERS: Record<number, readonly number[]> = {};
 /** 1 to 25 on a 5x5 board, 1 to 36 on 6x6. */
@@ -137,6 +138,7 @@ const END_MESSAGES: Record<string, MessageKey> = {
                 @if (lastBy(); as by) { <p class="tv-call__by">{{ by }}</p> }
                 <p class="tv-call__count">{{ 'tv.called' | t: { n: s.calledNumbers.length, max: numbers().length } }}</p>
                 @if (s.settings.blind && s.status === 'in_progress') { <p class="tv-call__count js-tv-blind">{{ 'tv.blind' | t }}</p> }
+                @if (patternKey(); as pk) { <p class="tv-call__count js-tv-pattern">{{ 'pat.wonWith' | t: { name: (pk | t) } }}</p> }
                 @if (s.status === 'in_progress' && turnRow(); as t) {
                   <div class="tv-turn js-tv-turn" [class.is-speed]="speed()" [class.is-last]="speed() && turnLeft() > 0 && turnLeft() <= 3">
                     <svg class="tv-ring" viewBox="0 0 100 100" aria-hidden="true">
@@ -169,7 +171,7 @@ const END_MESSAGES: Record<string, MessageKey> = {
                       @else if (r.team) { <span class="tv-tag tv-tag--team js-tv-team" [attr.data-team]="r.team">{{ teamLabel(r.team) }}</span> }
                     </span>
                     <span class="tv-p__lines" [class.tv-p__lines--hidden]="r.hidden" [class.js-tv-lines-hidden]="r.hidden"
-                          [attr.aria-label]="r.hidden ? ('tv.linesHidden' | t) : ('pl.linesOf' | t: { n: r.player.linesCompleted, max: letters().length })">
+                          [attr.aria-label]="r.hidden ? ('tv.linesHidden' | t) : ((patternKey() ? 'pat.cellsOf' : 'pl.linesOf') | t: { n: r.player.linesCompleted, max: goal() })">
                       @for (l of letters(); track $index) { <span class="tv-l" [class.is-lit]="r.lit[$index]">{{ l }}</span> }
                     </span>
                   </li>
@@ -414,12 +416,23 @@ export class TvComponent implements OnInit, OnDestroy {
     return this.i18n.t(call.auto ? 'tv.autoFor' : 'tv.calledBy', { name: by });
   });
 
+  /** The room's pattern name key, or null in Classic. */
+  protected readonly patternKey = computed(() => {
+    const p = patternOf(this.tv.state()?.settings);
+    return p === 'classic' ? null : patternNameKey(p);
+  });
+  protected readonly goal = computed(() => {
+    const s = this.tv.state();
+    return s ? tvLinesToWin(s) : this.letters().length;
+  });
   protected readonly rows = computed<SeatRow[]>(() => {
     const s = this.tv.state();
     if (!s) return [];
     const winners = new Set(s.winnerUserIds);
     const toWin = tvLinesToWin(s);
     const letters = this.letters();
+    // A pattern's cells light the letters in step (Classic: one letter per line).
+    const litOf = (n: number) => (toWin === letters.length ? n : Math.floor((n * letters.length) / toWin));
     return s.players.map((player, seat) => ({
       player,
       seat,
@@ -429,7 +442,7 @@ export class TvComponent implements OnInit, OnDestroy {
       isHost: s.adminUserId === player.userId,
       // Null in a Blind game until it ends: every letter stays dark.
       hidden: player.linesCompleted === null,
-      lit: letters.map((_, i) => i < Math.min(player.linesCompleted ?? 0, toWin)),
+      lit: letters.map((_, i) => i < litOf(Math.min(player.linesCompleted ?? 0, toWin))),
       team: player.team ?? null,
     }));
   });

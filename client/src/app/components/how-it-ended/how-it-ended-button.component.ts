@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, input } from '@angular/core';
-import { CallRecord, PublicPlayer, YourReplay } from '../../core/models';
+import { CallRecord, PublicPlayer, WinPattern, YourReplay } from '../../core/models';
 import { AppDialog } from '../../ui/app-dialog.service';
 import { IconComponent } from '../../ui/icon.component';
 import { openHowItEnded } from './how-it-ended.component';
@@ -32,6 +32,8 @@ export class HowItEndedButtonComponent {
   /** My own board's history (sent to me alone once the game is over); null from an older server. */
   readonly replay = input<YourReplay | null>(null);
   readonly yourLayout = input<(number | null)[]>([]);
+  /** The room's winning shape (Classic by default). */
+  readonly pattern = input<WinPattern>('classic');
 
   private readonly dialogs = inject(AppDialog);
   private close: (() => void) | null = null;
@@ -49,6 +51,7 @@ export class HowItEndedButtonComponent {
       meId: this.meId(),
       replay: this.replay(),
       yourLayout: this.yourLayout(),
+      pattern: this.pattern(),
     });
     this.close = () => ref.close();
   }

@@ -77,10 +77,18 @@
  * holder's team's), only the other team's seats are a threat (L), and the
  * numbers to avoid are those that help the other team. The holder already
  * sees every board, teammates' included, so nothing new is read.
+ *
+ * Patterns (game/win.pattern.ts, `SearchInput.pattern`). A pattern room's
+ * geometry has one single-cell "line" per pattern cell, all of them needed,
+ * so every part above (decisive moves, the models, the exact endgame, the
+ * rollouts, swap plans and staging) works on the pattern as it is: "lines"
+ * are pattern cells, the one winning set is the pattern, and a swap plan
+ * moves the holder's marks onto it.
  */
-import { boardLines, boardSizeOfCells, boardSpec } from '../game/board.util';
+import { boardSizeOfCells, boardSpec } from '../game/board.util';
+import { winRule } from '../game/win.pattern';
 import { patternedBoards } from '../bot/bot.strategy';
-import type { BoardSize } from '../types';
+import type { BoardSize, WinPattern } from '../types';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -124,6 +132,8 @@ export interface SearchInput {
   onTurn?: boolean;
   /** Off the turn: the player whose call comes next (for the bait, see `stageStep`). */
   toCall?: string;
+  /** The room's winning pattern; missing means Classic. */
+  pattern?: WinPattern;
   /**
    * Stage the board (the swap planner, see `stageStep`): between wins, keep
    * the holder's marks on a smallest winning line set, so the board
@@ -255,6 +265,9 @@ const LO_BITS = 30;
 /** One board size's lines and line combinations, as two-word cell masks. Built once per size. */
 interface Geo {
   size: number;
+  pattern: WinPattern;
+  /** Cells per line: `size` in Classic, 1 for a pattern's single-cell lines. */
+  lineLen: Int8Array;
   cells: number;
   /** The highest number (25 or 36). */
   max: number;
@@ -280,13 +293,15 @@ interface Geo {
 const loBit = (cell: number) => (cell < LO_BITS ? 1 << cell : 0);
 const hiBit = (cell: number) => (cell < LO_BITS ? 0 : 1 << (cell - LO_BITS));
 
-const GEOS = new Map<BoardSize, Geo>();
+const GEOS = new Map<string, Geo>();
 
-function geo(size: BoardSize): Geo {
-  let g = GEOS.get(size);
+function geo(size: BoardSize, pattern: WinPattern = 'classic'): Geo {
+  const key = `${size}:${pattern}`;
+  let g = GEOS.get(key);
   if (g) return g;
   const spec = boardSpec(size);
-  const lines = boardLines(size);
+  const rule = winRule(size, pattern);
+  const lines = rule.lines;
   const nl = lines.length;
   const lineLo = Int32Array.from(lines.map((line) => line.reduce((m, c) => m | loBit(c), 0)));
   const lineHi = Int32Array.from(lines.map((line) => line.reduce((m, c) => m | hiBit(c), 0)));
@@ -300,22 +315,25 @@ function geo(size: BoardSize): Geo {
   const comboLo: number[] = [];
   const comboHi: number[] = [];
   const pick = (start: number, k: number, lo: number, hi: number) => {
-    if (k === spec.linesToWin) {
+    if (k === rule.need) {
       comboLo.push(lo);
       comboHi.push(hi);
       return;
     }
-    for (let l = start; l < nl; l++) pick(l + 1, k + 1, lo | lineLo[l], hi | lineHi[l]);
+    // Stop when too few lines are left (a pattern needs every one of its cells).
+    for (let l = start; l <= nl - (rule.need - k); l++) pick(l + 1, k + 1, lo | lineLo[l], hi | lineHi[l]);
   };
   pick(0, 0, 0, 0);
   const unionSize = comboLo.map((lo, c) => popcount(lo) + popcount(comboHi[c]));
   const minUnion = Math.min(...unionSize);
   g = {
     size,
+    pattern,
+    lineLen: Int8Array.from(lines.map((line) => line.length)),
     cells: spec.cells,
     max: spec.max,
     nn: spec.max + 1,
-    toWin: spec.linesToWin,
+    toWin: rule.need,
     nl,
     lineLo,
     lineHi,
@@ -326,13 +344,13 @@ function geo(size: BoardSize): Geo {
     minUnion,
     minCombos: Int32Array.from(unionSize.flatMap((n, c) => (n === minUnion ? [c] : []))),
   };
-  GEOS.set(size, g);
+  GEOS.set(key, g);
   return g;
 }
 
-/** The geometry of the board a layout belongs to (36 cells: 6x6, anything else: 5x5). */
-function geoOf(layout: readonly (number | null)[]): Geo {
-  return geo(boardSizeOfCells(layout.length) ?? 5);
+/** The geometry of the board a layout belongs to (36 cells: 6x6, anything else: 5x5) under a pattern (Classic by default). */
+function geoOf(layout: readonly (number | null)[], pattern: WinPattern = 'classic'): Geo {
+  return geo(boardSizeOfCells(layout.length) ?? 5, pattern);
 }
 
 const G5 = geo(5);
@@ -378,8 +396,9 @@ function greedyScore(g: Geo, marks: Int8Array, done: number, cell: number): numb
   let shape = 0;
   const end = g.cellStart[cell + 1];
   for (let k = g.cellStart[cell]; k < end; k++) {
-    const m = marks[g.cellLines[k]];
-    if (m === g.size - 1) gain++;
+    const l = g.cellLines[k];
+    const m = marks[l];
+    if (m === g.lineLen[l] - 1) gain++;
     else shape += SHAPE[m + 1];
   }
   return (done + gain >= g.toWin ? 1e6 : 0) + gain * 1000 + shape + (end - g.cellStart[cell]) * 0.01;
@@ -390,28 +409,29 @@ function chaseLevel(g: Geo, marks: Int8Array, done: number, cell: number): numbe
   let best = 0;
   let gain = 0;
   for (let k = g.cellStart[cell]; k < g.cellStart[cell + 1]; k++) {
-    const m = marks[g.cellLines[k]] + 1;
+    const l = g.cellLines[k];
+    const m = marks[l] + 1;
     if (m > best) best = m;
-    if (m === g.size) gain++;
+    if (m === g.lineLen[l]) gain++;
   }
   return best + (done + gain >= g.toWin ? 3 : 0);
 }
 
 function fillMarks(g: Geo, lo: number, hi: number, marks: Int8Array): number {
   let done = 0;
-  const { lineLo, lineHi, size } = g;
+  const { lineLo, lineHi, lineLen } = g;
   if (hi === 0) {
     for (let l = 0; l < g.nl; l++) {
       const m = popcount(lo & lineLo[l]);
       marks[l] = m;
-      if (m === size) done++;
+      if (m === lineLen[l]) done++;
     }
     return done;
   }
   for (let l = 0; l < g.nl; l++) {
     const m = popcount(lo & lineLo[l]) + popcount(hi & lineHi[l]);
     marks[l] = m;
-    if (m === size) done++;
+    if (m === lineLen[l]) done++;
   }
   return done;
 }
@@ -544,8 +564,8 @@ export const GREEDY_PRIOR_STRENGTH = 1;
  * their calls were greedy picks. `plain` keeps HUMAN_MODEL at full strength
  * (the fit before those two, for the bench).
  */
-export function fitHuman(layout: readonly (number | null)[], calls: readonly SearchCall[], userId: string, prior?: ModelWeights, plain = false): ModelWeights {
-  const g = geoOf(layout);
+export function fitHuman(layout: readonly (number | null)[], calls: readonly SearchCall[], userId: string, prior?: ModelWeights, plain = false, pattern: WinPattern = 'classic'): ModelWeights {
+  const g = geoOf(layout, pattern);
   const pos = positionsOf(g, layout);
   const comps = ['greedy', 'chase', 'low', 'uniform'] as const;
   const base = prior ?? (!plain && isPatterned(layout) ? PATTERNED_MODEL : HUMAN_MODEL);
@@ -644,7 +664,7 @@ function buildPosition(input: SearchInput, holderIndex: number, plain = false): 
   const n = input.seats.length;
   const order = [...input.seats.slice(holderIndex), ...input.seats.slice(0, holderIndex)];
   // Everyone plays the room's size: the holder's board says which.
-  const g = geoOf(order[0].layout);
+  const g = geoOf(order[0].layout, input.pattern);
   const called = new Uint8Array(g.nn);
   for (const c of input.calls) if (c.number >= 1 && c.number <= g.max) called[c.number] = 1;
   const remList: number[] = [];
@@ -672,7 +692,7 @@ function buildPosition(input: SearchInput, holderIndex: number, plain = false): 
     ally[s] = s === 0 || order[s].teammate === true ? 1 : 0;
     for (let i = 0; i < k; i++) cellOf[s * k + i] = pos[remList[i]];
     const model = order[s].model;
-    weights.push(model === 'human' ? fitHuman(order[s].layout, input.calls, order[s].userId, undefined, plain) : BOT_MODELS[model]);
+    weights.push(model === 'human' ? fitHuman(order[s].layout, input.calls, order[s].userId, undefined, plain, g.pattern) : BOT_MODELS[model]);
   }
   return { g, P: n, rem: Int8Array.from(remList), k, cellOf, lo0, hi0, done0, weights, ally, rivals: ally.some((a) => a === 0) };
 }
