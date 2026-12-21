@@ -848,17 +848,15 @@ function sampleWorlds(game: Game, rng: Rng, outOfTime: () => boolean, maxSamples
     for (let attempt = 0; attempt < BOT_SAMPLE_RETRIES; attempt++) {
       const set = g.lineSets[Math.floor(rng() * g.lineSets.length)];
       for (let n = 1; n <= g.max; n++) onSet[n] = n <= k ? 1 : 0;
-      {
-        // 'edge': EDGE_SWAPS numbers of 1..k traded for as many late ones; 'exploit' in a pattern room: one
-        // (which, we can't know; none in Full house).
-        for (let s = 0; s < layoutSwapsFor(bot.edge ? 'edge' : 'exploit', g.max - k, g.pattern); s++) {
-          let out = 1 + Math.floor(rng() * k);
-          while (!onSet[out]) out = 1 + Math.floor(rng() * k);
-          let into = k + 1 + Math.floor(rng() * (g.max - k));
-          while (onSet[into]) into = k + 1 + Math.floor(rng() * (g.max - k));
-          onSet[out] = 0;
-          onSet[into] = 1;
-        }
+      // 'edge': EDGE_SWAPS numbers of 1..k traded for as many late ones; 'exploit' in a pattern room: one
+      // (which, we can't know).
+      for (let s = 0; s < layoutSwapsFor(bot.edge ? 'edge' : 'exploit', g.pattern); s++) {
+        let out = 1 + Math.floor(rng() * k);
+        while (!onSet[out]) out = 1 + Math.floor(rng() * k);
+        let into = k + 1 + Math.floor(rng() * (g.max - k));
+        while (onSet[into]) into = k + 1 + Math.floor(rng() * (g.max - k));
+        onSet[out] = 0;
+        onSet[into] = 1;
       }
       nOn = 0;
       nOff = 0;

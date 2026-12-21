@@ -7,7 +7,6 @@ export const patternMessages = {
   'pat.x': { en: 'X', hi: 'X' },
   'pat.plus': { en: 'Plus', hi: 'प्लस' },
   'pat.frame': { en: 'Frame', hi: 'फ़्रेम' },
-  'pat.full': { en: 'Full house', hi: 'फ़ुल हाउस' },
   'pat.label': { en: 'Pattern', hi: 'पैटर्न' },
   'pat.pickLabel': { en: 'Pattern: {name}', hi: 'पैटर्न: {name}' },
   'pat.noteClassic': { en: '{n} lines win: rows, columns or diagonals.', hi: '{n} लाइन पूरी करने पर जीत: पंक्ति, कॉलम या तिरछी।' },

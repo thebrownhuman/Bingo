@@ -43,8 +43,6 @@ export function patternCells(pattern: WinPattern, size: BoardSize): readonly num
         return mids.includes(r) || mids.includes(c);
       case 'frame':
         return r === 0 || r === last || c === 0 || c === last;
-      case 'full':
-        return true;
       default:
         return false;
     }
@@ -76,7 +74,6 @@ const NAME_KEYS: Record<WinPattern, MessageKey> = {
   x: 'pat.x',
   plus: 'pat.plus',
   frame: 'pat.frame',
-  full: 'pat.full',
 };
 
 /** The catalogue key of a pattern's name ("Four corners"). */

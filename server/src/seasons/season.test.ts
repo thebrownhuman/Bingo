@@ -138,7 +138,7 @@ describe('what counts', () => {
     const ava = await addUser('Ava');
     const ben = await addUser('Ben');
     play(ava, 'W', NOV);
-    for (const [i, pattern] of (['corners', 'x', 'full'] as const).entries()) {
+    for (const [i, pattern] of (['corners', 'x', 'frame'] as const).entries()) {
       userStore.recordGame(ava.id, { roomCode: `PAT${i}`, playedAt: new Date(NOV + 60_000 * (i + 1)).toISOString(), opponents: ['Ben'], won: true, seats: 2, pattern });
       userStore.recordGame(ben.id, { roomCode: `PAT${i}`, playedAt: new Date(NOV + 60_000 * (i + 1)).toISOString(), opponents: ['Ava'], won: false, seats: 2, pattern });
     }

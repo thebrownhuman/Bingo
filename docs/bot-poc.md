@@ -714,7 +714,7 @@ a slow device.
 
 ### Patterns
 
-A pattern room (Four corners, X, Plus, Frame, Full house) is won by marking
+A pattern room (Four corners, X, Plus, Frame) is won by marking
 every cell of the shape. The bots see it in the public settings, and every
 geometry (bot.strategy's `geometry(size, pattern)`, Lethal's line sets, the
 fair hint, God mode's search) treats each pattern cell as a one-cell "line"
@@ -769,8 +769,8 @@ two label-biased people; L+2H is Lethal vs two Hards.
 | L+2H | 6 | plus | 45.7 ± 1.4 | 27.1 ± 0.7 | 33.3 | 21.9 |
 | L+2H | 6 | frame | 46.0 ± 1.4 | 27.0 ± 0.7 | 33.3 | 21.9 |
 
-Full house is always a co-win for everyone (the last number completes every
-board), so it is left out above (exactly the fair share in every table).
+There is no Full house pattern: every board holds the same numbers, so the last
+call completes them all and every game would be a co-win for everyone.
 Lethal's edge grows in patterns: a short race rewards knowing which numbers
 the other bot needs.
 
@@ -797,8 +797,7 @@ swapmax: classic 12.0 / 82.0 / 100, corners 3.0 / 30.7 / 100, X 1.7 / 42.3 /
 100, Plus 2.3 / 42.3 / 100, Frame 5.3 / 86.3 / 100. Four corners is the one
 shape where calls alone can't carry the holder (four cells, often won in four
 or five calls, before the holder's second turn); the swap planner still wins
-every game. Full house needs every number, so neither calls nor swaps change
-it.
+every game.
 
 ## 3. Elastic pool: one brain, many games
 

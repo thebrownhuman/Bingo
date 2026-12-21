@@ -108,7 +108,7 @@ describe('Pattern setting', () => {
 
   it('the host sets it; everyone else hears the pattern by name; Classic leaves no key', () => {
     const party = room('bob');
-    const names: Record<WinPattern, string> = { classic: 'Classic', corners: 'Four corners', x: 'X', plus: 'Plus', frame: 'Frame', full: 'Full house' };
+    const names: Record<WinPattern, string> = { classic: 'Classic', corners: 'Four corners', x: 'X', plus: 'Plus', frame: 'Frame' };
     for (const p of WIN_PATTERNS.filter((x) => x !== 'classic')) {
       setPattern(party, p);
       expect(party.settings.pattern).toBe(p);
@@ -130,13 +130,27 @@ describe('Pattern setting', () => {
     expect(notices).not.toHaveBeenCalled();
   });
 
-  it('a pattern change keeps everyone\'s board and ready flag (the board still fits)', () => {
+  it('a pattern change keeps everyone\'s board but un-readies them, so they can re-arrange for the new shape', () => {
     const party = room('bob');
-    gameEngine.setLayout(party.roomCode, 'bob', ID25);
-    gameEngine.setReady(party.roomCode, 'bob');
+    const everyoneReady = () => {
+      for (const id of ['ann', 'bob']) {
+        gameEngine.setLayout(party.roomCode, id, ID25);
+        gameEngine.setReady(party.roomCode, id);
+      }
+    };
+    const ready = () => [...party.players.values()].map((p) => p.ready);
+    everyoneReady();
     setPattern(party, 'frame');
     expect(party.players.get('bob')!.layout).toEqual(ID25);
-    expect(party.players.get('bob')!.ready).toBe(true);
+    expect(ready()).toEqual([false, false]);
+    expect(() => gameEngine.startGame(party.roomCode, 'ann')).toThrow();
+    // Setting the same pattern again, or anything else, leaves them ready.
+    everyoneReady();
+    setPattern(party, 'frame');
+    gameEngine.updateSettings(party.roomCode, 'ann', { turnSeconds: 60 });
+    expect(ready()).toEqual([true, true]);
+    setPattern(party, 'classic');
+    expect(ready()).toEqual([false, false]);
   });
 
   it('refuses an unknown value, a non-host, a game in progress and a daily room', () => {
@@ -169,7 +183,7 @@ describe('Pattern setting', () => {
   it('the notice text for each size is described from settings alone', () => {
     const base = { turnSeconds: 30 as const, botSpeed: 'normal' as const, hints: 'off' as const };
     expect(describeSettingsChange('Ava', base, { ...base, pattern: 'corners' })).toBe('Ava set the pattern to Four corners.');
-    expect(describeSettingsChange('Ava', { ...base, pattern: 'full' }, base)).toBe('Ava set the pattern to Classic.');
+    expect(describeSettingsChange('Ava', { ...base, pattern: 'frame' }, base)).toBe('Ava set the pattern to Classic.');
   });
 });
 
@@ -271,24 +285,25 @@ describe('Pattern: restart snapshot', () => {
     expect(parsed.party.players.get('ann')!.linesCompleted).toBe(7);
   });
 
-  it('an old snapshot (no pattern) is Classic, and a saved count above the line total is fine in Full house', () => {
+  it('an old snapshot (no pattern) is Classic, and a saved count above the line total is fine in Frame', () => {
     const party = room('bob');
-    setPattern(party, 'full');
+    setPattern(party, 'frame');
     start(party, [ID25]);
-    callAll(party, ID25.slice(0, 20));
+    // 13 of the frame's 16 cells (all but 3, 11 and 15); in Classic only the bottom row would be a line.
+    callAll(party, [1, 2, 4, 5, 6, 10, 16, 20, 21, 22, 23, 24, 25]);
     const body = JSON.parse(JSON.stringify(snapshotBody(party)));
     const parsed = parseRoomSnapshot(wrap(body), party.roomCode);
     if (!parsed.ok) throw new Error(parsed.error);
-    expect(parsed.party.players.get('ann')!.linesCompleted).toBe(20);
+    expect(parsed.party.players.get('ann')!.linesCompleted).toBe(13);
     delete body.settings.pattern;
-    // Without the pattern, 20 is more than 5x5's 12 lines: such a file is refused rather than misread.
+    // Without the pattern, 13 is more than 5x5's 12 lines: such a file is refused rather than misread.
     expect(parseRoomSnapshot(wrap(body), party.roomCode).ok).toBe(false);
     delete body.players[0].linesCompleted;
     delete body.players[1].linesCompleted;
     const old = parseRoomSnapshot(wrap(body), party.roomCode);
     if (!old.ok) throw new Error(old.error);
     expect(old.party.settings).not.toHaveProperty('pattern');
-    expect(old.party.players.get('ann')!.linesCompleted).toBe(4);
+    expect(old.party.players.get('ann')!.linesCompleted).toBe(1);
   });
 
   it('an unknown pattern rejects the file', () => {

@@ -42,18 +42,29 @@ test('Four corners: a full row is no win, the four corners are', async ({ player
   const [ava, ben] = await players(2);
   await gatherParty(ava, [ben]);
 
-  // The picker: six shapes, each with a preview; Four corners lights 4 of 25.
+  // The picker: five shapes, each with a preview; Four corners lights 4 of 25.
   const pats = onScreen(ava.page, '.js-pattern');
-  await expect(pats).toHaveCount(6);
+  await expect(pats).toHaveCount(5);
   await expect(onScreen(ava.page, '.js-pattern[data-pattern="classic"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(onScreen(ava.page, '.js-pattern[data-pattern="corners"] .pp i.on')).toHaveCount(4);
+  // Ben is ready for Classic: the new shape brings his board back, unchanged, to arrange again.
+  const early = await setupBoard(ben.page);
+  await markReady(ben.page);
   await pickPattern(ava, [ben], 'corners', 'Four corners');
+  expect(await setupBoard(ben.page)).toEqual(early);
   await expect(onScreen(ava.page, '.js-pattern-note')).toHaveText('Mark all 4 cells of the shape to win.');
 
   // The arrange board outlines the corners.
   const ref = await setupBoard(ava.page);
   await expect(ava.page.locator('.board--setup .is-pat')).toHaveCount(4);
   await expect(ava.page.locator('.js-setup-pattern')).toContainText('Pattern: Four corners');
+  // Moving onto a corner with the keyboard shows the solid focus ring, not just the pattern's dashes.
+  const corner = ava.page.locator('.board--setup [data-index="0"]');
+  await ava.page.locator('.board--setup [data-index="1"]').focus();
+  await expect(corner).toHaveCSS('outline-style', 'dashed');
+  await ava.page.keyboard.press('ArrowLeft');
+  await expect(corner).toBeFocused();
+  await expect(corner).toHaveCSS('outline-style', 'solid');
 
   // Ben's corners hold the four winning numbers; Ava parks them inside her board.
   const win = CORNERS.map((i) => ref[i]);
@@ -108,7 +119,7 @@ test('the pattern stays for the next round, reads in Hindi, and fits the screen'
   await ava.page.reload();
   await expect(ben.page.locator('html')).toHaveAttribute('lang', 'hi');
   await expect(ben.page.locator('.board--setup')).toBeVisible();
-  await expect(onScreen(ava.page, '.js-pattern')).toHaveCount(6);
+  await expect(onScreen(ava.page, '.js-pattern')).toHaveCount(5);
   await ben.page.waitForTimeout(1500);
   for (const p of [ava, ben]) expect(await p.page.evaluate(() => (window as unknown as { __cls: number }).__cls), `${p.name}: room CLS`).toBeLessThanOrEqual(0.1);
 
@@ -149,7 +160,7 @@ test('the pattern stays for the next round, reads in Hindi, and fits the screen'
       return { text: el.textContent, ok: inside && el.scrollWidth <= el.clientWidth + 1 && r.right <= window.innerWidth + 0.5 };
     }),
   );
-  expect(labels).toHaveLength(6);
+  expect(labels).toHaveLength(5);
   for (const l of labels) expect(l.ok, `${l.text} fits its button at 320 px`).toBe(true);
   expect(await ava.page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'Hindi picker: no sideways scroll').toBe(true);
 });

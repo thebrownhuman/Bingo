@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WIN_PATTERNS, WinPattern } from '../types';
 import { goalOf, hasWonPattern, patternCells, progressOn } from '../game/win.pattern';
 import { chooseLethalCall } from './bot.lethal';
-import { BotView, CallEntry, LEVELS, chooseCall, chooseLayout, edgeSwapsFor, exploitLineSets, layoutSwapsFor, seededRng, shuffleWith, uncalledNumbers } from './bot.strategy';
+import { BotView, CallEntry, LEVELS, chooseCall, chooseLayout, exploitLineSets, layoutSwapsFor, seededRng, shuffleWith, uncalledNumbers } from './bot.strategy';
 import { simulateGame } from './bot.sim';
 
 /**
@@ -33,10 +33,9 @@ describe('bots in pattern games', () => {
         for (let seed = 0; seed < 10; seed++) {
           const board = chooseLayout(seededRng(seed), 'exploit', size, pattern);
           expect([...board].sort((a, b) => a - b)).toEqual(Array.from({ length: size * size }, (_, i) => i + 1));
-          // The pattern holds the lowest numbers, all but the one traded for a late number (none in Full house).
-          const late = size * size - goal;
-          const swaps = layoutSwapsFor('exploit', late, pattern);
-          expect(swaps).toBe(pattern === 'full' ? 0 : 1);
+          // The pattern holds the lowest numbers, all but the one traded for a late number.
+          const swaps = layoutSwapsFor('exploit', pattern);
+          expect(swaps).toBe(1);
           const onPattern = cells.map((c) => board[c]);
           expect(onPattern.filter((n) => n <= goal)).toHaveLength(goal - swaps);
         }
@@ -58,13 +57,8 @@ describe('bots in pattern games', () => {
       expect(same, pattern).toBeLessThan(20);
     }
     // Classic boards trade nothing.
-    expect(layoutSwapsFor('exploit', 9, 'classic')).toBe(0);
-    expect(layoutSwapsFor('edge', 9, 'classic')).toBe(2);
-  });
-
-  it('Full house has no late numbers: the layout needs no edge swaps', () => {
-    expect(edgeSwapsFor(0)).toBe(0);
-    for (let seed = 0; seed < 5; seed++) expect(chooseLayout(seededRng(seed), 'exploit', 5, 'full')).toHaveLength(25);
+    expect(layoutSwapsFor('exploit', 'classic')).toBe(0);
+    expect(layoutSwapsFor('edge', 'classic')).toBe(2);
   });
 
   for (const pattern of PATTERNS) {

@@ -35,12 +35,7 @@ describe('godSearch in pattern rooms', () => {
         const cells = patternCells(pattern, size).map((c) => id[c]);
         const called = cells.slice(0, -1);
         const last = cells[cells.length - 1];
-        // The holder wins on `last`. (In Full house the last number completes every board: nothing to avoid.)
-        if (pattern === 'full') {
-          const r = searchSuggestion({ holderId: 'h', seats: [seat('h', id), seat('o', [...id].reverse())], calls: callsOf(called, ['h', 'o']), pattern }, FAST);
-          expect(r).toMatchObject({ best: last, method: 'win' });
-          return;
-        }
+        // The holder wins on `last`.
         const other = quietBoard(called, size, pattern, 3);
         const win = searchSuggestion({ holderId: 'h', seats: [seat('h', id), seat('o', other)], calls: callsOf(called, ['h', 'o']), pattern }, FAST);
         expect(win).toMatchObject({ best: last, method: 'win' });
@@ -59,7 +54,6 @@ describe('godSearch in pattern rooms', () => {
     it(`${pattern}: the swap planner moves marked numbers onto the pattern`, () => {
       // Three marked numbers sit off the pattern on the holder's board, the rest of the
       // pattern but one cell is marked: three swaps and the hole's number win.
-      if (pattern === 'full') return; // Every cell is on the pattern: nothing to move.
       const id = ids(5);
       const on = patternCells(pattern, 5).map((c) => id[c]);
       const cells = new Set(patternCells(pattern, 5));

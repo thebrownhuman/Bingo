@@ -258,7 +258,7 @@ export class HowItEndedComponent {
     const parts = [this.stepTitle()];
     if (s.call) parts.push(this.callText().replace(/<\/?b>/g, ''));
     const lang = this.i18n.lang();
-    parts.push(translate(lang, 'pl.linesOf', { n: s.lineCount, max: this.linesToWin }));
+    parts.push(translate(lang, this.pattern === 'classic' ? 'pl.linesOf' : 'pat.cellsOf', { n: s.lineCount, max: this.linesToWin }));
     if (s.newLines.length) parts.push(translatePlural(lang, 'hie.doneA11y', s.newLines.length));
     if (this.isLast() && this.endText()) parts.push(this.endText());
     return parts.join('. ') + '.';

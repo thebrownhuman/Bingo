@@ -68,6 +68,24 @@ describe('HowItEndedComponent', () => {
     expect(el.querySelector('.board')!.getAttribute('aria-label')).toBe('Your board: 0 of 5 lines. Nothing marked yet.');
   });
 
+  it('a pattern game reads out cells of the pattern, not lines', () => {
+    render({ pattern: 'corners' });
+    click('.js-next');
+    expect(text('[aria-live]')).toContain('1 of 4 cells');
+    expect(text('[aria-live]')).not.toContain('lines');
+  });
+
+  it('the keyboard focus ring wins over the pattern outline', () => {
+    const button = document.createElement('button');
+    button.className = 'cell is-pat';
+    document.body.append(button);
+    expect(getComputedStyle(button).outlineStyle).toBe('dashed');
+    button.focus({ focusVisible: true } as FocusOptions);
+    // Headless Chrome may run the page unfocused; then there is no ring to compare.
+    if (button.matches(':focus-visible')) expect(getComputedStyle(button).outlineStyle).toBe('solid');
+    button.remove();
+  });
+
   it('steps through the calls: marks, who called, auto-calls, and the line as it forms', () => {
     render();
     click('.js-next');

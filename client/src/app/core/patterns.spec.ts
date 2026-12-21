@@ -65,7 +65,7 @@ describe('patterns (client)', () => {
 
   it('the picker preview and notes', () => {
     expect(patternPreview('corners', 5).filter(Boolean).length).toBe(4);
-    expect(patternPreview('full', 6).every(Boolean)).toBeTrue();
+    expect(patternPreview('frame', 6).filter(Boolean).length).toBe(20);
     expect(patternNote('corners', 5)).toBe('Mark all 4 cells of the shape to win.');
     expect(patternNote('classic', 6)).toBe('6 lines win: rows, columns or diagonals.');
     expect(roomSettingsSummary({ ...DEFAULT_ROOM_SETTINGS, pattern: 'corners' }, false)).toBe('Four corners to win · 30 s turns');
@@ -76,11 +76,11 @@ describe('patterns (client)', () => {
 
   it('the settings notice and server text read in Hindi', () => {
     expect(translateSettingsNotice('Ava set the pattern to Four corners.')).toBe('Ava ने पैटर्न चारों कोने सेट किया।');
-    expect(translateSettingsNotice('Ava set the board to 6x6 and the pattern to Full house and turned Blind on.')).toBe(
-      'Ava ने कार्ड 6x6 और पैटर्न फ़ुल हाउस सेट किया और ब्लाइंड चालू किया।',
+    expect(translateSettingsNotice('Ava set the board to 6x6 and the pattern to Frame and turned Blind on.')).toBe(
+      'Ava ने कार्ड 6x6 और पैटर्न फ़्रेम सेट किया और ब्लाइंड चालू किया।',
     );
     expect(matchServerText('marks a pattern cell (3 of 4)')).toEqual({ key: 'srv.hint.patternCell', params: { have: '3', need: '4' } });
-    expect(matchServerText('Pattern must be Classic, Four corners, X, Plus, Frame or Full house.')?.key).toBe('srv.patternPick');
+    expect(matchServerText('Pattern must be Classic, Four corners, X, Plus or Frame.')?.key).toBe('srv.patternPick');
     expect(matchServerText('Bot 1 needs one more cell!')).toEqual({ key: 'srv.patRival', params: { name: 'Bot 1' } });
   });
 });

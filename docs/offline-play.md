@@ -453,7 +453,7 @@ receives another seat's line count (teammates' aside) until the game ends.
 
 **Patterns** travel the same road: the offline transport and a guest's
 `settings` message pass `pattern` along (the allowlist adds it only when it is
-sent), and the engine refuses anything but the six shapes. Offline bots read
+sent), and the engine refuses anything but the known shapes. Offline bots read
 the pattern from the public settings, lay their boards for it and play it.
 
 ## 6. Platform limits

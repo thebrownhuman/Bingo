@@ -736,7 +736,9 @@ export const gameEngine = {
    * The host changes the room settings (turn limit, bot pace, hints, board
    * size, Speed, Blind mode, series), in setup only. While Speed is on the turn limit and
    * bot pace are locked (they keep their earlier values for when it goes off). A new board size clears every board in the
-   * room and un-readies everyone: their boards no longer fit.
+   * room and un-readies everyone: their boards no longer fit. A new pattern
+   * un-readies everyone too, but keeps their boards: bots re-arrange for the
+   * new shape, so people get the chance as well.
    * The series can only change between series (see party/series.ts); a new
    * choice starts a fresh series, or turns series play off.
    * `patch` comes straight from the socket: unknown values are refused with
@@ -776,6 +778,8 @@ export const gameEngine = {
         player.layout = emptyLayout(party);
         player.ready = false;
       }
+    } else if (patternOf(before) !== patternOf(party.settings)) {
+      for (const player of party.players.values()) player.ready = false;
     }
     if (seriesChange) party.series = newSeries(rawSeries);
     touchActivity(party, requesterUserId);

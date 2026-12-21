@@ -1,5 +1,5 @@
 /**
- * npm run bot:patterns [-- games=2000 patterns=classic,corners,x,plus,frame,full sizes=5,6 tables=all samples=120 workers=4 seed=1]
+ * npm run bot:patterns [-- games=2000 patterns=classic,corners,x,plus,frame sizes=5,6 tables=all samples=120 workers=4 seed=1]
  *
  * Lethal against Hard in every pattern. Each row is one table on one board
  * size and pattern: Lethal's share of the wins (a co-win counts its share)
@@ -22,7 +22,7 @@ import type { WinPattern } from '../../src/types';
 
 const arg = (name: string, fallback: string) => process.argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1) ?? fallback;
 const games = Number(arg('games', '2000'));
-const patterns = arg('patterns', 'classic,corners,x,plus,frame,full').split(',') as WinPattern[];
+const patterns = arg('patterns', 'classic,corners,x,plus,frame').split(',') as WinPattern[];
 const sizes = arg('sizes', '5,6').split(',').map(Number) as (5 | 6)[];
 const tablesArg = arg('tables', 'all');
 const samples = Number(arg('samples', '120'));

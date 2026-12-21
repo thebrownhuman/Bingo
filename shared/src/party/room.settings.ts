@@ -32,7 +32,7 @@ export const BOARD_SIZE_ERROR = 'Board size must be 5x5 or 6x6.';
 export const BLIND_SETTING_ERROR = 'Blind mode must be on or off.';
 export const SPEED_ERROR = 'Speed must be on or off.';
 export const SPEED_LOCKED_ERROR = 'The turn limit and bot speed are locked while Speed is on.';
-export const PATTERN_ERROR = 'Pattern must be Classic, Four corners, X, Plus, Frame or Full house.';
+export const PATTERN_ERROR = 'Pattern must be Classic, Four corners, X, Plus or Frame.';
 export const SETTINGS_EMPTY_ERROR = 'Pick a turn limit, bot speed, hints, board size, Speed, Blind mode, pattern or series to change.';
 
 /** The turn limit the server's base turn timeout (`timing.turnTimeoutMs`) stands for. */

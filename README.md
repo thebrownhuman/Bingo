@@ -55,8 +55,8 @@ design export the visual language was pulled from.
   stats; its record carries `blind: true`, and recent games on the profile mark it.
 - **Patterns:** in setup the host picks the winning shape in Room settings: **Classic**
   (5 lines, 6 on 6×6, as before), **Four corners**, **X** (both diagonals), **Plus** (the
-  middle row and column; on 6×6 the two middle rows and columns), **Frame** (the outer ring)
-  or **Full house** (every cell). Each choice shows a small preview grid. A pattern game is
+  middle row and column; on 6×6 the two middle rows and columns) or **Frame** (the outer
+  ring). A new pattern keeps every board but asks everyone to ready up again. Each choice shows a small preview grid. A pattern game is
   won by the first player to mark every cell of the shape (same call, co-winners; in Teams,
   any teammate completing it wins for the team). The shape is outlined faintly on every
   board, the progress reads "3 of 4 cells" (BINGO letters and pips light in step), and the

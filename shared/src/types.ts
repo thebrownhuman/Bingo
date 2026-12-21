@@ -215,8 +215,8 @@ export const BOARD_SIZES: readonly BoardSize[] = [5, 6];
  * The shape that wins (see game/win.pattern.ts): 'classic' is today's rule
  * (5 lines, 6 on 6x6); the others win when every cell of the shape is marked.
  */
-export type WinPattern = 'classic' | 'corners' | 'x' | 'plus' | 'frame' | 'full';
-export const WIN_PATTERNS: readonly WinPattern[] = ['classic', 'corners', 'x', 'plus', 'frame', 'full'];
+export type WinPattern = 'classic' | 'corners' | 'x' | 'plus' | 'frame';
+export const WIN_PATTERNS: readonly WinPattern[] = ['classic', 'corners', 'x', 'plus', 'frame'];
 /** A pattern as settings and records store it: Classic is left out. */
 export type StoredPattern = Exclude<WinPattern, 'classic'>;
 
@@ -733,7 +733,7 @@ export interface PublicSeries {
  *
  * Patterns (`settings.pattern`, left out for 'classic'): the host picks the
  * winning shape in setup, `party:settings` `{ roomCode, pattern }` with
- * 'classic' | 'corners' | 'x' | 'plus' | 'frame' | 'full' (see
+ * 'classic' | 'corners' | 'x' | 'plus' | 'frame' (see
  * game/win.pattern.ts for the cells on 5x5 and 6x6). Not in a daily
  * challenge. A pattern game is won when every cell of the pattern is
  * marked (co-winners and teams as usual), and every `linesCompleted` is the

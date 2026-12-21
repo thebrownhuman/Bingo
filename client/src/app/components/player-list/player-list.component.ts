@@ -6,7 +6,7 @@ import { I18nService } from '../../i18n/i18n.service';
 import { TPipe, TnPipe } from '../../i18n/t.pipe';
 import { translate, translatePlural } from '../../i18n/translate';
 import { Lang } from '../../i18n/types';
-import { LINES_TO_WIN, Presence, boardSizeOf, linesToWinFor, presenceOf } from '../../core/game-rules';
+import { LINES_TO_WIN, Presence, boardSizeOf, presenceOf } from '../../core/game-rules';
 import { goalOf, isPatternGame, patternOf } from '../../core/patterns';
 import { AvatarBadge, AvatarComponent } from '../../ui/avatar.component';
 import { DialogShellComponent } from '../../ui/dialog-shell.component';
@@ -122,11 +122,6 @@ export function pipsLit(lines: number | null, toWin: number): number {
 /** What the room's counts go up to (lines, or a pattern's cells; absent settings: 5). */
 export function goalOfState(state: Pick<PublicPartyState, 'settings'> | null | undefined): number {
   return goalOf(boardSizeOf(state?.settings), patternOf(state?.settings));
-}
-
-/** Lines that win in this room (absent settings: 5). */
-export function linesToWinOf(state: Pick<PublicPartyState, 'settings'> | null | undefined): number {
-  return linesToWinFor(boardSizeOf(state?.settings));
 }
 
 /**

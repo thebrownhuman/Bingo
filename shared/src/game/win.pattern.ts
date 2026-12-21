@@ -9,7 +9,9 @@
  *            has no single middle, so it uses the two middle rows and the two
  *            middle columns (20 cells): a thick plus, still symmetric.
  * - frame:   the outer ring (16 cells on 5x5, 20 on 6x6).
- * - full:    every cell (full house).
+ *
+ * There is no full house: every board holds the same numbers, so the last
+ * call would complete them all at once and everyone would always win.
  *
  * A pattern game is won when every cell of the pattern is marked. Its
  * progress is the pattern cells marked ("3 of 4"), shown where Classic shows
@@ -64,7 +66,6 @@ export function patternCells(pattern: WinPattern, size: BoardSize): readonly num
     x: (i) => row(i) === col(i) || row(i) + col(i) === last,
     plus: (i) => mids.includes(row(i)) || mids.includes(col(i)),
     frame: (i) => row(i) === 0 || row(i) === last || col(i) === 0 || col(i) === last,
-    full: () => true,
   };
   cells = all.filter(pick[pattern]);
   CELLS.set(key, cells);
@@ -135,7 +136,6 @@ export const PATTERN_NAMES: Readonly<Record<WinPattern, string>> = {
   x: 'X',
   plus: 'Plus',
   frame: 'Frame',
-  full: 'Full house',
 };
 
 /** The settings' pattern in stored form: Classic is left out. */

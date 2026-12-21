@@ -18,7 +18,6 @@ describe('pattern cells', () => {
     expect(draw('x', 5)).toEqual(['#...#', '.#.#.', '..#..', '.#.#.', '#...#']);
     expect(draw('plus', 5)).toEqual(['..#..', '..#..', '#####', '..#..', '..#..']);
     expect(draw('frame', 5)).toEqual(['#####', '#...#', '#...#', '#...#', '#####']);
-    expect(patternCells('full', 5)).toHaveLength(25);
   });
 
   it('6x6 shapes: X has no centre, Plus is the two middle rows and columns', () => {
@@ -26,14 +25,13 @@ describe('pattern cells', () => {
     expect(draw('x', 6)).toEqual(['#....#', '.#..#.', '..##..', '..##..', '.#..#.', '#....#']);
     expect(draw('plus', 6)).toEqual(['..##..', '..##..', '######', '######', '..##..', '..##..']);
     expect(draw('frame', 6)).toEqual(['######', '#....#', '#....#', '#....#', '#....#', '######']);
-    expect(patternCells('full', 6)).toHaveLength(36);
   });
 
   it('goals: every pattern cell, or the classic line count', () => {
     const goals = (size: 5 | 6) => WIN_PATTERNS.map((p) => goalOf(size, p));
-    // classic, corners, x, plus, frame, full
-    expect(goals(5)).toEqual([5, 4, 9, 9, 16, 25]);
-    expect(goals(6)).toEqual([6, 4, 12, 20, 20, 36]);
+    // classic, corners, x, plus, frame
+    expect(goals(5)).toEqual([5, 4, 9, 9, 16]);
+    expect(goals(6)).toEqual([6, 4, 12, 20, 20]);
   });
 
   it('classic rule is the board lines, unchanged', () => {
@@ -58,9 +56,8 @@ describe('progress and wins', () => {
     expect(hasWonPattern(ID36, [1, 6, 31], 'corners')).toBe(false);
   });
 
-  it('full house needs every number', () => {
-    expect(hasWonPattern(ID25, ID25.slice(0, 24), 'full')).toBe(false);
-    expect(hasWonPattern(ID25, ID25, 'full')).toBe(true);
+  it('no pattern needs every cell: all boards hold the same numbers, so everyone would win on the last call', () => {
+    for (const size of [5, 6] as const) for (const p of WIN_PATTERNS) expect(goalOf(size, p), p).toBeLessThan(size * size);
   });
 
   it('classic is the default everywhere', () => {
@@ -79,7 +76,8 @@ describe('settings helpers', () => {
     expect(isPatternGame({})).toBe(false);
     expect(storedPattern('classic')).toEqual({});
     expect(storedPattern('plus')).toEqual({ pattern: 'plus' });
-    expect(isWinPattern('full')).toBe(true);
+    expect(isWinPattern('frame')).toBe(true);
+    expect(isWinPattern('full')).toBe(false);
     expect(isWinPattern('diamond')).toBe(false);
   });
 });

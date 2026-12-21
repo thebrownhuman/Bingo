@@ -246,8 +246,7 @@ function parseLayout(value: unknown, label: string, spec: BoardSpec): (number | 
   return value as (number | null)[];
 }
 
-/** A saved public line count (at most the board's rows, columns and two diagonals), or null when the file has none. */
-/** A saved public count: lines, or pattern cells marked in a pattern room (at most `most`). */
+/** A saved public count: lines, or pattern cells marked in a pattern room (at most `most`). Null when the file has none. */
 function savedLines(value: unknown, label: string, most: number): number | null {
   if (value === undefined) return null;
   if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > most) fail(`${label} is invalid`);

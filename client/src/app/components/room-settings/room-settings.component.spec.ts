@@ -475,7 +475,7 @@ describe('RoomSettingsComponent: Pattern', () => {
 
   it('offers every pattern with a preview, Classic pressed by default', () => {
     render({ turnSeconds: 30, botSpeed: 'normal' }, true);
-    expect(patterns().map((b) => b.textContent!.trim())).toEqual(['Classic', 'Four corners', 'X', 'Plus', 'Frame', 'Full house']);
+    expect(patterns().map((b) => b.textContent!.trim())).toEqual(['Classic', 'Four corners', 'X', 'Plus', 'Frame']);
     expect(patterns().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset['pattern'])).toEqual(['classic']);
     // Four corners lights 4 of 25 preview cells.
     expect(patterns()[1].querySelectorAll('.pp i.on').length).toBe(4);
@@ -486,9 +486,9 @@ describe('RoomSettingsComponent: Pattern', () => {
   it('sends the pick, and not the one already set', async () => {
     render({ turnSeconds: 30, botSpeed: 'normal', pattern: 'x' }, true);
     expect(el.querySelector('.js-pattern-note')?.textContent).toContain('Mark all 9 cells');
-    patterns()[5].click();
+    patterns()[4].click();
     await fixture.whenStable();
-    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', pattern: 'full' });
+    expect(socket.emitWithAck).toHaveBeenCalledOnceWith('party:settings', { roomCode: 'ABCD', pattern: 'frame' });
     socket.emitWithAck.calls.reset();
     patterns()[2].click();
     expect(socket.emitWithAck).not.toHaveBeenCalled();

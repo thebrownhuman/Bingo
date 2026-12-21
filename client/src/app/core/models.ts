@@ -64,8 +64,8 @@ export interface RoomSettings {
   pattern?: Exclude<WinPattern, 'classic'>;
 }
 /** The winning shapes the host can pick. Classic is the usual 5 lines (6 on 6x6). */
-export type WinPattern = 'classic' | 'corners' | 'x' | 'plus' | 'frame' | 'full';
-export const WIN_PATTERNS: readonly WinPattern[] = ['classic', 'corners', 'x', 'plus', 'frame', 'full'];
+export type WinPattern = 'classic' | 'corners' | 'x' | 'plus' | 'frame';
+export const WIN_PATTERNS: readonly WinPattern[] = ['classic', 'corners', 'x', 'plus', 'frame'];
 /** The turn limit in a Speed room. Not a picker option. */
 export const SPEED_TURN_SECONDS = 10;
 export const DEFAULT_ROOM_SETTINGS: Readonly<RoomSettings> = { turnSeconds: 30, botSpeed: 'normal', hints: 'off' };
