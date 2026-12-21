@@ -132,7 +132,7 @@ function lowProb(k: number, left: number): number {
 // Seats
 // ---------------------------------------------------------------------------
 
-export type Opp = { kind: 'bot'; level: Level } | { kind: 'biased' } | { kind: 'random' } | { kind: 'lazy' };
+export type Opp = { kind: 'bot'; level: Level } | { kind: 'biased' } | { kind: 'random' } | { kind: 'lazy' } | { kind: 'skilled'; level: Level };
 
 export type LayoutPick = 'auto' | 'exploit' | 'edge' | 'random' | 'anti';
 
@@ -279,6 +279,7 @@ export function playGame(table: Table, us: Us, seed: number): GameResult {
       const o = table.opponents[seat - 1];
       const rng = rngs[seat];
       if (o.kind === 'bot') x = chooseCall(view(seat), ids[seat], o.level, rng);
+      else if (o.kind === 'skilled') x = chooseCall(view(seat), ids[seat], o.level, rng);
       else if (o.kind === 'lazy' || (o.kind === 'biased' && rng() < 0.5)) x = chooseCall(view(seat), ids[seat], 'normal', rng);
       else if (o.kind === 'biased') {
         const left = uncalled(g, called);
@@ -460,6 +461,7 @@ function modelTrue(ctx: GameCtx, seat: number, cfg: RefCfg): Model {
     if (o.level === 'easy') return { prior, policy: 'uniform', eps: 1 };
     return { prior, policy: 'greedy', eps: o.level === 'normal' ? 0.03 : o.level === 'hard' ? 0.1 : 0.35 };
   }
+  if (o.kind === 'skilled') return { prior: 'random', policy: 'greedy', eps: 0.03 };
   if (o.kind === 'lazy') return { prior: 'pattern', policy: 'greedy', eps: 0.03 };
   if (o.kind === 'biased') return { prior: 'random', policy: 'biased', eps: 0.03 };
   return { prior: 'random', policy: 'uniform', eps: 1 };
@@ -838,6 +840,7 @@ export const EXPERIMENTS: Record<string, Experiment> = {
     variants: [
       lethal,
       { name: 'ref', kind: 'ref', cfg: REF },
+      { name: 'all-seeing', kind: 'god', worlds: 300, layout: 'exploit' },
       { name: 'ref-blind', kind: 'ref', cfg: { ...REF, model: 'blind' } },
       { name: 'ref-noinfer', kind: 'ref', cfg: { ...REF, infer: false } },
       { name: 'ref-noprior', kind: 'ref', cfg: { ...REF, prior: false } },
@@ -855,6 +858,25 @@ export const EXPERIMENTS: Record<string, Experiment> = {
   layout1v1: {
     tables: [5, 6].flatMap((size) => (['hard', 'lethal'] as const).map((l) => ({ name: `${size}x${size} 2p vs ${l}`, size: size as BoardSize, opponents: [bot(l)] }))),
     variants: (['auto', 'exploit', 'random', 'anti'] as const).map((layout) => ({ name: `lethal-${layout}`, kind: 'bot' as const, level: 'lethal' as const, layout })),
+  },
+  /** Rooms as they are in the app: at least one person, who starts from a random board. 'skilled' calls like a bot of that level. */
+  people: {
+    tables: ([5, 6] as BoardSize[]).flatMap((size) => {
+      const n: Opp = { kind: 'skilled', level: 'normal' };
+      const h: Opp = { kind: 'skilled', level: 'hard' };
+      const t = (name: string, opponents: Opp[]): Table => ({ name: `${size}x${size} ${name}`, size, opponents });
+      return [
+        t('2p vs normal person', [n]), t('2p vs sharp person', [h]), t('2p vs biased', [H.biased]),
+        t('4p vs 3 normal people', rep(n, 3)), t('4p vs 3 biased', rep(H.biased, 3)),
+        t('3p: person + hard', [n, bot('hard')]), t('3p: person + lethal', [n, bot('lethal')]), t('3p: biased + hard', [H.biased, bot('hard')]),
+        t('4p: person + 2 hard', [n, bot('hard'), bot('hard')]), t('4p: 2 people + hard', [n, n, bot('hard')]),
+      ];
+    }),
+    variants: [
+      ...(['auto', 'exploit', 'edge', 'random', 'anti'] as const).map((layout) => ({ name: `lethal-${layout}`, kind: 'bot' as const, level: 'lethal' as const, layout })),
+      { name: 'ref', kind: 'ref', cfg: REF },
+      { name: 'all-seeing', kind: 'god', worlds: 300, layout: 'exploit' },
+    ],
   },
   /** Lethal's budget: unlimited vs live 20 ms vs a phone-like 5 ms vs 8 samples. */
   budget: {
