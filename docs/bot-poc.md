@@ -699,8 +699,52 @@ The study's +5 to +7 on 6x6 was measured before the badges, when the rival
 bot did not know lethal's board style. With both seats reading badges, the
 best alternative ('anti') is +2.5 ± 2.2 on 6x6 vs hard, which is borderline,
 and nothing vs lethal. So 'edge' stays. 'anti' at 5x5 vs hard (+3.5 ± 2.2)
-is worth a look, but against people it has not been measured, so it is left
-as a follow-up.
+was then measured against people (next table) and gains nothing there.
+
+**Rooms with people** (`exp=people`, December 2026). In the app a room always
+has a person in it, and that person starts from a random board. So these
+tables seat "people" who call the way normal does on a random board, or
+biased callers, next to the bots. 5x5 unless it says 6x6, 2000 paired games
+(4000 for 2p and 6x6), lethal's share and the change with another board:
+
+| table | fair | lethal (auto) | Δ exploit | Δ edge | Δ random | Δ anti |
+|---|---:|---:|---:|---:|---:|---:|
+| 2p vs person | 50.0 | 54.4 ± 1.4 | same | -0.3 ± 1.8 | +0.3 ± 2.0 | +0.3 ± 2.0 |
+| 2p vs sharp person (calls like hard) | 50.0 | 55.5 ± 1.4 | same | -1.6 ± 1.8 | +0.0 ± 2.0 | -0.8 ± 2.0 |
+| 2p vs biased | 50.0 | 92.2 ± 0.7 | same | -1.3 ± 0.9 | -4.8 ± 1.1 | -4.0 ± 1.1 |
+| 6x6 2p vs person | 50.0 | 55.0 ± 1.4 | same | +0.3 ± 1.9 | -0.6 ± 2.0 | +1.0 ± 2.0 |
+| 6x6 2p vs sharp person | 50.0 | 55.2 ± 1.4 | same | -1.7 ± 1.9 | -1.6 ± 2.0 | -0.1 ± 2.0 |
+| 6x6 4p vs 3 people | 25.0 | 26.4 ± 1.2 | same | +0.9 ± 1.6 | -0.3 ± 1.7 | -0.3 ± 1.7 |
+| 4p vs 3 people | 25.0 | 26.5 ± 1.6 | same | +1.5 ± 2.1 | +0.4 ± 2.2 | +0.4 ± 2.3 |
+| 4p vs 3 biased | 25.0 | 69.0 ± 1.7 | same | -7.9 ± 2.2 | -18.1 ± 2.4 | -22.9 ± 2.4 |
+| 3p: person + hard | 33.3 | 38.7 ± 1.8 | +1.0 ± 2.3 | same | +0.0 ± 2.5 | +0.2 ± 2.5 |
+| 3p: person + lethal | 33.3 | 35.7 ± 1.7 | +0.6 ± 2.3 | same | +0.9 ± 2.4 | +0.4 ± 2.5 |
+| 3p: biased + hard | 33.3 | 51.3 ± 1.8 | -3.9 ± 2.2 | same | -3.0 ± 2.5 | -4.2 ± 2.5 |
+| 4p: person + 2 hard | 25.0 | 33.4 ± 1.6 | same | -5.6 ± 2.2 | -6.9 ± 2.3 | -7.7 ± 2.3 |
+| 4p: 2 people + hard | 25.0 | 26.5 ± 1.6 | +1.8 ± 2.1 | same | +2.3 ± 2.3 | +1.4 ± 2.3 |
+
+No board beats the one lethal picks now by more than the noise. The same
+tables against the fair reference player and an all-seeing one that reads
+every board (1200 paired games):
+
+| table | lethal | ref (fair) | all-seeing |
+|---|---:|---:|---:|
+| 2p vs person | 53.8 ± 2.5 | 51.0 ± 2.6 | 98.5 ± 0.5 |
+| 2p vs sharp person (calls like hard) | 55.6 ± 2.5 | 52.1 ± 2.5 | 98.0 ± 0.6 |
+| 2p vs biased | 92.0 ± 1.4 | 89.5 ± 1.5 | 99.5 ± 0.3 |
+| 4p vs 3 people | 26.5 ± 2.1 | 22.5 ± 1.9 | 93.7 ± 1.1 |
+| 4p vs 3 biased | 69.1 ± 2.2 | 66.0 ± 2.3 | 88.0 ± 1.6 |
+| 3p: person + hard | 38.6 ± 2.3 | 39.3 ± 2.4 | 96.3 ± 0.8 |
+| 3p: biased + hard | 50.6 ± 2.3 | 47.7 ± 2.3 | 89.5 ± 1.3 |
+| 4p: person + 2 hard | 32.2 ± 2.1 | 31.6 ± 2.1 | 87.7 ± 1.5 |
+| 4p: 2 people + hard | 25.6 ± 2.1 | 26.4 ± 2.1 | 89.6 ± 1.4 |
+
+So lethal is at the fair ceiling: ref is never ahead by more than the noise.
+Against people who play well from a random board, the game is close to even
+for any player who cannot see the boards. What is left is hidden
+information, not search or layout. The "3 lazy" gap above needs people who
+type 1 to 25 in order, and the app deals everyone a random board, so it is
+not worth chasing either.
 
 **Cost.** Same sample count as before; the per-candidate work only runs
 with 2+ rival bots. Single thread on an idle machine, over the 9 bot-heavy
