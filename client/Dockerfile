@@ -9,7 +9,7 @@ COPY shared/ ../shared/
 RUN npm run build -- --configuration production \
  && node scripts/csp-hashes.mjs dist/client/browser/index.html /app/csp.conf
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30-alpine
 COPY --from=build /app/client/dist/client/browser /usr/share/nginx/html/bingo
 COPY client/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY client/nginx/security-headers.conf client/nginx/cloudflare-realip.conf /etc/nginx/snippets/
