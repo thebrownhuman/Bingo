@@ -13,8 +13,9 @@ export const appConfig: ApplicationConfig = {
     provideRouter(routes),
     provideHttpClient(withInterceptors([sessionRevokedInterceptor])),
     // Offline app shell + update toast. Production builds only (angular.json
-    // "serviceWorker"); `ng serve` and tests run without it.
-    provideServiceWorker('ngsw-worker.js', {
+    // "serviceWorker"); `ng serve` and tests run without it. public/sw.js is
+    // Angular's ngsw-worker.js plus one rule for when the server is down.
+    provideServiceWorker('sw.js', {
       enabled: !isDevMode(),
       registrationStrategy: 'registerWhenStable:5000',
     }),
