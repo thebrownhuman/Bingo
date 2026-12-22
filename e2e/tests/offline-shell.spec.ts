@@ -90,11 +90,20 @@ test('the installed app shell, every lazy chunk and the LAN lab open with no net
     await expect(offline.locator('app-root')).not.toBeEmpty();
     if (route === 'lab/lan') {
       await expect(offline.locator('.js-lan-lab')).toBeVisible();
-      // The lab's lazy QR code still draws offline.
-      await offline.locator('.js-name').fill('Hana');
-      await offline.locator('.js-host').click();
-      await offline.locator('.js-add-player').click();
-      await expect(offline.locator('.lab__qr svg path')).toHaveAttribute('d', /^M/);
+      // The lab's lazy QR code still draws. Chrome's offline emulation also stops WebRTC (see
+      // lan-lab.spec.ts), and the code holds this device's address, so for this step the network
+      // is back and the server is dead: the QR chunk can still only come from the saved shell.
+      serverDown = true;
+      try {
+        await context.setOffline(false);
+        await offline.locator('.js-name').fill('Hana');
+        await offline.locator('.js-host').click();
+        await offline.locator('.js-add-player').click();
+        await expect(offline.locator('.lab__qr svg path')).toHaveAttribute('d', /^M/);
+      } finally {
+        await context.setOffline(true);
+        serverDown = false;
+      }
     } else {
       // No account offline: the shell lands on the sign-in screen rather than a browser error page.
       await expect(offline).toHaveURL(/\/bingo\/login/);
