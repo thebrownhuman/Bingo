@@ -48,7 +48,7 @@ function gameFrames(frames: string[]): string[] {
 
 /** Everything another player could notice: their screen's text, board and the room's players strip. */
 async function whatTheySee(page: Page): Promise<string> {
-  return page.locator('main').evaluate((main) => main.innerText);
+  return page.locator('main').evaluate((main: HTMLElement) => main.innerText);
 }
 
 // Both tests sign in the same admin. Run in parallel, the second sign-in kicks the first
