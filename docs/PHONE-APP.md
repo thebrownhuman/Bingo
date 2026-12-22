@@ -53,8 +53,11 @@ used in the browser, but it will not install.
   (`client/ngsw-config.json`). It never caches `/bingo/api/` or
   `/bingo/socket.io/`. Its `navigationUrls` are matched against the path
   inside the worker's scope (`/login`, not `/bingo/login`), so they are
-  written without `/bingo`.
-- nginx serves `ngsw-worker.js`, `ngsw.json` and the manifest with
+  written without `/bingo`. The registered file is `client/public/sw.js`:
+  Angular's `ngsw-worker.js` plus one rule. When the server is down but
+  Cloudflare still answers with an error page, it counts as "offline", so the
+  saved app keeps opening.
+- nginx serves `sw.js`, `ngsw-worker.js`, `ngsw.json` and the manifest with
   `Cache-Control: no-cache` (the manifest as `application/manifest+json`), so
   updates are seen at once. The CSP adds only `worker-src 'self'` and
   `manifest-src 'self'`.

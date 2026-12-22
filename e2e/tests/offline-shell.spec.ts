@@ -2,14 +2,14 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 /**
  * The installed app must open with no network (offline LAN play starts
  * there). The service worker only exists in a production build, so this
  * serves `client/dist/client/browser` (run `npx ng build` first; skipped
  * without it) under /bingo/ on a throwaway port, lets the worker install,
- * cuts the network and reopens the app.
+ * cuts the network (or the server) and reopens the app.
  */
 const DIST = path.join(__dirname, '..', '..', 'client', 'dist', 'client', 'browser');
 const TYPES: Record<string, string> = {
@@ -22,10 +22,17 @@ test.skip(!existsSync(path.join(DIST, 'ngsw.json')), 'needs a production build (
 
 let server: Server;
 let base: string;
+/** Answer like Cloudflare does when the home server is off: an error page for everything. */
+let serverDown = false;
+let updateChecksWhileDown = 0;
 
 test.beforeAll(async () => {
   server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
+    if (serverDown) {
+      if (url.pathname.endsWith('/ngsw.json')) updateChecksWhileDown++;
+      return void res.writeHead(530, { 'content-type': 'text/html' }).end('<h1>Error 1033</h1>');
+    }
     if (!url.pathname.startsWith('/bingo/')) return void res.writeHead(404).end();
     let file = path.join(DIST, decodeURIComponent(url.pathname.slice('/bingo/'.length)));
     if (!file.startsWith(DIST)) return void res.writeHead(403).end();
@@ -42,8 +49,8 @@ test.beforeAll(async () => {
 
 test.afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-test('the installed app shell, every lazy chunk and the LAN lab open with no network', async ({ browser }) => {
-  const context = await browser.newContext();
+/** Opens the app and waits until its service worker is in control and has the whole shell cached. */
+async function install(context: BrowserContext): Promise<{ page: Page; shell: string[] }> {
   const page = await context.newPage();
   await page.goto(`${base}lab/lan`);
   await expect(page.locator('.js-lan-lab')).toBeVisible();
@@ -66,6 +73,12 @@ test('the installed app shell, every lazy chunk and the LAN lab open with no net
       return urls.filter((u) => !cached.has(u));
     }, shell), { timeout: 30_000, message: 'shell files not cached yet' })
     .toEqual([]);
+  return { page, shell };
+}
+
+test('the installed app shell, every lazy chunk and the LAN lab open with no network', async ({ browser }) => {
+  const context = await browser.newContext();
+  const { shell } = await install(context);
   // Every lazy chunk (QR drawing, the scanner, jsQR, every page) is in the prefetched shell.
   const chunks = shell.filter((u) => /\/chunk-[^/]+\.js$/.test(u));
   expect(chunks.length).toBeGreaterThan(20);
@@ -90,4 +103,31 @@ test('the installed app shell, every lazy chunk and the LAN lab open with no net
     await offline.close();
   }
   await context.close();
+});
+
+test('the installed app keeps opening while the phone is online but the server is down', async ({ browser }) => {
+  const context = await browser.newContext();
+  await install(context);
+
+  serverDown = true;
+  updateChecksWhileDown = 0;
+  try {
+    const first = await context.newPage();
+    await first.goto(`${base}login`);
+    await expect(first.locator('app-root')).not.toBeEmpty();
+    // The worker looks for a new version soon after a page opens. The error page it gets
+    // must not make it stop serving the saved app to the pages opened next.
+    await expect.poll(() => updateChecksWhileDown, { timeout: 30_000 }).toBeGreaterThan(0);
+    await first.waitForTimeout(500);
+
+    await first.reload();
+    await expect(first.locator('app-root')).not.toBeEmpty();
+    const second = await context.newPage();
+    await second.goto(`${base}login`);
+    await expect(second.locator('app-root')).not.toBeEmpty();
+    await expect(second.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  } finally {
+    serverDown = false;
+    await context.close();
+  }
 });

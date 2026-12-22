@@ -78,6 +78,9 @@ jobs:
         working-directory: e2e
       - run: npx playwright install --with-deps chromium
         working-directory: e2e
+      # offline-shell.spec.ts tests the installed app, which only a production build has.
+      - run: npx ng build --configuration production
+        working-directory: client
       # Headless Chromium; CI=true picks 2 workers and 1 retry (see e2e/playwright.config.ts).
       - run: npx playwright test
         working-directory: e2e

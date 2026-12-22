@@ -13,6 +13,7 @@
           "/favicon.ico",
           "/*.css",
           "/*.js",
+          "!/sw.js",
           "/fonts/*.woff2"
         ]
       }

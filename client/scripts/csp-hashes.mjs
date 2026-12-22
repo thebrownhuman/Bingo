@@ -53,7 +53,7 @@ const policy = [
   // 'self' covers same-origin ws:/wss: for Socket.IO in current browsers (CSP3).
   "connect-src 'self'",
   "media-src 'self' data: blob:",
-  // The service worker (ngsw-worker.js) and the web app manifest, same origin only.
+  // The service worker (sw.js, which loads ngsw-worker.js) and the web app manifest, same origin only.
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",

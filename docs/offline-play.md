@@ -485,6 +485,10 @@ offline. UI icons are an inline SVG sprite in `index.html`, so they are always
 there. Only the PWA app icons (`/icons/*.png`, used for install and splash) are
 cached lazily, which is harmless offline.
 
+A second test covers a phone that has internet while our server is down: every
+request gets an error page, and the saved app must still open, reload and open
+again (`client/public/sw.js`).
+
 ## 8. The lab (`/lab/lan`)
 
 The page is not linked from anywhere. It is built for two or more real phones:
