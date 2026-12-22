@@ -73,6 +73,9 @@ jobs:
         working-directory: client
       - run: npm ci
         working-directory: e2e
+      # Playwright strips types without checking them, so check them here.
+      - run: npm run typecheck
+        working-directory: e2e
       - run: npx playwright install --with-deps chromium
         working-directory: e2e
       # Headless Chromium; CI=true picks 2 workers and 1 retry (see e2e/playwright.config.ts).

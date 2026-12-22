@@ -76,11 +76,13 @@ describe('team-aware bots', () => {
 
   it('outside teams (no team labels) every level picks exactly as before', () => {
     // A seat with team labels but no teammate on its side plays its own board like before too.
+    // The clock is pinned: on a busy machine Lethal's time budget would cut the two searches at different depths.
+    const pinned = { now: () => 0 };
     for (const level of ['easy', 'normal', 'hard', 'lethal'] as Level[]) {
       for (let seed = 1; seed <= 6; seed++) {
         const plain = view({ aware: false });
         const labelled: BotView = { ...plain, players: plain.players.map((p, i) => ({ ...p, team: i === 0 ? 'red' : 'blue' })) };
-        expect(chooseCall(labelled, 'me', level, seededRng(seed))).toBe(chooseCall(plain, 'me', level, seededRng(seed)));
+        expect(chooseCall(labelled, 'me', level, seededRng(seed), pinned)).toBe(chooseCall(plain, 'me', level, seededRng(seed), pinned));
       }
     }
   });

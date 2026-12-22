@@ -1,8 +1,11 @@
 name: Uptime
 
+# The slow, outside backup check: GitHub starts scheduled runs hours apart
+# whatever the cron line says. The fast alerts are in README section 9.
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    # Off the start of the hour, when GitHub drops the most scheduled runs.
+    - cron: '7,27,47 * * * *'
   workflow_dispatch:
 
 permissions:

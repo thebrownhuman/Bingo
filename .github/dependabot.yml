@@ -1,0 +1,42 @@
+# One grouped pull request a month per kind of dependency; CI decides whether it is safe.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /server
+      - /client
+      - /e2e
+      - /.github/lighthouse
+    schedule:
+      interval: monthly
+    # Let a new release settle for a week first.
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ['*']
+    # Major versions need code changes, so they are done by hand.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories:
+      - /server
+      - /client
+    schedule:
+      interval: monthly
+    groups:
+      docker:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']

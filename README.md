@@ -705,26 +705,37 @@ with either. Both are off until `PUBLIC_URL` (and, for Google, `GOOGLE_CLIENT_ID
 `GOOGLE_CLIENT_SECRET`) are set in `.env`. Setup, the Google console steps and the
 exact redirect URI: [docs/sign-in.md](docs/sign-in.md).
 
-### 9. Uptime alert
+### 9. Outage alerts
 
-`.github/workflows/uptime.yml` is a scheduled GitHub Actions job that runs every 10
-minutes. It checks that `https://bingo.shivanshmishra.in/bingo/api/health` returns 200
-with `{"ok":true}` and that `/bingo/` returns 200 HTML, retrying 3 times about 30 s
-apart so one blip is not an outage. On a scheduled failure the run goes red and an
-issue labelled `outage` is opened (or commented on if one is already open); the next
-passing run closes it. No third-party account is involved.
+Three checks, because each one misses something the others see:
 
-Where the alert reaches you:
-- **The `outage` issue** notifies everyone watching the repo (the owner watches their
-  own repo by default). Keep **Watching → All activity** on, and turn on email or
-  GitHub Mobile push under GitHub **Settings → Notifications**.
-- **The failed-run email** is opt-in. It goes only to the person who created the
-  workflow or last changed its `cron` line, and only if **Settings → Notifications →
-  Actions** has "Send notifications for failed workflows only" (or all workflows) on
-  with email selected.
-GitHub may delay scheduled runs by several minutes, and it disables schedules after 60
-days without repo activity. To pause it, disable the workflow in the repo's Actions tab
-(or `gh workflow disable Uptime`). Run it on demand with `gh workflow run Uptime`.
+| What broke | Who notices | How fast |
+|---|---|---|
+| The game server, its web server or the tunnel | Uptime Kuma on the NUC, on the public address | about 3 minutes |
+| The NUC itself, its power or the internet line | Cloudflare, when the tunnel drops | minutes |
+| Any of these, if the two above are not set up | GitHub Actions | hours |
+
+**Uptime Kuma** (add once): a monitor of type *HTTP(s) - Keyword* with
+- URL `https://bingo.shivanshmishra.in/bingo/api/health`
+- keyword `"ok":true`
+- interval 60 s, retries 2, and the notification you already use.
+
+Use the public address, not the NUC's own: a check on `http://<NUC>:4011` only opens a
+page from the web server, so it stays green when the game server or the tunnel is down.
+
+**Cloudflare** (add once): in the dashboard, **Notifications → Add → Tunnel Health
+Alert**, pick the tunnel and an email address. Kuma runs on the NUC, so it cannot report
+that the NUC is off; this can.
+
+**GitHub Actions** (`.github/workflows/uptime.yml`) needs no setup. It checks that
+`/bingo/api/health` returns 200 with `{"ok":true}` and that `/bingo/` returns 200 HTML,
+retrying 3 times about 30 s apart. On a scheduled failure the run goes red and an issue
+labelled `outage` is opened (or commented on if one is already open); the next passing
+run closes it. The issue notifies everyone watching the repo, so keep **Watching → All
+activity** on. Treat it as a backup only: the cron line asks for three runs an hour, but
+GitHub delays and drops scheduled runs, and in practice they came 3 to 18 hours apart. It
+also disables schedules after 60 days without repo activity. To pause it, run
+`gh workflow disable Uptime`; to check now, `gh workflow run Uptime`.
 
 ### 10. Forgotten password
 
